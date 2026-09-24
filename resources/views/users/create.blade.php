@@ -53,9 +53,9 @@
 
   <section>
     <h3>Authority</h3>
-    <div class="desc">The role determines what this person may do. Inspectors, Lead Inspectors
-      and Directors are bound to one district; Senior Inspectors, Chief Inspectors and
-      Administrators operate across all three.</div>
+    <div class="desc">The role determines what this person may do. Inspectors, Directors of
+      Inspection and DEAs are bound to one district; Senior Inspectors, Chief Inspectors,
+      the Mayors and Administrators operate across all three.</div>
 
     <div style="display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
       <div>
