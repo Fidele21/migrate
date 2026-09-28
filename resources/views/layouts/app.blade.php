@@ -424,7 +424,14 @@
        <a class="nav-link {{ str_starts_with($routeName, 'assignment.') ? 'active' : '' }}" href="{{ route('assignment.index') }}">Assign</a>
       
       @can('fine.view')
-        <a class="nav-link {{ Str::startsWith($routeName, 'fine.') ? 'active' : '' }}" href="{{ route('fine.index') }}">Fines</a>
+        <a class="nav-link {{ Str::startsWith($routeName, 'fine.') && ! Str::startsWith($routeName, 'fine.import.') ? 'active' : '' }}" href="{{ route('fine.index') }}">Fines</a>
+        <a class="nav-link {{ $routeName === 'fine.import.removals' ? 'active' : '' }}" href="{{ route('fine.import.removals') }}">To Remove</a>
+      @endcan
+      {{-- Loading the paper register is confirming fines, so it sits behind
+           the same permission the Secretary and Senior Inspector already
+           hold for confirming them. --}}
+      @can('fine.confirm')
+        <a class="nav-link {{ Str::startsWith($routeName, 'fine.import.') && $routeName !== 'fine.import.removals' ? 'active' : '' }}" href="{{ route('fine.import.index') }}">Load Fines</a>
       @endcan
       <a class="nav-link {{ $routeName === 'profile.edit' ? 'active' : '' }}" href="{{ route('profile.edit') }}">My Account</a>
       

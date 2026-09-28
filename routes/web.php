@@ -8,6 +8,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EditorController;
 use App\Http\Controllers\EntityController;
 use App\Http\Controllers\FineController;
+use App\Http\Controllers\FineImportController;
 use App\Http\Controllers\FineExportController;
 use App\Http\Controllers\InspectionController;
 use App\Http\Controllers\InspectionTypeController;
@@ -152,6 +153,19 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::post('/fines/{fine}/confirm', [FineController::class, 'confirm'])->name('fine.confirm');
     Route::post('/fines/{fine}/adjust',  [FineController::class, 'adjust'])->name('fine.adjust');
     Route::post('/fines/{fine}/pay',     [FineController::class, 'pay'])->name('fine.pay');
+
+    /* ---- Loading the paper register ----
+       Governed by fine.confirm, which the Secretary and Senior Inspector
+       already hold for every district. An uploaded row becomes a proposal,
+       which is owed by nobody until it is confirmed. */
+    Route::get('/fines-import',          [FineImportController::class, 'index'])->name('fine.import.index');
+    Route::post('/fines-import',         [FineImportController::class, 'store'])->name('fine.import.store');
+    Route::get('/fines-import/removals', [FineImportController::class, 'removals'])->name('fine.import.removals');
+    Route::get('/fines-import/{import}', [FineImportController::class, 'show'])->name('fine.import.show');
+    Route::post('/fines-import/{import}/confirm-all', [FineImportController::class, 'confirmAll'])->name('fine.import.confirmAll');
+    Route::put('/fines-import/fines/{fine}',          [FineImportController::class, 'updateFine'])->name('fine.import.fine.update');
+    Route::post('/fines-import/fines/{fine}/confirm', [FineImportController::class, 'confirmFine'])->name('fine.import.fine.confirm');
+    Route::delete('/fines-import/fines/{fine}',       [FineImportController::class, 'destroyFine'])->name('fine.import.fine.destroy');
 
     /* ---- Analysis ----
        The item path before the group path, or {group} swallows 'item'. */

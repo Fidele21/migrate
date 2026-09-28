@@ -151,6 +151,14 @@ class RolePermissionSeeder extends Seeder
                 'inspection.view.all', 'entity.search', 'checklist.view',
                 'letter.reference', 'letter.print', 'letter.upload_scan', 'letter.dispatch',
                 'fine.suggest', 'fine.view',
+                /* The Secretary confirms a fine in any district, and by the
+                   same permission loads the paper register. Stated here
+                   rather than left to FineSecretarySeeder, so a fresh
+                   installation has it too: it was granted on the live
+                   platform by that separate seeder alone, which meant the
+                   arrangement existed in the database but nowhere in the
+                   definition of the role. */
+                'fine.confirm',
                 'export.excel', 'export.pdf',
             ],
 

@@ -28,6 +28,7 @@ class Inspection extends Model
     public const COMPLETED = 'completed';
 
     protected $fillable = [
+        'import_id',
         'case_reference',
         'entity_id',
         'template_id',

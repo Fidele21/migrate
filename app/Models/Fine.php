@@ -19,6 +19,7 @@ class Fine extends Model
     public const CANCELLED = 'cancelled';
 
     protected $fillable = [
+        'import_id', 'removal_ordered',
         'inspection_id', 'document_id', 'entity_id', 'district_id', 'reference',
         'status', 'amount', 'amount_paid', 'currency', 'reason', 'legal_basis',
         'due_date', 'proposed_by', 'proposed_at', 'confirmed_by', 'confirmed_at',

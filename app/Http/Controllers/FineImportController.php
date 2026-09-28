@@ -1,0 +1,266 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Fine;
+use App\Models\FineImport;
+use App\Services\FineImporter;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Loading the paper fine register through the browser.
+ *
+ * An uploaded register becomes proposed fines at once. A proposal is owed by
+ * nobody: FineController hides it from the Recovery Officer, and it appears
+ * in no outstanding total until somebody confirms it. That is what makes it
+ * safe to load seventeen hundred rows in one go and check them afterwards,
+ * in the same table, against the sanction schedule.
+ *
+ * Confirming is the deliberate act, and it is the same one the Secretary and
+ * the Senior Inspector already perform on a fine raised in the platform - so
+ * the same permission governs it, in any district.
+ */
+class FineImportController extends Controller
+{
+    public function index()
+    {
+        $this->authorise();
+
+        return view('fine.import.index', [
+            'batches' => FineImport::with('user')
+                ->withCount([
+                    'fines',
+                    'fines as proposed_count'  => fn ($q) => $q->where('status', Fine::PROPOSED),
+                    'fines as confirmed_count' => fn ($q) => $q->whereNot('status', Fine::PROPOSED),
+                ])
+                ->latest()->get(),
+        ]);
+    }
+
+    public function store(Request $request, FineImporter $importer)
+    {
+        $this->authorise();
+
+        $request->validate([
+            'file' => ['required', 'file', 'max:20480'],
+            'note' => ['nullable', 'string', 'max:500'],
+        ], [
+            'file.max' => 'That file is larger than 20 MB. Split it and load the parts.',
+        ]);
+
+        $file      = $request->file('file');
+        $extension = strtolower($file->getClientOriginalExtension());
+
+        if (! in_array($extension, ['csv', 'xlsx', 'xls', 'txt'], true)) {
+            return back()->withErrors(['file' => 'Upload the register as a CSV or an Excel file.']);
+        }
+
+        if ($previous = FineImport::alreadyLoaded($file->getRealPath())) {
+            return back()->withErrors([
+                'file' => 'This exact file was already loaded on '
+                        . $previous->created_at->format('j M Y') . ' as batch ' . $previous->id . '.',
+            ]);
+        }
+
+        /* The uploaded file is moved somewhere durable first: the temporary
+           upload is gone by the time anything wants to look at it again, and
+           the register a figure came from is worth keeping. */
+        $stored = $file->store('fine-registers', 'local');
+
+        try {
+            $batch = $importer->import(Storage::disk('local')->path($stored), $request->user(), [
+                'note'   => $request->input('note'),
+                'status' => Fine::PROPOSED,
+            ]);
+        } catch (\RuntimeException $e) {
+            Storage::disk('local')->delete($stored);
+
+            return back()->withErrors(['file' => $e->getMessage()]);
+        }
+
+        /* basename() of a stored path is not the name the officer recognises. */
+        $batch->update(['filename' => $file->getClientOriginalName()]);
+
+        return redirect()->route('fine.import.show', $batch)
+            ->with('status', $batch->fines_created . ' fines proposed from '
+                           . number_format($batch->rows_read) . ' rows. Nothing is owed until they '
+                           . 'are confirmed.');
+    }
+
+    public function show(Request $request, FineImport $import)
+    {
+        $this->authorise();
+
+        $status = $request->query('status', 'all');
+
+        $fines = $import->fines()
+            ->with(['entity', 'inspection'])
+            ->when($status === Fine::PROPOSED, fn ($q) => $q->where('status', Fine::PROPOSED))
+            ->when($status === 'confirmed', fn ($q) => $q->whereNot('status', Fine::PROPOSED))
+            ->when($status === 'removals', fn ($q) => $q->where('removal_ordered', true))
+            ->when($status === 'nil', fn ($q) => $q->where('amount', '<=', 0))
+            ->when($request->filled('q'), function ($q) use ($request) {
+                $term = trim((string) $request->query('q'));
+                $q->where(fn ($w) => $w
+                    ->where('case_reference', 'like', "%{$term}%")
+                    ->orWhereHas('entity', fn ($e) => $e
+                        ->where('name', 'like', "%{$term}%")
+                        ->orWhere('owner', 'like', "%{$term}%")
+                        ->orWhere('upi', 'like', "%{$term}%")));
+            })
+            ->orderBy('id')
+            ->paginate(50)
+            ->withQueryString();
+
+        return view('fine.import.show', [
+            'import' => $import->load('user'),
+            'fines'  => $fines,
+            'status' => $status,
+            'totals' => [
+                'all'       => $import->fines()->count(),
+                'proposed'  => $import->fines()->where('status', Fine::PROPOSED)->count(),
+                'confirmed' => $import->fines()->whereNot('status', Fine::PROPOSED)->count(),
+                'removals'  => $import->fines()->where('removal_ordered', true)->count(),
+                'nil'       => $import->fines()->where('amount', '<=', 0)->count(),
+                'owed'      => (float) $import->fines()->whereNot('status', Fine::PROPOSED)->sum('amount'),
+                'paid'      => (float) $import->fines()->sum('amount_paid'),
+            ],
+        ]);
+    }
+
+    /**
+     * Correct a proposed fine before it is confirmed.
+     *
+     * Only while proposed. Once confirmed the business has been told what it
+     * owes, and changing the figure then is an adjustment with a reason -
+     * which the register already handles elsewhere.
+     */
+    public function updateFine(Request $request, Fine $fine)
+    {
+        $this->authorise();
+
+        abort_unless($fine->import_id !== null, 404);
+        abort_unless($fine->status === Fine::PROPOSED, 422,
+            'This fine has been confirmed. Adjust it from the fine itself, with a reason.');
+
+        $data = $request->validate([
+            'amount'          => ['required', 'numeric', 'min:0', 'max:9999999999'],
+            'amount_paid'     => ['required', 'numeric', 'min:0', 'max:9999999999'],
+            'due_date'        => ['nullable', 'date'],
+            'reason'          => ['nullable', 'string', 'max:2000'],
+            'legal_basis'     => ['nullable', 'string', 'max:255'],
+            'case_reference'  => ['nullable', 'string', 'max:60'],
+            'removal_ordered' => ['nullable', 'boolean'],
+        ]);
+
+        if ((float) $data['amount_paid'] > (float) $data['amount']) {
+            throw ValidationException::withMessages([
+                'amount_paid' => 'More cannot have been paid than was charged.',
+            ]);
+        }
+
+        $fine->forceFill($data + ['removal_ordered' => $request->boolean('removal_ordered')])->save();
+
+        return back()->with('status', 'Fine ' . ($fine->reference ?: $fine->id) . ' updated.');
+    }
+
+    /**
+     * Confirm every proposal in the batch.
+     *
+     * Offered because a register of this size is not confirmed one click at a
+     * time. Each fine still passes the same checks as a single confirmation:
+     * it gets a reference, a due date and the name of whoever confirmed it.
+     */
+    public function confirmAll(Request $request, FineImport $import)
+    {
+        $this->authorise();
+
+        $done = 0;
+
+        foreach ($import->fines()->where('status', Fine::PROPOSED)->get() as $fine) {
+            $fine->forceFill([
+                'status'       => $this->settledStatus($fine),
+                'confirmed_by' => $request->user()->id,
+                'confirmed_at' => now(),
+                'confirm_note' => trim((string) $fine->confirm_note . ' Confirmed with the batch.'),
+                'due_date'     => $fine->due_date ?: now()->addDays(
+                    (int) config('letters.types.enforcement.deadline', 30)
+                ),
+            ])->save();
+
+            $done++;
+        }
+
+        return back()->with('status', number_format($done) . ' '
+            . \Illuminate\Support\Str::plural('fine', $done)
+            . ' confirmed. The Recovery Officer can now see them.');
+    }
+
+    /** Confirm one proposal. */
+    public function confirmFine(Request $request, Fine $fine)
+    {
+        $this->authorise();
+
+        abort_unless($fine->import_id !== null, 404);
+        abort_unless($fine->status === Fine::PROPOSED, 422, 'This fine has already been decided.');
+
+        $fine->forceFill([
+            'status'       => $this->settledStatus($fine),
+            'confirmed_by' => $request->user()->id,
+            'confirmed_at' => now(),
+            'due_date'     => $fine->due_date ?: now()->addDays(
+                (int) config('letters.types.enforcement.deadline', 30)
+            ),
+        ])->save();
+
+        return back()->with('status', 'Fine ' . ($fine->reference ?: $fine->id)
+            . ' confirmed. It is now owed.');
+    }
+
+    /** Remove a proposal that should not have been loaded. */
+    public function destroyFine(Request $request, Fine $fine)
+    {
+        $this->authorise();
+
+        abort_unless($fine->import_id !== null, 404);
+        abort_unless($fine->status === Fine::PROPOSED, 422,
+            'A confirmed fine cannot be deleted from here.');
+
+        $fine->delete();
+
+        return back()->with('status', 'Proposal removed.');
+    }
+
+    /** The premises ordered demolished, across every batch. */
+    public function removals()
+    {
+        $this->authorise('fine.view');
+
+        return view('fine.import.removals', [
+            'fines' => Fine::with(['entity', 'inspection'])
+                ->where('removal_ordered', true)
+                ->orderByDesc('proposed_at')
+                ->paginate(50),
+        ]);
+    }
+
+    /** A fine already settled in the sheet stays settled when confirmed. */
+    private function settledStatus(Fine $fine): string
+    {
+        $paid   = (float) $fine->amount_paid;
+        $amount = (float) $fine->amount;
+
+        if ($paid > 0 && $amount > 0) {
+            return $paid >= $amount ? Fine::PAID : Fine::PART_PAID;
+        }
+
+        return Fine::CONFIRMED;
+    }
+
+    private function authorise(string $permission = 'fine.confirm'): void
+    {
+        abort_unless(auth()->user()->can($permission), 403);
+    }
+}
