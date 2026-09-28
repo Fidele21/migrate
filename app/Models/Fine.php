@@ -29,6 +29,7 @@ class Fine extends Model
            inspection is created for those rows, so these are where the
            category and the two dates live. */
         'issued_on', 'inspected_on', 'building_category',
+        'evidence_path', 'evidence_name', 'evidence_uploaded_at', 'evidence_uploaded_by',
     ];
 
     protected function casts(): array
@@ -39,6 +40,7 @@ class Fine extends Model
             'due_date'     => 'date',
             'issued_on'    => 'date',
             'inspected_on' => 'date',
+            'evidence_uploaded_at' => 'datetime',
             'proposed_at'  => 'datetime',
             'confirmed_at' => 'datetime',
             'settled_at'   => 'datetime',
@@ -59,6 +61,23 @@ class Fine extends Model
     public function outstanding(): float
     {
         return max(0, (float) $this->amount - (float) $this->amount_paid);
+    }
+
+    public function evidenceUploader(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'evidence_uploaded_by');
+    }
+
+    /**
+     * Is the letter that served this fine attached?
+     *
+     * Asked before a fine is confirmed. A row somebody typed is not proof
+     * that a business was told what it owes; the signed letter is, and
+     * without it there is nothing to show the business or a court.
+     */
+    public function hasEvidence(): bool
+    {
+        return $this->evidence_path !== null && $this->evidence_path !== '';
     }
 
     public function isPayable(): bool

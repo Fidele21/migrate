@@ -77,6 +77,22 @@ class FineImportWebTest extends TestCase
         ]);
     }
 
+    /** The scanned letter that has to be attached before a fine is owed. */
+    private function scan(): UploadedFile
+    {
+        return UploadedFile::fake()->create('letter-435.pdf', 120, 'application/pdf');
+    }
+
+    /** Attach the letter to a proposal, the way the edit row does. */
+    private function attachScan(User $actor, Fine $fine, ?UploadedFile $scan = null)
+    {
+        return $this->actingAs($actor)->put(route('fine.import.fine.update', $fine), [
+            'amount'      => (float) $fine->amount,
+            'amount_paid' => (float) $fine->amount_paid,
+            'evidence'    => $scan ?? $this->scan(),
+        ]);
+    }
+
     /* ==============================================================
        Who may load a register
        ============================================================== */
@@ -191,6 +207,8 @@ class FineImportWebTest extends TestCase
         $this->upload($officer);
         $fine = Fine::firstOrFail();
 
+        $this->attachScan($officer, $fine)->assertSessionHasNoErrors();
+
         $this->actingAs($officer)
             ->post(route('fine.import.fine.confirm', $fine))
             ->assertSessionHasNoErrors();
@@ -211,6 +229,7 @@ class FineImportWebTest extends TestCase
         $this->upload($officer);
         $fine = Fine::firstOrFail();
 
+        $this->attachScan($officer, $fine);
         $this->actingAs($officer)->post(route('fine.import.fine.confirm', $fine));
 
         $this->actingAs($officer)->put(route('fine.import.fine.update', $fine->fresh()), [
@@ -235,12 +254,210 @@ class FineImportWebTest extends TestCase
 
         $this->assertSame(2, Fine::where('status', Fine::PROPOSED)->count());
 
+        foreach (Fine::all() as $fine) {
+            $this->attachScan($officer, $fine);
+        }
+
         $this->actingAs($officer)
             ->post(route('fine.import.confirmAll', FineImport::first()))
             ->assertSessionHasNoErrors();
 
         $this->assertSame(0, Fine::where('status', Fine::PROPOSED)->count());
         $this->assertSame(2, Fine::where('status', Fine::CONFIRMED)->count());
+    }
+
+    /* ==============================================================
+       The scanned letter
+       ============================================================== */
+
+    /**
+     * Nothing becomes owed on a typed row alone.
+     *
+     * The register is a spreadsheet somebody typed. The letter is what was
+     * signed and delivered, and what would be produced if the debt were
+     * disputed - so it is what turns a proposal into money owed.
+     */
+    public function test_a_fine_cannot_be_confirmed_without_the_letter(): void
+    {
+        $officer = $this->officer();
+        $this->upload($officer);
+        $fine = Fine::firstOrFail();
+
+        $this->assertFalse($fine->hasEvidence());
+
+        $this->actingAs($officer)
+            ->post(route('fine.import.fine.confirm', $fine))
+            ->assertSessionHasErrors('evidence');
+
+        $this->assertSame(Fine::PROPOSED, $fine->fresh()->status);
+    }
+
+    public function test_attaching_the_letter_records_who_and_when(): void
+    {
+        $officer = $this->officer();
+        $this->upload($officer);
+        $fine = Fine::firstOrFail();
+
+        $this->attachScan($officer, $fine)->assertSessionHasNoErrors();
+
+        $fine->refresh();
+
+        $this->assertTrue($fine->hasEvidence());
+        $this->assertSame('letter-435.pdf', $fine->evidence_name);
+        $this->assertSame($officer->id, $fine->evidence_uploaded_by);
+        $this->assertNotNull($fine->evidence_uploaded_at);
+        Storage::disk('local')->assertExists($fine->evidence_path);
+    }
+
+    /** A scan of a letter about a named person is not a public file. */
+    public function test_the_letter_is_stored_privately(): void
+    {
+        $officer = $this->officer();
+        $this->upload($officer);
+        $fine = Fine::firstOrFail();
+
+        $this->attachScan($officer, $fine);
+
+        $this->assertStringStartsWith('fine-evidence/', $fine->fresh()->evidence_path);
+        Storage::disk('public')->assertMissing($fine->fresh()->evidence_path);
+    }
+
+    public function test_the_letter_can_be_read_back(): void
+    {
+        $officer = $this->officer();
+        $this->upload($officer);
+        $fine = Fine::firstOrFail();
+
+        $this->attachScan($officer, $fine);
+
+        $this->actingAs($officer)
+            ->get(route('fine.import.fine.evidence', $fine))
+            ->assertOk()
+            ->assertHeader('content-disposition', 'inline; filename="letter-435.pdf"');
+    }
+
+    /** An enforcement letter is not for anyone who guesses the address. */
+    public function test_the_letter_is_not_served_to_an_outsider(): void
+    {
+        $officer = $this->officer();
+        $this->upload($officer);
+        $fine = Fine::firstOrFail();
+        $this->attachScan($officer, $fine);
+
+        $outsider = User::factory()->create(['is_active' => true]);
+
+        $this->actingAs($outsider)
+            ->get(route('fine.import.fine.evidence', $fine))
+            ->assertForbidden();
+    }
+
+    /** Replacing a scan must not leave the old one lying in storage. */
+    public function test_replacing_the_letter_removes_the_old_file(): void
+    {
+        $officer = $this->officer();
+        $this->upload($officer);
+        $fine = Fine::firstOrFail();
+
+        $this->attachScan($officer, $fine);
+        $first = $fine->fresh()->evidence_path;
+
+        $this->attachScan($officer, $fine->fresh(),
+            UploadedFile::fake()->create('corrected-letter.pdf', 90, 'application/pdf'));
+
+        $fine->refresh();
+
+        $this->assertNotSame($first, $fine->evidence_path);
+        $this->assertSame('corrected-letter.pdf', $fine->evidence_name);
+        Storage::disk('local')->assertMissing($first);
+        Storage::disk('local')->assertExists($fine->evidence_path);
+    }
+
+    /** Correcting a figure must not demand the scan all over again. */
+    public function test_an_edit_without_a_file_keeps_the_attached_letter(): void
+    {
+        $officer = $this->officer();
+        $this->upload($officer);
+        $fine = Fine::firstOrFail();
+
+        $this->attachScan($officer, $fine);
+        $path = $fine->fresh()->evidence_path;
+
+        $this->actingAs($officer)->put(route('fine.import.fine.update', $fine), [
+            'amount' => 2500000, 'amount_paid' => 0,
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame($path, $fine->fresh()->evidence_path);
+    }
+
+    /** A spreadsheet is not a letter. */
+    public function test_only_a_scan_or_a_pdf_is_accepted(): void
+    {
+        $officer = $this->officer();
+        $this->upload($officer);
+
+        $this->actingAs($officer)->put(route('fine.import.fine.update', Fine::first()), [
+            'amount'      => 3000000,
+            'amount_paid' => 0,
+            'evidence'    => UploadedFile::fake()->create('notes.xlsx', 20),
+        ])->assertSessionHasErrors('evidence');
+    }
+
+    /**
+     * A batch is not held up by the rows still waiting for their scan.
+     *
+     * Confirming in bulk takes the ones that have their letter and leaves the
+     * rest as proposals, because a register of a thousand rows is collected as
+     * the scans arrive, not all at once.
+     */
+    public function test_confirming_the_batch_skips_those_without_a_letter(): void
+    {
+        $officer = $this->officer();
+
+        $this->upload($officer, $this->register([
+            ['1', 'Kicukiro', 'Gahanga', '078', 'HAS LETTER', '1/03/03/03/000001', 'CAT 4',
+             'Occupation without permit', '3,000,000', 'Request for Permit', '2026-08-19',
+             '001/07.01.14/26', ''],
+            ['2', 'Gasabo', 'Remera', '078', 'NO LETTER', '1/01/01/01/000002', 'CAT 4',
+             'Occupation without permit', '1,000,000', 'Request for Permit', '2026-08-20',
+             '002/07.01.14/26', ''],
+        ]));
+
+        $this->attachScan($officer, Fine::orderBy('id')->first());
+
+        $this->actingAs($officer)
+            ->post(route('fine.import.confirmAll', FineImport::first()))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(1, Fine::where('status', Fine::CONFIRMED)->count());
+        $this->assertSame(1, Fine::where('status', Fine::PROPOSED)->count());
+        $this->assertFalse(Fine::where('status', Fine::PROPOSED)->first()->hasEvidence());
+    }
+
+    /** Deleting a proposal must not leave its letter in storage for good. */
+    public function test_removing_a_proposal_removes_its_letter(): void
+    {
+        $officer = $this->officer();
+        $this->upload($officer);
+        $fine = Fine::firstOrFail();
+
+        $this->attachScan($officer, $fine);
+        $path = $fine->fresh()->evidence_path;
+
+        $this->actingAs($officer)->delete(route('fine.import.fine.destroy', $fine))
+            ->assertSessionHasNoErrors();
+
+        Storage::disk('local')->assertMissing($path);
+    }
+
+    public function test_the_table_marks_what_is_still_waiting(): void
+    {
+        $this->upload($this->officer());
+
+        $this->actingAs($this->officer())
+            ->get(route('fine.import.show', [FineImport::first(), 'status' => 'unevidenced']))
+            ->assertOk()
+            ->assertSee('No letter')
+            ->assertSee('still have no scanned letter');
     }
 
     public function test_a_proposal_loaded_in_error_can_be_removed(): void
@@ -321,7 +538,9 @@ class FineImportWebTest extends TestCase
         ]));
 
         $first = Fine::orderBy('id')->first();
-        $this->actingAs($officer)->post(route('fine.import.fine.confirm', $first));
+        $this->attachScan($officer, $first);
+        $this->actingAs($officer)->post(route('fine.import.fine.confirm', $first))
+            ->assertSessionHasNoErrors();
 
         $this->actingAs($officer)
             ->get(route('fine.import.show', [FineImport::first(), 'status' => 'proposed']))

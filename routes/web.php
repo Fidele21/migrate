@@ -166,6 +166,9 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::put('/fines-import/fines/{fine}',          [FineImportController::class, 'updateFine'])->name('fine.import.fine.update');
     Route::post('/fines-import/fines/{fine}/confirm', [FineImportController::class, 'confirmFine'])->name('fine.import.fine.confirm');
     Route::delete('/fines-import/fines/{fine}',       [FineImportController::class, 'destroyFine'])->name('fine.import.fine.destroy');
+    /* The scanned letter is served through the application, never from a
+       public path: it names a person and what they were accused of. */
+    Route::get('/fines-import/fines/{fine}/letter',   [FineImportController::class, 'evidence'])->name('fine.import.fine.evidence');
 
     /* ---- Analysis ----
        The item path before the group path, or {group} swallows 'item'. */

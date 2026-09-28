@@ -5,11 +5,12 @@
 
 @php
   $tabs = [
-    'all'       => 'All',
-    'proposed'  => 'Proposed',
-    'confirmed' => 'Confirmed',
-    'removals'  => 'To remove',
-    'nil'       => 'No money owed',
+    'all'         => 'All',
+    'proposed'    => 'Proposed',
+    'unevidenced' => 'Awaiting letter',
+    'confirmed'   => 'Confirmed',
+    'removals'    => 'To remove',
+    'nil'         => 'No money owed',
   ];
 @endphp
 
@@ -18,15 +19,16 @@
     <div class="crumb">Fines &middot; {{ $import->filename }}</div>
     <h2>Proposed from the register</h2>
     <p>Every row arrived as a proposal. A proposal is owed by nobody and the Recovery Officer
-       cannot see it — correct anything that is wrong, then confirm.</p>
+       cannot see it — correct anything that is wrong, attach the letter that served it,
+       then confirm.</p>
   </div>
   <div class="head-actions">
     <a href="{{ route('fine.import.index') }}" class="btn btn-ghost">All registers</a>
-    @if($totals['proposed'] > 0)
+    @if($totals['ready'] > 0)
       <form method="post" action="{{ route('fine.import.confirmAll', $import) }}" style="display:inline"
-            onsubmit="return confirm('Confirm all {{ number_format($totals['proposed']) }} proposals? They become owed and the Recovery Officer will see them.')">
+            onsubmit="return confirm('Confirm the {{ number_format($totals['ready']) }} proposals that have their letter attached? They become owed and the Recovery Officer will see them.')">
         @csrf
-        <button type="submit" class="btn btn-primary">Confirm all {{ number_format($totals['proposed']) }}</button>
+        <button type="submit" class="btn btn-primary">Confirm {{ number_format($totals['ready']) }} with letters</button>
       </form>
     @endif
   </div>
@@ -51,9 +53,19 @@
   <div class="stat"><b>{{ number_format($totals['all']) }}</b><span>Fines</span></div>
   <div class="stat y"><b>{{ number_format($totals['proposed']) }}</b><span>Proposed</span></div>
   <div class="stat g"><b>{{ number_format($totals['confirmed']) }}</b><span>Confirmed</span></div>
-  <div class="stat r"><b>{{ number_format($totals['removals']) }}</b><span>To remove</span></div>
+  <div class="stat r"><b>{{ number_format($totals['unevidenced']) }}</b><span>Awaiting letter</span></div>
   <div class="stat t"><b>{{ number_format($totals['owed']) }}</b><span>Owed RWF</span></div>
 </div>
+
+@if($totals['unevidenced'] > 0)
+  <div class="note" style="border-left-color:var(--amber)">
+    <strong>{{ number_format($totals['unevidenced']) }} still have no scanned letter</strong>
+    A fine cannot be confirmed until the letter that served it is attached. A typed row is
+    not proof that a business was told what it owes — the signed letter is, and it is what
+    would be produced if the debt were ever disputed. Open <em>Awaiting letter</em> to work
+    through them.
+  </div>
+@endif
 
 @if($import->report && ($import->report['duplicates'] ?? 0) > 0)
   <div class="note" style="border-left-color:var(--amber)">
@@ -127,7 +139,13 @@
               <td class="fi-mono">
                 {{ $fine->case_reference ?? '—' }}
                 <div class="fi-sub">
-                  @if($fine->inspected_on) inspected {{ $fine->inspected_on->format('j M Y') }} @endif
+                  @if($fine->hasEvidence())
+                    <a href="{{ route('fine.import.fine.evidence', $fine) }}" target="_blank"
+                       rel="noopener">Letter attached</a>
+                  @else
+                    <span style="color:var(--red)">No letter</span>
+                  @endif
+                  @if($fine->inspected_on) &middot; {{ $fine->inspected_on->format('j M Y') }} @endif
                 </div>
               </td>
               <td class="fi-small">{{ $fine->issued_on?->format('j M Y') ?? '—' }}</td>
@@ -155,10 +173,18 @@
                           onclick="document.getElementById('edit-{{ $fine->id }}').hidden = !document.getElementById('edit-{{ $fine->id }}').hidden">
                     Edit
                   </button>
-                  <form method="post" action="{{ route('fine.import.fine.confirm', $fine) }}" style="display:inline">
-                    @csrf
-                    <button type="submit" class="btn btn-success btn-sm">Confirm</button>
-                  </form>
+                  @if($fine->hasEvidence())
+                    <form method="post" action="{{ route('fine.import.fine.confirm', $fine) }}" style="display:inline">
+                      @csrf
+                      <button type="submit" class="btn btn-success btn-sm">Confirm</button>
+                    </form>
+                  @else
+                    {{-- Held shut rather than hidden, so it is clear what is
+                         missing. The server refuses it as well: a disabled
+                         button is a courtesy, not a control. --}}
+                    <button type="button" class="btn btn-ghost btn-sm" disabled
+                            title="Attach the scanned letter first">Confirm</button>
+                  @endif
                 @else
                   <a href="{{ route('fine.show', $fine) }}" class="btn btn-ghost btn-sm">Open</a>
                 @endif
@@ -168,7 +194,8 @@
             @if($proposed)
               <tr id="edit-{{ $fine->id }}" hidden class="fi-edit">
                 <td colspan="11">
-                  <form method="post" action="{{ route('fine.import.fine.update', $fine) }}">
+                  <form method="post" action="{{ route('fine.import.fine.update', $fine) }}"
+                        enctype="multipart/form-data">
                     @csrf @method('PUT')
                     <div class="fi-grid">
                       <div>
@@ -225,6 +252,31 @@
                     <div style="margin-top:10px">
                       <label class="fl">Faults</label>
                       <textarea class="fi" name="reason" rows="2" maxlength="2000">{{ $fine->reason }}</textarea>
+                    </div>
+
+                    <div style="margin-top:12px">
+                      <label class="fl">Scanned letter
+                        @unless($fine->hasEvidence())
+                          <span style="color:var(--red)">— required before confirming</span>
+                        @endunless
+                      </label>
+                      <input class="fi" type="file" name="evidence"
+                             accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff">
+                      @if($fine->hasEvidence())
+                        <div class="hint">
+                          Attached:
+                          <a href="{{ route('fine.import.fine.evidence', $fine) }}" target="_blank"
+                             rel="noopener">{{ $fine->evidence_name }}</a>
+                          @if($fine->evidence_uploaded_at)
+                            &middot; {{ $fine->evidence_uploaded_at->format('j M Y, H:i') }}
+                          @endif
+                          @if($fine->evidenceUploader) by {{ $fine->evidenceUploader->name }} @endif
+                          &middot; choosing another file replaces it.
+                        </div>
+                      @else
+                        <div class="hint">PDF or a scan, up to 10 MB. This is what proves the
+                          business was served.</div>
+                      @endif
                     </div>
 
                     <div style="margin-top:12px;display:flex;gap:10px;align-items:center">
