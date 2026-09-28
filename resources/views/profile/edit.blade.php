@@ -155,10 +155,11 @@
     @unless($legacyFiles)
       <div class="note" style="border-left-color:var(--amber)">
         <strong>Older certificate files cannot be read on this server</strong>
-        This server has no OpenSSL legacy provider, so a certificate encrypted the older
-        way — which is what most certificate authorities issue — will be refused however
-        correct the password is. If your file will not register, this is why. Whoever
-        maintains the platform can either enable that provider or re-encrypt the file.
+        A certificate encrypted the older way — which is what most certificate authorities
+        issue — will be refused here however correct the password is, and this server cannot
+        convert it either. It is not your password or your certificate. Show this to whoever
+        maintains the platform: the OpenSSL legacy provider needs enabling, or the openssl
+        command needs to be reachable from the web server.
       </div>
     @endunless
 

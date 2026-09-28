@@ -28,10 +28,11 @@ class ProfileController extends Controller
         return view('profile.edit', [
             'user'        => $user,
             'certificate' => $user->activeCertificate(),
-            /* Shown rather than left to be discovered: without it a correct
-               password on a valid certificate is refused, and the refusal
-               reads exactly like a wrong password. */
-            'legacyFiles' => CertificateSigner::legacyFilesSupported(),
+            /* Asked as "can an older file be registered at all", not "can PHP
+               read one": where PHP cannot, the file is converted on upload,
+               and there is then nothing for the holder to do or be warned
+               about. The warning is only for a server that can do neither. */
+            'legacyFiles' => CertificateSigner::legacyFilesHandled(),
         ]);
     }
 
@@ -145,15 +146,27 @@ class ProfileController extends Controller
             ]);
         }
 
+        $uploaded = (string) file_get_contents($file->getRealPath());
+
         $certificate = $signer->register(
             $request->user(),
-            (string) file_get_contents($file->getRealPath()),
+            $uploaded,
             $request->input('certificate_password')
         );
 
+        /* Where the file used an encryption this server cannot read, what was
+           stored is a re-encrypted copy of it. Worth saying, because the copy
+           held here is then not byte-for-byte the file they hold - though the
+           certificate, the key and their password are all unchanged. */
+        $converted = base64_decode($certificate->bundle, true) !== $uploaded;
+
         return back()->with('status',
             'Certificate registered, issued to ' . $certificate->subject_name
-            . ' and valid until ' . $certificate->valid_to?->format('j M Y') . '.');
+            . ' and valid until ' . $certificate->valid_to?->format('j M Y') . '.'
+            . ($converted
+                ? ' Your file used an older encryption, so it was re-encrypted for this server '
+                . 'on the way in. Your password is unchanged.'
+                : ''));
     }
 
     /**

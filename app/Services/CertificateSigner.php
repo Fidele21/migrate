@@ -49,6 +49,19 @@ class CertificateSigner
     }
 
     /**
+     * Can an older certificate file be registered here at all?
+     *
+     * True either because PHP can read such a file directly, or because the
+     * openssl command can read it and the file is converted on upload. Only
+     * when both fail is there anything the holder needs to be told, which is
+     * what the profile page asks about.
+     */
+    public static function legacyFilesHandled(): bool
+    {
+        return self::legacyFilesSupported() || LegacyPkcs12::available();
+    }
+
+    /**
      * Read a PKCS#12 and record it against its holder.
      *
      * @param  string  $bundle    raw .p12 / .pfx contents
@@ -60,7 +73,13 @@ class CertificateSigner
      */
     public function register(User $user, string $bundle, string $password): UserCertificate
     {
-        $parsed = $this->open($bundle, $password);
+        /* What is stored is what this server can open. Where the uploaded
+           file used an encryption PHP cannot read, open() converts it and
+           hands back the converted bytes - so the officer uploads whatever
+           their certificate authority gave them and nothing more is asked
+           of them. The password is unchanged by that: it is their own. */
+        $usable = $bundle;
+        $parsed = $this->open($bundle, $password, $usable);
         $info   = openssl_x509_parse($parsed['cert']);
 
         if ($info === false) {
@@ -120,7 +139,7 @@ class CertificateSigner
                 'issuer_name'     => $this->subjectName($info, 'issuer') ?: 'Unknown issuer',
                 'serial_number'   => (string) ($info['serialNumberHex'] ?? $info['serialNumber'] ?? '0'),
                 'certificate_pem' => $parsed['cert'],
-                'bundle'          => base64_encode($bundle),
+                'bundle'          => base64_encode($usable),
                 'valid_from'      => isset($info['validFrom_time_t'])
                                         ? now()->setTimestamp($info['validFrom_time_t']) : null,
                 'valid_to'        => $validTo,
@@ -247,22 +266,67 @@ class CertificateSigner
      * purpose: the holder's remedy is the same either way, and openssl's
      * own messages are not fit to show anyone.
      */
-    private function open(string $bundle, string $password): array
+    private function open(string $bundle, string $password, ?string &$usable = null): array
     {
+        $usable = $bundle;
+
+        if ($bundle === '') {
+            throw ValidationException::withMessages([
+                'certificate' => 'No certificate file was read.',
+            ]);
+        }
+
         $parsed = [];
 
         /* Clear anything left in openssl's error queue, so what is read
            back afterwards belongs to this attempt and no other. */
-        while (openssl_error_string() !== false) {
-            // discard
+        $this->flushErrors();
+
+        if (openssl_pkcs12_read($bundle, $parsed, $password)) {
+            return $this->withPrivateKey($parsed);
         }
 
-        if ($bundle === '' || ! openssl_pkcs12_read($bundle, $parsed, $password)) {
+        $errors = $this->takeErrors();
+
+        /* Only an encryption this server cannot read is worth a second
+           attempt. A wrong password stays wrong however the file is
+           re-encrypted, and trying again would just be slower. */
+        if ($this->failureKind($errors) !== 'encryption') {
             throw ValidationException::withMessages([
-                'certificate_password' => $this->explainFailure(),
+                'certificate_password' => $this->messageFor($errors),
             ]);
         }
 
+        try {
+            $converted = (new LegacyPkcs12())->convert($bundle, $password);
+        } catch (\RuntimeException $e) {
+            throw ValidationException::withMessages([
+                'certificate_password' => $this->cannotConvert($errors, $e->getMessage()),
+            ]);
+        }
+
+        $parsed = [];
+        $this->flushErrors();
+
+        if (! openssl_pkcs12_read($converted, $parsed, $password)) {
+            $this->takeErrors();
+
+            throw ValidationException::withMessages([
+                'certificate_password' => 'That certificate was converted for this server but '
+                                        . 'still could not be opened. Check the password.',
+            ]);
+        }
+
+        /* The caller stores this instead of what was uploaded, so the file is
+           converted once at registration and never again at signing time. */
+        $usable = $converted;
+
+        return $this->withPrivateKey($parsed);
+    }
+
+    /** @param  array<string, mixed>  $parsed */
+    private function withPrivateKey(array $parsed): array
+    {
         if (empty($parsed['cert']) || empty($parsed['pkey'])) {
             throw ValidationException::withMessages([
                 'certificate' => 'That file carries no private key, so it cannot be used to sign.',
@@ -270,6 +334,46 @@ class CertificateSigner
         }
 
         return $parsed;
+    }
+
+    private function flushErrors(): void
+    {
+        while (openssl_error_string() !== false) {
+            // discard
+        }
+    }
+
+    /** @return array<int, string> */
+    private function takeErrors(): array
+    {
+        $errors = [];
+
+        while (($line = openssl_error_string()) !== false) {
+            $errors[] = $line;
+        }
+
+        return $errors;
+    }
+
+    /**
+     * What kind of failure this was: the encryption, the password, or unknown.
+     *
+     * @param  array<int, string>  $errors
+     */
+    private function failureKind(array $errors): string
+    {
+        $joined = mb_strtolower(implode(' ', $errors));
+
+        if (str_contains($joined, 'unsupported') || str_contains($joined, 'rc2')
+            || str_contains($joined, 'algorithm')) {
+            return 'encryption';
+        }
+
+        if (str_contains($joined, 'mac verify') || str_contains($joined, 'password')) {
+            return 'password';
+        }
+
+        return 'unknown';
     }
 
     /**
@@ -283,26 +387,10 @@ class CertificateSigner
      * by default. A file encrypted that way fails with "unsupported" no
      * matter how right the password is.
      */
-    private function explainFailure(): string
+    /** @param  array<int, string>  $errors */
+    private function messageFor(array $errors): string
     {
-        $errors = [];
-
-        while (($line = openssl_error_string()) !== false) {
-            $errors[] = $line;
-        }
-
-        $joined = mb_strtolower(implode(' ', $errors));
-
-        if (str_contains($joined, 'unsupported') || str_contains($joined, 'rc2')
-            || str_contains($joined, 'algorithm')) {
-            return 'This certificate uses an older encryption that this server cannot read '
-                 . 'as it stands, whatever the password. It is not a problem with your '
-                 . 'password or your certificate. Report this message to whoever maintains '
-                 . 'the platform: the OpenSSL legacy provider needs enabling, or the file '
-                 . 'converting. (' . ($errors[0] ?? 'no detail') . ')';
-        }
-
-        if (str_contains($joined, 'mac verify') || str_contains($joined, 'password')) {
+        if ($this->failureKind($errors) === 'password') {
             return 'That password did not open the certificate. Check it and try again.';
         }
 
@@ -312,6 +400,23 @@ class CertificateSigner
         }
 
         return 'The certificate could not be opened: ' . $errors[0];
+    }
+
+    /**
+     * An old file that could not be converted either.
+     *
+     * The holder can do nothing about this one, so it says so plainly and
+     * carries the detail somebody with access to the server can act on.
+     *
+     * @param  array<int, string>  $errors
+     */
+    private function cannotConvert(array $errors, string $reason): string
+    {
+        return 'This certificate uses an older encryption that this server cannot read, and '
+             . 'converting it here did not work either. It is not a problem with your password '
+             . 'or your certificate. Show this to whoever maintains the platform: the OpenSSL '
+             . 'legacy provider needs enabling, or the openssl command needs to be reachable '
+             . 'from the web server. (' . $reason . ($errors !== [] ? ' / ' . $errors[0] : '') . ')';
     }
 
     /** The common name, falling back to the whole distinguished name. */

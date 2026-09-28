@@ -45,7 +45,10 @@ class InspectCertificate extends Command
         $legacy = self::legacyProviderLoaded();
 
         $this->line('OpenSSL          : ' . OPENSSL_VERSION_TEXT);
-        $this->line('Legacy provider  : ' . ($legacy ? 'loaded' : 'NOT loaded — older .pfx files will not open'));
+        $this->line('Legacy provider  : ' . ($legacy ? 'loaded' : 'NOT loaded — PHP cannot open an older .pfx directly'));
+        $this->line('Conversion       : ' . (\App\Services\LegacyPkcs12::available()
+            ? 'available — an older file is re-encrypted on upload'
+            : 'NOT available — check that ' . config('certificates.openssl') . ' can be run'));
         $this->line('OPENSSL_CONF     : ' . (getenv('OPENSSL_CONF') ?: 'unset'));
         $this->line('File             : ' . $path . ' (' . number_format(filesize($path)) . ' bytes)');
         $this->newLine();
