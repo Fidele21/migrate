@@ -96,7 +96,7 @@ class FineImportController extends Controller
         $status = $request->query('status', 'all');
 
         $fines = $import->fines()
-            ->with(['entity', 'inspection'])
+            ->with('entity')
             ->when($status === Fine::PROPOSED, fn ($q) => $q->where('status', Fine::PROPOSED))
             ->when($status === 'confirmed', fn ($q) => $q->whereNot('status', Fine::PROPOSED))
             ->when($status === 'removals', fn ($q) => $q->where('removal_ordered', true))
@@ -146,13 +146,16 @@ class FineImportController extends Controller
             'This fine has been confirmed. Adjust it from the fine itself, with a reason.');
 
         $data = $request->validate([
-            'amount'          => ['required', 'numeric', 'min:0', 'max:9999999999'],
-            'amount_paid'     => ['required', 'numeric', 'min:0', 'max:9999999999'],
-            'due_date'        => ['nullable', 'date'],
-            'reason'          => ['nullable', 'string', 'max:2000'],
-            'legal_basis'     => ['nullable', 'string', 'max:255'],
-            'case_reference'  => ['nullable', 'string', 'max:60'],
-            'removal_ordered' => ['nullable', 'boolean'],
+            'amount'            => ['required', 'numeric', 'min:0', 'max:9999999999'],
+            'amount_paid'       => ['required', 'numeric', 'min:0', 'max:9999999999'],
+            'issued_on'         => ['nullable', 'date'],
+            'inspected_on'      => ['nullable', 'date'],
+            'due_date'          => ['nullable', 'date'],
+            'reason'            => ['nullable', 'string', 'max:2000'],
+            'legal_basis'       => ['nullable', 'string', 'max:255'],
+            'case_reference'    => ['nullable', 'string', 'max:60'],
+            'building_category' => ['nullable', 'string', 'max:40'],
+            'removal_ordered'   => ['nullable', 'boolean'],
         ]);
 
         if ((float) $data['amount_paid'] > (float) $data['amount']) {
@@ -161,7 +164,19 @@ class FineImportController extends Controller
             ]);
         }
 
-        $fine->forceFill($data + ['removal_ordered' => $request->boolean('removal_ordered')])->save();
+        $fine->forceFill($data + ['removal_ordered' => $request->boolean('removal_ordered')]);
+
+        /* A blank deadline is not "no deadline": it is the week the fine
+           allows, counted from the day the letter went out. Correcting the
+           issued date therefore corrects the deadline with it, which is the
+           whole reason the two are edited on the same row. */
+        if (! $request->filled('due_date')) {
+            $fine->due_date = $fine->issued_on
+                ? $fine->issued_on->copy()->addDays(FineImporter::PAYMENT_DAYS)
+                : null;
+        }
+
+        $fine->save();
 
         return back()->with('status', 'Fine ' . ($fine->reference ?: $fine->id) . ' updated.');
     }
@@ -185,9 +200,7 @@ class FineImportController extends Controller
                 'confirmed_by' => $request->user()->id,
                 'confirmed_at' => now(),
                 'confirm_note' => trim((string) $fine->confirm_note . ' Confirmed with the batch.'),
-                'due_date'     => $fine->due_date ?: now()->addDays(
-                    (int) config('letters.types.enforcement.deadline', 30)
-                ),
+                'due_date'     => $this->dueDate($fine),
             ])->save();
 
             $done++;
@@ -210,9 +223,7 @@ class FineImportController extends Controller
             'status'       => $this->settledStatus($fine),
             'confirmed_by' => $request->user()->id,
             'confirmed_at' => now(),
-            'due_date'     => $fine->due_date ?: now()->addDays(
-                (int) config('letters.types.enforcement.deadline', 30)
-            ),
+            'due_date'     => $this->dueDate($fine),
         ])->save();
 
         return back()->with('status', 'Fine ' . ($fine->reference ?: $fine->id)
@@ -239,11 +250,32 @@ class FineImportController extends Controller
         $this->authorise('fine.view');
 
         return view('fine.import.removals', [
-            'fines' => Fine::with(['entity', 'inspection'])
+            'fines' => Fine::with('entity')
                 ->where('removal_ordered', true)
                 ->orderByDesc('proposed_at')
                 ->paginate(50),
         ]);
+    }
+
+    /**
+     * Seven days to pay, counted from the day the letter was issued.
+     *
+     * The register's own issued date is used where it has one, because that is
+     * the day the business was told. Where it has none the week runs from
+     * confirmation, which is the first day anybody could have been told.
+     * A deadline already set by hand is left alone.
+     */
+    private function dueDate(Fine $fine): string
+    {
+        if ($fine->due_date) {
+            return $fine->due_date->toDateString();
+        }
+
+        $from = $fine->issued_on ?? $fine->inspected_on;
+
+        return ($from ? $from->copy() : now())
+            ->addDays(FineImporter::PAYMENT_DAYS)
+            ->toDateString();
     }
 
     /** A fine already settled in the sheet stays settled when confirmed. */

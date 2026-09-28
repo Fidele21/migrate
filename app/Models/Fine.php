@@ -25,6 +25,10 @@ class Fine extends Model
         'due_date', 'proposed_by', 'proposed_at', 'confirmed_by', 'confirmed_at',
         'confirm_note', 'settled_at', 'recorded_by', 'payment_reference',
         'payment_method', 'payment_note','case_reference',
+        /* What the paper register recorded, for a fine loaded from it. No
+           inspection is created for those rows, so these are where the
+           category and the two dates live. */
+        'issued_on', 'inspected_on', 'building_category',
     ];
 
     protected function casts(): array
@@ -33,6 +37,8 @@ class Fine extends Model
             'amount'       => 'decimal:2',
             'amount_paid'  => 'decimal:2',
             'due_date'     => 'date',
+            'issued_on'    => 'date',
+            'inspected_on' => 'date',
             'proposed_at'  => 'datetime',
             'confirmed_at' => 'datetime',
             'settled_at'   => 'datetime',

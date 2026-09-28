@@ -97,6 +97,8 @@
             <th>UPI</th>
             <th>District</th>
             <th>Letter</th>
+            <th>Issued</th>
+            <th>Due</th>
             <th class="num">Fine</th>
             <th class="num">Paid</th>
             <th class="num">Unpaid</th>
@@ -120,13 +122,20 @@
               <td class="fi-mono">{{ $fine->entity?->upi ?? '—' }}</td>
               <td class="fi-small">
                 {{ $fine->entity?->district ?? '—' }}
-                <div class="fi-sub">{{ $fine->inspection?->building_category ?? '' }}</div>
+                <div class="fi-sub">{{ $fine->building_category ?? '' }}</div>
               </td>
               <td class="fi-mono">
                 {{ $fine->case_reference ?? '—' }}
                 <div class="fi-sub">
-                  {{ $fine->inspection?->inspection_date?->format('j M Y') ?? '' }}
+                  @if($fine->inspected_on) inspected {{ $fine->inspected_on->format('j M Y') }} @endif
                 </div>
+              </td>
+              <td class="fi-small">{{ $fine->issued_on?->format('j M Y') ?? '—' }}</td>
+              <td class="fi-small">
+                {{ $fine->due_date?->format('j M Y') ?? '—' }}
+                @if($fine->issued_on)
+                  <div class="fi-sub">7 days</div>
+                @endif
               </td>
               <td class="num">{{ number_format((float) $fine->amount) }}</td>
               <td class="num">{{ number_format((float) $fine->amount_paid) }}</td>
@@ -158,7 +167,7 @@
 
             @if($proposed)
               <tr id="edit-{{ $fine->id }}" hidden class="fi-edit">
-                <td colspan="9">
+                <td colspan="11">
                   <form method="post" action="{{ route('fine.import.fine.update', $fine) }}">
                     @csrf @method('PUT')
                     <div class="fi-grid">
@@ -174,13 +183,31 @@
                         <div class="hint">The Recovery Officer updates this after collection.</div>
                       </div>
                       <div>
+                        <label class="fl">Letter issued</label>
+                        <input class="fi" type="date" name="issued_on"
+                               value="{{ $fine->issued_on?->format('Y-m-d') }}">
+                        <div class="hint">Payment is due seven days after this.</div>
+                      </div>
+                      <div>
                         <label class="fl">Due</label>
                         <input class="fi" type="date" name="due_date"
                                value="{{ $fine->due_date?->format('Y-m-d') }}">
+                        <div class="hint">Leave blank to take issued plus seven.</div>
+                      </div>
+                      <div>
+                        <label class="fl">Premises inspected</label>
+                        <input class="fi" type="date" name="inspected_on"
+                               value="{{ $fine->inspected_on?->format('Y-m-d') }}">
+                        <div class="hint">As written in the register.</div>
                       </div>
                       <div>
                         <label class="fl">Letter reference</label>
                         <input class="fi" name="case_reference" value="{{ $fine->case_reference }}" maxlength="60">
+                        <div class="hint">This is the case reference.</div>
+                      </div>
+                      <div>
+                        <label class="fl">Building category</label>
+                        <input class="fi" name="building_category" value="{{ $fine->building_category }}" maxlength="40">
                       </div>
                       <div>
                         <label class="fl">Action taken</label>

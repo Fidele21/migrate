@@ -37,10 +37,14 @@ class FineImport extends Model
         return $this->hasMany(Fine::class, 'import_id');
     }
 
-    public function inspections(): HasMany
-    {
-        return $this->hasMany(Inspection::class, 'import_id');
-    }
+    /*
+     * There is deliberately no inspections() here. Loading the register
+     * creates fines and nothing else: an inspection in this platform means
+     * somebody went and looked at a building, and stub rows standing in for
+     * paper fines made the dashboard count visits that never happened. The
+     * import_id column stays on inspections so the migration that removed
+     * those stubs can be relied upon and re-run.
+     */
 
     /** Has this exact file been loaded before? */
     public static function alreadyLoaded(string $path): ?self

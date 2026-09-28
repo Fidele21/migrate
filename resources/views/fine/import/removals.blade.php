@@ -46,7 +46,7 @@
               <td style="font-size:12.5px">{{ $fine->entity?->owner ?? '—' }}</td>
               <td style="font-size:12px;font-family:Consolas,monospace">{{ $fine->entity?->upi ?? '—' }}</td>
               <td style="font-size:12.5px">{{ $fine->entity?->district ?? '—' }}</td>
-              <td style="font-size:12.5px">{{ $fine->inspection?->building_category ?? '—' }}</td>
+              <td style="font-size:12.5px">{{ $fine->building_category ?? '—' }}</td>
               <td style="font-size:12px;font-family:Consolas,monospace">{{ $fine->case_reference ?? '—' }}</td>
               <td class="num">
                 @if((float) $fine->amount > 0)
@@ -56,7 +56,7 @@
                 @endif
               </td>
               <td style="font-size:12.5px">
-                {{ $fine->inspection?->inspection_date?->format('j M Y') ?? '—' }}
+                {{ $fine->inspected_on?->format('j M Y') ?? '—' }}
               </td>
             </tr>
           @endforeach

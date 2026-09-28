@@ -27,7 +27,7 @@ class ImportFines extends Command
         {file : Path to the CSV exported from the sheet}
         {--commit : Write the fines. Without this nothing is changed}
         {--as= : Email of the officer to record the import against}
-        {--due=letter_plus_30 : letter_plus_30, import_plus, or none}
+        {--due=letter_plus_week : letter_plus_week (issued date + 7 days), import_plus, or none}
         {--confirmed : Load them already owed, skipping review in the browser}
         {--note= : A note kept with the batch}';
 

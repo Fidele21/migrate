@@ -6,7 +6,6 @@ use App\Models\Entity;
 use App\Models\Fault;
 use App\Models\Fine;
 use App\Models\FineImport;
-use App\Models\Inspection;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
@@ -30,6 +29,16 @@ class FineImporter
 {
     /** Distinguishes "no money owed" from "this row is broken". */
     private const NO_AMOUNT = '__no_amount__';
+
+    /**
+     * Days allowed to pay a fine, counted from the day the letter was issued.
+     *
+     * A fine is a sum to pay, not works to carry out: a week is what is
+     * allowed for it. The longer periods in config/letters.php belong to the
+     * letters that order something to be done, and using them here gave a
+     * business a month to pay when it had seven days.
+     */
+    public const PAYMENT_DAYS = 7;
 
     /**
      * Column headings as the spreadsheet writes them, mapped to what they
@@ -226,7 +235,7 @@ class FineImporter
         $map      = null;
         $line     = 0;
         $seen     = [];
-        $dueRule  = $options['due_rule'] ?? 'letter_plus_30';
+        $dueRule  = $options['due_rule'] ?? 'letter_plus_week';
         $fallback = $options['fallback_name'] ?? 'owner';
         $arriveAs = $options['status'] ?? Fine::PROPOSED;
 
@@ -349,12 +358,14 @@ class FineImporter
     }
 
     /**
-     * Create the premises, a stub inspection and the fine.
+     * Create the premises and the fine. No inspection.
      *
-     * The inspection exists because building category and inspection date
-     * live on it, the fault attaches through it, and without one the
-     * register's own export shows a dash where the reason should be. It is
-     * marked as imported so it is never read as a visit made in the field.
+     * An earlier version created a stub inspection per row, to hold the
+     * building category and the date. The effect was that the platform
+     * claimed inspections nobody had carried out - the dashboard counted
+     * them, and "buildings inspected" included paper fines. The register
+     * records a fine, so a fine is what is written: the category and the
+     * two dates now sit on the fine itself.
      */
     private function writeRow(
         array $data,
@@ -386,29 +397,6 @@ class FineImporter
 
         $districtId = $this->districts[$data['district']] ?? null;
 
-        $inspection = Inspection::create([
-            'import_id'         => $batch->id,
-            'entity_id'         => $entity->id,
-            'type_code'         => 'BUILDING',
-            'inspection_date'   => $data['inspection_date'],
-            'inspector_id'      => $actor->id,
-            'inspector_name'    => 'Recorded on paper — loaded from ' . $batch->filename,
-            'district_id'       => $districtId,
-            'building_category' => $data['building_category'] ?: null,
-            'status'            => 'completed',
-        ]);
-
-        /* The amount sits on the first fault only. Splitting one served
-           figure across several would invent a breakdown the paper file
-           never had, and the total owed must stay exactly what it was. */
-        foreach (array_values($faultIds) as $i => $faultId) {
-            $inspection->faults()->create([
-                'fault_id' => $faultId,
-                'amount'   => $i === 0 ? $data['amount'] : null,
-                'note'     => $i === 0 ? null : 'Recorded on the same letter.',
-            ]);
-        }
-
         /* Every wording the register uses for demolition. Matched here, once,
            so the removal list is a column rather than a text search. */
         $removal = $this->ordersRemoval($data['action']);
@@ -416,7 +404,6 @@ class FineImporter
         $fine = Fine::create([
             'import_id'   => $batch->id,
             'removal_ordered' => $removal,
-            'inspection_id' => $inspection->id,
             'entity_id'   => $entity->id,
             'district_id' => $districtId,
             'reference'   => $this->reference($batch, $data),
@@ -443,7 +430,15 @@ class FineImporter
                                 : ($data['issued_date'] ?: ($data['submitted_at'] ?: $data['inspection_date'])),
             'confirm_note' => 'Served on paper. Loaded from ' . $batch->filename
                             . ($data['letter_reference'] ? ', letter ' . $data['letter_reference'] : '') . '.',
+            /* The letter's own reference is the case reference. It is what the
+               paper file is filed under and what the business quotes, so it
+               is the number both sides can find the case by. */
             'case_reference' => $data['letter_reference'] ?: null,
+            /* The register's own facts, kept on the fine now that no
+               inspection is invented to hold them. */
+            'issued_on'         => $data['issued_date'],
+            'inspected_on'      => $data['inspection_date'],
+            'building_category' => $data['building_category'] ?: null,
         ]);
 
         return ['fine' => $fine, 'entity_created' => $entityCreated];
@@ -777,19 +772,53 @@ class FineImporter
             }
         }
 
-        foreach (['Y-m-d', 'd/m/Y', 'm/d/Y', 'd-m-Y', 'j/n/Y', 'd/m/Y H:i:s', 'm/d/Y H:i:s', 'Y-m-d H:i:s'] as $format) {
-            $parsed = \DateTime::createFromFormat($format, $value);
-
-            if ($parsed !== false) {
-                return $parsed->format('Y-m-d');
-            }
+        /* Three numbers with any separator: the register's own way of writing
+           a date, and the one place day and month can be confused. Read here
+           rather than left to DateTime, which takes 07/01/2025 as 7 January
+           in one format and 1 July in another, and silently rolls an
+           impossible month over into the next year instead of refusing it. */
+        if (preg_match('#^(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4})#', $value, $parts)) {
+            return $this->dateFromParts((int) $parts[1], (int) $parts[2], (int) $parts[3]);
         }
 
+        /* A month written in words cannot be ambiguous, so anything else is
+           left to DateTime - "19 Aug 2025", "August 19, 2025". */
         try {
-            return (new \DateTime($value))->format('Y-m-d');
+            $parsed = new \DateTime($value);
         } catch (\Throwable) {
             return null;
         }
+
+        return $parsed->format('Y-m-d');
+    }
+
+    /**
+     * Put three numbers in the right order, or refuse them.
+     *
+     * Day before month, as every date in this register is written, with two
+     * exceptions that are not a matter of preference but of arithmetic: a
+     * leading number above twelve can only be a day, and a middle number
+     * above twelve can only be a day, so where one says otherwise it is
+     * believed. Anything that is still not a real date is refused rather than
+     * rolled forward - 19 as a month used to become the following July, which
+     * is worse than no date at all because nobody can see it happened.
+     */
+    private function dateFromParts(int $first, int $second, int $third): ?string
+    {
+        /* A four-digit number leads only in ISO order. */
+        if ($first > 31) {
+            return checkdate($second, $third, $first)
+                ? sprintf('%04d-%02d-%02d', $first, $second, $third)
+                : null;
+        }
+
+        $year = $third < 100 ? 2000 + $third : $third;
+
+        [$day, $month] = $second > 12 ? [$second, $first] : [$first, $second];
+
+        return checkdate($month, $day, $year)
+            ? sprintf('%04d-%02d-%02d', $year, $month, $day)
+            : null;
     }
 
     private function district(string $value): string
@@ -863,27 +892,23 @@ class FineImporter
     }
 
     /**
-     * When payment falls due.
+     * When payment falls due: seven days from the day the letter was issued.
      *
-     * The sheet records no deadline, and without one the register cannot
-     * order the Recovery Officer's work or call anything overdue. Derived
-     * from the letter date and the statutory period rather than left empty,
-     * and recorded on the fine as a derived figure rather than one read off
-     * a letter.
+     * The sheet records no deadline of its own, and without one the register
+     * cannot order the Recovery Officer's work or call anything overdue.
      */
     private function dueDate(array $data, string $rule): ?string
     {
         /* The register records when the letter was issued for some rows.
-           Where it does, the deadline runs from that, as the letter itself
-           would have said. Elsewhere the inspection date is the only date
-           there is. */
+           Where it does, the week runs from that, as the letter itself said.
+           Elsewhere the inspection date is the only date there is. */
         $from = $data['issued_date'] ?: ($data['submitted_at'] ?: $data['inspection_date']);
 
         if ($from === null) {
             return null;
         }
 
-        $days = (int) config('letters.types.enforcement.deadline', 30);
+        $days = self::PAYMENT_DAYS;
 
         return match ($rule) {
             'none'        => null,

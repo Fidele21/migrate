@@ -66,7 +66,7 @@ class FineImportTest extends TestCase
 
         fputcsv($out, ['Timestamp', 'District', 'Sector', 'Phone Number ', 'Name of Owner ', 'UPI',
                        'Building Category', 'Faults', 'Fines', 'Action Taken', 'Inspection date',
-                       'Letter Ref. Number']);
+                       'Letter Ref. Number', 'Issued date']);
 
         foreach ($rows as $row) {
             fputcsv($out, $row);
@@ -82,7 +82,7 @@ class FineImportTest extends TestCase
         return array_values(array_replace([
             '2026-08-19 10:30:00', 'Kicukiro', 'Gahanga', '0780488578', 'MUKAMANA Claire',
             '1/03/03/03/000700', 'Category 4', $this->faultTitle, '3,000,000',
-            'Fine and request for permit', '2026-08-19', '435/07.01.14/26',
+            'Fine and request for permit', '2026-08-19', '435/07.01.14/26', '',
         ], $overrides));
     }
 
@@ -227,11 +227,57 @@ class FineImportTest extends TestCase
         // 45839 days from 30 December 1899 is 1 July 2025.
         $this->importer->import($this->csv([$this->row([10 => '45839'])]), $this->officer());
 
-        $this->assertSame('2025-07-01', Inspection::first()->inspection_date->format('Y-m-d'));
+        $this->assertSame('2025-07-01', Fine::first()->inspected_on->format('Y-m-d'));
     }
 
-    /** One cell often lists several faults, and a fine may rest on all. */
-    public function test_several_faults_in_one_cell_are_all_attached(): void
+    /**
+     * The register writes the day first, and so does everyone in Kigali.
+     *
+     * The risk is not that a date is unreadable but that it is readable two
+     * ways: 07/01/2025 is 7 January here and 1 July to an American parser.
+     * Day first is therefore the rule, overridden only where the numbers
+     * make it impossible.
+     */
+    public function test_the_day_comes_before_the_month(): void
+    {
+        $this->importer->import($this->csv([$this->row([10 => '07/01/2025'])]), $this->officer());
+
+        $this->assertSame('2025-01-07', Fine::first()->inspected_on->format('Y-m-d'));
+    }
+
+    /** Where day-first is arithmetically impossible, the other order wins. */
+    public function test_a_month_above_twelve_is_read_as_the_day(): void
+    {
+        $this->importer->import($this->csv([$this->row([10 => '8/19/2026'])]), $this->officer());
+
+        $this->assertSame('2026-08-19', Fine::first()->inspected_on->format('Y-m-d'));
+    }
+
+    /**
+     * A date that is no date is refused, not rolled forward.
+     *
+     * DateTime turns the 19th month into the following July without a word.
+     * A row loaded with a silently invented date is worse than a row
+     * refused, because nobody can see that it happened.
+     */
+    public function test_an_impossible_date_is_refused_rather_than_shifted(): void
+    {
+        $report = $this->importer->preview($this->csv([$this->row([10 => '31/02/2026'])]));
+
+        $this->assertSame(0, $report['fines_created']);
+        $this->assertNotSame([], $report['problems']);
+    }
+
+    /**
+     * One cell often lists several faults, and the fine rests on all of them.
+     *
+     * They are recognised - the preview reports them, and the schedule prices
+     * the first - but they are recorded as the register's own wording on the
+     * fine rather than as structured rows, because there is no inspection to
+     * hang them from any more. The figure served must not be split across
+     * them: the total owed has to stay exactly what the business was told.
+     */
+    public function test_several_faults_in_one_cell_are_recognised_and_kept(): void
     {
         $second = Fault::create(['code' => '6', 'title' => 'Change of building use without permit']);
 
@@ -239,17 +285,17 @@ class FineImportTest extends TestCase
            be built after the fault exists — as it is in a real run. */
         $this->importer = new FineImporter();
 
-        $this->importer->import(
-            $this->csv([$this->row([7 => $this->faultTitle . ', ' . $second->title])]),
-            $this->officer()
-        );
+        $both = $this->faultTitle . ', ' . $second->title;
 
-        $inspection = Inspection::firstOrFail();
+        $report = $this->importer->preview($this->csv([$this->row([7 => $both])]));
+        $this->assertSame(1, $report['multi_fault']);
 
-        $this->assertSame(2, $inspection->faults()->count());
-        // The served figure sits once, so the total owed is unchanged.
-        $this->assertSame('3000000.00', Fine::first()->amount);
-        $this->assertSame(1, $inspection->faults()->whereNotNull('amount')->count());
+        $this->importer->import($this->csv([$this->row([7 => $both])]), $this->officer());
+
+        $fine = Fine::firstOrFail();
+
+        $this->assertSame('3000000.00', $fine->amount);
+        $this->assertSame($both, $fine->reason);
     }
 
     public function test_a_row_that_identifies_no_premises_is_refused(): void
@@ -371,20 +417,49 @@ class FineImportTest extends TestCase
         $fine = Fine::firstOrFail();
 
         $this->assertNotNull($fine->due_date);
-        // 19 August plus the statutory thirty days.
-        $this->assertSame('2026-09-18', $fine->due_date->format('Y-m-d'));
+        // 19 August plus the week allowed to pay a fine.
+        $this->assertSame('2026-08-26', $fine->due_date->format('Y-m-d'));
     }
 
-    /** Category and date live on the inspection, so one has to exist. */
-    public function test_a_stub_inspection_carries_the_category_and_date(): void
+    /** A week to pay, not the month a letter ordering works would allow. */
+    public function test_the_week_runs_from_the_day_the_letter_was_issued(): void
+    {
+        $this->importer->import(
+            $this->csv([$this->row([12 => '01/09/2026'])]), $this->officer()
+        );
+
+        $fine = Fine::firstOrFail();
+
+        $this->assertSame('2026-09-01', $fine->issued_on->format('Y-m-d'));
+        $this->assertSame('2026-09-08', $fine->due_date->format('Y-m-d'));
+    }
+
+    /**
+     * No inspection is invented for a paper fine.
+     *
+     * This is the whole point of loading the register as fines: an inspection
+     * in this platform means somebody went and looked. Seventeen hundred stub
+     * inspections made the dashboard count paper fines as buildings inspected,
+     * which is a false figure in front of the people who rely on it.
+     */
+    public function test_no_inspection_is_created(): void
     {
         $this->importer->import($this->csv([$this->row()]), $this->officer());
 
-        $inspection = Inspection::firstOrFail();
+        $this->assertSame(0, Inspection::count());
+        $this->assertNull(Fine::first()->inspection_id);
+    }
 
-        $this->assertSame('Category 4', $inspection->building_category);
-        $this->assertSame('2026-08-19', $inspection->inspection_date->format('Y-m-d'));
-        $this->assertSame(1, $inspection->faults()->count());
+    /** The register's facts live on the fine instead. */
+    public function test_the_fine_carries_the_category_and_the_dates(): void
+    {
+        $this->importer->import($this->csv([$this->row()]), $this->officer());
+
+        $fine = Fine::firstOrFail();
+
+        $this->assertSame('Category 4', $fine->building_category);
+        $this->assertSame('2026-08-19', $fine->inspected_on->format('Y-m-d'));
+        $this->assertSame('435/07.01.14/26', $fine->case_reference);
     }
 
     /** Every imported row must be traceable to its batch, and removable. */
@@ -394,9 +469,7 @@ class FineImportTest extends TestCase
 
         $this->assertSame(1, $batch->fines_created);
         $this->assertSame($batch->id, Fine::first()->import_id);
-        $this->assertSame($batch->id, Inspection::first()->import_id);
         $this->assertSame(1, $batch->fines()->count());
-        $this->assertSame(1, $batch->inspections()->count());
     }
 
     public function test_the_same_file_is_recognised_if_loaded_again(): void
