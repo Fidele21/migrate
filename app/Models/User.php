@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Spatie\Permission\Traits\HasRoles;
@@ -35,6 +36,27 @@ class User extends Authenticatable
     public function district(): BelongsTo
     {
         return $this->belongsTo(District::class);
+    }
+
+    public function certificates(): HasMany
+    {
+        return $this->hasMany(UserCertificate::class)->latest('registered_at');
+    }
+
+    /**
+     * The certificate this person signs with, if they have registered one.
+     *
+     * A withdrawn certificate is kept so its old signatures stay
+     * verifiable, but it is never the one offered for signing.
+     */
+    public function activeCertificate(): ?UserCertificate
+    {
+        return $this->certificates()->whereNull('revoked_at')->first();
+    }
+
+    public function canSignWithCertificate(): bool
+    {
+        return (bool) $this->activeCertificate()?->isUsable();
     }
 
     public function isCityWide(): bool

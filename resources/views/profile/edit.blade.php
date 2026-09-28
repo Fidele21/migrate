@@ -113,6 +113,78 @@
       </div>
     </form>
   </section>
+
+  <section>
+    <h3>Your signing certificate</h3>
+    <div class="desc">Your digital certificate, so that a document you sign can be proved to
+      have been signed by you and not altered since. Your certificate password is asked for
+      each time you sign and is never stored.</div>
+
+    @if($certificate)
+      <div class="cert-card {{ $certificate->isUsable() ? '' : 'cert-bad' }}">
+        <div class="cert-row"><span>Issued to</span><strong>{{ $certificate->subject_name }}</strong></div>
+        <div class="cert-row"><span>Issued by</span><strong>{{ $certificate->issuer_name }}</strong></div>
+        <div class="cert-row"><span>Serial</span><strong style="font-family:Consolas,monospace">{{ $certificate->serial_number }}</strong></div>
+        <div class="cert-row"><span>Valid until</span>
+          <strong>
+            {{ $certificate->valid_to?->format('j F Y') ?? 'Not stated' }}
+            @if($certificate->isUsable() && ($days = $certificate->daysUntilExpiry()) !== null && $days <= 30)
+              <span class="pill weak">{{ $days }} day{{ $days === 1 ? '' : 's' }} left</span>
+            @endif
+          </strong>
+        </div>
+        <div class="cert-row"><span>Fingerprint</span>
+          <strong style="font-family:Consolas,monospace;font-size:11px;word-break:break-all">{{ $certificate->fingerprint }}</strong>
+        </div>
+        <div class="cert-row"><span>Registered</span><strong>{{ $certificate->registered_at?->format('j F Y') }}</strong></div>
+
+        @if(! $certificate->isUsable())
+          <div class="note" style="border-left-color:var(--red);margin-top:12px">
+            <strong style="color:var(--red)">Cannot be used</strong>{{ $certificate->unusableReason() }}
+          </div>
+        @endif
+
+        <form method="post" action="{{ route('profile.certificate.destroy') }}" style="margin-top:14px"
+              onsubmit="return confirm('Withdraw this certificate? You will not be able to sign with it until you register one again. Signatures you have already made stay valid.')">
+          @csrf @method('DELETE')
+          <button type="submit" class="btn btn-ghost btn-sm">Withdraw certificate</button>
+        </form>
+      </div>
+    @endif
+
+    @unless($legacyFiles)
+      <div class="note" style="border-left-color:var(--amber)">
+        <strong>Older certificate files cannot be read on this server</strong>
+        This server has no OpenSSL legacy provider, so a certificate encrypted the older
+        way — which is what most certificate authorities issue — will be refused however
+        correct the password is. If your file will not register, this is why. Whoever
+        maintains the platform can either enable that provider or re-encrypt the file.
+      </div>
+    @endunless
+
+    <form method="post" action="{{ route('profile.certificate.store') }}" enctype="multipart/form-data">
+      @csrf
+
+      <div style="display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+        <div>
+          <label class="fl">Certificate file <span style="color:var(--red)">*</span></label>
+          <input class="fi" type="file" name="certificate_file" accept=".p12,.pfx" required>
+          <div class="hint">The .p12 or .pfx file issued to you.</div>
+        </div>
+        <div>
+          <label class="fl">Certificate password <span style="color:var(--red)">*</span></label>
+          <input class="fi" type="password" name="certificate_password" required autocomplete="off">
+          <div class="hint">Used once here to check the file. It is not saved.</div>
+        </div>
+      </div>
+
+      <div style="margin-top:18px">
+        <button type="submit" class="btn btn-success">
+          {{ $certificate ? 'Replace Certificate' : 'Register Certificate' }}
+        </button>
+      </div>
+    </form>
+  </section>
 </div>
 
 
@@ -203,6 +275,12 @@
 
 @push('styles')
 <style>
+  .cert-card{background:var(--canvas);border:1px solid #D3D8E0;border-radius:7px;
+             padding:18px;margin-bottom:22px}
+  .cert-card.cert-bad{border-left:3px solid var(--red)}
+  .cert-row{display:flex;gap:14px;padding:5px 0;font-size:13.5px;align-items:baseline}
+  .cert-row span{color:var(--muted);min-width:110px;font-size:11px;font-weight:800;
+                 letter-spacing:.06em;text-transform:uppercase}
   td.k{color:var(--tertiary);width:34%;font-family:var(--f-head);font-size:11.5px;
        text-transform:uppercase;letter-spacing:.5px}
   .sig-current{background:var(--canvas);padding:18px;margin-bottom:22px;text-align:center}

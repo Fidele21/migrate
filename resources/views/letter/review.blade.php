@@ -131,12 +131,36 @@
       <button type="button" class="btn btn-ghost" id="return-btn">Return for Revision</button>
     @endif
     @if($canAct && $actionLabel)
+      @php
+        /* Approval is the Chief Inspector's signature, not merely a move
+           along the chain, so it is the one step that asks for a password. */
+        $isApproval  = $letter->status === \App\Models\Document::PENDING_CHIEF;
+        $signingCert = auth()->user()->activeCertificate();
+      @endphp
       <form method="post" action="{{ $letter->status === \App\Models\Document::APPROVED
             ? route('letter.issue', $letter)
             : ($letter->status === \App\Models\Document::DRAFT || $letter->status === \App\Models\Document::RETURNED
                 ? route('letter.submit', $letter)
-                : route('letter.advance', $letter)) }}" style="display:inline">
+                : route('letter.advance', $letter)) }}"
+            style="display:{{ $isApproval ? 'block' : 'inline' }}">
         @csrf
+
+        @if($isApproval)
+          <div style="margin-bottom:10px">
+            <label class="fl" for="approve-password">
+              {{ $signingCert ? 'Your certificate password' : 'Your password' }}
+            </label>
+            <input class="fi" type="password" name="password" id="approve-password" required
+                   autocomplete="off" style="max-width:280px"
+                   placeholder="{{ $signingCert ? 'Opens your signing certificate' : 'Confirms it is you signing' }}">
+            @if($signingCert && $signingCert->isUsable())
+              <div class="hint">Signed with your certificate from {{ $signingCert->issuer_name }}.</div>
+            @elseif($signingCert)
+              <div class="hint" style="color:var(--red)">{{ $signingCert->unusableReason() }}</div>
+            @endif
+          </div>
+        @endif
+
         <button type="submit" class="btn btn-success">{{ $actionLabel }}</button>
       </form>
     @endif
@@ -383,30 +407,7 @@
       <span>Movements appear here once the letter enters the approval chain.</span></div>
   @endif
 
-  @if($letter->signatures->count())
-    <h3 style="margin-top:28px">Signatures</h3>
-    <div class="tbl-wrap">
-      <table>
-        <thead><tr><th>Signatory</th><th>Role</th><th>Signed</th><th>Integrity</th></tr></thead>
-        <tbody>
-          @foreach($letter->signatures as $s)
-            <tr>
-              <td><strong>{{ $s->signer_name }}</strong></td>
-              <td>{{ $s->signer_role }}</td>
-              <td style="font-size:12.5px">{{ $s->signed_at->format('j M Y, H:i') }}</td>
-              <td>
-                @if($s->isIntact())
-                  <span class="pill good">Unaltered since signing</span>
-                @else
-                  <span class="pill poor">Content has changed</span>
-                @endif
-              </td>
-            </tr>
-          @endforeach
-        </tbody>
-      </table>
-    </div>
-  @endif
+  @include('partials.signatures', ['signatures' => $letter->signatures])
 </section>
 
 

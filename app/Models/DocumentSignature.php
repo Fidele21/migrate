@@ -18,8 +18,9 @@ class DocumentSignature extends Model
     public const UPDATED_AT = null;
 
     protected $fillable = [
-        'document_id', 'signer_id', 'signer_role', 'signer_name',
-        'content_hash', 'signature_method', 'signature_path', 'ip_address','stage', 'position', 'remark',
+        'document_id', 'signer_id', 'certificate_id', 'signer_role', 'signer_name',
+        'content_hash', 'signature_method', 'signature_path', 'ip_address', 'stage', 'position', 'remark',
+        'signature_value', 'signature_algorithm', 'signed_at',
     ];
 
     protected function casts(): array
@@ -30,9 +31,42 @@ class DocumentSignature extends Model
     public function document(): BelongsTo { return $this->belongsTo(Document::class); }
     public function signer(): BelongsTo   { return $this->belongsTo(User::class, 'signer_id'); }
 
+    public function certificate(): BelongsTo
+    {
+        return $this->belongsTo(UserCertificate::class, 'certificate_id');
+    }
+
     /** Does this signature still match the document as it stands now? */
     public function isIntact(): bool
     {
         return hash_equals($this->content_hash, $this->document->computeHash());
+    }
+
+    /** Was this made with a certificate rather than a registered image? */
+    public function isCryptographic(): bool
+    {
+        return $this->signature_value !== null && $this->certificate_id !== null;
+    }
+
+    /**
+     * Is the signature itself sound, not merely the hash?
+     *
+     * isIntact() asks whether the document still matches the hash recorded
+     * at signing — but that hash sits in this same database, so anyone able
+     * to write here could keep the two in step. This asks the stronger
+     * question, and answers it using only the public certificate: did the
+     * holder of that private key sign exactly these bytes?
+     *
+     * Null where there is nothing cryptographic to check, so that a
+     * registered-image signature is never reported as having failed.
+     */
+    public function isVerified(): ?bool
+    {
+        if (! $this->isCryptographic() || ! $this->certificate) {
+            return null;
+        }
+
+        return app(\App\Services\CertificateSigner::class)
+            ->verify($this->certificate, $this->document->computeHash(), $this->signature_value);
     }
 }

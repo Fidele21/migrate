@@ -172,6 +172,9 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::put('/account',             [ProfileController::class, 'update'])->name('profile.update');
     Route::post('/account/signature',  [ProfileController::class, 'storeSignature'])->name('profile.signature');
     Route::delete('/account/signature',[ProfileController::class, 'destroySignature'])->name('profile.signature.destroy');
+    /* A certificate is registered and withdrawn by its holder alone. */
+    Route::post('/account/certificate',   [ProfileController::class, 'storeCertificate'])->name('profile.certificate.store');
+    Route::delete('/account/certificate', [ProfileController::class, 'destroyCertificate'])->name('profile.certificate.destroy');
 
     /* ---- Administration ---- */
     Route::middleware('can:user.manage')->group(function () {

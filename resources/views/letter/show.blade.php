@@ -330,30 +330,7 @@
     </table>
   </div>
 
-  @if($letter->signatures->count())
-    <h3 style="margin-top:28px">Signature</h3>
-    <div class="tbl-wrap">
-      <table>
-        <thead><tr><th>Signatory</th><th>Role</th><th>Signed</th><th>Integrity</th></tr></thead>
-        <tbody>
-          @foreach($letter->signatures as $s)
-            <tr>
-              <td><strong>{{ $s->signer_name }}</strong></td>
-              <td>{{ $s->signer_role }}</td>
-              <td style="font-size:12.5px">{{ $s->signed_at->format('j M Y, H:i') }}</td>
-              <td>
-                @if($s->isIntact())
-                  <span class="pill good">Unaltered since signing</span>
-                @else
-                  <span class="pill poor">Content has changed</span>
-                @endif
-              </td>
-            </tr>
-          @endforeach
-        </tbody>
-      </table>
-    </div>
-  @endif
+  @include('partials.signatures', ['signatures' => $letter->signatures, 'heading' => 'Signature'])
 </section>
 @endif
 

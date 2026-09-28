@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\DocumentSignature;
 use App\Models\DocumentTransition;
 use App\Models\Inspection;
+use App\Services\CertificateSigner;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -96,9 +97,20 @@ class LetterWorkflowController extends Controller
 
         $user = auth()->user();
 
-        DB::transaction(function () use ($letter, $user, $request) {
+        /* This is the signature the premises will be shown, so it is held
+           to the same standard as a report signature: the signer proves it
+           is them at the keyboard, and signs with their certificate where
+           they have registered one. */
+        $request->validate([
+            'password' => ['required', 'string'],
+        ], [
+            'password.required' => 'Enter your password to approve and sign this letter.',
+        ]);
 
-            $hash = $letter->computeHash();
+        $hash = $letter->computeHash();
+        $seal = app(CertificateSigner::class)->seal($user, $request->input('password'), $hash);
+
+        DB::transaction(function () use ($letter, $user, $request, $hash, $seal) {
 
             $this->move($letter, Document::APPROVED, $request->input('comment'), false);
 
@@ -108,13 +120,16 @@ class LetterWorkflowController extends Controller
             ])->save();
 
             DocumentSignature::create([
-                'document_id'      => $letter->id,
-                'signer_id'        => $user->id,
-                'signer_role'      => $user->roles->pluck('name')->first() ?? 'Chief Inspector',
-                'signer_name'      => $user->name,
-                'content_hash'     => $hash,
-                'signature_method' => 'drawn',
-                'ip_address'       => $request->ip(),
+                'document_id'         => $letter->id,
+                'signer_id'           => $user->id,
+                'certificate_id'      => $seal['certificate_id'],
+                'signer_role'         => $user->roles->pluck('name')->first() ?? 'Chief Inspector',
+                'signer_name'         => $user->name,
+                'content_hash'        => $hash,
+                'signature_method'    => $seal['method'] === 'certificate' ? 'certificate' : 'drawn',
+                'signature_value'     => $seal['value'],
+                'signature_algorithm' => $seal['algorithm'],
+                'ip_address'          => $request->ip(),
             ]);
         });
 

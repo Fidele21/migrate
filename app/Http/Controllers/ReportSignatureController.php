@@ -6,9 +6,12 @@ use App\Models\Document;
 use App\Models\DocumentSignature;
 use App\Models\DocumentTransition;
 use App\Models\User;
+use App\Services\CertificateSigner;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Signing a report, and removing one that should not exist.
@@ -87,23 +90,34 @@ class ReportSignatureController extends Controller
             'Register your signature under My Account before signing.');
 
         $validated = $request->validate([
-            'remark' => ['nullable', 'string', 'max:500'],
+            'remark'   => ['nullable', 'string', 'max:500'],
+            /* A signature must be an act, not a click. Asking for the
+               password here means a signature cannot be produced by
+               somebody who merely found the screen unlocked. */
+            'password' => ['required', 'string'],
+        ], [
+            'password.required' => 'Enter your password to sign.',
         ]);
 
-        DB::transaction(function () use ($report, $user, $stage, $validated, $request) {
+        $seal = $this->sealFor($report, $user, $request->input('password'));
+
+        DB::transaction(function () use ($report, $user, $stage, $validated, $request, $seal) {
             DocumentSignature::create([
-                'document_id'      => $report->id,
-                'signer_id'        => $user->id,
-                'signer_role'      => $user->position
-                                        ?: $user->roles->pluck('name')->first(),
-                'signer_name'      => $user->name,
-                'stage'            => $stage,
-                'remark'           => $validated['remark'] ?? null,
-                'content_hash'     => $report->computeHash(),
-                'signature_method' => 'registered',
-                'signature_path'   => $user->signature_path,
-                'ip_address'       => $request->ip(),
-                'signed_at'        => now(),
+                'document_id'         => $report->id,
+                'signer_id'           => $user->id,
+                'certificate_id'      => $seal['certificate_id'],
+                'signer_role'         => $user->position
+                                            ?: $user->roles->pluck('name')->first(),
+                'signer_name'         => $user->name,
+                'stage'               => $stage,
+                'remark'              => $validated['remark'] ?? null,
+                'content_hash'        => $report->computeHash(),
+                'signature_method'    => $seal['method'],
+                'signature_path'      => $user->signature_path,
+                'signature_value'     => $seal['value'],
+                'signature_algorithm' => $seal['algorithm'],
+                'ip_address'          => $request->ip(),
+                'signed_at'           => now(),
             ]);
 
             $this->note($report, 'signed',
@@ -127,6 +141,19 @@ class ReportSignatureController extends Controller
         return back()->with('status', $stage === self::DIRECTOR
             ? 'Report signed and sealed. It can be downloaded and transmitted, but not altered.'
             : 'Your signature has been recorded.');
+    }
+
+    /**
+     * The signature parts for this signing act.
+     *
+     * The hash is what gets signed, so a signature can be checked later
+     * without keeping a copy of the document as it stood.
+     *
+     * @return array{certificate_id: ?int, method: string, value: ?string, algorithm: ?string}
+     */
+    private function sealFor(Document $report, User $user, string $password): array
+    {
+        return app(CertificateSigner::class)->seal($user, $password, $report->computeHash());
     }
 
     /* ==============================================================
