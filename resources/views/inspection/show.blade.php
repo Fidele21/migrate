@@ -213,17 +213,44 @@
     @endif
 
     @if($canSign)
+      @php $signingCert = auth()->user()->activeCertificate(); @endphp
+
       <form method="post" action="{{ route('report.sign', $report) }}" class="sign-form">
         @csrf
         <label for="remark">Remark, if any</label>
         <div class="sign-row">
           <input type="text" name="remark" id="remark" maxlength="500"
                  placeholder="Optional — recorded with your signature">
+        </div>
+
+        <label for="password" style="margin-top:12px;display:block">
+          {{ $signingCert ? 'Your certificate password' : 'Your password' }}
+        </label>
+        <div class="sign-row">
+          <input type="password" name="password" id="password" required autocomplete="off"
+                 placeholder="{{ $signingCert ? 'Opens your signing certificate' : 'Confirms it is you signing' }}">
           <button type="submit" class="btn btn-primary"
                   onclick="return confirm('Sign this report? Your signature records the content as it now stands.')">
             Sign
           </button>
         </div>
+
+        @if($signingCert && $signingCert->isUsable())
+          <div class="hint" style="margin-top:8px">
+            Signed with your certificate, issued by {{ $signingCert->issuer_name }}.
+            Your password is used to open it and is not stored.
+          </div>
+        @elseif($signingCert)
+          <div class="sp-warn" style="margin-top:8px">
+            {{ $signingCert->unusableReason() }} Register a current certificate under My Account.
+          </div>
+        @else
+          <div class="hint" style="margin-top:8px">
+            You have no signing certificate registered. Register one under My Account so your
+            signature can be proved cryptographically.
+          </div>
+        @endif
+
         @unless(auth()->user()->signature_path)
           <div class="sp-warn" style="margin-top:8px">
             Register your signature under My Account before signing.

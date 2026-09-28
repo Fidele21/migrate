@@ -79,7 +79,10 @@
   .ww-verd { font-size: 13pt; font-weight: bold; }
   .ww-verd.good { color: #2E7D32; } .ww-verd.weak { color: #A66A00; } .ww-verd.poor { color: #C62828; }
   td.photo { width: 50%; padding: 5pt; vertical-align: top; border: 1px solid #E0E0E0; }
-  td.photo img { display: block; margin: 0 auto; max-width: 200pt; max-height: 150pt; width: auto; height: auto; }
+  /* Word honours neither max-width nor auto sizing on an image, so the
+     fitted size is written onto each img as real attributes instead.
+     Only the block centring is left to CSS here. */
+  td.photo img { display: block; margin: 0 auto; }
   td.photo p { font-size: 8pt; color: #555; margin-top: 4pt; }
 </style>
 </head>
@@ -618,24 +621,41 @@
   taken at the premises on {{ $inspection->inspection_date?->format('j F Y') }}.
 </p>
 
-<table style="width:100%;border-collapse:collapse">
+<table style="width:100%;border-collapse:collapse;table-layout:fixed">
   <tr>
     @foreach($photos as $i => $photo)
       @php
         $path = storage_path('app/public/' . $photo->path);
         $data = null;
+        $w = $h = null;
 
-        /* The upload limit is 12MB, so the guard must clear it or larger
-           photographs would silently drop out of the report. */
         if (is_file($path) && filesize($path) < 12_000_000) {
             $mime = mime_content_type($path) ?: 'image/jpeg';
             $data = 'data:' . $mime . ';base64,' . base64_encode(file_get_contents($path));
+
+            /* Word ignores max-width on an image, so a photograph arrives
+               at its natural size: 1600 pixels is about 1200pt against a
+               printable width of 493pt on A4 at these margins, which is
+               why the table ran off the paper. The fitted size is worked
+               out here and written as real width and height attributes,
+               which Word does obey. */
+            $box = [220, 165];   // pt, inside a half-width cell with padding
+
+            if ($size = @getimagesize($path)) {
+                $scale = min($box[0] / max(1, $size[0]), $box[1] / max(1, $size[1]), 1);
+                $w = (int) round($size[0] * $scale);
+                $h = (int) round($size[1] * $scale);
+            } else {
+                [$w, $h] = $box;
+            }
         }
       @endphp
 
       <td class="photo">
         @if($data)
-          <img src="{{ $data }}" alt="Photograph {{ $i + 1 }}">
+          <img src="{{ $data }}" width="{{ $w }}" height="{{ $h }}"
+               style="width:{{ $w }}pt;height:{{ $h }}pt"
+               alt="Photograph {{ $i + 1 }}">
         @else
           <p style="font-size:9pt;color:#999">
             Photograph {{ $i + 1 }} could not be embedded.
@@ -677,6 +697,37 @@
   }
 
   $chunks = $team->chunk(3);
+
+  /* Who has actually signed, by account id.
+     A registered signature image says what somebody's signature looks
+     like. It does not say they signed this report. Placing it here on the
+     strength of the image alone put a signature on an unsigned report,
+     which is the one thing a report must never do — so the image is shown
+     only where the register holds a signature for this report by that
+     officer, and a blank rule is left everywhere else. */
+  $reportSignatures = collect();
+
+  if ($report = $inspection->report()) {
+      $reportSignatures = $report->signatures->keyBy('signer_id');
+  }
+
+  /* Read from disk and inlined, as the photographs are. A path to this
+     server means nothing once the file is opened on somebody else's
+     machine, which is where these reports are read. */
+  $inlineSignature = function (?string $path): ?string {
+      if (! $path) {
+          return null;
+      }
+
+      $file = storage_path('app/public/' . $path);
+
+      if (! is_file($file) || filesize($file) > 2_000_000) {
+          return null;
+      }
+
+      return 'data:' . (mime_content_type($file) ?: 'image/png')
+           . ';base64,' . base64_encode(file_get_contents($file));
+  };
 @endphp
 
 <table class="sigs">
@@ -691,14 +742,27 @@
             ? \App\Models\User::find($m->user_id)
             : \App\Models\User::where('name', $m->name)->first();
       @endphp
+      @php
+        /* Present only where this officer has signed this report. */
+        $signature = $signer ? $reportSignatures->get($signer->id) : null;
+        $ink       = $signature ? $inlineSignature($signer->signature_path) : null;
+      @endphp
       <td style="width:33%">
-        @if($signer?->signature_path)
-          <img src="{{ public_path('storage/'.$signer->signature_path) }}" style="height:38pt">
+        @if($ink)
+          <img src="{{ $ink }}" width="120" height="38" alt="Signature of {{ $m->name }}">
+        @else
+          {{-- Nothing signed yet: a rule to sign by hand, as before. --}}
+          <div style="height:38pt"></div>
         @endif
         <div class="sigline"></div>
         <div class="signame">{{ $m->name }}</div>
         <div class="sigrole">{{ $m->position ?: 'Inspector' }}</div>
         @if($m->institution)<div class="siginst">{{ $m->institution }}</div>@endif
+        @if($signature)
+          <div class="siginst">
+            Signed {{ $signature->signed_at?->format('j M Y') }}@if($signature->signature_method === 'certificate') · certificate @endif
+          </div>
+        @endif
       </td>
     @endforeach
     @for($i = $chunk->count(); $i < 3; $i++)<td></td>@endfor

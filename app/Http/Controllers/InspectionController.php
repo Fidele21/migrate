@@ -10,6 +10,7 @@ use App\Models\EntityUpi;
 use App\Models\Inspection;
 use App\Models\InspectionAnswer;
 use App\Models\InspectionPhoto;
+use App\Services\PhotoStore;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -912,7 +913,13 @@ class InspectionController extends Controller
             'team.*.institution' => ['nullable', 'string', 'max:160'],
 
             'photos'          => ['nullable', 'array', 'max:' . self::MAX_PHOTOS],
-            'photos.*'        => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:10240'],
+            'photo_captions'    => ['nullable', 'array'],
+            'photo_captions.*'  => ['nullable', 'string', 'max:160'],
+            'existing_captions'   => ['nullable', 'array'],
+            'existing_captions.*' => ['nullable', 'string', 'max:160'],
+            /* Generous because every photograph is compressed on the way in;
+               the limit is a guard against a wrong file, not a size budget. */
+            'photos.*'        => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:32768'],
         ], [
             'upis.*.regex'   => 'Each parcel identifier must look like 1/02/05/03/4745.',
             'email.required' => 'An email address is required — enforcement letters are sent to it.',
@@ -1036,23 +1043,47 @@ class InspectionController extends Controller
 
         $count = $inspection->photos()->count();
 
-        foreach ((array) $request->file('photos', []) as $file) {
+        /* Captions on photographs already held. Edited rather than replaced,
+           because the report prints them and a draft is revisited. */
+        foreach ((array) $request->input('existing_captions', []) as $id => $caption) {
+            $inspection->photos()->where('id', $id)
+                ->update(['caption' => $this->cleanCaption($caption)]);
+        }
+
+        $store    = app(PhotoStore::class);
+        $captions = array_values((array) $request->input('photo_captions', []));
+
+        foreach (array_values((array) $request->file('photos', [])) as $i => $file) {
             if (! $file || $count >= self::MAX_PHOTOS) {
                 break;
             }
 
-            $path = $file->store('inspections/' . $inspection->id, 'public');
+            /* Compressed on the way in rather than kept at camera size. The
+               recorded size is the stored one, so the register reports what
+               is actually held. */
+            $stored = $store->store($file, 'inspections/' . $inspection->id);
 
             InspectionPhoto::create([
                 'inspection_id' => $inspection->id,
-                'path'          => $path,
+                'path'          => $stored['path'],
                 'original_name' => $file->getClientOriginalName(),
+                /* Sent in the same order as the files, so index i is this
+                   photograph's own caption. */
+                'caption'       => $this->cleanCaption($captions[$i] ?? null),
                 'sort_order'    => $count,
-                'size_bytes'    => $file->getSize(),
+                'size_bytes'    => $stored['bytes'],
             ]);
 
             $count++;
         }
+    }
+
+    /** A caption the report can print, or nothing at all. */
+    private function cleanCaption(mixed $caption): ?string
+    {
+        $caption = trim((string) $caption);
+
+        return $caption === '' ? null : mb_substr($caption, 0, 160);
     }
 
     /* ==============================================================

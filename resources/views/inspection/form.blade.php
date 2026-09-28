@@ -294,6 +294,12 @@
           @foreach($inspection->photos as $p)
             <div class="ph-thumb">
               <img src="{{ $p->url() }}" alt="">
+              {{-- The caption is what the report prints under the picture,
+                   so it stays editable for as long as the draft is. --}}
+              <input class="ph-cap" type="text" maxlength="160"
+                     name="existing_captions[{{ $p->id }}]"
+                     value="{{ old('existing_captions.'.$p->id, $p->caption) }}"
+                     placeholder="What this shows">
               <label class="ph-del"><input type="checkbox" name="remove_photos[]" value="{{ $p->id }}"> Remove</label>
             </div>
           @endforeach
@@ -310,7 +316,8 @@
             <input type="file" name="photos[]" accept="image/*" multiple hidden class="photo-input">
           </label>
         </div>
-        <div class="pd-note">JPEG or PNG, up to 5 MB each. A maximum of three photographs per inspection.</div>
+        <div class="pd-note">Photograph straight from the camera is fine — it is reduced
+          automatically before it is sent. A maximum of three per inspection.</div>
         <div class="photo-preview" id="photo-preview"></div>
       </div>
     </div>
@@ -595,18 +602,82 @@ const KIGALI = @json(config('kigali'));
 /* ---------- Photos ---------- */
 (function () {
   const MAX = 3;
+  const MAX_EDGE = 1600;   /* matches PhotoStore::MAX_EDGE on the server */
+  const QUALITY  = 0.82;
   const preview = document.getElementById('photo-preview');
+  const note    = document.querySelector('.pd-note');
   let chosen = [];
 
+  /* A phone photograph is eight to twelve megabytes. Shrinking it here
+     means it never crosses the network at that size, which on field data
+     is the difference between an upload that finishes and one that does
+     not. The server compresses too — this only saves the waiting. */
+  async function shrink(file) {
+    if (!file.type || !file.type.startsWith('image/')) return file;
+
+    /* Orientation matters: a phone records the picture sideways and notes
+       how to turn it. createImageBitmap can apply that; where it cannot,
+       the original is sent and the server handles both the turning and
+       the compressing, rather than risk storing it on its side. */
+    if (typeof createImageBitmap !== 'function') return file;
+
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch (e) {
+      return file;
+    }
+
+    try {
+      const longest = Math.max(bitmap.width, bitmap.height);
+      if (longest <= MAX_EDGE) { bitmap.close?.(); return file; }
+
+      const scale = MAX_EDGE / longest;
+      const w = Math.round(bitmap.width * scale);
+      const h = Math.round(bitmap.height * scale);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      bitmap.close?.();
+
+      const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', QUALITY));
+      if (!blob || blob.size >= file.size) return file;
+
+      const name = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+      return new File([blob], name, { type: 'image/jpeg', lastModified: Date.now() });
+    } catch (e) {
+      return file;
+    }
+  }
+
   document.querySelectorAll('.photo-input').forEach(input => {
-    input.addEventListener('change', () => {
-      Array.from(input.files).forEach(f => {
-        if (chosen.length >= MAX) return;
-        chosen.push(f);
-      });
+    input.addEventListener('change', async () => {
+      const picked = Array.from(input.files).slice(0, Math.max(0, MAX - chosen.length));
+      if (!picked.length) return;
+
+      const original = note ? note.textContent : '';
+      if (note) note.textContent = 'Preparing ' + picked.length +
+        (picked.length === 1 ? ' photograph…' : ' photographs…');
+
+      for (const f of picked) {
+        if (chosen.length >= MAX) break;
+        chosen.push(await shrink(f));
+      }
+
+      if (note) note.textContent = original;
       render();
     });
   });
+
+  /* Captions are kept alongside the files rather than read from the DOM,
+     so removing a photograph cannot leave a caption behind on the wrong
+     one: the inputs are rebuilt from this list every time. */
+  let captions = [];
 
   function render() {
     preview.innerHTML = '';
@@ -615,13 +686,27 @@ const KIGALI = @json(config('kigali'));
       d.className = 'ph-thumb';
       const img = document.createElement('img');
       img.src = URL.createObjectURL(f);
-      const cap = document.createElement('div');
-      cap.className = 'ph-name';
-      cap.textContent = f.name;
+
+      const cap = document.createElement('input');
+      cap.type = 'text';
+      cap.className = 'ph-cap';
+      cap.maxLength = 160;
+      /* Submitted in the same order as the files, so caption i belongs to
+         photograph i on the server. */
+      cap.name = 'photo_captions[]';
+      cap.placeholder = 'What this shows';
+      cap.value = captions[i] || '';
+      cap.oninput = () => { captions[i] = cap.value; };
+
       const rm = document.createElement('div');
       rm.className = 'ph-del';
       rm.textContent = 'Remove';
-      rm.onclick = () => { chosen.splice(i, 1); render(); sync(); };
+      rm.onclick = () => {
+        chosen.splice(i, 1);
+        captions.splice(i, 1);
+        render();
+      };
+
       d.append(img, cap, rm);
       preview.appendChild(d);
     });
@@ -970,6 +1055,11 @@ const KIGALI = @json(config('kigali'));
   .ph-thumb{width:132px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}
   .ph-thumb img{width:100%;height:96px;object-fit:cover;display:block}
   .ph-del{display:block;padding:6px;font-size:11px;color:var(--red);cursor:pointer;text-align:center}
+  /* The caption the report prints under the photograph. */
+  .ph-cap{display:block;width:100%;box-sizing:border-box;border:none;
+          border-top:1px solid var(--line);padding:6px;font-size:10.5px;
+          font-family:inherit;color:var(--ink);text-align:center;background:#fff}
+  .ph-cap:focus{outline:none;background:#F7F9FC}
   .ph-name{padding:6px;font-size:10.5px;color:var(--muted);text-align:center;
            white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
            
