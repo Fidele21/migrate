@@ -747,13 +747,22 @@ class InspectionController extends Controller
            separate change that should cover both, not one of them. */
         $report = $inspection->report();
 
-        $bytes = $report?->isSealedToFile()
-            ? $sealer->bytes($report)
-            : null;
+        if ($report?->isSealedToFile() && ($sealed = $sealer->bytes($report)) !== null) {
+            /* Served as whatever it actually is. A report sealed before the
+               artefact became a PDF holds Word-flavoured HTML, and calling
+               that application/pdf is how a viewer ends up saying only that
+               something went wrong. */
+            $media = $report->sealedMedia();
 
-        $bytes ??= $pdf->build($inspection);
+            return response($sealed, 200, [
+                'Content-Type'        => $media['mime'],
+                'Content-Disposition' => ($media['extension'] === 'pdf' ? 'inline' : 'attachment')
+                                         . '; filename="report-' . $inspection->id . '.'
+                                         . $media['extension'] . '"',
+            ]);
+        }
 
-        return response($bytes, 200, [
+        return response($pdf->build($inspection), 200, [
             'Content-Type'        => 'application/pdf',
             'Content-Disposition' => 'inline; filename="report-preview-' . $inspection->id . '.pdf"',
         ]);
@@ -769,12 +778,12 @@ class InspectionController extends Controller
         $report = $inspection->report();
 
         if ($report?->isSealedToFile() && ($bytes = $sealer->bytes($report)) !== null) {
+            $media = $report->sealedMedia();
+
             return response($bytes, 200, [
-                'Content-Type'        => $report->sealed_format === 'pdf'
-                                            ? 'application/pdf'
-                                            : 'application/msword; charset=UTF-8',
+                'Content-Type'        => $media['mime'],
                 'Content-Disposition' => 'attachment; filename="'
-                                         . $renderer->filename($inspection, $report->sealed_format ?: 'doc')
+                                         . $renderer->filename($inspection, $media['extension'])
                                          . '"',
             ]);
         }

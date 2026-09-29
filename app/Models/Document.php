@@ -182,6 +182,24 @@ class Document extends Model
     {
         return $this->sealed_path !== null && $this->sealed_file_hash !== null;
     }
+
+    /**
+     * How to serve the sealed file, according to what it actually is.
+     *
+     * Reports sealed before the artefact became a PDF hold Word-flavoured
+     * HTML, and those files cannot be re-made - the moment of signing is
+     * past. Serving one as application/pdf hands a browser's PDF viewer a
+     * page of HTML, which fails with a dialog that says only "something went
+     * wrong". So the stored format decides, and nothing assumes.
+     *
+     * @return array{mime: string, extension: string}
+     */
+    public function sealedMedia(): array
+    {
+        return $this->sealed_format === 'pdf'
+            ? ['mime' => 'application/pdf', 'extension' => 'pdf']
+            : ['mime' => 'application/msword; charset=UTF-8', 'extension' => 'doc'];
+    }
     public function district(): BelongsTo    { return $this->belongsTo(District::class); }
     public function creator(): BelongsTo     { return $this->belongsTo(User::class, 'created_by'); }
     public function holder(): BelongsTo      { return $this->belongsTo(User::class, 'current_holder_id'); }

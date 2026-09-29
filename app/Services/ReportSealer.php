@@ -177,9 +177,13 @@ class ReportSealer
             throw new \RuntimeException('The verification bundle could not be created.');
         }
 
-        $stem = 'report-' . $report->id;
+        /* Named for what the file is. A report sealed before the artefact
+           became a PDF holds Word-flavoured HTML, and calling it .pdf inside
+           the archive would defeat the one person this bundle exists for. */
+        $document = 'report-' . $report->id . '.' . $report->sealedMedia()['extension'];
+        $stem     = 'report-' . $report->id;
 
-        $zip->addFromString($stem . '.pdf', $bytes);
+        $zip->addFromString($document, $bytes);
 
         if ($report->sealed_signature) {
             /* Binary, because that is what openssl dgst -verify expects. */
@@ -190,7 +194,7 @@ class ReportSealer
             $zip->addFromString('certificate.pem', $report->sealedCertificate->certificate_pem);
         }
 
-        $zip->addFromString('HOW-TO-VERIFY.txt', $this->instructions($report, $stem));
+        $zip->addFromString('HOW-TO-VERIFY.txt', $this->instructions($report, $stem, $document));
 
         $zip->close();
 
@@ -204,7 +208,7 @@ class ReportSealer
      * to find out for themselves, and says plainly what each result does and
      * does not prove.
      */
-    private function instructions(Document $report, string $stem): string
+    private function instructions(Document $report, string $stem, string $document): string
     {
         $certificate = $report->sealedCertificate;
 
@@ -216,7 +220,7 @@ class ReportSealer
             'Report reference : ' . ($report->reference_number ?: ('Document ' . $report->id)),
             'Sealed on        : ' . ($report->sealed_at?->format('j F Y \a\t H:i') ?: 'unknown'),
             'Sealed by        : ' . ($report->sealer?->name ?: 'unknown'),
-            'File             : ' . $stem . '.pdf',
+            'File             : ' . $document,
             'SHA-256          : ' . $report->sealed_file_hash,
             '',
         ];
@@ -229,7 +233,7 @@ class ReportSealer
             $lines[] = "City of Kigali's system. You can confirm the file has not been altered";
             $lines[] = 'since it was sealed:';
             $lines[] = '';
-            $lines[] = '    openssl dgst -sha256 ' . $stem . '.pdf';
+            $lines[] = '    openssl dgst -sha256 ' . $document;
             $lines[] = '';
             $lines[] = 'and compare the result with the SHA-256 above. Note what this does not';
             $lines[] = 'prove: the hash comes from the same system that produced the file, so it';
@@ -265,7 +269,7 @@ class ReportSealer
             'Step 2 — verify the signature over the report:',
             '',
             '    openssl dgst -sha256 -verify pubkey.pem -signature ' . $stem . '.sig '
-                . $stem . '.pdf',
+                . $document,
             '',
             'A correct report prints:',
             '',

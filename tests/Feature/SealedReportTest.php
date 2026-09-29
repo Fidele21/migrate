@@ -291,6 +291,83 @@ class SealedReportTest extends TestCase
     }
 
     /* ==============================================================
+       Reports sealed before the artefact became a PDF
+       ============================================================== */
+
+    /**
+     * An older sealed report must be served as what it actually is.
+     *
+     * Those files hold Word-flavoured HTML and cannot be re-made, the moment
+     * of signing being past. Sending one as application/pdf hands a browser's
+     * PDF viewer a page of HTML, and it fails with a dialog that says only
+     * "we can't open this file - something went wrong", which tells the
+     * officer nothing and looks like the platform losing their report.
+     */
+    public function test_an_older_html_sealed_report_is_not_served_as_a_pdf(): void
+    {
+        $inspector  = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $inspection = $this->inspection($inspector);
+        $report     = $this->seal($this->report($inspection, $inspector), $inspector);
+
+        /* Exactly the shape the previous version left behind. */
+        $legacyPath = 'sealed/reports/' . $report->id . '-legacy.doc';
+        Storage::disk('local')->put($legacyPath, '<html><body>Sealed report</body></html>');
+
+        $report->forceFill([
+            'sealed_path'      => $legacyPath,
+            'sealed_format'    => 'html',
+            'sealed_file_hash' => hash('sha256', '<html><body>Sealed report</body></html>'),
+        ])->save();
+
+        $this->actingAs($inspector)
+            ->get(route('inspection.preview', $inspection))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/msword; charset=UTF-8');
+
+        $this->get(route('report.verify.download', $report->verify_token))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/msword; charset=UTF-8');
+    }
+
+    /** And it is named for what it is, so Word is not handed a .html file. */
+    public function test_an_older_sealed_report_downloads_with_a_doc_extension(): void
+    {
+        $inspector  = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $inspection = $this->inspection($inspector);
+        $report     = $this->seal($this->report($inspection, $inspector), $inspector);
+
+        $legacyPath = 'sealed/reports/' . $report->id . '-legacy.doc';
+        Storage::disk('local')->put($legacyPath, '<html><body>Sealed report</body></html>');
+        $report->forceFill(['sealed_path' => $legacyPath, 'sealed_format' => 'html'])->save();
+
+        $response = $this->actingAs($inspector)->get(route('inspection.word', $inspection));
+
+        $response->assertOk();
+        $this->assertStringContainsString('.doc"', $response->headers->get('content-disposition'));
+        $this->assertStringNotContainsString('.html', $response->headers->get('content-disposition'));
+    }
+
+    /** A PDF-sealed report keeps being served inline as a PDF. */
+    public function test_a_pdf_sealed_report_is_served_inline_as_a_pdf(): void
+    {
+        $inspector  = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $inspection = $this->inspection($inspector);
+        $report     = $this->seal($this->report($inspection, $inspector), $inspector);
+
+        $this->actingAs($inspector)
+            ->get(route('inspection.preview', $inspection))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+
+        $this->get(route('report.verify.download', $report->verify_token))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+    }
+
+    /* ==============================================================
        What an inspector sees before signing
        ============================================================== */
 
