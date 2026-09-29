@@ -149,6 +149,25 @@
             @unless($report->sealIntact())
               <strong class="sp-warn">The content has changed since it was signed.</strong>
             @endunless
+
+            @if($report->isSealedToFile())
+              {{-- The address is printed inside the document too. Repeated here
+                   because an officer asked to prove a report is genuine needs
+                   something to send, and this is the link that does it without
+                   the recipient needing an account or trusting them. --}}
+              <div class="sp-verify">
+                <strong>Anyone can verify this report</strong>
+                <code>{{ route('report.verify', $report->verify_token) }}</code>
+                <span>
+                  The link is on the document itself. It shows who signed, and lets the holder
+                  check the signature against the certificate with no access to this platform.
+                  @if(! $report->sealed_signature)
+                    This one was sealed without a certificate, so it can be shown intact but
+                    not proved cryptographically.
+                  @endif
+                </span>
+              </div>
+            @endif
           @elseif($report->signature_stage === 'pending_signatures')
             Each officer who attended signs, then the Director of Inspection.
             No letter can be transmitted until it is sealed.
@@ -853,6 +872,13 @@
            gap:16px;flex-wrap:wrap;margin-bottom:16px}
   .sp-desc{font-size:13px;color:var(--body-text);margin-top:3px;max-width:640px;line-height:1.6}
   .sp-warn{color:var(--danger);font-weight:600}
+  .sp-verify{margin-top:12px;padding:12px 14px;background:#fff;border:1px solid var(--border);
+             border-radius:8px;max-width:640px}
+  .sp-verify strong{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.05em;
+                    color:var(--muted);margin-bottom:6px}
+  .sp-verify code{display:block;font-family:Consolas,monospace;font-size:12px;word-break:break-all;
+                  color:var(--primary);margin-bottom:6px}
+  .sp-verify span{display:block;font-size:12px;color:var(--muted);line-height:1.55}
   .sp-acts{display:flex;gap:9px;flex-wrap:wrap}
 
   .sig-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));

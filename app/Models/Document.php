@@ -55,7 +55,11 @@ class Document extends Model
         'title', 'body_html', 'created_by',
         'letter_type', 'subject', 'salutation', 'deadline_days', 'deadline_date','prior_reference', 'prior_date', 'reply_date', 'serial',
         'content_html', 'is_manual', 'imported_from', 'case_reference', 'signature_stage', 'signatures_opened_at', 'sealed_at', 'sealed_hash',
-        
+        /* The frozen artefact: the file that was signed, rather than the
+           content a download would re-render. See ReportSealer. */
+        'sealed_path', 'sealed_file_hash', 'sealed_bytes', 'sealed_format',
+        'sealed_signature', 'sealed_algorithm', 'sealed_by', 'sealed_certificate_id',
+        'verify_token',
     ];
 
     protected function casts(): array
@@ -164,6 +168,20 @@ class Document extends Model
     }
 
     public function inspection(): BelongsTo   { return $this->belongsTo(Inspection::class); }
+
+    /** Who closed the report, and the certificate the file was signed with. */
+    public function sealer(): BelongsTo { return $this->belongsTo(User::class, 'sealed_by'); }
+
+    public function sealedCertificate(): BelongsTo
+    {
+        return $this->belongsTo(UserCertificate::class, 'sealed_certificate_id');
+    }
+
+    /** Is there a frozen file behind this report, and not merely a date? */
+    public function isSealedToFile(): bool
+    {
+        return $this->sealed_path !== null && $this->sealed_file_hash !== null;
+    }
     public function district(): BelongsTo    { return $this->belongsTo(District::class); }
     public function creator(): BelongsTo     { return $this->belongsTo(User::class, 'created_by'); }
     public function holder(): BelongsTo      { return $this->belongsTo(User::class, 'current_holder_id'); }

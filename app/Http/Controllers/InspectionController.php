@@ -726,8 +726,23 @@ class InspectionController extends Controller
      * disabled. Word opens it, renders it, and allows it to be edited
      * and re-saved as .docx.
      */
-    public function word(Inspection $inspection)
+    public function word(Inspection $inspection, \App\Services\ReportRenderer $renderer,
+                         \App\Services\ReportSealer $sealer)
     {
+        /* A sealed report is served from the file that was signed, never
+           re-rendered. Re-rendering would produce a document that resembles
+           what was signed without being it, and the signature travelling with
+           it would then fail against the very report it belongs to. */
+        $report = $inspection->report();
+
+        if ($report?->isSealedToFile() && ($bytes = $sealer->bytes($report)) !== null) {
+            return response($bytes, 200, [
+                'Content-Type'        => 'application/msword; charset=UTF-8',
+                'Content-Disposition' => 'attachment; filename="'
+                                         . $renderer->filename($inspection) . '"',
+            ]);
+        }
+
         $inspection->load(['entity.upis', 'template.sections.items', 'answers', 'team', 'photos']);
 
         $filename = 'Inspection-Report-'

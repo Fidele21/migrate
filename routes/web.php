@@ -22,6 +22,7 @@ use App\Http\Controllers\RegisterController;
 use App\Http\Controllers\ReportDocumentController;
 use App\Http\Controllers\ReportSignatureController;
 use App\Http\Controllers\RoadController;
+use App\Http\Controllers\ReportVerificationController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\SecretaryController;
 use App\Http\Controllers\ShowcaseController;
@@ -60,6 +61,20 @@ Route::post('/logout', [AuthController::class, 'logout'])
 Route::middleware('auth')->group(function () {
     Route::get('/password',  [PasswordController::class, 'edit'])->name('password.edit');
     Route::post('/password', [PasswordController::class, 'update'])->name('password.update');
+});
+
+/* ---------------------------------------------------------------
+   Verifying a sealed report — deliberately outside authentication
+
+   Whoever was served an enforcement report must be able to check it, and
+   they have no account here. The unguessable token printed on the document
+   is the key, so this lets a holder verify their own report without letting
+   anybody browse reports. Rate limited because a token is a secret.
+   --------------------------------------------------------------- */
+Route::middleware('throttle:30,1')->group(function () {
+    Route::get('/verify/{token}',          [ReportVerificationController::class, 'show'])->name('report.verify');
+    Route::get('/verify/{token}/document', [ReportVerificationController::class, 'download'])->name('report.verify.download');
+    Route::get('/verify/{token}/bundle',   [ReportVerificationController::class, 'bundle'])->name('report.verify.bundle');
 });
 
 /* ---------------------------------------------------------------

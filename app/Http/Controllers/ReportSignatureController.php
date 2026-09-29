@@ -7,6 +7,8 @@ use App\Models\DocumentSignature;
 use App\Models\DocumentTransition;
 use App\Models\User;
 use App\Services\CertificateSigner;
+use App\Services\ReportRenderer;
+use App\Services\ReportSealer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -125,7 +127,19 @@ class ReportSignatureController extends Controller
 
             /* The Director's signature closes the report. */
             if ($stage === self::DIRECTOR) {
-                $report->forceFill([
+                $frozen = [];
+
+                /* Freeze the document itself, and sign those bytes.
+                   Inside this transaction on purpose: a report must never be
+                   marked sealed without its file, and a file must never be
+                   left behind by a signature that rolled back. */
+                if ($report->inspection) {
+                    $frozen = app(ReportSealer::class)->seal(
+                        $report, $user, $request->input('password')
+                    );
+                }
+
+                $report->forceFill($frozen + [
                     'signature_stage' => 'signed',
                     'status'          => Document::APPROVED,
                     'sealed_at'       => now(),
@@ -134,7 +148,10 @@ class ReportSignatureController extends Controller
                 ])->save();
 
                 $this->note($report, 'sealed',
-                    'Report sealed. Content fixed; download and transmission only.');
+                    'Report sealed. The document was frozen and signed over its own bytes'
+                    . ($frozen['sealed_signature'] ?? null
+                        ? ', and can be verified by anyone against the certificate.'
+                        : '. No certificate was registered, so only its hash is published.'));
             }
         });
 
