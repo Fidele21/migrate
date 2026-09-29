@@ -368,6 +368,97 @@ class SealedReportTest extends TestCase
     }
 
     /* ==============================================================
+       Re-sealing an older report as a PDF
+       ============================================================== */
+
+    /**
+     * A re-seal is a new signature, not a conversion.
+     *
+     * The old file cannot be turned into a signed PDF - a signature covers
+     * bytes, and rewriting them would leave a document whose signature
+     * belongs to something else. So the officer signs again, now, over a PDF,
+     * and what comes out is a genuine seal rather than a conversion wearing
+     * one.
+     */
+    public function test_an_older_report_can_be_resealed_as_a_signed_pdf(): void
+    {
+        $inspector  = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $inspection = $this->inspection($inspector);
+        $report     = $this->seal($this->report($inspection, $inspector), $inspector);
+
+        /* Put it back into the old shape. */
+        $legacyPath = 'sealed/reports/' . $report->id . '-legacy.doc';
+        Storage::disk('local')->put($legacyPath, '<html><body>Sealed report</body></html>');
+        $report->forceFill(['sealed_path' => $legacyPath, 'sealed_format' => 'html'])->save();
+
+        $resealed = app(ReportSealer::class)->seal(
+            $report->fresh(), $inspector, 'Cert-Pass-1', null, $report->verify_token
+        );
+
+        $report->forceFill($resealed)->save();
+        $report = $report->fresh();
+
+        $this->assertSame('pdf', $report->sealed_format);
+        $this->assertStringStartsWith('%PDF', Storage::disk('local')->get($report->sealed_path));
+        $this->assertNotNull($report->sealed_signature);
+    }
+
+    /**
+     * The verification address survives a re-seal.
+     *
+     * It may already be printed on paper in somebody's hands. Changing it
+     * would strand the one person the token exists for.
+     */
+    public function test_reseal_keeps_the_verification_address(): void
+    {
+        $inspector  = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $inspection = $this->inspection($inspector);
+        $report     = $this->seal($this->report($inspection, $inspector), $inspector);
+
+        $token = $report->verify_token;
+
+        $report->forceFill(app(ReportSealer::class)->seal(
+            $report, $inspector, 'Cert-Pass-1', null, $token
+        ))->save();
+
+        $this->assertSame($token, $report->fresh()->verify_token);
+
+        $this->get(route('report.verify', $token))->assertOk()->assertSee('Signed and unaltered');
+    }
+
+    /** A re-sealed report verifies as its own new document. */
+    public function test_a_resealed_report_verifies(): void
+    {
+        $inspector  = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $inspection = $this->inspection($inspector);
+        $report     = $this->seal($this->report($inspection, $inspector), $inspector);
+
+        $report->forceFill(app(ReportSealer::class)->seal(
+            $report, $inspector, 'Cert-Pass-1', null, $report->verify_token
+        ))->save();
+
+        $check = app(ReportSealer::class)->check($report->fresh());
+
+        $this->assertTrue($check['unchanged']);
+        $this->assertTrue($check['signature']);
+    }
+
+    /** Nobody can re-seal on behalf of an officer without a certificate. */
+    public function test_reseal_is_refused_without_a_certificate(): void
+    {
+        $inspector  = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $inspection = $this->inspection($inspector);
+        $report     = $this->report($inspection, $inspector);
+
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+
+        app(ReportSealer::class)->seal($report, $inspector, 'password');
+    }
+
+    /* ==============================================================
        What an inspector sees before signing
        ============================================================== */
 

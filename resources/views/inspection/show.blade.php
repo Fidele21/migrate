@@ -176,11 +176,12 @@
               <div class="sp-verify" style="border-left:3px solid var(--secondary)">
                 <strong>Sealed before reports became signed PDFs</strong>
                 <span>This report was sealed as a Word document, so it carries no digital
-                  signature inside the file. It cannot be converted: the moment of signing has
-                  passed, and re-making it would produce a document nobody signed. Its
-                  contents are still fixed and can be checked at the address below.
-                  Reports sealed from now on are PDFs that prove themselves in any PDF
-                  reader.</span>
+                  signature inside the file. It cannot be converted — a signature covers bytes,
+                  and rewriting them into a PDF would leave a document whose signature belongs
+                  to something else. What it can be is sealed again: the officer who sealed it
+                  signs once more, over a PDF, and the verification address below stays the
+                  same. Ask an administrator to run
+                  <code>php artisan report:reseal {{ $report->id }}</code>.</span>
               </div>
             @endif
 

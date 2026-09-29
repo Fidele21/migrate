@@ -58,9 +58,18 @@ class ReportSealer
      * @param  string  $password  the sealing officer's, held only long enough
      *                            to sign. Never stored, never logged.
      */
-    public function seal(Document $report, User $officer, string $password, ?string $html = null): array
-    {
-        $token    = $this->token();
+    public function seal(
+        Document $report,
+        User $officer,
+        string $password,
+        ?string $html = null,
+        ?string $keepToken = null,
+    ): array {
+        /* A re-seal keeps the address the document was published under. The
+           link may be printed on paper already in somebody's hands, and
+           changing it would strand them - the point of the token is that the
+           holder of the document can always reach its verification. */
+        $token    = $keepToken ?: $this->token();
         $sealedAt = now();
         $seal     = ['verifyToken' => $token, 'sealedAt' => $sealedAt];
 
