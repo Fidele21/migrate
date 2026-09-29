@@ -12,6 +12,13 @@
   $sealed = $report && $report->sealed_at;
   $mine   = $inspection->conductedBy(auth()->user());
 
+  /* What the sealed file actually is, so the button does not promise a PDF
+     and hand over a Word document. Reports sealed before the artefact became
+     a PDF hold Word-flavoured HTML and cannot be re-made - the moment of
+     signing is past - so the label follows the file rather than the wish. */
+  $sealedIsPdf = $sealed && $report->isSealedToFile()
+                 && $report->sealedMedia()['extension'] === 'pdf';
+
   /* Wastewater has no checklist and no compliance band — the form ends
      in the inspector's own judgement, not a percentage. Everything
      below that depends on a template is skipped for this one category,
@@ -68,7 +75,15 @@
          the thing sealed is the document, and the two are not alike - so the
          document itself has to be one click away, not one download away. --}}
     <a href="{{ route('inspection.preview', $inspection) }}" target="_blank" rel="noopener"
-       class="btn btn-primary">{{ $sealed ? 'Open signed report' : 'View report' }}</a>
+       class="btn btn-primary">
+      @if($sealedIsPdf)
+        Open signed PDF
+      @elseif($sealed)
+        Open sealed report (Word)
+      @else
+        View report
+      @endif
+    </a>
     <a href="{{ route('inspection.word', $inspection) }}" class="btn btn-ghost">Export Word</a>
     <button onclick="window.print()" class="btn btn-ghost">Print</button>
 
@@ -155,6 +170,20 @@
               <strong class="sp-warn">The content has changed since it was signed.</strong>
             @endunless
 
+            @if($sealed && $report->isSealedToFile() && ! $sealedIsPdf)
+              {{-- Said rather than left to be discovered by clicking a button
+                   labelled PDF and receiving a Word file. --}}
+              <div class="sp-verify" style="border-left:3px solid var(--secondary)">
+                <strong>Sealed before reports became signed PDFs</strong>
+                <span>This report was sealed as a Word document, so it carries no digital
+                  signature inside the file. It cannot be converted: the moment of signing has
+                  passed, and re-making it would produce a document nobody signed. Its
+                  contents are still fixed and can be checked at the address below.
+                  Reports sealed from now on are PDFs that prove themselves in any PDF
+                  reader.</span>
+              </div>
+            @endif
+
             @if($report->isSealedToFile())
               {{-- The address is printed inside the document too. Repeated here
                    because an officer asked to prove a report is genuine needs
@@ -200,7 +229,9 @@
 
         @if($sealed)
           <a href="{{ route('inspection.preview', $inspection) }}" target="_blank" rel="noopener"
-             class="btn btn-success">Download signed PDF</a>
+             class="btn btn-success">
+            {{ $sealedIsPdf ? 'Download signed PDF' : 'Download sealed report' }}
+          </a>
         @endif
       </div>
     </div>
