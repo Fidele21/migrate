@@ -260,6 +260,11 @@
   .stat{background:var(--white);padding:20px 22px;box-shadow:var(--shadow-sm);
         border-top:3px solid var(--primary);transition:all .3s}
   .stat:hover{box-shadow:var(--shadow)}
+  /* A tile that is a link keeps the tile's appearance exactly, so the row
+     stays one row; only the cursor and the lift say it can be opened. */
+  a.stat{display:block;text-decoration:none;color:inherit}
+  a.stat:hover{transform:translateY(-2px);box-shadow:var(--shadow)}
+  a.stat:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
   .stat.g{border-top-color:var(--success)} .stat.r{border-top-color:var(--danger)}
   .stat.y{border-top-color:var(--secondary)} .stat.t{border-top-color:var(--tertiary)}
   .stat b{display:block;font-family:var(--f-head);font-size:30px;font-weight:800;

@@ -30,12 +30,16 @@
   </div>
 </div>
 
+{{-- Each count opens what it counted. A figure on its own tells an officer
+     that something is waiting without telling them what, and they should not
+     have to go looking for it. Mean compliance is not a list of anything, so
+     it stays a plain tile rather than pretending to be a link. --}}
 <div class="stats">
-  <div class="stat y"><b>{{ $mine['drafts'] }}</b><span>My drafts</span></div>
-  <div class="stat r"><b>{{ $returned }}</b><span>Returned to me</span></div>
-  <div class="stat t"><b>{{ $inReview }}</b><span>With reviewers</span></div>
-  <div class="stat"><b>{{ $mine['this_month'] }}</b><span>Completed this month</span></div>
-  <div class="stat g"><b>{{ $mine['completed'] }}</b><span>Completed in total</span></div>
+  <a class="stat y" href="{{ route('mywork', 'drafts') }}"><b>{{ $mine['drafts'] }}</b><span>My drafts</span></a>
+  <a class="stat r" href="{{ route('mywork', 'returned') }}"><b>{{ $returned }}</b><span>Returned to me</span></a>
+  <a class="stat t" href="{{ route('mywork', 'reviewers') }}"><b>{{ $inReview }}</b><span>With reviewers</span></a>
+  <a class="stat" href="{{ route('mywork', 'month') }}"><b>{{ $mine['this_month'] }}</b><span>Completed this month</span></a>
+  <a class="stat g" href="{{ route('mywork', 'completed') }}"><b>{{ $mine['completed'] }}</b><span>Completed in total</span></a>
   <div class="stat g"><b>{{ $mine['mean'] }}%</b><span>Mean compliance found</span></div>
 </div>
 

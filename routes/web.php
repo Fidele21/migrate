@@ -22,6 +22,7 @@ use App\Http\Controllers\RegisterController;
 use App\Http\Controllers\ReportDocumentController;
 use App\Http\Controllers\ReportSignatureController;
 use App\Http\Controllers\RoadController;
+use App\Http\Controllers\MyWorkController;
 use App\Http\Controllers\ReportVerificationController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\SecretaryController;
@@ -84,6 +85,8 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
 
     /* ---- Overview ---- */
     Route::get('/my-box', [MyBoxController::class, 'index'])->name('mybox');
+    /* Every figure on an officer's own dashboard opens what it counted. */
+    Route::get('/my-work/{set}', [MyWorkController::class, 'show'])->name('mywork');
     Route::get('/',       [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/access', [ShowcaseController::class, 'index'])->name('showcase');
     Route::get('/search', [SearchController::class, 'index'])->name('entity.search');

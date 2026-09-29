@@ -7,6 +7,7 @@ use App\Models\Fine;
 use App\Models\Inspection;
 use App\Models\User;
 use App\Services\InspectionStats;
+use App\Services\MyWork;
 use App\Support\FiscalPeriod;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -58,22 +59,21 @@ class DashboardController extends Controller
 
         $mine = Inspection::where('inspector_id', $user->id);
 
+        /* Counted through the same queries the tiles now link to, so a tile
+           reading 2 cannot open a list of 3. See MyWork. */
+        $work = app(MyWork::class);
+
         return view('dashboard.inspector', [
             'role'     => $role,
             'district' => $user->district?->name,
             'mine' => [
-                'drafts'     => (clone $mine)->where('status', 'draft')->count(),
-                'completed'  => (clone $mine)->where('status', 'completed')->count(),
-                'this_month' => (clone $mine)->where('status', 'completed')
-                                    ->whereMonth('inspection_date', now()->month)
-                                    ->whereYear('inspection_date', now()->year)->count(),
+                'drafts'     => $work->count('drafts', $user),
+                'completed'  => $work->count('completed', $user),
+                'this_month' => $work->count('month', $user),
                 'mean'       => round((float) (clone $mine)->where('status', 'completed')->avg('compliance'), 1),
             ],
-            'returned' => $this->docs(fn ($q) => $q->where('created_by', $user->id)
-                                ->where('status', Document::RETURNED))->count(),
-            'inReview' => $this->docs(fn ($q) => $q->where('created_by', $user->id)
-                                ->whereIn('status', [Document::PENDING_DIRECTOR,
-                                    Document::PENDING_SENIOR, Document::PENDING_CHIEF]))->count(),
+            'returned' => $work->count('returned', $user),
+            'inReview' => $work->count('reviewers', $user),
             'drafts'   => (clone $mine)->with('entity')->where('status', 'draft')
                                 ->orderByDesc('updated_at')->limit(5)->get(),
             'recent'   => (clone $mine)->with('entity')->where('status', 'completed')
