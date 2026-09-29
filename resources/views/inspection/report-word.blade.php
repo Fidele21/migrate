@@ -719,14 +719,17 @@
           return null;
       }
 
-      $file = storage_path('app/public/' . $path);
+      /* Through the disk rather than by building a path under storage_path():
+         the disk is where the configuration says these files live, and a
+         hard-coded path silently finds nothing the moment that differs. */
+      $disk = \Illuminate\Support\Facades\Storage::disk('public');
 
-      if (! is_file($file) || filesize($file) > 2_000_000) {
+      if (! $disk->exists($path) || $disk->size($path) > 2_000_000) {
           return null;
       }
 
-      return 'data:' . (mime_content_type($file) ?: 'image/png')
-           . ';base64,' . base64_encode(file_get_contents($file));
+      return 'data:' . ($disk->mimeType($path) ?: 'image/png')
+           . ';base64,' . base64_encode($disk->get($path));
   };
 @endphp
 
@@ -743,9 +746,19 @@
             : \App\Models\User::where('name', $m->name)->first();
       @endphp
       @php
-        /* Present only where this officer has signed this report. */
+        /* Present only where this officer has signed this report.
+
+           The ink shown is the ink they signed with: signature_path on the
+           signature row is what was captured at the moment of signing, and
+           an officer who drew their signature then has no registered image
+           at all - reading only the account's image left those reports
+           blank. The account's image is the fallback, for signatures made
+           before the signing record kept its own copy. */
         $signature = $signer ? $reportSignatures->get($signer->id) : null;
-        $ink       = $signature ? $inlineSignature($signer->signature_path) : null;
+        $ink       = $signature
+            ? ($inlineSignature($signature->signature_path)
+                ?? $inlineSignature($signer->signature_path))
+            : null;
       @endphp
       <td style="width:33%">
         @if($ink)
@@ -771,21 +784,69 @@
 
   <tr><td colspan="3" style="height:22pt"></td></tr>
 
-  <tr>
-    <td colspan="3">
-      <div style="font-size:9.5pt;margin-bottom:8pt">Verified and approved:</div>
-    </td>
-  </tr>
-  <tr>
-    <td style="width:33%">
-      <div class="sigline"></div>
-      <div class="signame">{{ $director?->name ?? '' }}</div>
-      <div class="sigrole">Director of Inspection Unit</div>
-      <div class="siginst">{{ $inspection->entity->district }} District</div>
-    </td>
-    <td></td>
-    <td></td>
-  </tr>
+  @php
+    /* Whoever signed this report without being on the team that carried out
+       the inspection - a Senior Inspector who verified it, a Director who
+       approved it. The grid above is built from the team, so before this
+       block their signature was recorded in the platform and appeared
+       nowhere on the report they had signed. */
+    $teamIds = $team->pluck('user_id')->filter()
+        ->merge($team->pluck('name')->filter()->map(
+            fn ($n) => \App\Models\User::where('name', $n)->value('id')
+        ))->filter()->unique();
+
+    $others = $reportSignatures->reject(fn ($s) => $teamIds->contains($s->signer_id))->values();
+  @endphp
+
+  @if($others->count())
+    <tr>
+      <td colspan="3">
+        <div style="font-size:9.5pt;margin-bottom:8pt">Verified and approved:</div>
+      </td>
+    </tr>
+    @foreach($others->chunk(3) as $chunk)
+      <tr>
+        @foreach($chunk as $s)
+          @php
+            $signer = \App\Models\User::find($s->signer_id);
+            $ink    = $inlineSignature($s->signature_path)
+                        ?? $inlineSignature($signer?->signature_path);
+          @endphp
+          <td style="width:33%">
+            @if($ink)
+              <img src="{{ $ink }}" width="120" height="38" alt="Signature of {{ $s->signer_name }}">
+            @else
+              <div style="height:38pt"></div>
+            @endif
+            <div class="sigline"></div>
+            <div class="signame">{{ $s->signer_name }}</div>
+            <div class="sigrole">{{ $s->signer_role ?: 'Officer' }}</div>
+            <div class="siginst">
+              Signed {{ $s->signed_at?->format('j M Y') }}@if($s->signature_method === 'certificate') · certificate @endif
+            </div>
+          </td>
+        @endforeach
+        @for($i = $chunk->count(); $i < 3; $i++)<td></td>@endfor
+      </tr>
+    @endforeach
+  @else
+    {{-- Nobody has approved it yet: the rule to sign by hand, as before. --}}
+    <tr>
+      <td colspan="3">
+        <div style="font-size:9.5pt;margin-bottom:8pt">Verified and approved:</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="width:33%">
+        <div class="sigline"></div>
+        <div class="signame">{{ $director?->name ?? '' }}</div>
+        <div class="sigrole">Director of Inspection Unit</div>
+        <div class="siginst">{{ $inspection->entity->district }} District</div>
+      </td>
+      <td></td>
+      <td></td>
+    </tr>
+  @endif
 </table>
 
 <div class="foot">
