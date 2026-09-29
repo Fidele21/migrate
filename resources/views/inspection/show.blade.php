@@ -64,7 +64,12 @@
       <a href="{{ route('inspection.edit', $inspection) }}" class="btn btn-primary">Edit</a>
     @endif
 
-    <a href="{{ route('inspection.word', $inspection) }}" class="btn btn-success">Export Word</a>
+    {{-- The report as it will be signed. An officer signs on this screen while
+         the thing sealed is the document, and the two are not alike - so the
+         document itself has to be one click away, not one download away. --}}
+    <a href="{{ route('inspection.preview', $inspection) }}" target="_blank" rel="noopener"
+       class="btn btn-primary">{{ $sealed ? 'Open signed report' : 'View report' }}</a>
+    <a href="{{ route('inspection.word', $inspection) }}" class="btn btn-ghost">Export Word</a>
     <button onclick="window.print()" class="btn btn-ghost">Print</button>
 
     {{-- The report, at whatever stage it has reached --}}
@@ -194,7 +199,8 @@
         @endif
 
         @if($sealed)
-          <a href="{{ route('inspection.word', $inspection) }}" class="btn btn-success">Download</a>
+          <a href="{{ route('inspection.preview', $inspection) }}" target="_blank" rel="noopener"
+             class="btn btn-success">Download signed PDF</a>
         @endif
       </div>
     </div>

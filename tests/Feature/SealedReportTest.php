@@ -182,9 +182,152 @@ class SealedReportTest extends TestCase
         $this->giveCertificate($inspector);
         $report = $this->seal($this->report($this->inspection($inspector), $inspector), $inspector);
 
-        $bytes = Storage::disk('local')->get($report->sealed_path);
+        /* Asserted on the markup the PDF is built from, not on the PDF's own
+           bytes: its text is compressed, so searching the file for a string
+           proves nothing either way. The token has to reach the page before
+           the page is rendered, and that is what is checked. */
+        $html = app(\App\Services\ReportRenderer::class)->pdfHtml(
+            $report->inspection,
+            ['verifyToken' => $report->verify_token, 'sealedAt' => $report->sealed_at]
+        );
 
-        $this->assertStringContainsString('/verify/' . $report->verify_token, $bytes);
+        $this->assertStringContainsString('/verify/' . $report->verify_token, $html);
+    }
+
+    /** The sealed artefact is a PDF, which is what can carry a signature. */
+    public function test_the_sealed_file_is_a_pdf(): void
+    {
+        $inspector = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $report = $this->seal($this->report($this->inspection($inspector), $inspector), $inspector);
+
+        $this->assertSame('pdf', $report->sealed_format);
+        $this->assertStringStartsWith('%PDF', Storage::disk('local')->get($report->sealed_path));
+        $this->assertStringEndsWith('.pdf', $report->sealed_path);
+    }
+
+    /* ==============================================================
+       The signature inside the document
+       ============================================================== */
+
+    /**
+     * The PDF proves itself, with no verification page involved.
+     *
+     * This is the claim that makes the export answerable to somebody outside
+     * the City: opened in Adobe, the document names its signer and reports
+     * whether it has been altered. Checked here exactly as a reader checks it -
+     * the PKCS#7 pulled out of the file and verified over the byte range it
+     * covers - because "we called setSignature" is not evidence that a
+     * signature is there, and the failure that would hide is a document which
+     * looks sealed and proves nothing.
+     */
+    public function test_the_sealed_pdf_carries_a_signature_that_verifies(): void
+    {
+        $inspector = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $report = $this->seal($this->report($this->inspection($inspector), $inspector), $inspector);
+
+        $pdf = Storage::disk('local')->get($report->sealed_path);
+
+        if (\Tests\Support\PdfSignature::binary() === null) {
+            $this->markTestSkipped('No openssl command available to check the PDF signature.');
+        }
+
+        $this->assertStringContainsString('/ByteRange', $pdf, 'No signature was embedded.');
+        $this->assertStringContainsString('adbe.pkcs7', $pdf, 'Not a PKCS#7 signature.');
+        $this->assertNotNull(\Tests\Support\PdfSignature::extract($pdf));
+
+        $this->assertTrue(
+            \Tests\Support\PdfSignature::verifies($pdf, sys_get_temp_dir()),
+            'The signature embedded in the PDF does not verify.'
+        );
+    }
+
+    /** Altering the sealed PDF must break the signature inside it. */
+    public function test_tampering_with_the_pdf_breaks_its_embedded_signature(): void
+    {
+        $inspector = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $report = $this->seal($this->report($this->inspection($inspector), $inspector), $inspector);
+
+        $pdf = Storage::disk('local')->get($report->sealed_path);
+
+        if (\Tests\Support\PdfSignature::binary() === null) {
+            $this->markTestSkipped('No openssl command available to check the PDF signature.');
+        }
+
+        /* The good copy must verify first. Without this the test would pass on
+           a machine where verification never succeeds, which is exactly the
+           false comfort it exists to prevent. */
+        $this->assertTrue(\Tests\Support\PdfSignature::verifies($pdf, sys_get_temp_dir()));
+
+        /* Change a byte inside the signed range, leaving the structure valid. */
+        $parts   = \Tests\Support\PdfSignature::extract($pdf);
+        $this->assertNotNull($parts);
+
+        $tampered = substr_replace($pdf, 'X', 200, 1);
+
+        $this->assertFalse(
+            \Tests\Support\PdfSignature::verifies($tampered, sys_get_temp_dir()),
+            'A tampered PDF still verified, which would make the signature worthless.'
+        );
+    }
+
+    /**
+     * Without a certificate a report cannot be sealed at all.
+     *
+     * There is no longer a weaker kind of seal to fall back to. An unsigned
+     * document that claims to be sealed is worse than one that was never
+     * sealed, because it invites reliance it cannot support.
+     */
+    public function test_a_report_cannot_be_sealed_without_a_certificate(): void
+    {
+        $inspector = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $report    = $this->report($this->inspection($inspector), $inspector);
+
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+
+        app(ReportSealer::class)->seal($report, $inspector, 'password');
+    }
+
+    /* ==============================================================
+       What an inspector sees before signing
+       ============================================================== */
+
+    /**
+     * The preview is the document, not a different rendering of it.
+     *
+     * An officer signs on the inspection screen while the thing being sealed
+     * is the document, and until this existed the two looked nothing alike -
+     * the first sight of the report came after downloading it.
+     */
+    public function test_an_inspector_can_preview_the_report_before_signing(): void
+    {
+        $inspector  = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $inspection = $this->inspection($inspector);
+        $this->report($inspection, $inspector);
+
+        $response = $this->actingAs($inspector)->get(route('inspection.preview', $inspection));
+
+        $response->assertOk();
+        $response->assertHeader('content-type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF', $response->getContent());
+    }
+
+    /** Once sealed, the preview shows the sealed file rather than a new one. */
+    public function test_the_preview_of_a_sealed_report_is_the_sealed_file(): void
+    {
+        $inspector  = $this->officer('UWIKUNDA Idesbald', 'Inspector');
+        $this->giveCertificate($inspector);
+        $inspection = $this->inspection($inspector);
+        $report     = $this->seal($this->report($inspection, $inspector), $inspector);
+
+        $response = $this->actingAs($inspector)->get(route('inspection.preview', $inspection));
+
+        $this->assertSame(
+            Storage::disk('local')->get($report->sealed_path),
+            $response->getContent()
+        );
     }
 
     /* ==============================================================
@@ -265,23 +408,36 @@ class SealedReportTest extends TestCase
         $this->assertNull($check['signature']);
     }
 
-    /** No certificate: frozen and hashed, but the claim is weaker and says so. */
-    public function test_sealing_without_a_certificate_is_honest_about_it(): void
+    /**
+     * A report sealed before certificates were required stays readable.
+     *
+     * Those records exist and cannot be re-signed - the moment of signing is
+     * past. They must still open, still show as unaltered, and still say
+     * plainly that nothing cryptographic stands behind them. Overstating an
+     * old record would be as bad as overstating a new one.
+     */
+    public function test_a_report_sealed_before_the_rule_still_reads_honestly(): void
     {
         $inspector = $this->officer('UWIKUNDA Idesbald', 'Inspector');
-        $report    = $this->report($this->inspection($inspector), $inspector);
+        $this->giveCertificate($inspector);
+        $report = $this->seal($this->report($this->inspection($inspector), $inspector), $inspector);
 
-        /* No certificate registered, so the account password seals it. */
-        $report->forceFill(app(ReportSealer::class)->seal($report, $inspector, 'password'))->save();
-        $report = $report->fresh();
+        /* As such a record looks: the file and its hash, and nothing else. */
+        $report->forceFill([
+            'sealed_signature'      => null,
+            'sealed_algorithm'      => null,
+            'sealed_certificate_id' => null,
+        ])->save();
 
-        $this->assertTrue($report->isSealedToFile());
-        $this->assertNull($report->sealed_signature);
+        $check = app(ReportSealer::class)->check($report->fresh());
 
-        $check = app(ReportSealer::class)->check($report);
-
+        $this->assertTrue($check['stored']);
         $this->assertTrue($check['unchanged']);
         $this->assertNull($check['signature'], 'No certificate means no cryptographic claim.');
+
+        $this->get(route('report.verify', $report->verify_token))
+            ->assertOk()
+            ->assertSee('not digitally signed');
     }
 
     /* ==============================================================
@@ -364,7 +520,7 @@ class SealedReportTest extends TestCase
             $names[] = $zip->getNameIndex($i);
         }
 
-        $this->assertContains('report-' . $report->id . '.doc', $names);
+        $this->assertContains('report-' . $report->id . '.pdf', $names);
         $this->assertContains('report-' . $report->id . '.sig', $names);
         $this->assertContains('certificate.pem', $names);
         $this->assertContains('HOW-TO-VERIFY.txt', $names);
@@ -395,7 +551,7 @@ class SealedReportTest extends TestCase
         $zip     = new \ZipArchive();
         $zip->open($zipPath);
 
-        $document    = $zip->getFromName('report-' . $report->id . '.doc');
+        $document    = $zip->getFromName('report-' . $report->id . '.pdf');
         $signature   = $zip->getFromName('report-' . $report->id . '.sig');
         $certificate = $zip->getFromName('certificate.pem');
 
@@ -407,12 +563,17 @@ class SealedReportTest extends TestCase
         ));
     }
 
-    /** Without a certificate the bundle must not imply one. */
+    /** For an older record with no signature, the bundle must not imply one. */
     public function test_a_bundle_without_a_certificate_explains_the_weaker_claim(): void
     {
         $inspector = $this->officer('UWIKUNDA Idesbald', 'Inspector');
-        $report    = $this->report($this->inspection($inspector), $inspector);
-        $report->forceFill(app(ReportSealer::class)->seal($report, $inspector, 'password'))->save();
+        $this->giveCertificate($inspector);
+        $report = $this->seal($this->report($this->inspection($inspector), $inspector), $inspector);
+
+        $report->forceFill([
+            'sealed_signature'      => null,
+            'sealed_certificate_id' => null,
+        ])->save();
 
         $zipPath = app(ReportSealer::class)->bundle($report->fresh());
         $zip     = new \ZipArchive();

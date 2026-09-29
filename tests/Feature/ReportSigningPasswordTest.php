@@ -94,10 +94,21 @@ class ReportSigningPasswordTest extends TestCase
         return [$bundle, 'Cert-Pass-1'];
     }
 
+    /** Enrol an officer so the password is the only thing being tested. */
+    private function enrol(User $user): string
+    {
+        [$bundle, $password] = $this->certificateFor($user->name);
+
+        app(CertificateSigner::class)->register($user, $bundle, $password);
+
+        return $password;
+    }
+
     public function test_signing_without_a_password_is_refused(): void
     {
         $inspector = $this->inspector();
-        $report    = $this->reportFor($inspector);
+        $this->enrol($inspector);
+        $report = $this->reportFor($inspector);
 
         $this->actingAs($inspector)
             ->post(route('report.sign', $report), ['remark' => 'Looks right'])
@@ -109,30 +120,50 @@ class ReportSigningPasswordTest extends TestCase
     public function test_signing_with_a_wrong_password_is_refused(): void
     {
         $inspector = $this->inspector();
-        $report    = $this->reportFor($inspector);
+        $this->enrol($inspector);
+        $report = $this->reportFor($inspector);
 
         $this->actingAs($inspector)
             ->post(route('report.sign', $report), ['password' => 'not-my-password'])
-            ->assertSessionHasErrors('password');
+            ->assertSessionHasErrors();
 
         $this->assertSame(0, $report->signatures()->count());
     }
 
     /** No certificate yet: the account password still authorises the act. */
-    public function test_the_account_password_signs_when_there_is_no_certificate(): void
+    /**
+     * An account password is not a signature, and no longer stands in for one.
+     *
+     * It proves that whoever was at the keyboard knew a secret this database
+     * can check, and it produces nothing a recipient could ever verify -
+     * nothing that survives somebody with write access to the database. For
+     * documents served on businesses and capable of being produced in court,
+     * that is not good enough, so signing without a certificate is refused
+     * outright rather than recorded as a weaker kind of signature.
+     */
+    public function test_signing_without_a_certificate_is_refused(): void
+    {
+        $inspector = $this->inspector();
+        $report    = $this->reportFor($inspector);
+
+        $this->assertFalse($inspector->canSignWithCertificate());
+
+        $this->actingAs($inspector)
+            ->post(route('report.sign', $report), ['password' => self::PASSWORD])
+            ->assertStatus(422);
+
+        $this->assertSame(0, $report->signatures()->count());
+    }
+
+    /** And the refusal says what to do about it. */
+    public function test_the_refusal_names_the_remedy(): void
     {
         $inspector = $this->inspector();
         $report    = $this->reportFor($inspector);
 
         $this->actingAs($inspector)
             ->post(route('report.sign', $report), ['password' => self::PASSWORD])
-            ->assertSessionHasNoErrors();
-
-        $signature = $report->signatures()->firstOrFail();
-
-        $this->assertSame('registered', $signature->signature_method);
-        $this->assertNull($signature->certificate_id);
-        $this->assertNull($signature->signature_value);
+            ->assertSee('My Account', false);
     }
 
     /** With a certificate, the signature becomes provable. */

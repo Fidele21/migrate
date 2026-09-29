@@ -41,9 +41,11 @@ class ReportVerificationController extends Controller
 
         abort_if($bytes === null, 404, 'The sealed file for this report is missing.');
 
+        /* Inline, because a PDF reader showing its signature panel is the
+           simplest verification there is - and the reason it is a PDF. */
         return response($bytes, 200, [
-            'Content-Type'        => 'application/msword; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="report-' . $report->id . '.doc"',
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="report-' . $report->id . '.pdf"',
         ]);
     }
 

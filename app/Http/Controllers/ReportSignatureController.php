@@ -91,6 +91,15 @@ class ReportSignatureController extends Controller
         abort_unless($user->signature_path, 422,
             'Register your signature under My Account before signing.');
 
+        /* Checked here as well as inside the signer, so an officer is told
+           what is missing before they are asked for a password they cannot
+           use. The signer refuses independently - this is the courteous
+           version of the same rule, not the rule itself. */
+        abort_unless($user->canSignWithCertificate(), 422,
+            'You need a digital certificate to sign. Register yours under My Account. '
+            . 'A signature must be something the person receiving the document can verify, '
+            . 'and an account password is not.');
+
         $validated = $request->validate([
             'remark'   => ['nullable', 'string', 'max:500'],
             /* A signature must be an act, not a click. Asking for the

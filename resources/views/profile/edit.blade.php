@@ -152,6 +152,19 @@
       </div>
     @endif
 
+    @unless($certificate)
+      {{-- Said here because this is where it can be acted on, and because an
+           officer who discovers it at the moment of signing has already done
+           the work. --}}
+      <div class="note" style="border-left-color:var(--red)">
+        <strong>You cannot sign until you register a certificate</strong>
+        Signing a report or approving a letter now requires your own digital certificate.
+        A signature has to be something the person receiving the document can check for
+        themselves, and an account password is not — it proves nothing to anyone outside
+        this platform. Register the certificate issued to you below.
+      </div>
+    @endunless
+
     @unless($legacyFiles)
       <div class="note" style="border-left-color:var(--amber)">
         <strong>Older certificate files cannot be read on this server</strong>

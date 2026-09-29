@@ -109,6 +109,8 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/inspections/{inspection}',      [InspectionController::class, 'show'])->name('inspection.show');
     Route::get('/inspections/{inspection}/edit', [InspectionController::class, 'edit'])->name('inspection.edit');
     Route::get('/inspections/{inspection}/word', [InspectionController::class, 'word'])->name('inspection.word');
+    /* The report as it will be signed, so an officer signs what they read. */
+    Route::get('/inspections/{inspection}/report.pdf', [InspectionController::class, 'preview'])->name('inspection.preview');
     Route::put('/inspections/{inspection}',      [InspectionController::class, 'update'])->name('inspection.update');
     // Ownership is the gate, not a permission: the controller admits only
     // an inspector who was on the visit.

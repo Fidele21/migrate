@@ -45,6 +45,31 @@ class ReportRenderer
         ])->render();
     }
 
+    /**
+     * The same report, as markup TCPDF can read.
+     *
+     * A separate template rather than the Word one: TCPDF understands a small
+     * subset of HTML and none of Word's mso- markup, and serving both from one
+     * file produced a document that was wrong in both.
+     *
+     * @param  array{verifyToken?: string, sealedAt?: \Illuminate\Support\Carbon}  $seal
+     */
+    public function pdfHtml(Inspection $inspection, array $seal = []): string
+    {
+        $inspection->load([
+            'entity.upis', 'template.sections.items', 'answers', 'team', 'photos', 'faults.fault',
+        ]);
+
+        return view('inspection.report-pdf', [
+            'inspection'  => $inspection,
+            'answers'     => $inspection->answers->keyBy('item_id'),
+            'history'     => $inspection->entity->inspections,
+            'director'    => $this->directorFor($inspection),
+            'verifyToken' => $seal['verifyToken'] ?? null,
+            'sealedAt'    => $seal['sealedAt'] ?? null,
+        ])->render();
+    }
+
     /** A filename an officer will recognise in their downloads folder. */
     public function filename(Inspection $inspection, string $extension = 'doc'): string
     {

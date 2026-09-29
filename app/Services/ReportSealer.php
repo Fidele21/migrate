@@ -39,6 +39,7 @@ class ReportSealer
     public function __construct(
         private CertificateSigner $signer,
         private ReportRenderer $renderer,
+        private ReportPdf $pdf,
     ) {
     }
 
@@ -61,13 +62,23 @@ class ReportSealer
     {
         $token    = $this->token();
         $sealedAt = now();
+        $seal     = ['verifyToken' => $token, 'sealedAt' => $sealedAt];
 
-        $bytes = $this->normalise($html ?? $this->renderer->html($report->inspection, [
-            'verifyToken' => $token,
-            'sealedAt'    => $sealedAt,
-        ]));
+        /* A PDF carrying its own signature, so the document proves itself in
+           any reader without anyone visiting a verification page. The
+           certificate is passed in rather than fetched, because signing a PDF
+           happens while it is written - see ReportPdf. */
+        $certificate = $officer->activeCertificate();
 
-        $path = self::DIRECTORY . '/' . $report->id . '-' . $token . '.doc';
+        $bytes = $this->pdf->build(
+            $report->inspection,
+            $seal,
+            $certificate?->isUsable() ? $certificate : null,
+            $certificate?->isUsable() ? $password : null,
+            $officer,
+        );
+
+        $path = self::DIRECTORY . '/' . $report->id . '-' . $token . '.pdf';
 
         Storage::disk('local')->put($path, $bytes);
 
@@ -78,17 +89,23 @@ class ReportSealer
            own verification, which is the one outcome nobody could explain. */
         $stored = Storage::disk('local')->get($path);
 
-        $seal = $this->signer->seal($officer, $password, $stored);
+        /* A second, detached signature over the finished file. The PDF already
+           carries one inside itself for readers that understand PDF; this one
+           is for everything else - our own verification page, and anybody
+           checking with openssl who would rather not parse a PDF to find the
+           signature buried in it. Named apart from $seal above, which holds
+           the token: conflating the two would be an easy and silent bug. */
+        $detached = $this->signer->seal($officer, $password, $stored);
 
         return [
             'sealed_path'           => $path,
             'sealed_file_hash'      => hash('sha256', $stored),
             'sealed_bytes'          => strlen($stored),
-            'sealed_format'         => 'html',
-            'sealed_signature'      => $seal['value'],
-            'sealed_algorithm'      => $seal['algorithm'],
+            'sealed_format'         => 'pdf',
+            'sealed_signature'      => $detached['value'],
+            'sealed_algorithm'      => $detached['algorithm'],
             'sealed_by'             => $officer->id,
-            'sealed_certificate_id' => $seal['certificate_id'],
+            'sealed_certificate_id' => $detached['certificate_id'],
             'verify_token'          => $token,
             'sealed_at'             => $sealedAt,
         ];
@@ -162,7 +179,7 @@ class ReportSealer
 
         $stem = 'report-' . $report->id;
 
-        $zip->addFromString($stem . '.doc', $bytes);
+        $zip->addFromString($stem . '.pdf', $bytes);
 
         if ($report->sealed_signature) {
             /* Binary, because that is what openssl dgst -verify expects. */
@@ -199,7 +216,7 @@ class ReportSealer
             'Report reference : ' . ($report->reference_number ?: ('Document ' . $report->id)),
             'Sealed on        : ' . ($report->sealed_at?->format('j F Y \a\t H:i') ?: 'unknown'),
             'Sealed by        : ' . ($report->sealer?->name ?: 'unknown'),
-            'File             : ' . $stem . '.doc',
+            'File             : ' . $stem . '.pdf',
             'SHA-256          : ' . $report->sealed_file_hash,
             '',
         ];
@@ -212,7 +229,7 @@ class ReportSealer
             $lines[] = "City of Kigali's system. You can confirm the file has not been altered";
             $lines[] = 'since it was sealed:';
             $lines[] = '';
-            $lines[] = '    openssl dgst -sha256 ' . $stem . '.doc';
+            $lines[] = '    openssl dgst -sha256 ' . $stem . '.pdf';
             $lines[] = '';
             $lines[] = 'and compare the result with the SHA-256 above. Note what this does not';
             $lines[] = 'prove: the hash comes from the same system that produced the file, so it';
@@ -226,12 +243,20 @@ class ReportSealer
             'Certificate from : ' . $certificate->issuer_name,
             'Algorithm        : ' . ($report->sealed_algorithm ?: 'RSA-SHA256'),
             '',
-            'WHAT TO CHECK',
-            '-------------',
-            'This report carries a detached digital signature made with the private key',
-            'of the certificate above. Verifying it needs nothing from the City of',
-            'Kigali: only the three files in this archive and openssl, which is already',
-            'on macOS and Linux and available for Windows.',
+            'THE EASY WAY',
+            '------------',
+            'Open ' . $stem . '.pdf in Adobe Acrobat Reader, or any PDF reader that checks',
+            'signatures. The document carries its signature inside itself: the reader will',
+            'name the signer and say whether anything has been altered since it was signed.',
+            'You may be told the certificate is "not trusted" - that means your computer has',
+            'not been told to trust the issuing authority, not that the signature is bad.',
+            '',
+            'THE THOROUGH WAY',
+            '----------------',
+            'This archive also carries a detached signature over the same file, made with',
+            'the private key of the certificate above. Checking it needs nothing from the',
+            'City of Kigali: only the three files here and openssl, which is already on',
+            'macOS and Linux and available for Windows.',
             '',
             'Step 1 — take the public key out of the certificate:',
             '',
@@ -240,7 +265,7 @@ class ReportSealer
             'Step 2 — verify the signature over the report:',
             '',
             '    openssl dgst -sha256 -verify pubkey.pem -signature ' . $stem . '.sig '
-                . $stem . '.doc',
+                . $stem . '.pdf',
             '',
             'A correct report prints:',
             '',
@@ -274,14 +299,13 @@ class ReportSealer
     /**
      * The bytes are what is signed, so they are fixed here and nowhere else.
      *
-     * Line endings are normalised because a file that travels through Windows
-     * and back can arrive with every newline changed, which would break a
-     * signature over content nobody edited.
+     * There is deliberately no line-ending normalisation any more.
+     *
+     * The sealed artefact is a PDF, which is binary and carries its own
+     * signature over its own byte ranges. Rewriting CRLF in it would corrupt
+     * the file and invalidate the signature inside it - the opposite of what
+     * that step was for when the artefact was HTML.
      */
-    private function normalise(string $html): string
-    {
-        return str_replace(["\r\n", "\r"], "\n", $html);
-    }
 
     /** Unguessable, so sealing a report does not publish it. */
     private function token(): string

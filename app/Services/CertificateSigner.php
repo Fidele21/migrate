@@ -151,6 +151,55 @@ class CertificateSigner
     }
 
     /**
+     * The certificate and private key as PEM, for a signer that needs them.
+     *
+     * Wanted by TCPDF, which signs a PDF itself rather than handing us bytes
+     * to sign: a PDF signature covers a byte range around a hole the signature
+     * is then written into, so it cannot be produced before the document
+     * exists. That means the key has to be passed to the PDF writer, and the
+     * only safe way to do it is in memory - never through a temporary file,
+     * where anything on the machine could read it.
+     *
+     * The caller must unset what it gets back as soon as it is done. The
+     * password is not kept anywhere, here or there.
+     *
+     * @return array{cert: string, key: string, chain: array<int, string>}
+     */
+    public function pemFor(UserCertificate $certificate, string $password): array
+    {
+        if (! $certificate->isUsable()) {
+            throw ValidationException::withMessages([
+                'certificate_password' => $certificate->unusableReason()
+                                        ?? 'This certificate cannot be used to sign.',
+            ]);
+        }
+
+        $parsed = $this->open(base64_decode($certificate->bundle, true) ?: '', $password);
+
+        $key = '';
+
+        if (! openssl_pkey_export($parsed['pkey'], $key)) {
+            unset($parsed);
+
+            throw ValidationException::withMessages([
+                'certificate_password' => 'The private key could not be read for signing.',
+            ]);
+        }
+
+        $result = [
+            'cert'  => $parsed['cert'],
+            'key'   => $key,
+            /* The issuing chain, so a reader can build a path to the authority
+               rather than being told the certificate is untrusted. */
+            'chain' => array_values($parsed['extracerts'] ?? []),
+        ];
+
+        unset($parsed['pkey'], $parsed, $key);
+
+        return $result;
+    }
+
+    /**
      * Sign a payload with the certificate, given its password.
      *
      * Returns the signature as base64. The private key is released as soon
@@ -240,23 +289,22 @@ class CertificateSigner
         if ($certificate) {
             throw ValidationException::withMessages([
                 'password' => $certificate->unusableReason()
-                            . ' Register a current certificate under My Account, or withdraw'
-                            . ' it to sign without one.',
+                            . ' Register a current certificate under My Account before signing.',
             ]);
         }
 
-        if (! \Illuminate\Support\Facades\Hash::check($password, $user->password)) {
-            throw ValidationException::withMessages([
-                'password' => 'That is not your password.',
-            ]);
-        }
-
-        return [
-            'certificate_id' => null,
-            'method'         => 'registered',
-            'value'          => null,
-            'algorithm'      => null,
-        ];
+        /* No certificate, no signature. There used to be a fallback here that
+           checked the account password instead, and it is what let a document
+           be "signed" by something no outsider could ever check: an account
+           password proves that whoever was at the keyboard knew a secret this
+           database can verify, and produces nothing that survives somebody
+           with write access to it. On a platform whose reports are served on
+           businesses and may be produced in court, that is not a signature. */
+        throw ValidationException::withMessages([
+            'password' => 'You need a digital certificate to sign. Register yours under '
+                        . 'My Account — a signature has to be something the person receiving '
+                        . 'the document can verify, and an account password is not.',
+        ]);
     }
 
     /**

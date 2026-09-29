@@ -726,6 +726,39 @@ class InspectionController extends Controller
      * disabled. Word opens it, renders it, and allows it to be edited
      * and re-saved as .docx.
      */
+    /**
+     * The report as it will be signed, in the browser.
+     *
+     * An officer signs on the inspection screen, but the thing sealed and
+     * signed is the document - and until now the two looked nothing alike,
+     * because the screen and the report are separate templates and the first
+     * sight of the document came after downloading it. Somebody should be
+     * looking at what they are signing while they sign it.
+     *
+     * Unsigned: it is a preview of the layout and contents, not a copy of the
+     * sealed file. Once sealed, the sealed file itself is shown instead, so
+     * this never becomes a second version of a signed report.
+     */
+    public function preview(Inspection $inspection, \App\Services\ReportPdf $pdf,
+                            \App\Services\ReportSealer $sealer)
+    {
+        /* Reachable by any signed-in officer, as the Word download already is.
+           Not a decision taken here: making report access role-scoped is a
+           separate change that should cover both, not one of them. */
+        $report = $inspection->report();
+
+        $bytes = $report?->isSealedToFile()
+            ? $sealer->bytes($report)
+            : null;
+
+        $bytes ??= $pdf->build($inspection);
+
+        return response($bytes, 200, [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="report-preview-' . $inspection->id . '.pdf"',
+        ]);
+    }
+
     public function word(Inspection $inspection, \App\Services\ReportRenderer $renderer,
                          \App\Services\ReportSealer $sealer)
     {
@@ -737,9 +770,12 @@ class InspectionController extends Controller
 
         if ($report?->isSealedToFile() && ($bytes = $sealer->bytes($report)) !== null) {
             return response($bytes, 200, [
-                'Content-Type'        => 'application/msword; charset=UTF-8',
+                'Content-Type'        => $report->sealed_format === 'pdf'
+                                            ? 'application/pdf'
+                                            : 'application/msword; charset=UTF-8',
                 'Content-Disposition' => 'attachment; filename="'
-                                         . $renderer->filename($inspection) . '"',
+                                         . $renderer->filename($inspection, $report->sealed_format ?: 'doc')
+                                         . '"',
             ]);
         }
 
