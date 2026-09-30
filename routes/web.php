@@ -124,6 +124,7 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::post('/combined/{combined}/open',[CombinedReportController::class, 'open'])->name('combined.open');
     Route::post('/combined/{combined}/sign',[CombinedReportController::class, 'sign'])->name('combined.sign');
     Route::get('/combined/{combined}/pdf',  [CombinedReportController::class, 'download'])->name('combined.download');
+    Route::get('/combined/{combined}/word', [CombinedReportController::class, 'word'])->name('combined.word');
     Route::put('/inspections/{inspection}',      [InspectionController::class, 'update'])->name('inspection.update');
     // Ownership is the gate, not a permission: the controller admits only
     // an inspector who was on the visit.

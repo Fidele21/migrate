@@ -56,7 +56,8 @@
       return $small === '' ? null : 'data:image/jpeg;base64,' . base64_encode($small);
   };
 
-  $letterhead = $inline('branding/letterhead.png');
+  $mark       = \App\Services\Branding::embedded();
+  $letterhead = \App\Services\Branding::letterhead();
   $signatures = $report->signatures->keyBy('signer_id');
 @endphp
 
@@ -78,8 +79,19 @@
 
 @if($letterhead)
   <img src="{{ $letterhead }}" width="640">
+  <div class="unit">Inspection Unit &mdash; {{ $report->subjectLabel() }} Inspection</div>
+@else
+  <table border="0" cellpadding="0">
+    <tr>
+      <td width="8%">@if($mark) <img src="{{ $mark }}" width="50"> @endif</td>
+      <td width="92%">
+        <div style="font-size:7.5pt;color:#606874;font-weight:bold">REPUBLIC OF RWANDA</div>
+        <div style="font-size:13pt;font-weight:bold;color:#34A8DB">CITY OF KIGALI</div>
+        <div class="unit">Inspection Unit &mdash; {{ $report->subjectLabel() }} Inspection</div>
+      </td>
+    </tr>
+  </table>
 @endif
-<div class="unit">Inspection Unit &mdash; {{ $report->subjectLabel() }} Inspection</div>
 
 <h1>{{ mb_strtoupper($report->title ?: 'COMBINED INSPECTION REPORT') }}</h1>
 

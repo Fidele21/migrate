@@ -216,6 +216,119 @@ class ReportContentTest extends TestCase
     }
 
     /* ==============================================================
+       The whole team reaches the report
+       ============================================================== */
+
+    /**
+     * An officer chosen from the account list is kept.
+     *
+     * The form hides the name field and disables position and institution
+     * once a colleague is picked from the list, and a disabled field is not
+     * submitted at all - so the row arrives carrying only a user_id. Skipping
+     * on an empty name dropped every such colleague and kept only people
+     * typed in by hand, which is why reports came out naming one officer
+     * where a team had attended.
+     */
+    public function test_a_team_member_chosen_from_the_account_list_is_saved(): void
+    {
+        $lead   = $this->inspector();
+        $second = User::factory()->create([
+            'name' => 'NDAYISENGA Jean Bosco', 'is_active' => true,
+            'position' => 'Electrical and Mechanical Inspector',
+        ]);
+        $second->assignRole('Inspector');
+
+        $inspection = $this->inspectionWithChecklist($lead);
+
+        $controller = app(\App\Http\Controllers\InspectionController::class);
+        $save = new \ReflectionMethod($controller, 'saveTeam');
+        $save->setAccessible(true);
+
+        $save->invoke($controller, $inspection, [
+            /* As the form posts them: chosen from the list, so no name. */
+            ['user_id' => $lead->id,   'name' => ''],
+            ['user_id' => $second->id, 'name' => ''],
+            /* And one typed by hand, from another institution. */
+            ['user_id' => '', 'name' => 'MUKAMANA Claire',
+             'position' => 'Environmental Officer', 'institution' => 'REMA'],
+        ]);
+
+        $team = DB::table('inspection_team')->where('inspection_id', $inspection->id)->get();
+
+        $this->assertCount(3, $team, 'Officers picked from the account list were dropped.');
+
+        $this->assertSame(
+            ['NDAYISENGA Jean Bosco', 'MUKAMANA Claire'],
+            $team->pluck('name')->reject(fn ($n) => $n === $lead->name)->values()->all()
+        );
+
+        /* The account supplies what the disabled fields could not send. */
+        $linked = $team->firstWhere('user_id', $second->id);
+        $this->assertSame('Electrical and Mechanical Inspector', $linked->position);
+        $this->assertSame('City of Kigali', $linked->institution);
+
+        /* And somebody with no account keeps their own institution. */
+        $outside = $team->firstWhere('name', 'MUKAMANA Claire');
+        $this->assertNull($outside->user_id);
+        $this->assertSame('REMA', $outside->institution);
+    }
+
+    /** Every officer on the team appears in the report, not only the lead. */
+    public function test_every_team_member_is_listed_in_both_documents(): void
+    {
+        $lead = $this->inspector();
+        $inspection = $this->inspectionWithChecklist($lead);
+
+        foreach ([['NDAYISENGA Jean Bosco', 'Senior Inspector'],
+                  ['MUKAMANA Claire', 'Environmental Officer']] as [$name, $position]) {
+            DB::table('inspection_team')->insert([
+                'inspection_id' => $inspection->id,
+                'name'          => $name,
+                'position'      => $position,
+                'institution'   => 'City of Kigali',
+                'is_lead'       => false,
+                'created_at'    => now(),
+                'updated_at'    => now(),
+            ]);
+        }
+
+        DB::table('inspection_team')->insert([
+            'inspection_id' => $inspection->id,
+            'user_id'       => $lead->id,
+            'name'          => $lead->name,
+            'position'      => 'Inspector',
+            'institution'   => 'City of Kigali',
+            'is_lead'       => true,
+            'created_at'    => now(),
+            'updated_at'    => now(),
+        ]);
+
+        $inspection = $inspection->fresh();
+
+        $pdf  = app(ReportRenderer::class)->pdfHtml($inspection);
+        $word = app(ReportRenderer::class)->html($inspection);
+
+        foreach ([$lead->name, 'NDAYISENGA Jean Bosco', 'MUKAMANA Claire'] as $name) {
+            $this->assertStringContainsString($name, $pdf, "The PDF omits {$name}.");
+            $this->assertStringContainsString($name, $word, "The Word report omits {$name}.");
+        }
+    }
+
+    /** Both documents use the same signature layout, so they read as one report. */
+    public function test_both_documents_use_the_same_signature_headings(): void
+    {
+        $inspection = $this->inspectionWithChecklist($this->inspector());
+
+        $pdf  = app(ReportRenderer::class)->pdfHtml($inspection);
+        $word = app(ReportRenderer::class)->html($inspection);
+
+        foreach (['Prepared by', 'Verified and approved by', 'Job position'] as $heading) {
+            $this->assertStringContainsString($heading, $pdf);
+            $this->assertStringContainsString($heading, $word);
+        }
+    }
+
+    /* ==============================================================
        Photographs are accounted for, always
        ============================================================== */
 

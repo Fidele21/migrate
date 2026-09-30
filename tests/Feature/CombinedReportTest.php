@@ -411,6 +411,100 @@ class CombinedReportTest extends TestCase
         $this->assertMatchesRegularExpression('/MediaBox\s*\[[^\]]*841\.89[^\]]*\]/', $pdf);
     }
 
+    /* ==============================================================
+       The Word working copy
+       ============================================================== */
+
+    /**
+     * Every photograph appears in the Word copy.
+     *
+     * The PDF table shows one per premises, which is what fits. The Word copy
+     * is where the evidence is reviewed, and a photograph left out of it is a
+     * photograph nobody looks at.
+     */
+    public function test_the_word_copy_carries_every_photograph(): void
+    {
+        $one        = $this->officer('UWIKUNDA Idesbald');
+        $inspection = $this->inspection($one, 'Gasabo Filling Station');
+
+        foreach (['front', 'side', 'rear'] as $n => $name) {
+            $canvas = imagecreatetruecolor(1200, 900);
+            imagefilledrectangle($canvas, 0, 0, 1200, 900,
+                imagecolorallocate($canvas, 80 + $n * 40, 120, 160));
+            ob_start();
+            imagejpeg($canvas, null, 85);
+            $jpeg = (string) ob_get_clean();
+            imagedestroy($canvas);
+
+            Storage::disk('public')->put("inspections/{$name}.jpg", $jpeg);
+
+            DB::table('inspection_photos')->insert([
+                'inspection_id' => $inspection->id,
+                'path'          => "inspections/{$name}.jpg",
+                'original_name' => "{$name}.jpg",
+                'caption'       => ucfirst($name) . ' elevation',
+                'sort_order'    => $n,
+                'size_bytes'    => strlen($jpeg),
+                'created_at'    => now(),
+                'updated_at'    => now(),
+            ]);
+        }
+
+        $this->draw($one, [$inspection]);
+
+        $response = $this->actingAs($one)
+            ->get(route('combined.word', CombinedReport::firstOrFail()));
+
+        $response->assertOk();
+        $response->assertHeader('content-type', 'application/msword; charset=UTF-8');
+
+        $html = $response->getContent();
+
+        /* Four: the three in the photographic record, plus the first one
+           again as the table's thumbnail for that premises. */
+        $this->assertSame(4, substr_count($html, 'data:image/jpeg;base64'),
+            'Every photograph should be embedded, not just the first.');
+
+        foreach (['Front elevation', 'Side elevation', 'Rear elevation'] as $caption) {
+            $this->assertStringContainsString($caption, $html);
+        }
+
+        $this->assertStringContainsString('Photographic record', $html);
+        $this->assertStringContainsString('1 of 3', $html);
+        $this->assertStringContainsString('3 of 3', $html);
+    }
+
+    /** Landscape, with the City's mark and both signature blocks. */
+    public function test_the_word_copy_is_a_complete_document(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $this->draw($one, [$this->inspection($one, 'Gasabo Filling Station')]);
+
+        $html = $this->actingAs($one)
+            ->get(route('combined.word', CombinedReport::firstOrFail()))
+            ->getContent();
+
+        $this->assertStringContainsString('A4 landscape', $html);
+        $this->assertStringContainsString('CITY OF KIGALI', $html);
+        $this->assertStringContainsString('Inspection Unit', $html);
+        $this->assertStringContainsString('Prepared by', $html);
+        $this->assertStringContainsString('Verified and approved by', $html);
+        $this->assertStringContainsString('Gasabo Filling Station', $html);
+    }
+
+    /** The Word copy is never the sealed file, whatever the report's state. */
+    public function test_the_word_copy_says_it_is_a_working_copy(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $this->draw($one, [$this->inspection($one, 'Gasabo Filling Station')]);
+
+        $html = $this->actingAs($one)
+            ->get(route('combined.word', CombinedReport::firstOrFail()))
+            ->getContent();
+
+        $this->assertStringContainsString('not signed', $html);
+    }
+
     public function test_a_draft_says_it_is_not_signed(): void
     {
         $one = $this->officer('UWIKUNDA Idesbald');

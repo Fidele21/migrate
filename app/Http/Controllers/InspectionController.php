@@ -1080,7 +1080,21 @@ class InspectionController extends Controller
         $inspection->team()->delete();
 
         foreach ($team as $i => $member) {
-            $name = trim((string) ($member['name'] ?? ''));
+            $userId = $member['user_id'] ?? null;
+
+            /* An officer chosen from the account list submits no name: the
+               form hides that input and disables position and institution,
+               and a disabled input is not sent at all. Skipping on an empty
+               name therefore dropped every colleague picked from the list
+               and kept only people typed in by hand - which is why reports
+               were coming out naming one officer where a team had attended.
+
+               The account is the better source anyway: it carries the
+               official spelling of the name and the position of record. */
+            $account = $userId ? \App\Models\User::find($userId) : null;
+
+            $name = trim((string) ($member['name'] ?? '')) ?: (string) $account?->name;
+
             if ($name === '') {
                 continue;
             }
@@ -1097,9 +1111,12 @@ class InspectionController extends Controller
 
                    Null where the name is not an account, which is the honest
                    answer for a contractor or another institution's officer. */
-                'user_id'       => $member['user_id'] ?? $this->accountNamed($name),
-                'position'      => $member['position'] ?? null,
-                'institution'   => $member['institution'] ?? 'City of Kigali',
+                'user_id'       => $account?->id ?? $this->accountNamed($name),
+                /* From the account where it came from one, because the form
+                   disables those fields for an account-chosen officer and a
+                   disabled field submits nothing. */
+                'position'      => ($member['position'] ?? null) ?: ($account?->position ?: null),
+                'institution'   => ($member['institution'] ?? null) ?: 'City of Kigali',
                 'is_lead'       => $i === 0,
             ]);
         }

@@ -58,6 +58,7 @@
   .mark{width:40px;height:40px;background:var(--primary);display:flex;align-items:center;
         justify-content:center;font-family:var(--f-head);font-weight:800;font-size:14px;
         color:var(--white);flex-shrink:0}
+  .mark-img{width:42px;height:42px;object-fit:contain;flex-shrink:0;display:block}
   .brand h1{font-family:var(--f-head);font-size:17px;font-weight:800;color:var(--primary);
             letter-spacing:-.5px;line-height:1.2}
   .brand p{font-family:var(--f-head);font-size:10px;color:var(--tertiary);
@@ -391,7 +392,14 @@
       <span class="bars"><i></i><i></i><i></i></span><span class="lbl">Menu</span>
     </button>
     <a href="{{ route('dashboard') }}" class="brand">
-      <div class="mark">CoK</div>
+      {{-- The City's own mark where it is available, and the lettered square
+           as a fallback, so an installation without the artwork still has a
+           brand rather than a gap. --}}
+      @if($cokLogo = \App\Services\Branding::url())
+        <img src="{{ $cokLogo }}" alt="City of Kigali" class="mark-img">
+      @else
+        <div class="mark">CoK</div>
+      @endif
       <div><h1>Inspection Data Management System</h1><p>City of Kigali</p></div>
     </a>
   </div>

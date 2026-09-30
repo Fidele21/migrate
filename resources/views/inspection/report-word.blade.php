@@ -63,9 +63,14 @@
   .rf-total { text-align: right; font-weight: bold; background: #f2f4f7; color: #B71C1C; }
   .rf-warn { font-size: 9pt; color: #8A6D00; font-style: italic; margin-bottom: 8pt; }
 
-  .sigs { width: 100%; margin-top: 34pt; }
-  .sigs td { border: none; width: 25%; padding-right: 12pt; vertical-align: bottom; }
-  .sigline { border-bottom: 0.75pt solid #7d848f; height: 34pt; }
+  /* Name, job position, signature — the columns the unit uses on paper.
+     The old three-across grid stranded a fourth officer on a line of its
+     own and gave a signature nowhere consistent to sit. */
+  table.sig-table { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin-bottom: 4pt; }
+  table.sig-table th { border: 0.5pt solid #c9ced6; background: #f2f4f7; padding: 4.5pt 6pt;
+                       text-align: left; font-size: 8pt; color: #606874; }
+  table.sig-table td { border: 0.5pt solid #c9ced6; padding: 6pt; vertical-align: top; }
+  .sigline { border-bottom: 0.75pt solid #7d848f; height: 26pt; }
   .signame { font-family: "Montserrat", sans-serif; font-size: 9.5pt; font-weight: bold;
              color: #333333; padding-top: 4pt; }
   .sigrole { font-size: 8pt; font-weight: bold; color: #34A8DB; letter-spacing: 0.4pt;
@@ -147,11 +152,24 @@
   };
 @endphp
 
-<div class="lh">
-  <div class="rep">REPUBLIC OF RWANDA</div>
-  <div class="city">CITY OF KIGALI</div>
-  <div class="unit">Inspection Unit &mdash; {{ $unitName }} Inspection</div>
-</div>
+{{-- Embedded rather than linked: a Word file opened on another machine
+     cannot reach an image on this server. --}}
+@php $mark = \App\Services\Branding::embedded(); @endphp
+
+<table class="lh" style="width:100%;border:none">
+  <tr>
+    <td style="border:none;width:62pt;vertical-align:middle">
+      @if($mark)
+        <img src="{{ $mark }}" width="56" height="56" alt="City of Kigali">
+      @endif
+    </td>
+    <td style="border:none;vertical-align:middle">
+      <div class="rep">REPUBLIC OF RWANDA</div>
+      <div class="city">CITY OF KIGALI</div>
+      <div class="unit">Inspection Unit &mdash; {{ $unitName }} Inspection</div>
+    </td>
+  </tr>
+</table>
 
 <h1>INSPECTION REPORT</h1>
 <div class="ref">
@@ -733,121 +751,118 @@
   };
 @endphp
 
-<table class="sigs">
-@foreach($chunks as $chunk)
-  <tr>
-    @foreach($chunk as $m)
-      @php
-        /* Preferring the linked account: matching on name alone fails
-           whenever a name is recorded differently from the account,
-           which is exactly how several officers went unlinked. */
-        $signer = ($m->user_id ?? null)
-            ? \App\Models\User::find($m->user_id)
-            : \App\Models\User::where('name', $m->name)->first();
-      @endphp
-      @php
-        /* Present only where this officer has signed this report.
+{{-- Prepared by: every officer on the team, one row each.
 
-           The ink shown is the ink they signed with: signature_path on the
-           signature row is what was captured at the moment of signing, and
-           an officer who drew their signature then has no registered image
-           at all - reading only the account's image left those reports
-           blank. The account's image is the fallback, for signatures made
-           before the signing record kept its own copy. */
-        $signature = $signer ? $reportSignatures->get($signer->id) : null;
-        $ink       = $signature
-            ? ($inlineSignature($signature->signature_path)
-                ?? $inlineSignature($signer->signature_path))
-            : null;
-      @endphp
-      <td style="width:33%">
+     Laid out as a table with the columns the unit uses on paper - name, job
+     position, signature - rather than a grid of three across. The grid put
+     three officers on a line and left a fourth stranded, and it gave a
+     signature nowhere consistent to sit. --}}
+<p style="font-size:9.5pt;margin:0 0 6pt"><strong>Prepared by:</strong>
+  <span style="color:#606874">(the team that conducted this inspection)</span></p>
+
+<table class="sig-table">
+  <tr>
+    <th style="width:34%">Name</th>
+    <th style="width:30%">Job position</th>
+    <th style="width:36%">Signature</th>
+  </tr>
+  @foreach($team as $m)
+    @php
+      /* Preferring the linked account: matching on name alone fails whenever
+         a name is recorded differently from the account. */
+      $signer = ($m->user_id ?? null)
+          ? \App\Models\User::find($m->user_id)
+          : \App\Models\User::whereRaw('LOWER(TRIM(name)) = ?',
+                [mb_strtolower(trim($m->name))])->first();
+
+      $signature = $signer ? $reportSignatures->get($signer->id) : null;
+
+      /* The ink they signed with, not whatever their account holds today. */
+      $ink = $signature
+          ? ($inlineSignature($signature->signature_path)
+              ?? $inlineSignature($signer?->signature_path))
+          : null;
+    @endphp
+    <tr>
+      <td>
+        <span class="signame">{{ $m->name }}</span>@if($m->is_lead ?? false) <span class="siginst">(lead)</span>@endif
+        @if(($m->institution ?? 'City of Kigali') !== 'City of Kigali')
+          <br><span class="siginst">{{ $m->institution }}</span>
+        @endif
+      </td>
+      <td><span class="sigrole">{{ $m->position ?: 'Inspector' }}</span></td>
+      <td style="height:44pt">
         @if($ink)
           <img src="{{ $ink }}" width="120" height="38" alt="Signature of {{ $m->name }}">
         @else
-          {{-- Nothing signed yet: a rule to sign by hand, as before. --}}
-          <div style="height:38pt"></div>
+          <div class="sigline"></div>
         @endif
-        <div class="sigline"></div>
-        <div class="signame">{{ $m->name }}</div>
-        <div class="sigrole">{{ $m->position ?: 'Inspector' }}</div>
-        @if($m->institution)<div class="siginst">{{ $m->institution }}</div>@endif
         @if($signature)
+          {{-- Said whether or not there is ink: a signature given without a
+               registered image is still a signature, and a blank cell would
+               read as an officer who had not signed. --}}
           <div class="siginst">
-            Signed {{ $signature->signed_at?->format('j M Y') }}@if($signature->signature_method === 'certificate') · certificate @endif
+            Signed {{ $signature->signed_at?->format('j M Y') }}@if($signature->signature_method === 'certificate') &middot; digital certificate @endif
           </div>
         @endif
       </td>
-    @endforeach
-    @for($i = $chunk->count(); $i < 3; $i++)<td></td>@endfor
-  </tr>
-@endforeach
-
-  <tr><td colspan="3" style="height:22pt"></td></tr>
-
-  @php
-    /* Whoever signed this report without being on the team that carried out
-       the inspection - a Senior Inspector who verified it, a Director who
-       approved it. The grid above is built from the team, so before this
-       block their signature was recorded in the platform and appeared
-       nowhere on the report they had signed. */
-    $teamIds = $team->pluck('user_id')->filter()
-        ->merge($team->pluck('name')->filter()->map(
-            fn ($n) => \App\Models\User::where('name', $n)->value('id')
-        ))->filter()->unique();
-
-    $others = $reportSignatures->reject(fn ($s) => $teamIds->contains($s->signer_id))->values();
-  @endphp
-
-  @if($others->count())
-    <tr>
-      <td colspan="3">
-        <div style="font-size:9.5pt;margin-bottom:8pt">Verified and approved:</div>
-      </td>
     </tr>
-    @foreach($others->chunk(3) as $chunk)
+  @endforeach
+</table>
+
+@php
+  /* Whoever signed without being on the team - a Senior Inspector who
+     verified it, a Director who approved it. */
+  $teamIds = $team->pluck('user_id')->filter()
+      ->merge($team->pluck('name')->filter()->map(
+          fn ($n) => \App\Models\User::whereRaw('LOWER(TRIM(name)) = ?',
+                        [mb_strtolower(trim($n))])->value('id')
+      ))->filter()->unique();
+
+  $others = $reportSignatures->reject(fn ($s) => $teamIds->contains($s->signer_id))->values();
+@endphp
+
+<p style="font-size:9.5pt;margin:14pt 0 6pt"><strong>Verified and approved by:</strong></p>
+
+<table class="sig-table">
+  <tr>
+    <th style="width:34%">Name</th>
+    <th style="width:30%">Job position</th>
+    <th style="width:36%">Signature</th>
+  </tr>
+  @if($others->count())
+    @foreach($others as $s)
+      @php
+        $signer = \App\Models\User::find($s->signer_id);
+        $ink    = $inlineSignature($s->signature_path)
+                    ?? $inlineSignature($signer?->signature_path);
+      @endphp
       <tr>
-        @foreach($chunk as $s)
-          @php
-            $signer = \App\Models\User::find($s->signer_id);
-            $ink    = $inlineSignature($s->signature_path)
-                        ?? $inlineSignature($signer?->signature_path);
-          @endphp
-          <td style="width:33%">
-            @if($ink)
-              <img src="{{ $ink }}" width="120" height="38" alt="Signature of {{ $s->signer_name }}">
-            @else
-              <div style="height:38pt"></div>
-            @endif
+        <td><span class="signame">{{ $s->signer_name }}</span></td>
+        <td><span class="sigrole">{{ $s->signer_role ?: 'Director of Inspection Unit' }}</span></td>
+        <td style="height:44pt">
+          @if($ink)
+            <img src="{{ $ink }}" width="120" height="38" alt="Signature of {{ $s->signer_name }}">
+          @else
             <div class="sigline"></div>
-            <div class="signame">{{ $s->signer_name }}</div>
-            <div class="sigrole">{{ $s->signer_role ?: 'Officer' }}</div>
-            <div class="siginst">
-              Signed {{ $s->signed_at?->format('j M Y') }}@if($s->signature_method === 'certificate') · certificate @endif
-            </div>
-          </td>
-        @endforeach
-        @for($i = $chunk->count(); $i < 3; $i++)<td></td>@endfor
+          @endif
+          <div class="siginst">
+            Signed {{ $s->signed_at?->format('j M Y') }}@if($s->signature_method === 'certificate') &middot; digital certificate @endif
+          </div>
+        </td>
       </tr>
     @endforeach
   @else
-    {{-- Nobody has approved it yet: the rule to sign by hand, as before. --}}
+    {{-- Nobody has approved it yet: a ruled line to sign by hand. --}}
     <tr>
-      <td colspan="3">
-        <div style="font-size:9.5pt;margin-bottom:8pt">Verified and approved:</div>
-      </td>
-    </tr>
-    <tr>
-      <td style="width:33%">
-        <div class="sigline"></div>
-        <div class="signame">{{ $director?->name ?? '' }}</div>
-        <div class="sigrole">Director of Inspection Unit</div>
-        <div class="siginst">{{ $inspection->entity->district }} District</div>
-      </td>
-      <td></td>
-      <td></td>
+      <td><span class="signame">{{ $director?->name ?? '' }}</span></td>
+      <td><span class="sigrole">Director of Inspection Unit</span><br>
+          <span class="siginst">{{ $inspection->entity->district }} District</span></td>
+      <td style="height:44pt"><div class="sigline"></div></td>
     </tr>
   @endif
 </table>
+
 
 <div class="foot">
   Generated by the City of Kigali Digital Inspection Platform on

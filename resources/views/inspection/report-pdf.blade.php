@@ -117,9 +117,12 @@
 @endphp
 
 @php
-  /* The City's letterhead, embedded: a PDF read on another machine cannot
-     fetch anything from this server. */
-  $letterhead = $inline('branding/letterhead.png');
+  /* Embedded, because a PDF read on another machine cannot fetch anything
+     from this server. The City's mark ships with the code; the wide
+     letterhead artwork is optional and only used where an installation has
+     uploaded one. */
+  $mark       = \App\Services\Branding::embedded();
+  $letterhead = \App\Services\Branding::letterhead();
 @endphp
 
 <style>
@@ -149,11 +152,19 @@
 
 @if($letterhead)
   <img src="{{ $letterhead }}" width="520">
+  <div class="unit">Inspection Unit &mdash; {{ $unitName }} Inspection</div>
 @else
-  <div class="rep">REPUBLIC OF RWANDA</div>
-  <div class="city">CITY OF KIGALI</div>
+  <table border="0" cellpadding="0">
+    <tr>
+      <td width="14%">@if($mark) <img src="{{ $mark }}" width="56"> @endif</td>
+      <td width="86%">
+        <div class="rep">REPUBLIC OF RWANDA</div>
+        <div class="city">CITY OF KIGALI</div>
+        <div class="unit">Inspection Unit &mdash; {{ $unitName }} Inspection</div>
+      </td>
+    </tr>
+  </table>
 @endif
-<div class="unit">Inspection Unit &mdash; {{ $unitName }} Inspection</div>
 
 <h1>INSPECTION REPORT</h1>
 
@@ -607,13 +618,11 @@
      photographs: an officer signs for the whole report, evidence included,
      so their name belongs after what they are attesting to rather than
      before it. --}}
-<h2>{{ $sSign }}. Inspection team and signatures</h2>
-
-<p class="small">This inspection was conducted by the officers named below. A signature is
-shown against each officer who has signed this report; where a signature is absent the
-officer has not yet signed.</p>
+<h2>{{ $sSign }}. Signatures</h2>
 
 @php
+  /* The same shape as the Word report: name, job position, signature. The
+     two documents are the same report and must read as one. */
   $team = $inspection->team->count() ? $inspection->team : collect([(object) [
       'name'        => $inspection->inspector_name,
       'position'    => 'Inspector',
@@ -622,88 +631,107 @@ officer has not yet signed.</p>
       'is_lead'     => true,
   ]]);
 
-  /* One row per person, whether they are on the team, signed without being
-     on it, or both - built first so the table below is only presentation. */
-  $rows = [];
-
-  foreach ($team as $m) {
-      $person = ($m->user_id ?? null)
+  $accountFor = function ($m) {
+      return ($m->user_id ?? null)
           ? \App\Models\User::find($m->user_id)
-          : \App\Models\User::where('name', $m->name)->first();
-
-      $signature = $person ? $signatures->get($person->id) : null;
-
-      $rows[] = [
-          'name'        => $m->name,
-          'role'        => $m->position ?: 'Inspector',
-          'institution' => $m->institution ?: 'City of Kigali',
-          'lead'        => (bool) ($m->is_lead ?? false),
-          'signature'   => $signature,
-          'ink'         => $signature
-              ? ($inline($signature->signature_path, 500_000)
-                  ?? $inline($person?->signature_path, 500_000))
-              : null,
-          'signer_id'   => $person?->id,
-      ];
-  }
-
-  /* Whoever signed without being on the team - a Director approving it, a
-     Senior Inspector verifying it. Before they were listed here their
-     signature was recorded and appeared nowhere on the document. */
-  $listed = collect($rows)->pluck('signer_id')->filter()->unique();
-
-  foreach ($signatures->reject(fn ($s) => $listed->contains($s->signer_id)) as $s) {
-      $person = \App\Models\User::find($s->signer_id);
-
-      $rows[] = [
-          'name'        => $s->signer_name,
-          'role'        => $s->signer_role ?: 'Approving officer',
-          'institution' => 'City of Kigali',
-          'lead'        => false,
-          'signature'   => $s,
-          'ink'         => $inline($s->signature_path, 500_000)
-                            ?? $inline($person?->signature_path, 500_000),
-          'signer_id'   => $person?->id,
-      ];
-  }
+          : \App\Models\User::whereRaw('LOWER(TRIM(name)) = ?',
+                [mb_strtolower(trim($m->name))])->first();
+  };
 @endphp
 
-<table border="1" cellpadding="3">
+<p class="small"><b>Prepared by:</b> the team that conducted this inspection.</p>
+
+<table border="1" cellpadding="4">
   <tr>
-    <th width="30%">Name and role</th>
-    <th width="22%">Institution</th>
-    <th width="26%">Signature</th>
-    <th width="22%">Signed</th>
+    <th width="34%">Name</th>
+    <th width="30%">Job position</th>
+    <th width="36%">Signature</th>
   </tr>
-  @foreach($rows as $r)
+  @foreach($team as $m)
+    @php
+      $person    = $accountFor($m);
+      $signature = $person ? $signatures->get($person->id) : null;
+      $ink       = $signature
+          ? ($inline($signature->signature_path, 500_000)
+              ?? $inline($person?->signature_path, 500_000))
+          : null;
+    @endphp
     <tr>
       <td>
-        <span class="signame">{{ $r['name'] }}</span> @if($r['lead']) <span class="small">(lead)</span> @endif
-        <br><span class="sigrole">{{ $r['role'] }}</span>
-      </td>
-      <td class="small">{{ $r['institution'] }}</td>
-      <td align="center">
-        @if($r['ink'])
-          <img src="{{ $r['ink'] }}" width="110">
-        @elseif($r['signature'])
-          <span class="small">Signed without a signature image</span>
-        @else
-          &nbsp;
+        <span class="signame">{{ $m->name }}</span>@if($m->is_lead ?? false) <span class="small">(lead)</span> @endif
+        @if(($m->institution ?? 'City of Kigali') !== 'City of Kigali')
+          <br><span class="small">{{ $m->institution }}</span>
         @endif
       </td>
-      <td class="small">
-        @if($r['signature'])
-          {{ $r['signature']->signed_at?->format('j M Y, H:i') }}
-          @if($r['signature']->signature_method === 'certificate')
-            <br>with a digital certificate
-          @endif
+      <td><span class="sigrole">{{ $m->position ?: 'Inspector' }}</span></td>
+      <td>
+        @if($ink)
+          <img src="{{ $ink }}" width="120">
         @else
-          Not signed
+          <div class="small">&nbsp;<br>&nbsp;</div>
+        @endif
+        @if($signature)
+          {{-- Said whether or not there is ink: a signature given without a
+               registered image is still a signature, and a blank cell would
+               read as an officer who had not signed. --}}
+          <div class="small">
+            Signed {{ $signature->signed_at?->format('j M Y') }}@if($signature->signature_method === 'certificate') &middot; digital certificate @endif
+          </div>
         @endif
       </td>
     </tr>
   @endforeach
 </table>
+
+@php
+  $teamIds = $team->pluck('user_id')->filter()
+      ->merge($team->pluck('name')->filter()->map(
+          fn ($nm) => \App\Models\User::whereRaw('LOWER(TRIM(name)) = ?',
+                        [mb_strtolower(trim($nm))])->value('id')))
+      ->filter()->unique();
+
+  $others = $signatures->reject(fn ($s) => $teamIds->contains($s->signer_id))->values();
+@endphp
+
+<p class="small"><b>Verified and approved by:</b></p>
+
+<table border="1" cellpadding="4">
+  <tr>
+    <th width="34%">Name</th>
+    <th width="30%">Job position</th>
+    <th width="36%">Signature</th>
+  </tr>
+  @if($others->count())
+    @foreach($others as $s)
+      @php
+        $person = \App\Models\User::find($s->signer_id);
+        $ink    = $inline($s->signature_path, 500_000) ?? $inline($person?->signature_path, 500_000);
+      @endphp
+      <tr>
+        <td><span class="signame">{{ $s->signer_name }}</span></td>
+        <td><span class="sigrole">{{ $s->signer_role ?: 'Director of Inspection Unit' }}</span></td>
+        <td>
+          @if($ink)
+            <img src="{{ $ink }}" width="120">
+          @else
+            <div class="small">&nbsp;<br>&nbsp;</div>
+          @endif
+          <div class="small">
+            Signed {{ $s->signed_at?->format('j M Y') }}@if($s->signature_method === 'certificate') &middot; digital certificate @endif
+          </div>
+        </td>
+      </tr>
+    @endforeach
+  @else
+    <tr>
+      <td><span class="signame">{{ $director?->name ?? '' }}</span></td>
+      <td><span class="sigrole">Director of Inspection Unit</span><br>
+          <span class="small">{{ $e?->district }} District</span></td>
+      <td><div class="small">&nbsp;<br>&nbsp;</div></td>
+    </tr>
+  @endif
+</table>
+
 
 <br>
 <hr>

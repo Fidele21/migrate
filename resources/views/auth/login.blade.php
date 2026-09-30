@@ -57,6 +57,10 @@
   .mark{width:56px;height:56px;background:var(--white);display:flex;align-items:center;
         justify-content:center;font-family:var(--f-head);font-weight:800;font-size:17px;
         color:var(--primary);flex-shrink:0}
+  /* On white, so the mark reads on the dark identity panel as it does on the
+     City's own stationery. */
+  .mark-img{width:60px;height:60px;object-fit:contain;flex-shrink:0;display:block;
+            background:var(--white);padding:4px;border-radius:2px}
   .brand .rep{font-family:var(--f-head);font-size:10px;font-weight:600;letter-spacing:2.4px;
               text-transform:uppercase;opacity:.85}
   .brand .city{font-family:var(--f-head);font-size:21px;font-weight:800;line-height:1.2}
@@ -139,7 +143,11 @@
   {{-- ---------- Identity ---------- --}}
   <aside class="side">
     <div class="brand">
-      <div class="mark">CoK</div>
+      @if($cokLogo = \App\Services\Branding::url())
+        <img src="{{ $cokLogo }}" alt="City of Kigali" class="mark-img">
+      @else
+        <div class="mark">CoK</div>
+      @endif
       <div>
         <div class="rep">Republic of Rwanda</div>
         <div class="city">Kigali City</div>

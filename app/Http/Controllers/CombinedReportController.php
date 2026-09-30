@@ -312,6 +312,34 @@ class CombinedReportController extends Controller
     }
 
     /**
+     * The working copy, in Word.
+     *
+     * A unit that must add a paragraph or correct a name before sending the
+     * report on should not have to ask for it to be regenerated. Every
+     * photograph appears here rather than one per premises: a working copy is
+     * where the evidence is reviewed, and a photograph left out of it is a
+     * photograph nobody looks at.
+     *
+     * Always generated, never the sealed file — the sealed PDF is the record,
+     * and a Word document that claimed to be it would be editable evidence.
+     */
+    public function word(CombinedReport $combined)
+    {
+        $combined->load(['inspections.entity', 'inspections.photos', 'inspections.answers.item',
+                         'inspections.faults.fault', 'inspections.team', 'signatures.signer',
+                         'district']);
+
+        $name = 'Combined-Report-'
+              . preg_replace('/[^A-Za-z0-9]+/', '-', (string) ($combined->title ?: 'report'))
+              . '-' . ($combined->period_from?->format('Y-m') ?? 'period') . '.doc';
+
+        return response(view('combined.report-word', ['report' => $combined])->render(), 200, [
+            'Content-Type'        => 'application/msword; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $name . '"',
+        ]);
+    }
+
+    /**
      * Which signature, if any, this person owes.
      *
      * An officer who took part in the work signs as an inspector. Otherwise

@@ -21,6 +21,9 @@
   <div class="head-actions">
     <a href="{{ route('combined.download', $report) }}" target="_blank" rel="noopener"
        class="btn btn-primary">{{ $sealed ? 'Open signed PDF' : 'View report' }}</a>
+    {{-- The Word copy is for working on: it carries every photograph, and it
+         is never the sealed file, which stays the record. --}}
+    <a href="{{ route('combined.word', $report) }}" class="btn btn-ghost">Export Word</a>
     <a href="{{ route('combined.index') }}" class="btn btn-ghost">All combined reports</a>
   </div>
 </div>
