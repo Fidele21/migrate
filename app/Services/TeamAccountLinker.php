@@ -124,6 +124,52 @@ class TeamAccountLinker
         return $done;
     }
 
+    /**
+     * Link every unlinked row carrying this name to a named account.
+     *
+     * For the cases no rule should decide: "BIMENYIMANA Erneste" and
+     * "BIMENYIMANA Ernest" are one officer, and only somebody who knows the
+     * unit can say so. Matching that automatically would mean accepting names
+     * that differ by a letter, and two Rwandan surnames can differ by a letter
+     * and belong to two people.
+     *
+     * Compared on the normalised name, so one instruction covers the same
+     * misspelling however it was capitalised or spaced.
+     *
+     * @return array{rows: int, matched: Collection<int, object>}
+     */
+    public function rowsNamed(string $name): Collection
+    {
+        $target = $this->normalise($name);
+
+        return DB::table('inspection_team')
+            ->whereNull('user_id')
+            ->get()
+            ->filter(fn ($row) => $this->normalise((string) $row->name) === $target)
+            ->values();
+    }
+
+    /**
+     * Apply a name told to us rather than worked out.
+     *
+     * @param  Collection<int, object>  $rows
+     */
+    public function linkTo(Collection $rows, User $account): int
+    {
+        $done = 0;
+
+        DB::transaction(function () use ($rows, $account, &$done) {
+            foreach ($rows as $row) {
+                $done += DB::table('inspection_team')
+                    ->where('id', $row->id)
+                    ->whereNull('user_id')
+                    ->update(['user_id' => $account->id]);
+            }
+        });
+
+        return $done;
+    }
+
     /** @return Collection<int, array{name:string,rows:int,accounts:mixed}> */
     private function group(Collection $rows): Collection
     {

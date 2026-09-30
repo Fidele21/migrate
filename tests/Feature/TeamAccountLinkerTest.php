@@ -316,6 +316,94 @@ class TeamAccountLinkerTest extends TestCase
     }
 
     /* ==============================================================
+       Linking a misspelled name, on somebody's say-so
+       ============================================================== */
+
+    /**
+     * A name spelled differently is never matched automatically.
+     *
+     * "BIMENYIMANA Erneste" and "BIMENYIMANA Ernest" are one officer, but a
+     * rule that accepted them would accept any two names a letter apart, and
+     * two Rwandan surnames can be a letter apart and belong to two people.
+     */
+    public function test_a_misspelled_name_is_not_matched_automatically(): void
+    {
+        $this->account('BIMENYIMANA Ernest');
+        $row = $this->teamRow('BIMENYIMANA Erneste');
+
+        $this->linker()->apply($this->linker()->preview()['link']);
+
+        $this->assertNull(DB::table('inspection_team')->where('id', $row)->value('user_id'));
+    }
+
+    public function test_a_misspelled_name_can_be_linked_deliberately(): void
+    {
+        $officer = $this->account('BIMENYIMANA Ernest');
+        $row     = $this->teamRow('BIMENYIMANA Erneste');
+
+        $this->artisan('team:link-name "BIMENYIMANA Erneste" ' . $officer->email . ' --commit')
+            ->expectsConfirmation('Link 1 rows to BIMENYIMANA Ernest?', 'yes')
+            ->assertSuccessful();
+
+        $this->assertSame($officer->id,
+            DB::table('inspection_team')->where('id', $row)->value('user_id'));
+    }
+
+    /** One instruction covers the same misspelling however it was written. */
+    public function test_linking_a_name_covers_its_spacing_and_case(): void
+    {
+        $officer = $this->account('BIMENYIMANA Ernest');
+
+        $a = $this->teamRow('BIMENYIMANA Erneste');
+        $b = $this->teamRow('bimenyimana  ERNESTE');
+
+        $this->artisan('team:link-name "BIMENYIMANA Erneste" ' . $officer->email . ' --commit')
+            ->expectsConfirmation('Link 2 rows to BIMENYIMANA Ernest?', 'yes')
+            ->assertSuccessful();
+
+        foreach ([$a, $b] as $row) {
+            $this->assertSame($officer->id,
+                DB::table('inspection_team')->where('id', $row)->value('user_id'));
+        }
+    }
+
+    public function test_linking_a_name_reports_before_writing(): void
+    {
+        $officer = $this->account('BIMENYIMANA Ernest');
+        $row     = $this->teamRow('BIMENYIMANA Erneste');
+
+        $this->artisan('team:link-name "BIMENYIMANA Erneste" ' . $officer->email)
+            ->expectsOutputToContain('Nothing was written')
+            ->assertSuccessful();
+
+        $this->assertNull(DB::table('inspection_team')->where('id', $row)->value('user_id'));
+    }
+
+    public function test_linking_a_name_refuses_an_unknown_account(): void
+    {
+        $this->teamRow('BIMENYIMANA Erneste');
+
+        $this->artisan('team:link-name "BIMENYIMANA Erneste" nobody@example.com --commit')
+            ->assertFailed();
+    }
+
+    /** An already-linked row is not re-pointed at somebody else. */
+    public function test_linking_a_name_leaves_linked_rows_alone(): void
+    {
+        $right = $this->account('BIMENYIMANA Ernest');
+        $other = $this->account('Somebody Else');
+
+        $row = $this->teamRow('BIMENYIMANA Erneste');
+        DB::table('inspection_team')->where('id', $row)->update(['user_id' => $other->id]);
+
+        $this->artisan('team:link-name "BIMENYIMANA Erneste" ' . $right->email . ' --commit')
+            ->assertSuccessful();
+
+        $this->assertSame($other->id,
+            DB::table('inspection_team')->where('id', $row)->value('user_id'));
+    }
+
+    /* ==============================================================
        What it is for
        ============================================================== */
 
