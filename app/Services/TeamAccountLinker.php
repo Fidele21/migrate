@@ -137,9 +137,50 @@ class TeamAccountLinker
             ->values();
     }
 
+    /**
+     * Titles written before a name, which are not part of it.
+     *
+     * "Eng. IGIHOZO Honorine" and "IGIHOZO Honorine" are one officer, and on
+     * the live platform that difference alone stranded 47 team rows. Only
+     * titles actually seen in the register are listed: inventing a longer
+     * list would widen what the matcher accepts for no gain.
+     *
+     * Police ranks are here because the register uses them, not because those
+     * officers are expected to have accounts - most do not, and stripping the
+     * rank simply lets the name be judged on its own.
+     */
+    private const TITLES = [
+        'eng', 'engineer', 'dr', 'prof', 'mr', 'mrs', 'ms', 'miss', 'hon',
+        'sgt', 'cpl', 'insp', 'aip', 'cip', 'ssp', 'asp',
+    ];
+
+    /**
+     * A name reduced to what identifies the person.
+     *
+     * Case, spacing, accents and a leading title are all ways the same name
+     * gets written by different people on different days. None of them makes
+     * it a different officer, and each of them was keeping real officers
+     * unlinked: the accent in "MUKAMARIZA AIMÉE" alone accounted for 15 rows.
+     *
+     * What this does not do is guess. Two names that reduce to the same thing
+     * still only link when exactly one account carries it.
+     */
     private function normalise(string $name): string
     {
-        return trim(mb_strtolower(preg_replace('/\s+/', ' ', $name) ?? ''));
+        $flat = mb_strtolower(trim(preg_replace('/\s+/', ' ', $name) ?? ''));
+
+        /* É and E are the same letter for this purpose. Str::ascii carries a
+           transliteration table, where iconv depends on the machine's locale
+           and quietly does nothing on some of them. */
+        $flat = mb_strtolower(\Illuminate\Support\Str::ascii($flat));
+
+        /* A title must be followed by a dot or a space, or "Engelbert" would
+           lose its first three letters. */
+        $titles = implode('|', self::TITLES);
+
+        $flat = preg_replace('/^(' . $titles . ')(\.|\s)+\s*/', '', $flat) ?? $flat;
+
+        return trim(preg_replace('/\s+/', ' ', $flat) ?? '');
     }
 
     private function sorted(string $name): string

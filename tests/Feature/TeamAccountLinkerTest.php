@@ -125,6 +125,65 @@ class TeamAccountLinkerTest extends TestCase
             DB::table('inspection_team')->where('id', $row)->value('user_id'));
     }
 
+    /**
+     * A title written before a name is not part of the name.
+     *
+     * On the live platform "Eng. IGIHOZO Honorine" and "Eng.IGIHOZO Honorine"
+     * were 47 rows of one officer that would not link, while plain
+     * "IGIHOZO Honorine" linked perfectly well.
+     */
+    public function test_a_title_before_the_name_does_not_prevent_a_match(): void
+    {
+        $officer = $this->account('IGIHOZO Honorine');
+
+        $spaced  = $this->teamRow('Eng. IGIHOZO Honorine');
+        $tight   = $this->teamRow('Eng.IGIHOZO Honorine');
+        $ranked  = $this->teamRow('SGT IGIHOZO Honorine');
+
+        $this->linker()->apply($this->linker()->preview()['link']);
+
+        foreach ([$spaced, $tight, $ranked] as $row) {
+            $this->assertSame($officer->id,
+                DB::table('inspection_team')->where('id', $row)->value('user_id'));
+        }
+    }
+
+    /**
+     * An accent is not a different person.
+     *
+     * "MUKAMARIZA AIMÉE" and "MUKAMARIZA Aimee" are one officer, and that one
+     * character accounted for 15 unlinked rows.
+     */
+    public function test_an_accent_does_not_prevent_a_match(): void
+    {
+        $officer = $this->account('MUKAMARIZA Aimee');
+        $row     = $this->teamRow('MUKAMARIZA AIMÉE');
+
+        $this->linker()->apply($this->linker()->preview()['link']);
+
+        $this->assertSame($officer->id,
+            DB::table('inspection_team')->where('id', $row)->value('user_id'));
+    }
+
+    /**
+     * A name that merely begins with a title's letters keeps them.
+     *
+     * Stripping "eng" from "Engelbert" would leave "elbert" and could link
+     * two unrelated people, so a title only counts when a dot or a space
+     * follows it.
+     */
+    public function test_a_name_beginning_with_a_titles_letters_is_untouched(): void
+    {
+        $engelbert = $this->account('Engelbert MUKAMA');
+        $row       = $this->teamRow('Engelbert MUKAMA');
+
+        $this->linker()->apply($this->linker()->preview()['link']);
+
+        $this->assertSame($engelbert->id,
+            DB::table('inspection_team')->where('id', $row)->value('user_id'),
+            'The name should still match itself, not a clipped version of it.');
+    }
+
     /* ==============================================================
        What it refuses
        ============================================================== */
