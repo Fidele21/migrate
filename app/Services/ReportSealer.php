@@ -58,12 +58,20 @@ class ReportSealer
      * @param  string  $password  the sealing officer's, held only long enough
      *                            to sign. Never stored, never logged.
      */
+    /**
+     * @param  callable|null  $build  produces the document's bytes, for a kind
+     *         of report this service does not know how to draw - a combined
+     *         report over many inspections, say. Given the document and the
+     *         seal details, so the verification address can be printed inside
+     *         the file before it is signed.
+     */
     public function seal(
         Document $report,
         User $officer,
         string $password,
         ?string $html = null,
         ?string $keepToken = null,
+        ?callable $build = null,
     ): array {
         /* A re-seal keeps the address the document was published under. The
            link may be printed on paper already in somebody's hands, and
@@ -79,13 +87,19 @@ class ReportSealer
            happens while it is written - see ReportPdf. */
         $certificate = $officer->activeCertificate();
 
-        $bytes = $this->pdf->build(
-            $report->inspection,
-            $seal,
-            $certificate?->isUsable() ? $certificate : null,
-            $certificate?->isUsable() ? $password : null,
-            $officer,
-        );
+        $bytes = $build
+            ? $build($report, $seal + [
+                'certificate' => $certificate?->isUsable() ? $certificate : null,
+                'password'    => $certificate?->isUsable() ? $password : null,
+                'officer'     => $officer,
+            ])
+            : $this->pdf->build(
+                $report->inspection,
+                $seal,
+                $certificate?->isUsable() ? $certificate : null,
+                $certificate?->isUsable() ? $password : null,
+                $officer,
+            );
 
         $path = self::DIRECTORY . '/' . $report->id . '-' . $token . '.pdf';
 

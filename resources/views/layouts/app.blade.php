@@ -427,6 +427,11 @@
         <a class="nav-link {{ $routeName === 'secretary.desk' ? 'active' : '' }}" href="{{ route('secretary.desk') }}">Registry</a>
       @endcan
        <a class="nav-link {{ str_starts_with($routeName, 'assignment.') ? 'active' : '' }}" href="{{ route('assignment.index') }}">Assign</a>
+      {{-- A report over many premises for a period. Open to any officer who
+           inspects: the rule about who may draw one up is about whose work it
+           covers, not about rank, so it is enforced when one is created
+           rather than by hiding the screen. --}}
+      <a class="nav-link {{ Str::startsWith($routeName, 'combined.') ? 'active' : '' }}" href="{{ route('combined.index') }}">Combined Reports</a>
       <a class="nav-link {{ $routeName === 'profile.edit' ? 'active' : '' }}" href="{{ route('profile.edit') }}">My Account</a>
 
     </div>

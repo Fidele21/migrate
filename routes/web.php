@@ -22,6 +22,7 @@ use App\Http\Controllers\RegisterController;
 use App\Http\Controllers\ReportDocumentController;
 use App\Http\Controllers\ReportSignatureController;
 use App\Http\Controllers\RoadController;
+use App\Http\Controllers\CombinedReportController;
 use App\Http\Controllers\MyWorkController;
 use App\Http\Controllers\ReportVerificationController;
 use App\Http\Controllers\SearchController;
@@ -111,6 +112,18 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/inspections/{inspection}/word', [InspectionController::class, 'word'])->name('inspection.word');
     /* The report as it will be signed, so an officer signs what they read. */
     Route::get('/inspections/{inspection}/report.pdf', [InspectionController::class, 'preview'])->name('inspection.preview');
+
+    /* ---- Combined reports ----
+       One document over many premises for a period. Drawn up by an officer
+       who inspected at least one of them, and sealed by the Director only
+       once every inspector whose work it covers has signed. */
+    Route::get('/combined',                 [CombinedReportController::class, 'index'])->name('combined.index');
+    Route::get('/combined/new',             [CombinedReportController::class, 'create'])->name('combined.create');
+    Route::post('/combined',                [CombinedReportController::class, 'store'])->name('combined.store');
+    Route::get('/combined/{combined}',      [CombinedReportController::class, 'show'])->name('combined.show');
+    Route::post('/combined/{combined}/open',[CombinedReportController::class, 'open'])->name('combined.open');
+    Route::post('/combined/{combined}/sign',[CombinedReportController::class, 'sign'])->name('combined.sign');
+    Route::get('/combined/{combined}/pdf',  [CombinedReportController::class, 'download'])->name('combined.download');
     Route::put('/inspections/{inspection}',      [InspectionController::class, 'update'])->name('inspection.update');
     // Ownership is the gate, not a permission: the controller admits only
     // an inspector who was on the visit.

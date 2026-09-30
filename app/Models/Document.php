@@ -60,6 +60,8 @@ class Document extends Model
         'sealed_path', 'sealed_file_hash', 'sealed_bytes', 'sealed_format',
         'sealed_signature', 'sealed_algorithm', 'sealed_by', 'sealed_certificate_id',
         'verify_token',
+        /* A combined report covers a period and one inspection type. */
+        'period_from', 'period_to', 'subject_type_code',
     ];
 
     protected function casts(): array
