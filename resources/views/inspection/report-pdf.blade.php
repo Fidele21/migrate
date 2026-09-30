@@ -18,12 +18,29 @@
 
   $hasChecklist = $inspection->template && $inspection->template->sections->count();
 
+  /* A wastewater inspection has no checklist: its substance is the treatment
+     system's own record. Omitting this section left the sealed report for
+     such an inspection describing nothing that was inspected.
+
+     Read through WastewaterFacts because those findings live in two places -
+     a detail record for some inspections, columns on the inspection itself
+     for most - and reading only the first left 49 of 78 reporting that no
+     record was found while their findings sat in the database. */
+  /* Asked as "are there wastewater findings", not "is this instead of a
+     checklist". Several inspections carry both, and gating the section on
+     the absence of a checklist hid the treatment system's record on every
+     one of them - including inspection 224, whose plant details were
+     recorded in full and printed nowhere. What was recorded gets reported. */
+  $ww = \App\Services\WastewaterFacts::for($inspection);
+  $WW = \App\Models\WastewaterInspection::class;
+
   $n   = 0;
   $num = function () use (&$n) { return ++$n; };
 
   $sPremises = $num();
   $sSummary  = $hasChecklist ? $num() : null;
   $sFindings = $hasChecklist ? $num() : null;
+  $sWaste    = ($ww || $inspection->type_code === 'waste_water') ? $num() : null;
   $sFaults   = $faults->count() ? $num() : null;
   $sObs      = $inspection->observations ? $num() : null;
   $sRec      = $inspection->recommendations ? $num() : null;
@@ -45,6 +62,52 @@
       if (! $disk->exists($path) || $disk->size($path) > $limit) { return null; }
       return 'data:' . ($disk->mimeType($path) ?: 'image/jpeg')
            . ';base64,' . base64_encode($disk->get($path));
+  };
+
+  /**
+   * A photograph for the report, shrunk to fit rather than dropped.
+   *
+   * A third of the photographs on the platform are larger than the old
+   * inlining limit, and they were skipped in silence - the report simply
+   * showed fewer photographs than were taken, with nothing saying so. In a
+   * document that may be produced in court, evidence disappearing without a
+   * gap in the numbering is indistinguishable from evidence being removed.
+   *
+   * So a large photograph is re-encoded smaller, and only if that cannot be
+   * done does the report say so in the photograph's place.
+   */
+  $photograph = function (?string $path): ?string {
+      if (! $path) { return null; }
+
+      $disk = \Illuminate\Support\Facades\Storage::disk('public');
+
+      if (! $disk->exists($path)) { return null; }
+
+      $bytes = $disk->get($path);
+      $mime  = $disk->mimeType($path) ?: 'image/jpeg';
+
+      if (strlen($bytes) <= 1_600_000) {
+          return 'data:' . $mime . ';base64,' . base64_encode($bytes);
+      }
+
+      /* Down to what an A4 page can actually show. A printed photograph is
+         about 150mm across at 150dpi, so beyond ~900px nothing is gained on
+         the page and everything is paid for in file size. */
+      $image = @imagecreatefromstring($bytes);
+
+      if ($image === false) { return null; }
+
+      $scaled = imagescale($image, min(900, imagesx($image)));
+      imagedestroy($image);
+
+      if ($scaled === false) { return null; }
+
+      ob_start();
+      imagejpeg($scaled, null, 78);
+      $small = (string) ob_get_clean();
+      imagedestroy($scaled);
+
+      return $small === '' ? null : 'data:image/jpeg;base64,' . base64_encode($small);
   };
 
   $signatures = collect();
@@ -120,21 +183,252 @@
 @if($sFindings)
   <br>
   <h2>{{ $sFindings }}. Detailed findings</h2>
+
   @foreach($inspection->template->sections as $section)
+    @php
+      /* Scored the way the Word report scores it, so the two documents
+         cannot disagree about the same inspection. A prohibited item is
+         complied with by answering "no" to it. */
+      $earned = 0; $possible = 0;
+
+      foreach ($section->items as $it) {
+          $a = $answers->get($it->id);
+
+          if (! $a || ! in_array($a->status, ['yes', 'no'], true)) {
+              continue;
+          }
+
+          $possible += (float) $it->max_score;
+
+          if ($it->is_prohibition ? $a->status === 'no' : $a->status === 'yes') {
+              $earned += (float) $it->max_score;
+          }
+      }
+
+      $pct = $possible > 0 ? round(100 * $earned / $possible) : null;
+    @endphp
+
     <table border="1" cellpadding="3">
-      <tr><th colspan="3">{{ $section->title }}</th></tr>
-      <tr><th width="52%">Item</th><th width="16%">Result</th><th width="32%">Remark</th></tr>
+      <tr>
+        <th colspan="2">
+          {{ $section->section_number }}. {{ $section->title }}@if($pct !== null) — {{ $pct }}% @endif
+        </th>
+      </tr>
+      <tr><th width="76%">Item inspected</th><th width="24%">Result</th></tr>
+
       @foreach($section->items as $item)
-        @php $a = $answers->get($item->id); @endphp
+        @php
+          $a  = $answers->get($item->id);
+          $st = $a?->status;
+          $ok = $st && in_array($st, ['yes', 'no'], true)
+                  ? ($item->is_prohibition ? $st === 'no' : $st === 'yes')
+                  : null;
+        @endphp
         <tr>
-          <td>{{ $item->text }}</td>
-          <td>{{ $a?->value ? ucfirst($a->value) : '—' }}</td>
-          <td>{{ $a?->remark ?: '' }}</td>
+          <td>
+            {{ rtrim($item->label, '. ') }}@if($item->is_prohibition) <i>— prohibited</i> @endif
+            @if($a?->comment)
+              <br><span class="small">{{ $a->comment }}</span>
+            @endif
+          </td>
+          <td>
+            @if($st === 'na')
+              Not applicable
+            @elseif($ok === true)
+              Complied
+            @elseif($ok === false)
+              <b>Did not comply</b>
+            @else
+              Not recorded
+            @endif
+          </td>
         </tr>
       @endforeach
     </table>
     <br>
   @endforeach
+@endif
+
+@if($sWaste)
+  <br>
+  <h2>{{ $sWaste }}. Wastewater management system</h2>
+
+  @if($ww)
+    <table border="0" cellpadding="3">
+      <tr><td class="k">Compliance status</td>
+          <td><b>{{ $ww->complianceLabel() }}</b>
+            <div class="small">The inspector's own judgement — not a computed score</div></td></tr>
+      @if($ww->compliance_deadline)
+        <tr><td class="k">Deadline</td><td>{{ $ww->compliance_deadline->format('j F Y') }}</td></tr>
+      @endif
+      @if($ww->followup_inspection_date)
+        <tr><td class="k">Follow-up</td><td>{{ $ww->followup_inspection_date->format('j F Y') }}</td></tr>
+      @endif
+    </table>
+
+    <br>
+    <table border="1" cellpadding="3">
+      <tr><th colspan="4">System</th></tr>
+      <tr>
+        <td class="k" width="26%">System type</td>
+        <td width="24%">{{ $WW::SYSTEM_TYPES[$ww->system_type] ?? $ww->system_type_other ?: '—' }}</td>
+        <td class="k" width="26%">Treatment process</td>
+        <td width="24%">{{ $inspection->stp_type ? \Illuminate\Support\Str::headline($inspection->stp_type) : '—' }}</td>
+      </tr>
+      <tr>
+        <td class="k">Design capacity</td>
+        <td width="24%">{{ $ww->design_capacity_m3 ? $ww->design_capacity_m3 . ' m3/day' : '—' }}</td>
+        <td class="k" width="26%">Population served</td>
+        <td width="24%">{{ $ww->population_served ?: '—' }}</td>
+      </tr>
+      <tr>
+        <td class="k">Year constructed</td><td>{{ $ww->year_constructed ?: '—' }}</td>
+        <td class="k">Maintenance company</td><td>{{ $ww->maintenance_company ?: '—' }}</td>
+      </tr>
+      <tr>
+        <td class="k">Last maintenance</td>
+        <td>{{ $ww->last_maintenance_date?->format('j F Y') ?: '—' }}</td>
+        <td class="k">Last desludging</td>
+        <td>{{ $ww->last_desludging_date?->format('j F Y') ?: '—' }}</td>
+      </tr>
+      <tr>
+        <td class="k">Desludging frequency</td>
+        <td colspan="3">{{ $WW::DESLUDGING_FREQUENCIES[$ww->desludging_frequency] ?? '—' }}</td>
+      </tr>
+    </table>
+
+    @if($ww->isSepticTank())
+      <br>
+      <table border="1" cellpadding="3">
+        <tr><th colspan="4">Septic tank system</th></tr>
+        <tr>
+          <td class="k" width="26%">Tank type</td>
+          <td width="24%">{{ $WW::SEPTIC_TANK_TYPES[$ww->septic_tank_type] ?? '—' }}</td>
+          <td class="k" width="26%">Chambers</td>
+          <td width="24%">{{ $ww->septic_chamber_count ?: '—' }}</td>
+        </tr>
+        <tr>
+          <td class="k">Material</td>
+          <td>{{ $WW::SEPTIC_TANK_MATERIALS[$ww->septic_tank_material] ?? $ww->septic_tank_material_other ?: '—' }}</td>
+          <td class="k">Location</td>
+          <td>{{ $WW::SEPTIC_TANK_LOCATIONS[$ww->septic_tank_location] ?? $ww->septic_tank_location_other ?: '—' }}</td>
+        </tr>
+        <tr>
+          <td class="k">Tank adequacy</td><td>{{ $WW::TANK_ADEQUACY[$ww->tank_adequacy] ?? '—' }}</td>
+          <td class="k">Desludging provider</td><td>{{ $ww->desludging_provider ?: '—' }}</td>
+        </tr>
+      </table>
+
+      @if($ww->septic_components)
+        <table border="1" cellpadding="3">
+          <tr><th width="70%">Component</th><th width="30%">Condition</th></tr>
+          @foreach($WW::SEPTIC_COMPONENTS as $ck => $clabel)
+            @if(! empty($ww->septic_components[$ck]))
+              <tr>
+                <td>{{ $clabel }}</td>
+                <td>{{ $WW::CONDITION_RATINGS[$ww->septic_components[$ck]] ?? $ww->septic_components[$ck] }}</td>
+              </tr>
+            @endif
+          @endforeach
+        </table>
+      @endif
+
+      <table border="1" cellpadding="3">
+        @foreach([
+          'signs_of_leakage'          => 'Signs of leakage / seepage',
+          'signs_of_overflow'         => 'Signs of overflow / ponding',
+          'structural_damage_visible' => 'Structural cracks / damage',
+          'odour_detected'            => 'Odour detected',
+        ] as $field => $label)
+          @if(! is_null($ww->$field))
+            <tr>
+              <td class="k" width="70%">{{ $label }}</td>
+              <td width="30%">{{ $ww->$field ? 'Yes' : 'No' }}</td>
+            </tr>
+          @endif
+        @endforeach
+      </table>
+
+      @if($ww->septic_observations)
+        <p>{!! nl2br(e($ww->septic_observations)) !!}</p>
+      @endif
+    @endif
+
+    @if($ww->isTreatmentPlant())
+      <br>
+      <table border="1" cellpadding="3">
+        <tr><th colspan="2">Treatment plant</th></tr>
+        <tr>
+          <td class="k" width="40%">Operational status</td>
+          <td width="60%">{{ $WW::OPERATIONAL_STATUSES[$ww->operational_status] ?? '—' }}</td>
+        </tr>
+      </table>
+
+      @if($ww->stp_components)
+        <table border="1" cellpadding="3">
+          <tr><th width="70%">Component</th><th width="30%">Condition</th></tr>
+          @foreach($WW::STP_COMPONENTS as $ck => $clabel)
+            @if(! empty($ww->stp_components[$ck]))
+              <tr>
+                <td>{{ $clabel }}</td>
+                <td>{{ $WW::CONDITION_RATINGS[$ww->stp_components[$ck]] ?? $ww->stp_components[$ck] }}</td>
+              </tr>
+            @endif
+          @endforeach
+        </table>
+      @endif
+
+      @if($ww->general_condition)
+        <p>{!! nl2br(e($ww->general_condition)) !!}</p>
+      @endif
+    @endif
+
+    <br>
+    <table border="1" cellpadding="3">
+      <tr><th colspan="4">Environmental compliance</th></tr>
+      <tr>
+        <td class="k" width="26%">Effluent test available</td>
+        <td width="24%">{{ is_null($ww->effluent_test_available) ? '—' : ($ww->effluent_test_available ? 'Yes' : 'No') }}</td>
+        <td class="k" width="26%">Meets standards</td>
+        <td width="24%">{{ $WW::EFFLUENT_STANDARDS[$ww->effluent_meets_standards] ?? '—' }}</td>
+      </tr>
+      <tr>
+        <td class="k">Test date</td><td>{{ $ww->effluent_test_date?->format('j F Y') ?: '—' }}</td>
+        <td class="k">Laboratory</td><td>{{ $ww->laboratory_name ?: '—' }}</td>
+      </tr>
+      <tr>
+        <td class="k">Final discharge point</td>
+        <td colspan="3">{{ $WW::DISCHARGE_POINTS[$ww->final_discharge_point] ?? $ww->final_discharge_point_other ?: '—' }}</td>
+      </tr>
+      <tr>
+        <td class="k">Untreated discharge</td>
+        <td>{{ is_null($ww->untreated_discharge_evidence) ? '—' : ($ww->untreated_discharge_evidence ? 'Yes' : 'No') }}</td>
+        <td class="k">Pollution evidence</td>
+        <td>{{ is_null($ww->pollution_evidence) ? '—' : ($ww->pollution_evidence ? 'Yes' : 'No') }}</td>
+      </tr>
+    </table>
+
+    @if(! empty($ww->pollution_types))
+      <p><b>Type of pollution:</b>
+        {{ collect($ww->pollution_types)->map(fn ($p) => $WW::POLLUTION_TYPES[$p] ?? $p)->implode(', ') }}</p>
+    @endif
+
+    @if($ww->key_findings)
+      <p><b>Key findings</b><br>{!! nl2br(e($ww->key_findings)) !!}</p>
+    @endif
+
+    @if($ww->environmental_risks)
+      <p><b>Environmental risks identified</b><br>{!! nl2br(e($ww->environmental_risks)) !!}</p>
+    @endif
+
+    @if(! empty($ww->non_compliances))
+      <p><b>Observed non-compliances</b><br>
+        {{ collect($ww->non_compliances)->map(fn ($nc) => $WW::NON_COMPLIANCES[$nc] ?? $nc)->implode(', ') }}@if($ww->non_compliances_other), {{ $ww->non_compliances_other }} @endif
+      </p>
+    @endif
+  @else
+    <p><b>No wastewater detail record was found for this inspection.</b></p>
+  @endif
 @endif
 
 @if($sFaults)
@@ -171,17 +465,38 @@
 @if($sPhotos)
   <br>
   <h2>{{ $sPhotos }}. Photographic record</h2>
+  @php
+    $shotCount = $inspection->photos->count();
+    /* Built as one string: split across lines in the markup, the number and
+       its noun arrive separated by a newline and the sentence reads oddly. */
+    $shotLine  = $shotCount . ' ' . \Illuminate\Support\Str::plural('photograph', $shotCount)
+               . ' were taken at this inspection.';
+  @endphp
+  <p class="small">{{ $shotLine }} Each is numbered below; a number that carries no image says
+    so in its place, so nothing is missing without being accounted for.</p>
+
   @foreach($inspection->photos as $photo)
-    @php $src = $inline($photo->path); @endphp
-    @if($src)
-      <table border="0" cellpadding="2">
-        <tr><td align="center"><img src="{{ $src }}" width="400"></td></tr>
-        <tr><td align="center" class="small">
-          {{ $photo->caption ?: 'Photograph ' . $loop->iteration }}
-        </td></tr>
-      </table>
-      <br>
-    @endif
+    @php $src = $photograph($photo->path); @endphp
+    <table border="0" cellpadding="2">
+      <tr><td align="center">
+        @if($src)
+          <img src="{{ $src }}" width="400">
+        @else
+          {{-- Never a silent gap: a numbered exhibit that cannot be shown is
+               itself a fact the reader is entitled to. --}}
+          <b>[ Photograph {{ $loop->iteration }} could not be included in this document ]</b>
+        @endif
+      </td></tr>
+      <tr><td align="center" class="small">
+        <b>Photograph {{ $loop->iteration }} of {{ $inspection->photos->count() }}</b>
+        @if($photo->caption) — {{ $photo->caption }} @endif
+        @if(! $src)
+          <br>The original file is held on the platform. Ask the Inspection Unit for it,
+          quoting this report and the photograph number.
+        @endif
+      </td></tr>
+    </table>
+    <br>
   @endforeach
 @endif
 
