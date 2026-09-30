@@ -262,7 +262,7 @@ class ReportSignatureController extends Controller
             return self::INSPECTOR;
         }
 
-        if ($user->can('document.verify.district')
+        if ($user->can('report.approve')
             && $user->coversDistrict($report->district_id)) {
             return self::DIRECTOR;
         }
@@ -313,7 +313,7 @@ class ReportSignatureController extends Controller
     {
         return User::where('is_active', true)
             ->get()
-            ->filter(fn (User $u) => $u->can('document.verify.district')
+            ->filter(fn (User $u) => $u->can('report.approve')
                                      && $u->coversDistrict($report->district_id))
             ->values();
     }

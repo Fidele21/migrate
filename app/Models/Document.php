@@ -266,8 +266,13 @@ class Document extends Model
             return true;
         }
 
-        // The Director signs only once every officer has.
-        return $user->can('document.verify.district')
+        /* The Director signs only once every officer has - and only the
+           Director. Asking document.verify.district put this report in the
+           inbox of all six roles that hold it, so a Senior Inspector was
+           being asked to sign work they had no part in. Closing an
+           inspection report is narrower than reviewing documents in a
+           district, and has its own permission. */
+        return $user->can('report.approve')
             && $user->coversDistrict($this->district_id)
             && $this->signatureProgress()['awaiting'] === 0;
     }

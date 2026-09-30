@@ -63,6 +63,9 @@ class RolePermissionSeeder extends Seeder
             'document.verify.city',
             'document.approve',
             'document.approve.closure',
+            /* Closing an inspection report, as distinct from reviewing
+               documents in a district. The Director of Inspection alone. */
+            'report.approve',
             'document.return',
             'document.issue',
 
@@ -125,6 +128,12 @@ class RolePermissionSeeder extends Seeder
                 'inspection.archive',
                 'document.verify.district',
                 'document.return',
+                /* Closing an inspection report is the Director's alone.
+                   document.verify.district is about reviewing documents in a
+                   district generally and six roles hold it, so keying the
+                   report's approval to it put every one of them in the
+                   signing queue for work they had no part in. */
+                'report.approve',
             ]),
 
             'Senior Inspector' => array_merge($field, [

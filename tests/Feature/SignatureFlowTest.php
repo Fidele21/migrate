@@ -252,6 +252,100 @@ class SignatureFlowTest extends TestCase
     }
 
     /* ==============================================================
+       Only the Director approves
+       ============================================================== */
+
+    /**
+     * A Senior Inspector is not asked to sign work they had no part in.
+     *
+     * The approval stage used to key off document.verify.district, which six
+     * roles hold - Chief Inspector, Senior Inspector, DEA and both Mayors as
+     * well as the Director. So once the officers had signed, the report
+     * appeared in the inbox of all six, and any of them could have approved
+     * and sealed it. Closing an inspection report is narrower than reviewing
+     * documents in a district, and now has its own permission.
+     */
+    public function test_a_senior_inspector_is_not_asked_to_sign_an_unrelated_report(): void
+    {
+        $one    = $this->officer('UWIKUNDA Idesbald');
+        $senior = $this->officer('RUKUNDO Augustin', 'Senior Inspector');
+        $this->enrol($one);
+
+        $report = $this->report($this->inspection([$one]));
+
+        /* Even with every officer signed, so the report is ready to approve. */
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertFalse($report->fresh()->awaitingSignatureFrom($senior),
+            'A Senior Inspector should not be asked to sign a report they had no part in.');
+
+        $this->actingAs($senior)->get(route('mybox'))
+            ->assertOk()
+            ->assertDontSee('HARRINGTON GOLF RESIDENCES');
+    }
+
+    /** Nor may they approve it if they try. */
+    public function test_a_senior_inspector_cannot_approve_a_report(): void
+    {
+        $one    = $this->officer('UWIKUNDA Idesbald');
+        $senior = $this->officer('RUKUNDO Augustin', 'Senior Inspector');
+        $this->enrol($one);
+        $this->enrol($senior);
+
+        $report = $this->report($this->inspection([$one]));
+
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1']);
+
+        $this->actingAs($senior)
+            ->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertForbidden();
+
+        $this->assertNull($report->fresh()->sealed_at);
+    }
+
+    /** A Chief Inspector approves letters, not inspection reports. */
+    public function test_a_chief_inspector_cannot_approve_a_report(): void
+    {
+        $one   = $this->officer('UWIKUNDA Idesbald');
+        $chief = $this->officer('BAGAMBIKI Hubert', 'Chief Inspector');
+        $this->enrol($one);
+        $this->enrol($chief);
+
+        $report = $this->report($this->inspection([$one]));
+
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1']);
+
+        $this->actingAs($chief)
+            ->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertForbidden();
+    }
+
+    /** The Director still does, and is still told when it is ready. */
+    public function test_the_director_alone_is_asked_and_may_approve(): void
+    {
+        $one      = $this->officer('UWIKUNDA Idesbald');
+        $director = $this->officer('IYAMUREMYE Jean', 'Director of Inspection');
+        $this->enrol($one);
+        $this->enrol($director);
+
+        $report = $this->report($this->inspection([$one]));
+
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1']);
+
+        $this->assertTrue($report->fresh()->awaitingSignatureFrom($director));
+
+        Mail::assertSent(SignatureRequested::class, fn ($mail) =>
+            $mail->hasTo($director->email) && $mail->isApprover === true);
+
+        $this->actingAs($director)
+            ->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+
+        $this->assertNotNull($report->fresh()->sealed_at);
+    }
+
+    /* ==============================================================
        Telling the next person
        ============================================================== */
 

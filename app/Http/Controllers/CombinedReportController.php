@@ -276,7 +276,7 @@ class CombinedReportController extends Controller
                 $user,
                 $combined->outstandingInspectors(),
                 \App\Models\User::where('is_active', true)->get()
-                    ->filter(fn ($u) => $u->can('document.verify.district')
+                    ->filter(fn ($u) => $u->can('report.approve')
                                         && $u->coversDistrict($combined->district_id))
                     ->values(),
             );
@@ -357,7 +357,7 @@ class CombinedReportController extends Controller
             return self::INSPECTOR;
         }
 
-        if ($user->can('document.verify.district') && $user->coversDistrict($report->district_id)) {
+        if ($user->can('report.approve') && $user->coversDistrict($report->district_id)) {
             return self::DIRECTOR;
         }
 
