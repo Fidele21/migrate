@@ -1,0 +1,152 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\User;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Matching typed team names to the accounts they belong to.
+ *
+ * A team row records who attended an inspection. Where the name was typed -
+ * because that officer had no account at the time, or because the form was
+ * filled in before they were enrolled - the row carries a name and no
+ * account, and the platform then cannot tell that the person named is an
+ * officer who may sign. The count of officers still to sign cannot see them,
+ * so a report can be approved while somebody named on it has not signed.
+ *
+ * Accounts are created all the time, so this is not a one-off. It is written
+ * to be run again whenever officers are enrolled, and to change nothing until
+ * it is told to.
+ *
+ * Matching is deliberately narrow, because the cost of being wrong is not
+ * symmetrical: an unlinked row is an inconvenience, while a row linked to the
+ * wrong account lets somebody sign for work they never did. So a name is
+ * linked only when it identifies exactly one account.
+ */
+class TeamAccountLinker
+{
+    /**
+     * Work out what would be linked. Changes nothing.
+     *
+     * @return array{
+     *   link: Collection<int, array{id:int,name:string,user_id:int,account:string,how:string,inspection_id:int}>,
+     *   ambiguous: Collection<int, array{name:string,rows:int,accounts:Collection<int,User>}>,
+     *   unknown: Collection<int, array{name:string,rows:int}>,
+     *   linked_already: int,
+     *   total: int,
+     * }
+     */
+    public function preview(): array
+    {
+        $accounts = User::query()->get(['id', 'name', 'email', 'is_active']);
+
+        $byExact  = $accounts->groupBy(fn ($u) => $this->normalise($u->name));
+        $bySorted = $accounts->groupBy(fn ($u) => $this->sorted($u->name));
+
+        $link      = collect();
+        $ambiguous = collect();
+        $unknown   = collect();
+
+        foreach (DB::table('inspection_team')->whereNull('user_id')->get() as $row) {
+            $name = (string) $row->name;
+
+            $exact  = $this->normalise($name);
+            $sorted = $this->sorted($name);
+
+            if ($exact === '') {
+                continue;
+            }
+
+            /* The name as written, then the same words in another order -
+               "Emmanuel NSABIMANA" against the account "NSABIMANA Emmanuel".
+               Either way it must point at exactly one account. */
+            $matches = $byExact->get($exact) ?? $bySorted->get($sorted) ?? collect();
+            $how     = $byExact->has($exact) ? 'name' : 'name, reordered';
+
+            if ($matches->count() === 1) {
+                $link->push([
+                    'id'            => $row->id,
+                    'inspection_id' => $row->inspection_id,
+                    'name'          => $name,
+                    'user_id'       => $matches->first()->id,
+                    'account'       => $matches->first()->email,
+                    'how'           => $how,
+                ]);
+
+                continue;
+            }
+
+            if ($matches->count() > 1) {
+                $ambiguous->push(['name' => $name, 'accounts' => $matches]);
+
+                continue;
+            }
+
+            $unknown->push(['name' => $name]);
+        }
+
+        return [
+            'link'      => $link,
+            /* Grouped, because the same name recurs across many inspections
+               and a list of 40 identical lines tells nobody anything. */
+            'ambiguous' => $this->group($ambiguous),
+            'unknown'   => $this->group($unknown),
+            'linked_already' => DB::table('inspection_team')->whereNotNull('user_id')->count(),
+            'total'          => DB::table('inspection_team')->count(),
+        ];
+    }
+
+    /**
+     * Apply what preview() found, and nothing else.
+     *
+     * Only rows that are still unlinked are touched, so running it twice
+     * changes nothing the second time, and a row somebody has since corrected
+     * by hand is left alone.
+     *
+     * @param  Collection<int, array{id:int,user_id:int}>  $link
+     * @return int  rows linked
+     */
+    public function apply(Collection $link): int
+    {
+        $done = 0;
+
+        DB::transaction(function () use ($link, &$done) {
+            foreach ($link as $row) {
+                $done += DB::table('inspection_team')
+                    ->where('id', $row['id'])
+                    ->whereNull('user_id')
+                    ->update(['user_id' => $row['user_id']]);
+            }
+        });
+
+        return $done;
+    }
+
+    /** @return Collection<int, array{name:string,rows:int,accounts:mixed}> */
+    private function group(Collection $rows): Collection
+    {
+        return $rows->groupBy('name')
+            ->map(fn ($group, $name) => [
+                'name'     => $name,
+                'rows'     => $group->count(),
+                'accounts' => $group->first()['accounts'] ?? collect(),
+            ])
+            ->sortByDesc('rows')
+            ->values();
+    }
+
+    private function normalise(string $name): string
+    {
+        return trim(mb_strtolower(preg_replace('/\s+/', ' ', $name) ?? ''));
+    }
+
+    private function sorted(string $name): string
+    {
+        $words = array_values(array_filter(explode(' ', $this->normalise($name))));
+        sort($words);
+
+        return implode(' ', $words);
+    }
+}
