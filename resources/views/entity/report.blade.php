@@ -28,7 +28,7 @@
     <div class="lh-text">
       <div class="lh-rep">REPUBLIC OF RWANDA</div>
       <div class="lh-city">CITY OF KIGALI</div>
-      <div class="lh-unit">Directorate of Inspection &mdash; {{ $entity->type_name }} Inspection</div>
+      <div class="lh-unit">Inspection Unit &mdash; {{ $entity->type_name }} Inspection</div>
     </div>
   </div>
 

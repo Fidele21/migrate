@@ -242,7 +242,7 @@ class RegisterController extends Controller
             fwrite($out, "\xEF\xBB\xBF");
 
             fputcsv($out, ['CITY OF KIGALI']);
-            fputcsv($out, ['Directorate of Inspection']);
+            fputcsv($out, ['Inspection Unit']);
             fputcsv($out, [$type['name'] . ' — Inspection Register']);
             fputcsv($out, ['Generated', now()->format('j F Y, H:i')]);
 

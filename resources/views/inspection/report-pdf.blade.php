@@ -116,25 +116,44 @@
   }
 @endphp
 
+@php
+  /* The City's letterhead, embedded: a PDF read on another machine cannot
+     fetch anything from this server. */
+  $letterhead = $inline('branding/letterhead.png');
+@endphp
+
 <style>
-  h1 { font-size: 15pt; font-weight: bold; text-align: center; }
-  h2 { font-size: 10pt; font-weight: bold; color: #0033A0; }
-  .lh   { text-align: center; font-size: 9pt; }
-  .city { font-size: 12pt; font-weight: bold; }
-  .ref  { text-align: center; font-size: 8pt; color: #555555; }
-  .k    { font-weight: bold; width: 32%; }
-  table { font-size: 8.5pt; }
-  th    { background-color: #EEF1F6; font-weight: bold; font-size: 8pt; }
-  .small{ font-size: 7.5pt; color: #555555; }
-  .sig  { font-size: 8pt; }
-  .foot { font-size: 7.5pt; color: #555555; }
+  /* Matched to report-word.blade.php so the two documents are recognisably
+     the same report: the City's cyan, the same grey label cells and hairline
+     borders, the same type sizes. Spacing is deliberately tighter than a
+     screen would want - a report runs to several pages and every line of
+     padding is paid for in paper. */
+  h1     { font-size: 14pt; font-weight: bold; color: #34A8DB; text-align: center; }
+  h2     { font-size: 10.5pt; font-weight: bold; color: #34A8DB; }
+  .rep   { font-size: 7.5pt; color: #606874; font-weight: bold; }
+  .city  { font-size: 15pt; font-weight: bold; color: #34A8DB; }
+  .unit  { font-size: 9pt; color: #606874; }
+  .ref   { text-align: center; font-size: 8pt; color: #606874; }
+  table  { font-size: 8.5pt; }
+  th     { background-color: #f2f4f7; font-weight: bold; font-size: 7.5pt; color: #606874; }
+  .k     { background-color: #f2f4f7; font-size: 8pt; color: #606874; }
+  .small { font-size: 7.5pt; color: #606874; }
+  .ok    { color: #2E7D32; font-weight: bold; }
+  .bad   { color: #C62828; font-weight: bold; }
+  .na    { color: #707784; }
+  .cmt   { font-size: 7.5pt; color: #606874; font-style: italic; }
+  .signame { font-size: 8.5pt; font-weight: bold; }
+  .sigrole { font-size: 7.5pt; color: #34A8DB; font-weight: bold; }
+  .foot  { font-size: 7.5pt; color: #606874; text-align: center; }
 </style>
 
-<div class="lh">
-  <div>REPUBLIC OF RWANDA</div>
+@if($letterhead)
+  <img src="{{ $letterhead }}" width="520">
+@else
+  <div class="rep">REPUBLIC OF RWANDA</div>
   <div class="city">CITY OF KIGALI</div>
-  <div>Directorate of Inspection &mdash; {{ $unitName }} Inspection</div>
-</div>
+@endif
+<div class="unit">Inspection Unit &mdash; {{ $unitName }} Inspection</div>
 
 <h1>INSPECTION REPORT</h1>
 
@@ -144,39 +163,85 @@
   @else
     Reference to be assigned upon issue of the letter
   @endif
-  &middot; Visit {{ $inspection->visit_number ?: 1 }}
+  &middot; Visit {{ $inspection->visit_number ?: 1 }}@if(count($history) > 1) of {{ count($history) }} @endif
+  @if($inspection->stage) &middot; {{ \Illuminate\Support\Str::headline($inspection->stage) }} @endif
 </div>
 
-<br>
-
 <h2>{{ $sPremises }}. Particulars of the premises</h2>
-<table border="0" cellpadding="3">
-  <tr><td class="k">Premises</td><td>{{ $e->name ?? '—' }}</td></tr>
-  <tr><td class="k">UPI</td><td>{{ $e->upi ?: '—' }}</td></tr>
-  <tr><td class="k">Owner</td><td>{{ $e->owner ?: '—' }}</td></tr>
-  <tr><td class="k">Telephone</td><td>{{ $e->telephone ?: '—' }}</td></tr>
-  <tr><td class="k">Location</td>
-      <td>{{ collect([$e->district, $e->sector, $e->cell, $e->village])
-              ->filter()->implode(', ') ?: '—' }}</td></tr>
-  <tr><td class="k">Date of inspection</td>
-      <td>{{ $inspection->inspection_date?->format('j F Y') ?? '—' }}</td></tr>
-  @if($inspection->building_category)
-    <tr><td class="k">Building category</td><td>{{ $inspection->building_category }}</td></tr>
+<table border="1" cellpadding="2">
+  <tr>
+    <td class="k" width="22%">Premises</td><td width="28%">{{ $e->name ?? '—' }}</td>
+    <td class="k" width="22%">UPI</td><td width="28%">{{ $e->upi ?: '—' }}</td>
+  </tr>
+  <tr>
+    <td class="k">Owner</td><td>{{ $e->owner ?: '—' }}</td>
+    <td class="k">Telephone</td><td>{{ $e->telephone ?: '—' }}</td>
+  </tr>
+  <tr>
+    <td class="k">Location</td>
+    <td colspan="3">{{ collect([$e->district, $e->sector, $e->cell, $e->village])
+            ->filter()->implode(', ') ?: '—' }}@if($e->latitude && $e->longitude)
+      &nbsp; <span class="small">({{ $e->latitude }}, {{ $e->longitude }})</span> @endif</td>
+  </tr>
+  <tr>
+    <td class="k">Date of inspection</td>
+    <td>{{ $inspection->inspection_date?->format('j F Y') ?? '—' }}</td>
+    <td class="k">Visit type</td>
+    <td>{{ $inspection->visit_type ? \Illuminate\Support\Str::headline($inspection->visit_type) : '—' }}</td>
+  </tr>
+  @if($inspection->building_category || $inspection->building_status)
+    <tr>
+      <td class="k">Building category</td><td>{{ $inspection->building_category ?: '—' }}</td>
+      <td class="k">Building status</td><td>{{ $inspection->building_status ?: '—' }}</td>
+    </tr>
   @endif
-  @if($inspection->permit_number)
-    <tr><td class="k">Permit number</td><td>{{ $inspection->permit_number }}</td></tr>
+  @if($inspection->dwelling_unit || $e->use_type)
+    <tr>
+      <td class="k">Use / units</td><td>{{ $inspection->dwelling_unit ?: ($e->use_type ?: '—') }}</td>
+      <td class="k">Zoning</td><td>{{ $e->zoning ?: '—' }}</td>
+    </tr>
+  @endif
+  @if($inspection->permit_number || $inspection->permit_expiry)
+    <tr>
+      <td class="k">Permit number</td><td>{{ $inspection->permit_number ?: '—' }}</td>
+      <td class="k">Permit valid to</td>
+      <td>{{ $inspection->permit_expiry?->format('j F Y') ?: '—' }}</td>
+    </tr>
+  @endif
+  @if($inspection->contractor || $inspection->supervisor)
+    <tr>
+      <td class="k">Contractor</td><td>{{ $inspection->contractor ?: '—' }}</td>
+      <td class="k">Supervisor</td><td>{{ $inspection->supervisor ?: '—' }}</td>
+    </tr>
+  @endif
+  @if($inspection->on_main_corridor)
+    <tr>
+      <td class="k">On main corridor</td>
+      <td colspan="3">Yes @if($inspection->corridor_road) — {{ $inspection->corridor_road }} @endif</td>
+    </tr>
+  @endif
+  @if($inspection->owner_rep_name)
+    <tr>
+      <td class="k">Represented by</td>
+      <td colspan="3">{{ $inspection->owner_rep_name }}
+        <span class="small">— present at the inspection on behalf of the premises</span></td>
+    </tr>
   @endif
 </table>
 
 @if($sSummary)
-  <br>
   <h2>{{ $sSummary }}. Assessment summary</h2>
-  <table border="0" cellpadding="3">
-    <tr><td class="k">Score</td>
-        <td>{{ $inspection->earned_score }} of {{ $inspection->possible_score }}</td></tr>
-    <tr><td class="k">Compliance</td>
-        <td>{{ round((float) $inspection->compliance, 1) }}%</td></tr>
-    <tr><td class="k">Status</td><td>{{ ucfirst($inspection->status) }}</td></tr>
+  <table border="1" cellpadding="2">
+    <tr>
+      <td class="k" width="22%">Score</td>
+      <td width="28%">{{ round((float) $inspection->earned_score) }} of {{ round((float) $inspection->possible_score) }}</td>
+      <td class="k" width="22%">Compliance</td>
+      <td width="28%"><b>{{ round((float) $inspection->compliance) }}%</b></td>
+    </tr>
+    <tr>
+      <td class="k">Status</td><td>{{ ucfirst($inspection->status) }}</td>
+      <td class="k">Inspector</td><td>{{ $inspection->inspector_name ?: '—' }}</td>
+    </tr>
   </table>
 @endif
 
@@ -451,19 +516,45 @@
 @endif
 
 @if($sObs)
-  <br>
   <h2>{{ $sObs }}. Observations</h2>
   <p>{!! nl2br(e($inspection->observations)) !!}</p>
 @endif
 
 @if($sRec)
-  <br>
   <h2>{{ $sRec }}. Recommendations</h2>
   <p>{!! nl2br(e($inspection->recommendations)) !!}</p>
 @endif
 
+@if($inspection->owner_recommendations)
+  <h2>Recommendations to the owner</h2>
+  <p>{!! nl2br(e($inspection->owner_recommendations)) !!}</p>
+@endif
+
+@if(count($history) > 1)
+  <h2>Inspection history</h2>
+  <table border="1" cellpadding="2">
+    <tr>
+      <th width="12%">Visit</th><th width="26%">Date</th>
+      <th width="42%">Inspector</th><th width="20%">{{ $hasChecklist ? 'Compliance' : 'Status' }}</th>
+    </tr>
+    @foreach($history as $h)
+      <tr>
+        <td>{{ $h->visit_number }}</td>
+        <td>{{ $h->inspection_date?->format('j M Y') }}</td>
+        <td>{{ $h->inspector_name }}</td>
+        <td>
+          @if($h->template)
+            {{ round((float) $h->compliance) }}%
+          @else
+            {{ \App\Services\WastewaterFacts::for($h)?->complianceLabel() ?? '—' }}
+          @endif
+        </td>
+      </tr>
+    @endforeach
+  </table>
+@endif
+
 @if($sPhotos)
-  <br>
   <h2>{{ $sPhotos }}. Photographic record</h2>
   @php
     $shotCount = $inspection->photos->count();
@@ -475,96 +566,140 @@
   <p class="small">{{ $shotLine }} Each is numbered below; a number that carries no image says
     so in its place, so nothing is missing without being accounted for.</p>
 
-  @foreach($inspection->photos as $photo)
-    @php $src = $photograph($photo->path); @endphp
-    <table border="0" cellpadding="2">
-      <tr><td align="center">
-        @if($src)
-          <img src="{{ $src }}" width="400">
-        @else
-          {{-- Never a silent gap: a numbered exhibit that cannot be shown is
-               itself a fact the reader is entitled to. --}}
-          <b>[ Photograph {{ $loop->iteration }} could not be included in this document ]</b>
-        @endif
-      </td></tr>
-      <tr><td align="center" class="small">
-        <b>Photograph {{ $loop->iteration }} of {{ $inspection->photos->count() }}</b>
-        @if($photo->caption) — {{ $photo->caption }} @endif
-        @if(! $src)
-          <br>The original file is held on the platform. Ask the Inspection Unit for it,
-          quoting this report and the photograph number.
-        @endif
-      </td></tr>
+  {{-- Two to a row, as the Word report lays them out. One per row turned a
+       three-photograph inspection into three pages of mostly white paper. --}}
+  @foreach($inspection->photos->chunk(2) as $pair)
+    <table border="0" cellpadding="3">
+      <tr>
+        @foreach($pair as $photo)
+          @php
+            $src = $photograph($photo->path);
+            /* One string: split across markup lines, the number and "of N"
+               arrive separated by a newline and the label reads oddly. */
+            $exhibit = 'Photograph ' . ($loop->parent->index * 2 + $loop->iteration)
+                     . ' of ' . $inspection->photos->count();
+          @endphp
+          <td width="50%" align="center">
+            @if($src)
+              <img src="{{ $src }}" width="230">
+            @else
+              {{-- Never a silent gap: a numbered exhibit that cannot be shown
+                   is itself a fact the reader is entitled to. --}}
+              <b>[ this photograph could not be included ]</b>
+            @endif
+            <div class="small">
+              <b>{{ $exhibit }}</b>
+              @if($photo->caption) <br>{{ $photo->caption }} @endif
+              @if(! $src)
+                <br>The original is held on the platform. Ask the Inspection Unit for it,
+                quoting this report and the photograph number.
+              @endif
+            </div>
+          </td>
+        @endforeach
+        @if($pair->count() === 1)<td width="50%">&nbsp;</td>@endif
+      </tr>
     </table>
-    <br>
   @endforeach
 @endif
 
-<br>
-<h2>{{ $sSign }}. Signatures</h2>
+{{-- The team and their signatures are one table, placed after the
+     photographs: an officer signs for the whole report, evidence included,
+     so their name belongs after what they are attesting to rather than
+     before it. --}}
+<h2>{{ $sSign }}. Inspection team and signatures</h2>
 
-<p class="small">This inspection was conducted by the officers named below, whose signatures
-appear where they have signed.</p>
+<p class="small">This inspection was conducted by the officers named below. A signature is
+shown against each officer who has signed this report; where a signature is absent the
+officer has not yet signed.</p>
 
 @php
   $team = $inspection->team->count() ? $inspection->team : collect([(object) [
-      'name' => $inspection->inspector_name, 'position' => 'Inspector', 'user_id' => $inspection->inspector_id,
+      'name'        => $inspection->inspector_name,
+      'position'    => 'Inspector',
+      'institution' => 'City of Kigali',
+      'user_id'     => $inspection->inspector_id,
+      'is_lead'     => true,
   ]]);
-@endphp
 
-<table border="0" cellpadding="4">
-  @foreach($team as $m)
-    @php
+  /* One row per person, whether they are on the team, signed without being
+     on it, or both - built first so the table below is only presentation. */
+  $rows = [];
+
+  foreach ($team as $m) {
       $person = ($m->user_id ?? null)
           ? \App\Models\User::find($m->user_id)
           : \App\Models\User::where('name', $m->name)->first();
 
       $signature = $person ? $signatures->get($person->id) : null;
-      $ink       = $signature
-          ? ($inline($signature->signature_path, 500_000) ?? $inline($person?->signature_path, 500_000))
-          : null;
-    @endphp
+
+      $rows[] = [
+          'name'        => $m->name,
+          'role'        => $m->position ?: 'Inspector',
+          'institution' => $m->institution ?: 'City of Kigali',
+          'lead'        => (bool) ($m->is_lead ?? false),
+          'signature'   => $signature,
+          'ink'         => $signature
+              ? ($inline($signature->signature_path, 500_000)
+                  ?? $inline($person?->signature_path, 500_000))
+              : null,
+          'signer_id'   => $person?->id,
+      ];
+  }
+
+  /* Whoever signed without being on the team - a Director approving it, a
+     Senior Inspector verifying it. Before they were listed here their
+     signature was recorded and appeared nowhere on the document. */
+  $listed = collect($rows)->pluck('signer_id')->filter()->unique();
+
+  foreach ($signatures->reject(fn ($s) => $listed->contains($s->signer_id)) as $s) {
+      $person = \App\Models\User::find($s->signer_id);
+
+      $rows[] = [
+          'name'        => $s->signer_name,
+          'role'        => $s->signer_role ?: 'Approving officer',
+          'institution' => 'City of Kigali',
+          'lead'        => false,
+          'signature'   => $s,
+          'ink'         => $inline($s->signature_path, 500_000)
+                            ?? $inline($person?->signature_path, 500_000),
+          'signer_id'   => $person?->id,
+      ];
+  }
+@endphp
+
+<table border="1" cellpadding="3">
+  <tr>
+    <th width="30%">Name and role</th>
+    <th width="22%">Institution</th>
+    <th width="26%">Signature</th>
+    <th width="22%">Signed</th>
+  </tr>
+  @foreach($rows as $r)
     <tr>
-      <td width="34%" class="sig">
-        <strong>{{ $m->name }}</strong><br>
-        <span class="small">{{ $m->position ?: 'Inspector' }}</span>
+      <td>
+        <span class="signame">{{ $r['name'] }}</span> @if($r['lead']) <span class="small">(lead)</span> @endif
+        <br><span class="sigrole">{{ $r['role'] }}</span>
       </td>
-      <td width="30%">
-        @if($ink) <img src="{{ $ink }}" width="90"> @else &nbsp; @endif
+      <td class="small">{{ $r['institution'] }}</td>
+      <td align="center">
+        @if($r['ink'])
+          <img src="{{ $r['ink'] }}" width="110">
+        @elseif($r['signature'])
+          <span class="small">Signed without a signature image</span>
+        @else
+          &nbsp;
+        @endif
       </td>
-      <td width="36%" class="small">
-        @if($signature)
-          Signed {{ $signature->signed_at?->format('j M Y') }}<br>
-          @if($signature->signature_method === 'certificate') with a digital certificate @endif
+      <td class="small">
+        @if($r['signature'])
+          {{ $r['signature']->signed_at?->format('j M Y, H:i') }}
+          @if($r['signature']->signature_method === 'certificate')
+            <br>with a digital certificate
+          @endif
         @else
           Not signed
         @endif
-      </td>
-    </tr>
-  @endforeach
-
-  @php
-    $teamIds = $team->pluck('user_id')->filter()
-        ->merge($team->pluck('name')->filter()->map(
-            fn ($nm) => \App\Models\User::where('name', $nm)->value('id')))
-        ->filter()->unique();
-    $others = $signatures->reject(fn ($s) => $teamIds->contains($s->signer_id))->values();
-  @endphp
-
-  @foreach($others as $s)
-    @php
-      $person = \App\Models\User::find($s->signer_id);
-      $ink    = $inline($s->signature_path, 500_000) ?? $inline($person?->signature_path, 500_000);
-    @endphp
-    <tr>
-      <td class="sig">
-        <strong>{{ $s->signer_name }}</strong><br>
-        <span class="small">{{ $s->signer_role ?: 'Approving officer' }}</span>
-      </td>
-      <td>@if($ink) <img src="{{ $ink }}" width="90"> @else &nbsp; @endif</td>
-      <td class="small">
-        Signed {{ $s->signed_at?->format('j M Y') }}<br>
-        @if($s->signature_method === 'certificate') with a digital certificate @endif
       </td>
     </tr>
   @endforeach

@@ -150,7 +150,7 @@
 <div class="lh">
   <div class="rep">REPUBLIC OF RWANDA</div>
   <div class="city">CITY OF KIGALI</div>
-  <div class="unit">Directorate of Inspection &mdash; {{ $unitName }} Inspection</div>
+  <div class="unit">Inspection Unit &mdash; {{ $unitName }} Inspection</div>
 </div>
 
 <h1>INSPECTION REPORT</h1>

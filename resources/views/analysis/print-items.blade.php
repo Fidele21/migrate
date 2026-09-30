@@ -42,7 +42,7 @@
   <div>
     <div class="rep">REPUBLIC OF RWANDA</div>
     <div class="city">CITY OF KIGALI</div>
-    <div class="unit">Directorate of Inspection</div>
+    <div class="unit">Inspection Unit</div>
   </div>
 </div>
 

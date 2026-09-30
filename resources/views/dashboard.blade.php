@@ -59,7 +59,8 @@
 <section>
   <div class="empty">
     <b>No completed inspections in your scope yet</b>
-    <span>Figures appear here once inspections are completed@if($district) in {{ $district }} district@endif.</span>
+    <span>Figures appear here once inspections are completed
+      @if($district) in {{ $district }} district @endif.</span>
     @if($primary)
       <div style="margin-top:24px"><a href="{{ $primary['href'] }}" class="btn btn-success">{{ $primary['label'] }}</a></div>
     @endif

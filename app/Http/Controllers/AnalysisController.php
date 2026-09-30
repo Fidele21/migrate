@@ -203,7 +203,7 @@ class AnalysisController extends Controller
             fwrite($out, "\xEF\xBB\xBF");
 
             fputcsv($out, ['CITY OF KIGALI']);
-            fputcsv($out, ['Directorate of Inspection']);
+            fputcsv($out, ['Inspection Unit']);
             fputcsv($out, [$type['name'] . ' — ' . $name]);
             fputcsv($out, ['Generated', now()->format('j F Y, H:i')]);
             fputcsv($out, []);
@@ -234,7 +234,7 @@ class AnalysisController extends Controller
             fwrite($out, "\xEF\xBB\xBF");
 
             fputcsv($out, ['CITY OF KIGALI']);
-            fputcsv($out, ['Directorate of Inspection']);
+            fputcsv($out, ['Inspection Unit']);
             fputcsv($out, [$type['name'] . ' — premises not complying']);
             fputcsv($out, ['Requirement', rtrim($item->label, '. ')]);
             fputcsv($out, ['Section', $item->section_number . '. ' . $item->section_title]);

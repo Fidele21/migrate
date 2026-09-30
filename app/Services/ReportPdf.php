@@ -59,9 +59,19 @@ class ReportPdf
         $pdf->setPrintHeader(false);
         $pdf->setPrintFooter(true);
         $pdf->setFooterData();
-        $pdf->SetMargins(14, 12, 14);
-        $pdf->SetAutoPageBreak(true, 16);
-        $pdf->SetFont('helvetica', '', 9);
+
+        /* Narrower margins than the default and a tighter line, because a
+           report runs to several pages and every millimetre of padding is
+           paid for in paper. */
+        $pdf->SetMargins(14, 11, 14);
+        $pdf->SetAutoPageBreak(true, 13);
+        $pdf->setCellHeightRatio(1.15);
+
+        /* A serif, to match the Merriweather the Word report is set in, and a
+           Unicode one so the em dashes, degree signs and Kinyarwanda the
+           report actually contains survive. The core fonts are Latin-1 and
+           would mangle them. */
+        $pdf->SetFont('dejavuserif', '', 8.5);
 
         if ($certificate && $password !== null) {
             $this->sign($pdf, $certificate, $password, $signer, $seal);
