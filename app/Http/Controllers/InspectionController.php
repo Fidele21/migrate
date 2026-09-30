@@ -1088,11 +1088,38 @@ class InspectionController extends Controller
             \App\Models\InspectionTeamMember::create([
                 'inspection_id' => $inspection->id,
                 'name'          => $name,
+                /* Linked to the account of that name where there is one.
+                   Storing only the typed name left the platform unable to
+                   tell who may sign: the report told officers "no account —
+                   cannot sign" beside their own name, and the rule that the
+                   Director signs last counted nobody as outstanding, so a
+                   report could be sealed before an inspector had signed.
+
+                   Null where the name is not an account, which is the honest
+                   answer for a contractor or another institution's officer. */
+                'user_id'       => $member['user_id'] ?? $this->accountNamed($name),
                 'position'      => $member['position'] ?? null,
                 'institution'   => $member['institution'] ?? 'City of Kigali',
                 'is_lead'       => $i === 0,
             ]);
         }
+    }
+
+    /**
+     * The account of an officer named on a team, where there is exactly one.
+     *
+     * Case and spacing are normalised because the name is typed. Where two
+     * accounts share a name, neither is chosen: linking the wrong one would
+     * let somebody sign for work they never did, which is worse than leaving
+     * the row unlinked.
+     */
+    private function accountNamed(string $name): ?int
+    {
+        $matches = \App\Models\User::whereRaw(
+            "LOWER(TRIM(name)) = ?", [mb_strtolower(trim(preg_replace('/\s+/', ' ', $name) ?? ''))]
+        )->pluck('id');
+
+        return $matches->count() === 1 ? $matches->first() : null;
     }
 
     private function savePhotos(Inspection $inspection, Request $request): void

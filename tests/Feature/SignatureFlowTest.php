@@ -1,0 +1,368 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Mail\SignatureRequested;
+use App\Models\Document;
+use App\Models\Entity;
+use App\Models\Inspection;
+use App\Models\User;
+use App\Services\CertificateSigner;
+use Database\Seeders\DistrictSeeder;
+use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+/**
+ * Signing a report in turn, and telling the next person it is their turn.
+ *
+ * Two failures this covers, both found on the live platform:
+ *
+ *   a team member was recorded as a typed name with no account behind it, so
+ *   the platform could not tell who was entitled to sign. An officer was shown
+ *   "No account — cannot sign" beside their own name, and worse, the rule that
+ *   the Director signs last counted nobody as outstanding - which let a report
+ *   be sealed before a single inspector had signed it
+ *
+ *   nothing told the next signer their turn had come, so a report waited on
+ *   somebody who did not know it was waiting
+ */
+class SignatureFlowTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(DistrictSeeder::class);
+        $this->seed(RolePermissionSeeder::class);
+        Storage::fake('public');
+        Storage::fake('local');
+        Mail::fake();
+    }
+
+    /* ==============================================================
+       Scaffolding
+       ============================================================== */
+
+    private function officer(string $name, string $role = 'Inspector'): User
+    {
+        $user = User::factory()->create([
+            'name'        => $name,
+            'is_active'   => true,
+            'position'    => $role,
+            'district_id' => \App\Models\District::where('code', 'GASABO')->value('id'),
+        ]);
+        $user->assignRole($role);
+
+        $canvas = imagecreatetruecolor(240, 80);
+        imagefilledrectangle($canvas, 0, 0, 240, 80, imagecolorallocate($canvas, 255, 255, 255));
+        imageline($canvas, 10, 60, 230, 20, imagecolorallocate($canvas, 20, 30, 80));
+        ob_start();
+        imagepng($canvas);
+        $png = (string) ob_get_clean();
+        imagedestroy($canvas);
+
+        $path = 'signatures/' . md5($name) . '.png';
+        Storage::disk('public')->put($path, $png);
+        $user->forceFill(['signature_path' => $path, 'signature_registered_at' => now()])->save();
+
+        return $user->fresh();
+    }
+
+    private function enrol(User $user, string $password = 'Cert-Pass-1'): void
+    {
+        $config = [];
+
+        foreach ([getenv('OPENSSL_CONF'), 'C:/php/extras/ssl/openssl.cnf',
+                  '/etc/ssl/openssl.cnf', '/usr/lib/ssl/openssl.cnf'] as $path) {
+            if ($path && is_readable($path)) { $config = ['config' => $path]; break; }
+        }
+
+        $key  = openssl_pkey_new(['private_key_bits' => 2048] + $config);
+        $csr  = openssl_csr_new(['countryName' => 'RW', 'commonName' => $user->name], $key,
+                                ['digest_alg' => 'sha256'] + $config);
+        $cert = openssl_csr_sign($csr, null, $key, 365, ['digest_alg' => 'sha256'] + $config);
+
+        $bundle = '';
+        openssl_pkcs12_export($cert, $bundle, $key, $password);
+
+        app(CertificateSigner::class)->register($user, $bundle, $password);
+    }
+
+    /**
+     * An inspection with a team.
+     *
+     * $linked says whether the team rows carry the account link, so the tests
+     * can show what the unlinked state actually cost.
+     */
+    private function inspection(array $team, bool $linked = true): Inspection
+    {
+        $entity = Entity::create([
+            'type_code' => 'BUILDING',
+            'name'      => 'HARRINGTON GOLF RESIDENCES',
+            'upi'       => '1/02/13/02/762',
+            'district'  => 'Gasabo',
+        ]);
+
+        $lead = $team[0];
+
+        $inspection = Inspection::create([
+            'entity_id'       => $entity->id,
+            'type_code'       => 'construction',
+            'inspection_date' => '2026-09-20',
+            'inspector_id'    => $lead->id,
+            'inspector_name'  => $lead->name,
+            'district_id'     => $lead->district_id,
+            'status'          => 'completed',
+            'compliance'      => 67,
+        ]);
+
+        foreach ($team as $i => $member) {
+            DB::table('inspection_team')->insert([
+                'inspection_id' => $inspection->id,
+                'user_id'       => $linked ? $member->id : null,
+                'name'          => $member->name,
+                'is_lead'       => $i === 0,
+                'created_at'    => now(),
+                'updated_at'    => now(),
+            ]);
+        }
+
+        return $inspection->fresh();
+    }
+
+    private function report(Inspection $inspection): Document
+    {
+        return Document::create([
+            'type'            => 'report',
+            'inspection_id'   => $inspection->id,
+            'district_id'     => $inspection->district_id,
+            'title'           => 'Inspection report',
+            'created_by'      => $inspection->inspector_id,
+            'status'          => Document::PENDING_DIRECTOR,
+            'signature_stage' => 'pending_signatures',
+        ]);
+    }
+
+    /* ==============================================================
+       Who the platform can see
+       ============================================================== */
+
+    /**
+     * An officer named on a team may sign, link or no link.
+     *
+     * This is what the screen was getting wrong: it showed "No account —
+     * cannot sign" beside a name that matched an account perfectly well.
+     */
+    public function test_an_officer_named_on_the_team_may_sign_without_a_link(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $inspection = $this->inspection([$one], linked: false);
+
+        $this->assertTrue($inspection->conductedBy($one),
+            'The rule that governs signing matches on name as well as account.');
+    }
+
+    public function test_the_team_list_says_who_may_sign(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $inspection = $this->inspection([$one], linked: false);
+
+        $this->actingAs($one)
+            ->get(route('inspection.show', $inspection))
+            ->assertOk()
+            ->assertSee('May sign')
+            ->assertDontSee('cannot sign');
+    }
+
+    /** Somebody who is genuinely not an officer here is still shown as such. */
+    public function test_a_team_member_with_no_account_is_shown_as_unable_to_sign(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $inspection = $this->inspection([$one]);
+
+        DB::table('inspection_team')->insert([
+            'inspection_id' => $inspection->id,
+            'user_id'       => null,
+            'name'          => 'NSABIMANA Contractor',
+            'is_lead'       => false,
+            'created_at'    => now(),
+            'updated_at'    => now(),
+        ]);
+
+        $this->actingAs($one)
+            ->get(route('inspection.show', $inspection->fresh()))
+            ->assertOk()
+            ->assertSee('cannot sign');
+    }
+
+    /* ==============================================================
+       The Director signs last, and the rule now bites
+       ============================================================== */
+
+    /**
+     * The failure the missing link caused.
+     *
+     * With no account on the team rows, the count of officers still to sign
+     * was zero however many had not signed, so the Director could seal a
+     * report nobody had signed. The rule existed and did nothing.
+     */
+    public function test_the_director_cannot_seal_before_the_inspectors_sign(): void
+    {
+        $one      = $this->officer('UWIKUNDA Idesbald');
+        $two      = $this->officer('MUGABO Serge');
+        $director = $this->officer('IYAMUREMYE Jean', 'Director of Inspection');
+        $this->enrol($director);
+
+        $report = $this->report($this->inspection([$one, $two]));
+
+        $this->actingAs($director)
+            ->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertStatus(422);
+
+        $this->assertSame(0, $report->fresh()->signatures()->count());
+        $this->assertNull($report->fresh()->sealed_at);
+    }
+
+    public function test_the_director_signs_once_every_officer_has(): void
+    {
+        $one      = $this->officer('UWIKUNDA Idesbald');
+        $two      = $this->officer('MUGABO Serge');
+        $director = $this->officer('IYAMUREMYE Jean', 'Director of Inspection');
+
+        foreach ([$one, $two, $director] as $u) {
+            $this->enrol($u);
+        }
+
+        $report = $this->report($this->inspection([$one, $two]));
+
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+        $this->actingAs($two)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+
+        $this->actingAs($director)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertSessionHasNoErrors()->assertRedirect();
+
+        $this->assertNotNull($report->fresh()->sealed_at);
+    }
+
+    /* ==============================================================
+       Telling the next person
+       ============================================================== */
+
+    public function test_signing_asks_the_other_inspectors_to_sign(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $two = $this->officer('MUGABO Serge');
+        $this->enrol($one);
+
+        $report = $this->report($this->inspection([$one, $two]));
+
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertSessionHasNoErrors();
+
+        Mail::assertSent(SignatureRequested::class, fn ($mail) =>
+            $mail->hasTo($two->email) && $mail->signedByName === 'UWIKUNDA Idesbald');
+    }
+
+    /** Nobody is asked to sign what they have just signed. */
+    public function test_the_signer_is_not_asked_to_sign_again(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $two = $this->officer('MUGABO Serge');
+        $this->enrol($one);
+
+        $report = $this->report($this->inspection([$one, $two]));
+
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1']);
+
+        Mail::assertNotSent(SignatureRequested::class, fn ($mail) => $mail->hasTo($one->email));
+    }
+
+    /**
+     * The Director is told only when they can actually act.
+     *
+     * A message about something they cannot do teaches them to ignore the
+     * next one.
+     */
+    public function test_the_director_is_told_only_when_it_is_ready(): void
+    {
+        $one      = $this->officer('UWIKUNDA Idesbald');
+        $two      = $this->officer('MUGABO Serge');
+        $director = $this->officer('IYAMUREMYE Jean', 'Director of Inspection');
+        $this->enrol($one);
+        $this->enrol($two);
+
+        $report = $this->report($this->inspection([$one, $two]));
+
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1']);
+
+        Mail::assertNotSent(SignatureRequested::class, fn ($mail) => $mail->hasTo($director->email));
+
+        $this->actingAs($two)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1']);
+
+        Mail::assertSent(SignatureRequested::class, fn ($mail) =>
+            $mail->hasTo($director->email) && $mail->isApprover === true);
+    }
+
+    /** The message names the premises and carries no findings. */
+    public function test_the_message_names_the_premises_without_publishing_findings(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $two = $this->officer('MUGABO Serge');
+        $this->enrol($one);
+
+        $report = $this->report($this->inspection([$one, $two]));
+
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1']);
+
+        Mail::assertSent(SignatureRequested::class, function ($mail) use ($two) {
+            $rendered = $mail->render();
+
+            return $mail->hasTo($two->email)
+                && str_contains($rendered, 'HARRINGTON GOLF RESIDENCES')
+                && ! str_contains($rendered, '67%');
+        });
+    }
+
+    /** It appears in the officer's own box as well as their inbox. */
+    public function test_it_shows_in_my_box_for_whoever_must_sign(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $two = $this->officer('MUGABO Serge');
+
+        $this->report($this->inspection([$one, $two]));
+
+        $this->actingAs($two)->get(route('mybox'))
+            ->assertOk()
+            ->assertSee('HARRINGTON GOLF RESIDENCES');
+    }
+
+    /**
+     * A mail failure must never cost a signature.
+     *
+     * The signature is recorded before anybody is told, so a mail server that
+     * is down loses a message, not the officer's work.
+     */
+    public function test_a_mail_failure_does_not_lose_the_signature(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $two = $this->officer('MUGABO Serge');
+        $this->enrol($one);
+
+        $report = $this->report($this->inspection([$one, $two]));
+
+        Mail::shouldReceive('to')->andThrow(new \RuntimeException('mail server unreachable'));
+
+        $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertSame(1, $report->fresh()->signatures()->count());
+    }
+}

@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\CertificateSigner;
 use App\Services\ReportRenderer;
 use App\Services\ReportSealer;
+use App\Services\SignatureNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -164,9 +165,26 @@ class ReportSignatureController extends Controller
             }
         });
 
+        /* Told after the transaction, never inside it: a mail server that is
+           slow or down must not roll back a signature that was properly
+           given. */
+        $told = 0;
+
+        if ($stage !== self::DIRECTOR) {
+            $report->refresh();
+
+            $told = app(SignatureNotifier::class)->afterSigning(
+                $report, $user, $this->outstandingAccounts($report), $this->approvers($report)
+            );
+        }
+
         return back()->with('status', $stage === self::DIRECTOR
             ? 'Report signed and sealed. It can be downloaded and transmitted, but not altered.'
-            : 'Your signature has been recorded.');
+            : 'Your signature has been recorded.'
+              . ($told > 0
+                  ? ' ' . $told . ' ' . \Illuminate\Support\Str::plural('officer', $told)
+                    . ' ' . ($told === 1 ? 'has' : 'have') . ' been asked to sign.'
+                  : ''));
     }
 
     /**
@@ -255,20 +273,49 @@ class ReportSignatureController extends Controller
     /** Names of officers on the team who have not yet signed. */
     private function outstandingOfficers(Document $report)
     {
+        return $this->outstandingAccounts($report)->pluck('name');
+    }
+
+    /**
+     * The accounts of officers on the visit who have not yet signed.
+     *
+     * Resolved through the team's account link, which is why that link
+     * matters: an unlinked row names somebody the platform cannot address,
+     * so it can neither count them as outstanding nor ask them to sign.
+     *
+     * @return \Illuminate\Support\Collection<int, User>
+     */
+    private function outstandingAccounts(Document $report): \Illuminate\Support\Collection
+    {
         $inspection = $report->inspection;
 
         if (! $inspection) {
             return collect();
         }
 
-        $signed = $report->signatures()
-            ->where('stage', self::INSPECTOR)
-            ->pluck('signer_id');
+        $signed = $report->signatures()->pluck('signer_id');
 
-        return $inspection->team()
+        $ids = $inspection->team()
             ->whereNotNull('user_id')
             ->whereNotIn('user_id', $signed)
-            ->pluck('name');
+            ->pluck('user_id');
+
+        /* The lead inspector counts even where the team list forgot them. */
+        if ($inspection->inspector_id && ! $signed->contains($inspection->inspector_id)) {
+            $ids->push($inspection->inspector_id);
+        }
+
+        return User::whereIn('id', $ids->unique())->orderBy('name')->get();
+    }
+
+    /** Those who may approve this report once the officers have signed. */
+    private function approvers(Document $report): \Illuminate\Support\Collection
+    {
+        return User::where('is_active', true)
+            ->get()
+            ->filter(fn (User $u) => $u->can('document.verify.district')
+                                     && $u->coversDistrict($report->district_id))
+            ->values();
     }
 
     /**

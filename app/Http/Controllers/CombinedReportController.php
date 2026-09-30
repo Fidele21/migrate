@@ -264,9 +264,31 @@ class CombinedReportController extends Controller
             }
         });
 
+        /* Told after the transaction: a mail server that is slow or down must
+           not roll back a signature that was properly given. */
+        $told = 0;
+
+        if ($stage !== self::DIRECTOR) {
+            $combined->refresh();
+
+            $told = app(\App\Services\SignatureNotifier::class)->afterSigning(
+                $combined,
+                $user,
+                $combined->outstandingInspectors(),
+                \App\Models\User::where('is_active', true)->get()
+                    ->filter(fn ($u) => $u->can('document.verify.district')
+                                        && $u->coversDistrict($combined->district_id))
+                    ->values(),
+            );
+        }
+
         return back()->with('status', $stage === self::DIRECTOR
             ? 'Report signed and sealed. It can be downloaded and transmitted, but not altered.'
-            : 'Your signature has been recorded.');
+            : 'Your signature has been recorded.'
+              . ($told > 0
+                  ? ' ' . $told . ' ' . \Illuminate\Support\Str::plural('officer', $told)
+                    . ' ' . ($told === 1 ? 'has' : 'have') . ' been asked to sign.'
+                  : ''));
     }
 
     /** The document itself: the sealed file once sealed, a preview before. */

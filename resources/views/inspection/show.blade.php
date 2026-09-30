@@ -776,8 +776,33 @@
           <td style="font-size:12.5px">{{ $m->position ?: '—' }}</td>
           <td style="font-size:12.5px">{{ $m->institution ?: '—' }}</td>
           <td style="font-size:12px">
-            @if($m->user_id)
-              <span class="pill good" style="font-size:9.5px">Linked</span>
+            @php
+              /* The badge states the rule that actually governs signing, not
+                 a proxy for it. A row may carry no account link and still
+                 belong to an officer who may sign, because the name matches
+                 theirs - which is how an officer came to be told they could
+                 not sign their own inspection. */
+              $matches = $m->user_id
+                  ? \App\Models\User::where('id', $m->user_id)->get()
+                  : \App\Models\User::whereRaw('LOWER(TRIM(name)) = ?',
+                        [mb_strtolower(trim($m->name))])->get();
+            @endphp
+            @if($matches->count() === 1)
+              <span class="pill good" style="font-size:9.5px">May sign</span>
+              @unless($m->user_id)
+                <div style="font-size:10.5px;color:var(--tertiary);margin-top:2px">
+                  matched by name
+                </div>
+              @endunless
+            @elseif($matches->count() > 1)
+              {{-- Several accounts carry this name, so the platform cannot
+                   say which officer this is — and every one of them can
+                   currently sign as though they were. Worth stating rather
+                   than showing a reassuring tick. --}}
+              <span class="pill poor" style="font-size:9.5px">{{ $matches->count() }} accounts share this name</span>
+              <div style="font-size:10.5px;color:var(--danger);margin-top:2px">
+                any of them could sign as this officer
+              </div>
             @else
               <span class="pill na" style="font-size:9.5px">No account &mdash; cannot sign</span>
             @endif
