@@ -375,6 +375,7 @@ class InspectionController extends Controller
         abort_unless($template, 404, 'No published checklist for this category and stage.');
 
         $this->requireEveryItemAnswered($request, $template);
+        $this->requireATeam($request);
 
         return DB::transaction(function () use ($request, $data, $code, $stage, $template) {
 
@@ -556,6 +557,8 @@ class InspectionController extends Controller
                 if ($inspection->template) {
             $this->requireEveryItemAnswered($request, $inspection->template);
         }
+
+        $this->requireATeam($request);
 
         /* An old wastewater record with no template yet gets one now,
            from whichever system type was chosen on this edit — the same
@@ -967,10 +970,12 @@ class InspectionController extends Controller
             'wastewater_compliance_deadline' => ['nullable', 'date'],
             'wastewater_followup_date'       => ['nullable', 'date'],
 
+            /* The form posts accounts, not typed names: position and
+               institution come from the officer's own record. The name,
+               position and institution rules that used to be here described
+               a form that no longer exists. */
             'team'            => ['nullable', 'array', 'max:8'],
-            'team.*.name'     => ['nullable', 'string', 'max:120'],
-            'team.*.position' => ['nullable', 'string', 'max:120'],
-            'team.*.institution' => ['nullable', 'string', 'max:160'],
+            'team.*.user_id'  => ['nullable', 'integer', 'exists:users,id'],
 
             'photos'          => ['nullable', 'array', 'max:' . self::MAX_PHOTOS],
             'photo_captions'    => ['nullable', 'array'],
@@ -1028,6 +1033,40 @@ class InspectionController extends Controller
         ]);
     }
 
+    /**
+     * A completed inspection names whoever conducted it.
+     *
+     * The recorder used to be added to the team on save whether or not they
+     * had been chosen, so an empty list still produced a team of one and
+     * nothing had to be checked. Now that the team is only who was chosen,
+     * an empty list would be an inspection nobody carried out - a report
+     * with no inspector named on it and nobody able to sign it.
+     *
+     * A draft may still be saved with nobody named: the team is often the
+     * last thing filled in.
+     */
+    private function requireATeam(Request $request): void
+    {
+        if ($request->input('action') !== 'complete') {
+            return;
+        }
+
+        $chosen = collect($request->input('team', []))
+            ->pluck('user_id')
+            ->filter()
+            ->unique();
+
+        if ($chosen->isNotEmpty()) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'team' => 'Name at least one officer who conducted this inspection. '
+                . 'They sign the report, so the inspection cannot be completed '
+                . 'without them - choose yourself if you carried it out.',
+        ]);
+    }
+
     /* ==============================================================
        Persistence helpers
        ============================================================== */
@@ -1079,22 +1118,21 @@ class InspectionController extends Controller
     {
         $inspection->team()->delete();
 
-        /* The officer recording the inspection is on the team whether or not
-           they picked themselves. They were there - they are filling in what
-           was found - and leaving them off produced reports that named a team
-           without the person who wrote them, and left that officer unable to
-           sign their own work. */
-        $recorder = \App\Models\User::find($inspection->inspector_id) ?? auth()->user();
+        /* The team is exactly who was chosen - nobody is added by the act of
+           recording. The recorder used to be prepended whether or not they
+           picked themselves, which put an officer on the team who had not
+           been on the visit: somebody entering a colleague's findings became
+           a member of the team, named on the report as having inspected the
+           premises, and asked to sign for it.
 
+           An officer who did conduct the inspection is offered to themselves
+           on the form, pre-selected, so inspecting alone is still one click.
+           The difference is that it is now a statement rather than an
+           assumption. */
         $chosen = collect($team)
             ->pluck('user_id')
             ->filter()
             ->map(fn ($id) => (int) $id);
-
-        if ($recorder) {
-            /* First, so the officer who carried it out leads the list. */
-            $chosen = $chosen->prepend($recorder->id);
-        }
 
         $accounts = \App\Models\User::whereIn('id', $chosen->unique())->get()->keyBy('id');
 
@@ -1211,12 +1249,17 @@ class InspectionController extends Controller
             return false;
         }
 
-        /* The officer who conducted the inspection may always edit their
-           own submission. A district reassignment afterward should not
-           lock someone out of work they personally carried out — the
-           district check below is only for editing someone else's
-           inspection, not your own. */
-        if ($user->can('inspection.edit.own') && $inspection->inspector_id === $user->id) {
+        /* Anyone who conducted the inspection may edit it, not only the
+           officer whose account recorded it. The team has equal rights over
+           the work: this asked for inspector_id alone, so the Edit button
+           appeared for the recorder and for nobody else, and a colleague who
+           was on the visit and must sign the report could not correct a
+           finding they had witnessed.
+
+           A district reassignment afterward should not lock someone out of
+           work they personally carried out either - the district check below
+           is for editing somebody else's inspection, not your own. */
+        if ($user->can('inspection.edit.own') && $inspection->conductedBy($user)) {
             return true;
         }
 

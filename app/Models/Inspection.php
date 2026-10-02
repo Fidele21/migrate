@@ -355,16 +355,32 @@ class Inspection extends Model
             return false;
         }
 
-        if ($this->inspector_id === $user->id) {
-            return true;
-        }
-
-        return $this->team()
+        $onTeam = $this->team()
             ->where(function ($q) use ($user) {
                 $q->where('user_id', $user->id)
                   ->orWhereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower(trim($user->name))]);
             })
             ->exists();
+
+        if ($onTeam) {
+            return true;
+        }
+
+        /* Recording an inspection is not the same as conducting one.
+
+           This used to return true for inspector_id outright, which meant an
+           officer entering a colleague's findings counted as having been on
+           the visit: they were named on the report as an inspector and asked
+           to sign for work they had not seen. Conducting the inspection is
+           now stated on the form - the recorder appears on the team if, and
+           only if, they were chosen.
+
+           The recorder still stands where there is no team to read: a draft
+           saved before anyone was named, and the inspections recorded before
+           the team became a list of accounts. Without this, those records
+           would have nobody who could edit or sign them at all. */
+        return $this->inspector_id === $user->id
+            && ! $this->team()->exists();
     }
 
     /** The officer recorded as leading the visit. */

@@ -345,7 +345,10 @@
       <span class="opt">Those who conducted the site visit</span></div>
     <div class="step-body">
       <div class="hint" style="margin-bottom:14px">
-        You are on this team already — add the colleagues who attended with you.
+        Name everyone who conducted the site visit. You are listed first because the
+        usual case is that you were there — remove yourself if you are recording
+        somebody else's findings, because this list is who inspected the premises,
+        not who typed it in.
         Everyone named here has equal rights over the report: any of them may edit it,
         and every one of them must sign it before the Director of Inspection can approve it.
         Officers are chosen from the list rather than typed, because the platform can only
@@ -354,27 +357,43 @@
 
       <div id="team-list">
         @php
-          /* The officer recording this inspection is on the team already and
-             is added again on save, so the form opens on the colleagues they
-             still have to name rather than on themselves. */
-          $teamRows = old('team', $inspection?->team
-              ->reject(fn ($m) => $m->user_id === auth()->id())
+          /* Only the roles that attend inspections and sign reports. A Chief
+             Inspector, a Mayor, the DEA, a Secretary, a Recovery Officer or
+             an administrator does not go to a site, and offering them here
+             would put a name on a signature block nobody expects to sign.
+
+             The person filling in the form is included now, rather than
+             excluded and silently added back on save. They are on the team
+             because they chose to be - which is the only way the record can
+             tell an officer who inspected the premises from one who wrote up
+             what a colleague found. */
+          $eligibleOfficers = \App\Models\User::where('is_active', true)
+              ->whereHas('roles', fn ($q) => $q->whereIn('name', config('team.eligible_roles')))
+              ->orderBy('name')
+              ->get();
+
+          /* A new inspection opens with the officer filling it in already
+             chosen, so inspecting alone stays a single click - and they can
+             take themselves off if they are writing up what a colleague
+             found.
+
+             An existing inspection shows the team as it stands, and nobody is
+             pre-selected if it has none: whoever is editing may not be who
+             attended, and guessing would put a name on the report that nobody
+             stated. */
+          $saved = $inspection?->team
               ->map(fn ($m) => ['user_id' => $m->user_id])
-              ->values()->all() ?? [['user_id' => null]]);
+              ->values()->all();
+
+          $preselect = ! $inspection && $eligibleOfficers->contains('id', auth()->id())
+              ? auth()->id()
+              : null;
+
+          $teamRows = old('team', $saved ?: [['user_id' => $preselect]]);
 
           if ($teamRows === []) {
               $teamRows = [['user_id' => null]];
           }
-
-          /* Only the roles that attend inspections and sign reports. A Chief
-             Inspector, a Mayor, the DEA, a Secretary, a Recovery Officer or
-             an administrator does not go to a site, and offering them here
-             would put a name on a signature block nobody expects to sign. */
-          $eligibleOfficers = \App\Models\User::where('is_active', true)
-              ->whereNot('id', auth()->id())
-              ->whereHas('roles', fn ($q) => $q->whereIn('name', config('team.eligible_roles')))
-              ->orderBy('name')
-              ->get();
         @endphp
 
         @foreach($teamRows as $i => $m)
@@ -436,8 +455,8 @@
     if (e.target.classList.contains('team-remove')) {
       e.target.closest('.team-row').remove();
 
-      /* The recording officer is always on the team, so an empty list is a
-         perfectly good answer: they inspected alone. */
+      /* The team is who was chosen, so there has to be somebody: an empty
+         list would be an inspection nobody conducted and nobody can sign. */
       if (! list.querySelectorAll('.team-row').length) {
         document.getElementById('team-add').click();
       }

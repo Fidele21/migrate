@@ -245,7 +245,11 @@ class ReportContentTest extends TestCase
         $save->setAccessible(true);
 
         $save->invoke($controller, $inspection, [
-            /* As the form posts them now: an account, nothing typed. */
+            /* As the form posts them now: an account, nothing typed. The
+               officer filling the form in is among them, because choosing
+               yourself is how you state you were on the visit - nobody is
+               added by the act of recording. */
+            ['user_id' => $lead->id],
             ['user_id' => $second->id],
             /* A name with no account behind it is not a team member: the
                platform cannot ask a signature of somebody it cannot
@@ -255,7 +259,7 @@ class ReportContentTest extends TestCase
 
         $team = DB::table('inspection_team')->where('inspection_id', $inspection->id)->get();
 
-        /* The recording officer and the colleague chosen - not the typed name. */
+        /* The two officers chosen - not the typed name. */
         $this->assertCount(2, $team);
 
         $this->assertSame(
