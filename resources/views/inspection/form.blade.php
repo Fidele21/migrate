@@ -345,57 +345,57 @@
       <span class="opt">Those who conducted the site visit</span></div>
     <div class="step-body">
       <div class="hint" style="margin-bottom:14px">
-        These names and positions appear on the signature block of the report.
-        The inspector recording this inspection is included automatically.
+        You are on this team already — add the colleagues who attended with you.
+        Everyone named here has equal rights over the report: any of them may edit it,
+        and every one of them must sign it before the Director of Inspection can approve it.
+        Officers are chosen from the list rather than typed, because the platform can only
+        ask a signature of somebody it can identify.
       </div>
 
       <div id="team-list">
         @php
-          $teamRows = old('team', $inspection?->team->map(fn($m) => [
-              'name' => $m->name, 'position' => $m->position, 'institution' => $m->institution,
-          ])->all() ?? [['name' => auth()->user()->name, 'position' => '', 'institution' => 'City of Kigali']]);
-        @endphp
+          /* The officer recording this inspection is on the team already and
+             is added again on save, so the form opens on the colleagues they
+             still have to name rather than on themselves. */
+          $teamRows = old('team', $inspection?->team
+              ->reject(fn ($m) => $m->user_id === auth()->id())
+              ->map(fn ($m) => ['user_id' => $m->user_id])
+              ->values()->all() ?? [['user_id' => null]]);
 
-                @php
-          $activeUsers = \App\Models\User::where('is_active', true)->orderBy('name')->get();
+          if ($teamRows === []) {
+              $teamRows = [['user_id' => null]];
+          }
+
+          /* Only the roles that attend inspections and sign reports. A Chief
+             Inspector, a Mayor, the DEA, a Secretary, a Recovery Officer or
+             an administrator does not go to a site, and offering them here
+             would put a name on a signature block nobody expects to sign. */
+          $eligibleOfficers = \App\Models\User::where('is_active', true)
+              ->whereNot('id', auth()->id())
+              ->whereHas('roles', fn ($q) => $q->whereIn('name', config('team.eligible_roles')))
+              ->orderBy('name')
+              ->get();
         @endphp
 
         @foreach($teamRows as $i => $m)
-          @php $isKnownUser = !empty($m['user_id']); @endphp
           <div class="team-row">
-            <select class="fi team-user" name="team[{{ $i }}][user_id]">
-              <option value="">Not on this platform &mdash; type a name</option>
-              @foreach($activeUsers as $u)
-                <option value="{{ $u->id }}"
-                        data-position="{{ $u->position }}"
-                        data-institution="City of Kigali"
-                        @selected(($m['user_id'] ?? null) == $u->id)>
-                  {{ $u->name }}
+            {{-- Chosen, never typed. A team member is somebody who signs the
+                 report, and the platform can only ask a signature of somebody
+                 it can identify. A typed name was a person it could not
+                 address, could not count as still to sign, and could not let
+                 sign - which is how reports came to be approved with officers
+                 named on them who had never signed. --}}
+            <select class="fi team-user" name="team[{{ $i }}][user_id]" required>
+              <option value="">Choose an officer</option>
+              @foreach($eligibleOfficers as $u)
+                <option value="{{ $u->id }}" @selected(($m['user_id'] ?? null) == $u->id)>
+                  {{ $u->name }}@if($u->position) &mdash; {{ $u->position }} @endif
                 </option>
               @endforeach
             </select>
 
-            <input class="fi team-other-name" name="team[{{ $i }}][name]"
-                   placeholder="Full name" value="{{ $m['name'] ?? '' }}"
-                   style="{{ $isKnownUser ? 'display:none' : '' }}">
-
-            <select class="fi team-position" name="team[{{ $i }}][position]" {{ $isKnownUser ? 'disabled' : '' }}>
-              <option value="">Select position</option>
-              @foreach(config('positions') as $group => $list)
-                <optgroup label="{{ $group }}">
-                  @foreach($list as $pos)
-                    <option value="{{ $pos }}" @selected(($m['position'] ?? '') === $pos)>{{ $pos }}</option>
-                  @endforeach
-                </optgroup>
-              @endforeach
-            </select>
-
-            <input class="fi team-institution" name="team[{{ $i }}][institution]"
-                   placeholder="Institution" value="{{ $m['institution'] ?? 'City of Kigali' }}"
-                   {{ $isKnownUser ? 'disabled' : '' }}>
-
-            <div class="team-account-note" style="{{ $isKnownUser ? '' : 'display:none' }}">
-              From account &mdash; position and institution follow it automatically
+            <div class="team-account-note">
+              Position and institution follow the officer's account
             </div>
 
             <button type="button" class="btn btn-ghost btn-sm team-remove">&times;</button>
@@ -410,60 +410,37 @@
  /* ---------- Team ---------- */
 (function () {
   var list = document.getElementById('team-list');
-  var userOptionsHtml = document.querySelector('.team-user').innerHTML;
-  var positionOptionsHtml = document.querySelector('.team-position').innerHTML;
+  var first = document.querySelector('.team-user');
 
-  /* Selecting a real account fills position and institution from that
-     account, and disables both fields — a disabled field posts nothing,
-     so what reaches the server is exactly what the account says, never
-     something typed differently by mistake. "Not on this platform"
-     re-enables both, since an external colleague's role is not on file
-     anywhere for the platform to fill in. */
-  function applyRow(row) {
-    var select = row.querySelector('.team-user');
-    var name   = row.querySelector('.team-other-name');
-    var pos    = row.querySelector('.team-position');
-    var inst   = row.querySelector('.team-institution');
-    var note   = row.querySelector('.team-account-note');
-    var chosen = select.options[select.selectedIndex];
-    var isUser = !!select.value;
+  if (! list || ! first) return;
 
-    name.style.display = isUser ? 'none' : '';
-    if (isUser) name.value = '';
+  var officerOptions = first.innerHTML;
 
-    pos.disabled = isUser;
-    inst.disabled = isUser;
-    note.style.display = isUser ? '' : 'none';
-
-    if (isUser) {
-      var wantedPos = chosen.dataset.position || '';
-      Array.from(pos.options).forEach(function (o) { o.selected = o.value === wantedPos; });
-      inst.value = chosen.dataset.institution || 'City of Kigali';
-    }
-  }
-
-  list.addEventListener('change', function (e) {
-    if (e.target.classList.contains('team-user')) applyRow(e.target.closest('.team-row'));
-  });
-
+  /* Nothing to fill in when a row changes: an officer is chosen from the
+     list and their position and institution come from their account on the
+     server. There is nothing here for anyone to type differently. */
   document.getElementById('team-add').addEventListener('click', function () {
     var n = list.querySelectorAll('.team-row').length;
     if (n >= 8) return;
+
     var row = document.createElement('div');
     row.className = 'team-row';
     row.innerHTML =
-      '<select class="fi team-user" name="team[' + n + '][user_id]">' + userOptionsHtml + '</select>' +
-      '<input class="fi team-other-name" name="team[' + n + '][name]" placeholder="Full name">' +
-      '<select class="fi team-position" name="team[' + n + '][position]">' + positionOptionsHtml + '</select>' +
-      '<input class="fi team-institution" name="team[' + n + '][institution]" placeholder="Institution" value="City of Kigali">' +
-      '<div class="team-account-note" style="display:none">From account &mdash; position and institution follow it automatically</div>' +
+      '<select class="fi team-user" name="team[' + n + '][user_id]" required>' + officerOptions + '</select>' +
+      '<div class="team-account-note">Position and institution follow the officer\u2019s account</div>' +
       '<button type="button" class="btn btn-ghost btn-sm team-remove">&times;</button>';
     list.appendChild(row);
   });
 
   list.addEventListener('click', function (e) {
-    if (e.target.classList.contains('team-remove') && list.querySelectorAll('.team-row').length > 1) {
+    if (e.target.classList.contains('team-remove')) {
       e.target.closest('.team-row').remove();
+
+      /* The recording officer is always on the team, so an empty list is a
+         perfectly good answer: they inspected alone. */
+      if (! list.querySelectorAll('.team-row').length) {
+        document.getElementById('team-add').click();
+      }
     }
   });
 })();

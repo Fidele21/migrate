@@ -212,7 +212,12 @@
   </tr>
   <tr>
     <td class="k">Date of inspection</td><td>{{ $inspection->inspection_date->format('j F Y') }}</td>
-    <td class="k">Inspector</td><td>{{ $inspection->inspector_name }}</td>
+    {{-- The whole team, as in the PDF: one name read as though that officer
+         had inspected alone, when the signature block names several. --}}
+    <td class="k">Inspected by</td>
+    <td>{{ $inspection->team->count()
+              ? $inspection->team->pluck('name')->implode(', ')
+              : $inspection->inspector_name }}</td>
   </tr>
 
   @if($inspection->type_code === 'construction')

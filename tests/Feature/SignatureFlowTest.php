@@ -252,6 +252,126 @@ class SignatureFlowTest extends TestCase
     }
 
     /* ==============================================================
+       The team, and their equal rights over the report
+       ============================================================== */
+
+    /**
+     * The officer recording the inspection is on its team.
+     *
+     * They were there and they wrote down what was found. Leaving them off
+     * produced a report naming a team without the person who wrote it, and
+     * left that officer unable to sign their own work.
+     */
+    public function test_the_recording_officer_is_on_the_team_without_choosing_themselves(): void
+    {
+        $recorder = $this->officer('UWIKUNDA Idesbald');
+        $other    = $this->officer('MUGABO Serge');
+
+        $inspection = $this->inspection([$recorder]);
+        DB::table('inspection_team')->where('inspection_id', $inspection->id)->delete();
+
+        $controller = app(\App\Http\Controllers\InspectionController::class);
+        $save = new \ReflectionMethod($controller, 'saveTeam');
+        $save->setAccessible(true);
+
+        /* The form posts only the colleagues; the recorder is implied. */
+        $save->invoke($controller, $inspection, [['user_id' => $other->id]]);
+
+        $team = DB::table('inspection_team')->where('inspection_id', $inspection->id)->get();
+
+        $this->assertCount(2, $team);
+        $this->assertSame($recorder->id, $team->firstWhere('is_lead', 1)->user_id);
+        $this->assertTrue($team->pluck('user_id')->contains($other->id));
+    }
+
+    /** Nobody is added twice when they pick themselves as well. */
+    public function test_the_recorder_appears_once_even_if_also_chosen(): void
+    {
+        $recorder = $this->officer('UWIKUNDA Idesbald');
+
+        $inspection = $this->inspection([$recorder]);
+        DB::table('inspection_team')->where('inspection_id', $inspection->id)->delete();
+
+        $controller = app(\App\Http\Controllers\InspectionController::class);
+        $save = new \ReflectionMethod($controller, 'saveTeam');
+        $save->setAccessible(true);
+
+        $save->invoke($controller, $inspection, [['user_id' => $recorder->id]]);
+
+        $this->assertSame(1,
+            DB::table('inspection_team')->where('inspection_id', $inspection->id)->count());
+    }
+
+    /** A typed name is no longer a team member: a member is an account. */
+    public function test_a_typed_name_without_an_account_is_not_added(): void
+    {
+        $recorder   = $this->officer('UWIKUNDA Idesbald');
+        $inspection = $this->inspection([$recorder]);
+        DB::table('inspection_team')->where('inspection_id', $inspection->id)->delete();
+
+        $controller = app(\App\Http\Controllers\InspectionController::class);
+        $save = new \ReflectionMethod($controller, 'saveTeam');
+        $save->setAccessible(true);
+
+        $save->invoke($controller, $inspection, [
+            ['user_id' => null, 'name' => 'Insp. KAMANZI, Rwanda National Police'],
+        ]);
+
+        $team = DB::table('inspection_team')->where('inspection_id', $inspection->id)->get();
+
+        $this->assertCount(1, $team, 'Only the recording officer should remain.');
+        $this->assertSame($recorder->id, $team->first()->user_id);
+    }
+
+    /**
+     * Every officer on the team may edit the report.
+     *
+     * It used to belong to whoever opened it first, so a colleague whose name
+     * would be signed on it could not change a word. That is an accident of
+     * who clicked first, not a rule about authority.
+     */
+    public function test_any_team_member_may_edit_the_report(): void
+    {
+        $one = $this->officer('UWIKUNDA Idesbald');
+        $two = $this->officer('MUGABO Serge');
+
+        $inspection = $this->inspection([$one, $two]);
+
+        $report = Document::create([
+            'type'          => 'report',
+            'inspection_id' => $inspection->id,
+            'district_id'   => $inspection->district_id,
+            'title'         => 'Inspection report',
+            'created_by'    => $one->id,
+            'status'        => Document::DRAFT,
+        ]);
+
+        $this->assertTrue($two->can('update', $report),
+            'A colleague on the team should be able to edit the report.');
+        $this->assertTrue($one->can('update', $report));
+    }
+
+    /** Somebody who was not there still may not. */
+    public function test_an_officer_outside_the_team_may_not_edit_the_report(): void
+    {
+        $one      = $this->officer('UWIKUNDA Idesbald');
+        $outsider = $this->officer('NSENGIMANA Private');
+
+        $inspection = $this->inspection([$one]);
+
+        $report = Document::create([
+            'type'          => 'report',
+            'inspection_id' => $inspection->id,
+            'district_id'   => $inspection->district_id,
+            'title'         => 'Inspection report',
+            'created_by'    => $one->id,
+            'status'        => Document::DRAFT,
+        ]);
+
+        $this->assertFalse($outsider->can('update', $report));
+    }
+
+    /* ==============================================================
        Only the Director approves
        ============================================================== */
 

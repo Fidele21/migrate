@@ -1079,46 +1079,48 @@ class InspectionController extends Controller
     {
         $inspection->team()->delete();
 
-        foreach ($team as $i => $member) {
-            $userId = $member['user_id'] ?? null;
+        /* The officer recording the inspection is on the team whether or not
+           they picked themselves. They were there - they are filling in what
+           was found - and leaving them off produced reports that named a team
+           without the person who wrote them, and left that officer unable to
+           sign their own work. */
+        $recorder = \App\Models\User::find($inspection->inspector_id) ?? auth()->user();
 
-            /* An officer chosen from the account list submits no name: the
-               form hides that input and disables position and institution,
-               and a disabled input is not sent at all. Skipping on an empty
-               name therefore dropped every colleague picked from the list
-               and kept only people typed in by hand - which is why reports
-               were coming out naming one officer where a team had attended.
+        $chosen = collect($team)
+            ->pluck('user_id')
+            ->filter()
+            ->map(fn ($id) => (int) $id);
 
-               The account is the better source anyway: it carries the
-               official spelling of the name and the position of record. */
-            $account = $userId ? \App\Models\User::find($userId) : null;
+        if ($recorder) {
+            /* First, so the officer who carried it out leads the list. */
+            $chosen = $chosen->prepend($recorder->id);
+        }
 
-            $name = trim((string) ($member['name'] ?? '')) ?: (string) $account?->name;
+        $accounts = \App\Models\User::whereIn('id', $chosen->unique())->get()->keyBy('id');
 
-            if ($name === '') {
+        $position = 0;
+
+        foreach ($chosen->unique() as $id) {
+            $account = $accounts->get($id);
+
+            if (! $account) {
                 continue;
             }
 
             \App\Models\InspectionTeamMember::create([
                 'inspection_id' => $inspection->id,
-                'name'          => $name,
-                /* Linked to the account of that name where there is one.
-                   Storing only the typed name left the platform unable to
-                   tell who may sign: the report told officers "no account —
-                   cannot sign" beside their own name, and the rule that the
-                   Director signs last counted nobody as outstanding, so a
-                   report could be sealed before an inspector had signed.
-
-                   Null where the name is not an account, which is the honest
-                   answer for a contractor or another institution's officer. */
-                'user_id'       => $account?->id ?? $this->accountNamed($name),
-                /* From the account where it came from one, because the form
-                   disables those fields for an account-chosen officer and a
-                   disabled field submits nothing. */
-                'position'      => ($member['position'] ?? null) ?: ($account?->position ?: null),
-                'institution'   => ($member['institution'] ?? null) ?: 'City of Kigali',
-                'is_lead'       => $i === 0,
+                'name'          => $account->name,
+                /* Always an account. A team member is somebody who signs the
+                   report, and the platform can only ask a signature of
+                   somebody it can identify - a typed name is a person it
+                   cannot address, count as outstanding, or let sign. */
+                'user_id'       => $account->id,
+                'position'      => $account->position ?: 'Inspector',
+                'institution'   => 'City of Kigali',
+                'is_lead'       => $position === 0,
             ]);
+
+            $position++;
         }
     }
 

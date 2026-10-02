@@ -245,32 +245,32 @@ class ReportContentTest extends TestCase
         $save->setAccessible(true);
 
         $save->invoke($controller, $inspection, [
-            /* As the form posts them: chosen from the list, so no name. */
-            ['user_id' => $lead->id,   'name' => ''],
-            ['user_id' => $second->id, 'name' => ''],
-            /* And one typed by hand, from another institution. */
-            ['user_id' => '', 'name' => 'MUKAMANA Claire',
-             'position' => 'Environmental Officer', 'institution' => 'REMA'],
+            /* As the form posts them now: an account, nothing typed. */
+            ['user_id' => $second->id],
+            /* A name with no account behind it is not a team member: the
+               platform cannot ask a signature of somebody it cannot
+               identify, and a team member is somebody who signs. */
+            ['user_id' => null, 'name' => 'MUKAMANA Claire'],
         ]);
 
         $team = DB::table('inspection_team')->where('inspection_id', $inspection->id)->get();
 
-        $this->assertCount(3, $team, 'Officers picked from the account list were dropped.');
+        /* The recording officer and the colleague chosen - not the typed name. */
+        $this->assertCount(2, $team);
 
         $this->assertSame(
-            ['NDAYISENGA Jean Bosco', 'MUKAMANA Claire'],
+            ['NDAYISENGA Jean Bosco'],
             $team->pluck('name')->reject(fn ($n) => $n === $lead->name)->values()->all()
         );
 
-        /* The account supplies what the disabled fields could not send. */
+        /* Every member carries an account, so every member can be asked to sign. */
+        $this->assertCount(0, $team->whereNull('user_id'));
+
+        /* The account supplies the name and position of record. */
         $linked = $team->firstWhere('user_id', $second->id);
+        $this->assertSame('NDAYISENGA Jean Bosco', $linked->name);
         $this->assertSame('Electrical and Mechanical Inspector', $linked->position);
         $this->assertSame('City of Kigali', $linked->institution);
-
-        /* And somebody with no account keeps their own institution. */
-        $outside = $team->firstWhere('name', 'MUKAMANA Claire');
-        $this->assertNull($outside->user_id);
-        $this->assertSame('REMA', $outside->institution);
     }
 
     /** Every officer on the team appears in the report, not only the lead. */

@@ -36,12 +36,28 @@ class DocumentPolicy
         return $document->created_by === $user->id;
     }
 
+    /**
+     * Who may change a document while it is still editable.
+     *
+     * Everyone who carried out the inspection, not only whoever happened to
+     * open the report first. The team attended together and the report speaks
+     * for all of them, so one officer being locked out of a document their
+     * own name will be signed on - because a colleague clicked "Draft Report"
+     * before they did - is an accident of order, not a rule about authority.
+     *
+     * The creator is kept as well, for documents that belong to no inspection
+     * at all.
+     */
     public function update(User $user, Document $document): bool
     {
-        return $document->isEditable()
-            && $user->can('document.edit')
-            && $user->coversDistrict($document->district_id)
-            && $document->created_by === $user->id;
+        if (! $document->isEditable()
+            || ! $user->can('document.edit')
+            || ! $user->coversDistrict($document->district_id)) {
+            return false;
+        }
+
+        return $document->created_by === $user->id
+            || (bool) $document->inspection?->conductedBy($user);
     }
 
     /**

@@ -62,7 +62,13 @@
     <p>
       {{ $inspection->inspection_date->format('j F Y') }} &middot;
       {{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(' · ') }}
-      &middot; Inspected by {{ $inspection->inspector_name }}
+      {{-- The team, not one name standing for it. They attended together and
+           they sign together, so singling out whoever typed it in misstates
+           who carried out the inspection. --}}
+      &middot; Inspected by
+      {{ $inspection->team->count()
+            ? $inspection->team->pluck('name')->implode(', ')
+            : $inspection->inspector_name }}
     </p>
   </div>
 

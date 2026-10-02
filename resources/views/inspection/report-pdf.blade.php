@@ -251,7 +251,13 @@
     </tr>
     <tr>
       <td class="k">Status</td><td>{{ ucfirst($inspection->status) }}</td>
-      <td class="k">Inspector</td><td>{{ $inspection->inspector_name ?: '—' }}</td>
+      {{-- The whole team. One name here read as though that officer had
+           carried out the inspection alone, when the signature block below
+           names several. --}}
+      <td class="k">Inspected by</td>
+      <td>{{ $inspection->team->count()
+                ? $inspection->team->pluck('name')->implode(', ')
+                : ($inspection->inspector_name ?: '—') }}</td>
     </tr>
   </table>
 @endif
