@@ -245,6 +245,34 @@ class Document extends Model
             && hash_equals($this->sealed_hash, $this->computeHash());
     }
 
+    /* --------------------------------------------------------------
+       The signature stages.
+
+       Declared here rather than on the controller that writes them: two
+       independent lists of the same three strings is how the approval came
+       to be looked up under one name and recorded under another.
+       -------------------------------------------------------------- */
+
+    /** Given by an officer who was on the visit. */
+    public const STAGE_INSPECTOR = 'inspector';
+
+    /** The approval that closes and seals the report. */
+    public const STAGE_DIRECTOR = 'director';
+
+    /**
+     * One signature serving both roles.
+     *
+     * Where the district's Director of Inspection was on the visit, the
+     * same person owes the team's signature and the approval. Asking two
+     * of one officer deadlocked the report: having signed as a team member
+     * they could never be asked again, and in a district with one Director
+     * there was nobody else to ask.
+     */
+    public const STAGE_BOTH = 'inspector_director';
+
+    /** The stages that carry the Director's approval. */
+    public const APPROVAL_STAGES = [self::STAGE_DIRECTOR, self::STAGE_BOTH];
+
     /** Officers who must sign, with whether each has. */
     public function signatureProgress(): array
     {
@@ -261,34 +289,100 @@ class Document extends Model
                 'signed'   => $signed->has($m->user_id),
                 'signed_at'=> $signed->get($m->user_id)?->signed_at,
             ])->all(),
-            'director' => $signed->firstWhere('stage', 'director'),
+
+            /* Looked up by stage rather than by 'director' alone, or the
+               approval of an officer who was also on the team would read as
+               missing and the report would look unapproved. */
+            'director' => $signed->first(
+                fn ($sig) => in_array($sig->stage, self::APPROVAL_STAGES, true)
+            ),
+
             'awaiting' => $team->reject(fn ($m) => $signed->has($m->user_id))->count(),
         ];
+    }
+
+    /**
+     * Officers still to sign, not counting this one.
+     *
+     * The rule that the Director signs last has to be asked without
+     * counting the Director against themselves, for the officer who holds
+     * both signatures: they are on the team, so they would otherwise be
+     * told to wait for their own.
+     */
+    public function awaitingOtherThan($user): int
+    {
+        $signed = $this->signatures()->pluck('signer_id')->push($user->id);
+
+        return ($this->inspection?->team()->whereNotNull('user_id')->pluck('user_id')
+                ?? collect())
+            ->reject(fn ($id) => $signed->contains($id))
+            ->count();
+    }
+
+    /**
+     * Which signature this person still owes on this report, if any.
+     *
+     * The single answer to that question. The inbox and the signing screen
+     * used to work it out separately, in slightly different words, which is
+     * how a Senior Inspector came to be shown a report they could not sign.
+     *
+     * Returns one of the stage names in ReportSignatureController, or null
+     * where nothing is owed.
+     */
+    public function signatureOwedBy($user): ?string
+    {
+        if ($this->type !== 'report'
+            || $this->signature_stage !== 'pending_signatures'
+            || $this->sealed_at) {
+            return null;
+        }
+
+        $given = $this->signatures()->where('signer_id', $user->id)->pluck('stage');
+
+        /* Already approved it: there is nothing further to give. */
+        if ($given->intersect(self::APPROVAL_STAGES)->isNotEmpty()) {
+            return null;
+        }
+
+        $onTeam = (bool) $this->inspection?->conductedBy($user);
+
+        /* Closing an inspection report is narrower than reviewing documents
+           in a district. Asking document.verify.district put this report in
+           the inbox of all six roles that hold it, so a Senior Inspector was
+           being asked to sign work they had no part in. */
+        $approves = $user->can('report.approve')
+                 && $user->coversDistrict($this->district_id);
+
+        /* This officer signed as a team member under the older rule, which
+           asked two signatures of one person and then refused the second.
+           The approval is still owed, and is given now as its own act with
+           its own timestamp - rather than by rewriting the signature already
+           on record, which would claim an approval nobody gave. */
+        if ($given->isNotEmpty()) {
+            return $approves && $this->awaitingOtherThan($user) === 0
+                ? self::STAGE_DIRECTOR
+                : null;
+        }
+
+        /* An officer who was on the visit and also approves the report gives
+           one signature for both, and it seals - so it is owed only once
+           every other officer has signed, not the moment the report opens. */
+        if ($onTeam && $approves) {
+            return $this->awaitingOtherThan($user) === 0 ? self::STAGE_BOTH : null;
+        }
+
+        if ($onTeam) {
+            return self::STAGE_INSPECTOR;
+        }
+
+        return $approves && $this->signatureProgress()['awaiting'] === 0
+            ? self::STAGE_DIRECTOR
+            : null;
     }
 
     /** May this person add their signature now? */
     public function awaitingSignatureFrom($user): bool
     {
-        if ($this->type !== 'report' || $this->signature_stage !== 'pending_signatures') {
-            return false;
-        }
-
-        if ($this->signatures()->where('signer_id', $user->id)->exists()) {
-            return false;
-        }
-
-        if ($this->inspection?->conductedBy($user)) {
-            return true;
-        }
-
-        /* The Director signs only once every officer has - and only the
-           Director. Asking document.verify.district put this report in the
-           inbox of all six roles that hold it, so a Senior Inspector was
-           being asked to sign work they had no part in. Closing an
-           inspection report is narrower than reviewing documents in a
-           district, and has its own permission. */
-        return $user->can('report.approve')
-            && $user->coversDistrict($this->district_id)
-            && $this->signatureProgress()['awaiting'] === 0;
+        return $this->signatureOwedBy($user) !== null;
     }
 }

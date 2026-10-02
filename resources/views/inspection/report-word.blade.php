@@ -824,7 +824,20 @@
                         [mb_strtolower(trim($n))])->value('id')
       ))->filter()->unique();
 
-  $others = $reportSignatures->reject(fn ($s) => $teamIds->contains($s->signer_id))->values();
+  /* The approval, by the stage it was given at. Selecting "signed by
+     somebody not on the team" was the same thing only while the
+     Director was never on the visit: where one officer holds both
+     signatures that set is empty, and this block printed the
+     Director's name over a blank box on a report already sealed. */
+  $others = $reportSignatures->filter(
+      fn ($s) => in_array($s->stage, \App\Models\Document::APPROVAL_STAGES, true)
+  )->values();
+
+  /* Reports sealed before the stage was recorded reliably fall back to
+     the older test, so an existing document still prints its approval. */
+  if ($others->isEmpty()) {
+      $others = $reportSignatures->reject(fn ($s) => $teamIds->contains($s->signer_id))->values();
+  }
 @endphp
 
 <p style="font-size:9.5pt;margin:14pt 0 6pt"><strong>Verified and approved by:</strong></p>
@@ -844,7 +857,14 @@
       @endphp
       <tr>
         <td><span class="signame">{{ $s->signer_name }}</span></td>
-        <td><span class="sigrole">{{ $s->signer_role ?: 'Director of Inspection Unit' }}</span></td>
+        <td><span class="sigrole">{{ $s->signer_role ?: 'Director of Inspection Unit' }}</span>
+          @if($s->stage === 'inspector_director')
+            {{-- Said plainly, so a reader can see the same officer held both
+                 roles rather than wondering why a name appears twice. --}}
+            <br><span class="small">Signed as Director of Inspection,
+              and as a member of the inspection team</span>
+          @endif
+        </td>
         <td style="height:44pt">
           @if($ink)
             <img src="{{ $ink }}" width="120" height="38" alt="Signature of {{ $s->signer_name }}">

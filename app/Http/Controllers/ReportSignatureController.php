@@ -31,8 +31,14 @@ use Illuminate\Validation\ValidationException;
  */
 class ReportSignatureController extends Controller
 {
-    public const INSPECTOR = 'inspector';
-    public const DIRECTOR  = 'director';
+    /* The stage names are Document's, so this class and the document it
+       writes to cannot disagree about what a signature is called. */
+    public const INSPECTOR = Document::STAGE_INSPECTOR;
+    public const DIRECTOR  = Document::STAGE_DIRECTOR;
+    public const BOTH      = Document::STAGE_BOTH;
+
+    /** The stages whose signature closes and seals the report. */
+    public const SEALING = Document::APPROVAL_STAGES;
 
     /* ==============================================================
        Open for signature
@@ -77,16 +83,8 @@ class ReportSignatureController extends Controller
         $user  = auth()->user();
         $stage = $this->stageFor($report, $user);
 
-        abort_unless($stage, 403, 'You are not among those who must sign this report.');
-
-        abort_if($report->signatures()->where('signer_id', $user->id)->exists(), 422,
-            'You have already signed this report.');
-
-        if ($stage === self::DIRECTOR) {
-            $outstanding = $this->outstandingOfficers($report);
-
-            abort_if($outstanding->isNotEmpty(), 422,
-                'The Director signs last. Still to sign: ' . $outstanding->implode(', ') . '.');
+        if (! $stage) {
+            abort($this->refusalStatus($report, $user), $this->refusal($report, $user));
         }
 
         abort_unless($user->signature_path, 422,
@@ -132,11 +130,17 @@ class ReportSignatureController extends Controller
                 'signed_at'           => now(),
             ]);
 
-            $this->note($report, 'signed',
-                ucfirst($stage) . ' signature by ' . $user->name . '.');
+            $this->note($report, 'signed', match ($stage) {
+                self::BOTH => 'Signature by ' . $user->name
+                    . ', as Director of Inspection and as a member of the inspection team.',
+                self::DIRECTOR => 'Director signature by ' . $user->name . '.',
+                default        => 'Inspector signature by ' . $user->name . '.',
+            });
 
-            /* The Director's signature closes the report. */
-            if ($stage === self::DIRECTOR) {
+            /* The Director's signature closes the report - whether given
+               as the approval alone, or as the one signature of an officer
+               who was also on the visit. */
+            if ($this->seals($stage)) {
                 $frozen = [];
 
                 /* Freeze the document itself, and sign those bytes.
@@ -170,7 +174,7 @@ class ReportSignatureController extends Controller
            given. */
         $told = 0;
 
-        if ($stage !== self::DIRECTOR) {
+        if (! $this->seals($stage)) {
             $report->refresh();
 
             $told = app(SignatureNotifier::class)->afterSigning(
@@ -178,7 +182,7 @@ class ReportSignatureController extends Controller
             );
         }
 
-        return back()->with('status', $stage === self::DIRECTOR
+        return back()->with('status', $this->seals($stage)
             ? 'Report signed and sealed. It can be downloaded and transmitted, but not altered.'
             : 'Your signature has been recorded.'
               . ($told > 0
@@ -255,25 +259,74 @@ class ReportSignatureController extends Controller
        Helpers
        ============================================================== */
 
-    /** Which signature, if any, this person owes on this report. */
+    /**
+     * Which signature, if any, this person owes on this report.
+     *
+     * Deferred to the document, so this screen and the inbox that offers it
+     * cannot answer differently. Both questions are asked there rather than
+     * one before the other: testing for the team first meant a Director who
+     * had been on the visit was only ever offered the team's signature, so
+     * the approval could not be given by them - or, in a district with one
+     * Director, by anybody at all.
+     */
     private function stageFor(Document $report, User $user): ?string
     {
-        if ($report->inspection?->conductedBy($user)) {
-            return self::INSPECTOR;
+        return $report->signatureOwedBy($user);
+    }
+
+    /**
+     * Why this person has no signature to give, in words they can act on.
+     *
+     * "You are not among those who must sign this report" is wrong for a
+     * Director whose team has not finished: they are among them, it is
+     * simply not their turn - and naming who is still outstanding is the
+     * one thing that tells them when it will be.
+     */
+    private function refusal(Document $report, User $user): string
+    {
+        if ($report->signatures()->where('signer_id', $user->id)
+                ->whereIn('stage', Document::APPROVAL_STAGES)->exists()) {
+            return 'You have already approved this report.';
         }
 
-        if ($user->can('report.approve')
-            && $user->coversDistrict($report->district_id)) {
-            return self::DIRECTOR;
+        if ($user->can('report.approve') && $user->coversDistrict($report->district_id)) {
+            $outstanding = $this->outstandingOfficers($report, $user);
+
+            if ($outstanding->isNotEmpty()) {
+                return 'The Director signs last. Still to sign: '
+                    . $outstanding->implode(', ') . '.';
+            }
         }
 
-        return null;
+        if ($report->signatures()->where('signer_id', $user->id)->exists()) {
+            return 'You have already given your signature on this report.';
+        }
+
+        return 'You are not among those who must sign this report.';
+    }
+
+    /**
+     * 422 where the officer is entitled but it is not yet their turn, 403
+     * where the report is not theirs to sign at all.
+     */
+    private function refusalStatus(Document $report, User $user): int
+    {
+        $entitled = $report->inspection?->conductedBy($user)
+            || ($user->can('report.approve') && $user->coversDistrict($report->district_id));
+
+        return $entitled ? 422 : 403;
+    }
+
+    /** Does a signature at this stage close the report? */
+    private function seals(string $stage): bool
+    {
+        return in_array($stage, self::SEALING, true);
     }
 
     /** Names of officers on the team who have not yet signed. */
-    private function outstandingOfficers(Document $report)
+    private function outstandingOfficers(Document $report, ?User $excluding = null)
     {
-        return $this->outstandingAccounts($report)->pluck('name');
+        return $this->outstandingAccounts($report, $excluding)->pluck('name');
     }
 
     /**
@@ -285,7 +338,7 @@ class ReportSignatureController extends Controller
      *
      * @return \Illuminate\Support\Collection<int, User>
      */
-    private function outstandingAccounts(Document $report): \Illuminate\Support\Collection
+    private function outstandingAccounts(Document $report, ?User $excluding = null): \Illuminate\Support\Collection
     {
         $inspection = $report->inspection;
 
@@ -295,13 +348,22 @@ class ReportSignatureController extends Controller
 
         $signed = $report->signatures()->pluck('signer_id');
 
-        $ids = $inspection->team()
-            ->whereNotNull('user_id')
-            ->whereNotIn('user_id', $signed)
-            ->pluck('user_id');
+        if ($excluding) {
+            $signed = $signed->push($excluding->id);
+        }
 
-        /* The lead inspector counts even where the team list forgot them. */
-        if ($inspection->inspector_id && ! $signed->contains($inspection->inspector_id)) {
+        $linked = $inspection->team()->whereNotNull('user_id')->pluck('user_id');
+
+        $ids = $linked->reject(fn ($id) => $signed->contains($id))->values();
+
+        /* The recorder counts only where there is no team to read - a draft
+           saved before anybody was named, or a record made before the team
+           became a list of accounts. Pushing them in regardless would hold
+           a report open for an officer deliberately left off the team,
+           because recording an inspection is not conducting one. */
+        if ($linked->isEmpty()
+            && $inspection->inspector_id
+            && ! $signed->contains($inspection->inspector_id)) {
             $ids->push($inspection->inspector_id);
         }
 
