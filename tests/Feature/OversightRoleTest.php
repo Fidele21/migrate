@@ -79,7 +79,7 @@ class OversightRoleTest extends TestCase
         foreach (['DEA', 'Lord Mayor', 'Vice Mayor'] as $role) {
             $held = $this->userWith($role, $role === 'DEA' ? 'GASABO' : null)
                 ->getAllPermissions()->pluck('name')
-                ->reject(fn ($p) => $p === 'document.approve.closure')
+                ->reject(fn ($p) => str_starts_with($p, 'document.approve.closure'))
                 ->sort()->values()->all();
 
             $this->assertSame($chief, $held, "$role should mirror the Chief Inspector minus approval");
@@ -96,23 +96,44 @@ class OversightRoleTest extends TestCase
         }
     }
 
-    public function test_only_the_mayors_hold_the_closure_approval(): void
+    public function test_each_mayor_holds_one_closure_approval_and_not_the_other(): void
     {
-        $this->assertTrue($this->userWith('Lord Mayor')->can('document.approve.closure'));
-        $this->assertTrue($this->userWith('Vice Mayor')->can('document.approve.closure'));
-        $this->assertFalse($this->userWith('DEA', 'GASABO')->can('document.approve.closure'));
+        $permanent = 'document.approve.closure.permanent';
+        $temporary = 'document.approve.closure.temporary';
+
+        $lord = $this->userWith('Lord Mayor');
+        $this->assertTrue($lord->can($permanent));
+        $this->assertFalse($lord->can($temporary), 'a season-long closure is the Vice Mayor\'s');
+
+        $vice = $this->userWith('Vice Mayor');
+        $this->assertTrue($vice->can($temporary));
+        $this->assertFalse($vice->can($permanent), 'closing a business for good is the Lord Mayor\'s');
+
+        $dea = $this->userWith('DEA', 'GASABO');
+        $this->assertFalse($dea->can($permanent));
+        $this->assertFalse($dea->can($temporary));
     }
 
-    /** The signature that is theirs. */
-    public function test_a_mayor_may_approve_a_closure_notice(): void
+    /** The signature that is theirs, and not the one next door. */
+    public function test_a_mayor_may_approve_the_closure_that_is_theirs(): void
     {
-        foreach (['Lord Mayor', 'Vice Mayor'] as $role) {
+        $theirs = [
+            'Lord Mayor' => 'closure_permanent',
+            'Vice Mayor' => 'closure_temporary',
+        ];
+
+        foreach ($theirs as $role => $own) {
             $mayor = $this->userWith($role);
 
-            foreach (Document::CLOSURE_LETTERS as $type) {
-                $this->assertTrue(
-                    $mayor->can('approve', $this->letter($type)),
-                    "$role should approve a $type notice"
+            $this->assertTrue(
+                $mayor->can('approve', $this->letter($own)),
+                "$role should approve a $own notice"
+            );
+
+            foreach (array_diff(Document::CLOSURE_LETTERS, [$own]) as $other) {
+                $this->assertFalse(
+                    $mayor->can('approve', $this->letter($other)),
+                    "$role must not approve a $other notice"
                 );
             }
         }
@@ -181,7 +202,7 @@ class OversightRoleTest extends TestCase
 
     public function test_a_mayors_desk_shows_closure_notices_awaiting_signature(): void
     {
-        $closure = $this->letter('closure_temporary');
+        $closure = $this->letter('closure_permanent');
 
         $this->actingAs($this->userWith('Lord Mayor'))
             ->get(route('mybox'))

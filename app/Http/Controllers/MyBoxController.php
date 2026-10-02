@@ -56,11 +56,20 @@ class MyBoxController extends Controller
                those reach their desk for signature. Restricted to the
                approval step alone — whatever else they are entitled to see
                waiting on them arrives unfiltered, as it does for anyone. */
-            $closureOnly = ! $has('document.approve') && $has('document.approve.closure');
+            /* Each Mayor sees the closure that is theirs to sign, not both.
+               One permission covered the pair, so a temporary closure sat in
+               the Lord Mayor's box asking for a signature only the Vice Mayor
+               should give. */
+            $closureTypes = collect([
+                'closure_permanent' => 'document.approve.closure.permanent',
+                'closure_temporary' => 'document.approve.closure.temporary',
+            ])->filter(fn ($permission) => $has($permission))->keys()->all();
+
+            $closureOnly = ! $has('document.approve') && $closureTypes !== [];
 
             if ($statuses || $closureOnly) {
                 $awaiting = $scoped(Document::with('creator')->where(
-                    function ($q) use ($statuses, $closureOnly) {
+                    function ($q) use ($statuses, $closureOnly, $closureTypes) {
                         if ($statuses) {
                             $q->whereIn('status', $statuses);
                         }
@@ -69,7 +78,7 @@ class MyBoxController extends Controller
                             $q->orWhere(fn ($c) => $c
                                 ->where('status', Document::PENDING_CHIEF)
                                 ->where('type', 'letter')
-                                ->whereIn('letter_type', Document::CLOSURE_LETTERS));
+                                ->whereIn('letter_type', $closureTypes));
                         }
                     }
                 ))->orderBy('submitted_at')->get();

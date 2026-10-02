@@ -62,7 +62,8 @@ class RolePermissionSeeder extends Seeder
             'document.verify.district',
             'document.verify.city',
             'document.approve',
-            'document.approve.closure',
+            'document.approve.closure.permanent',
+            'document.approve.closure.temporary',
             /* Closing an inspection report, as distinct from reviewing
                documents in a district. The Director of Inspection alone. */
             'report.approve',
@@ -152,9 +153,9 @@ class RolePermissionSeeder extends Seeder
 
             /* As DEA, plus the one signature that is theirs: a notice that
                shuts a premises, permanently or temporarily. */
-            'Lord Mayor' => array_merge($oversight, ['document.approve.closure']),
+            'Lord Mayor' => array_merge($oversight, ['document.approve.closure.permanent']),
 
-            'Vice Mayor' => array_merge($oversight, ['document.approve.closure']),
+            'Vice Mayor' => array_merge($oversight, ['document.approve.closure.temporary']),
 
             'Secretary' => [
                 'inspection.view.all', 'entity.search', 'checklist.view',

@@ -49,6 +49,21 @@ class Document extends Model
             && in_array($this->letter_type, self::CLOSURE_LETTERS, true);
     }
 
+    /**
+     * Whose signature this closure takes.
+     *
+     * Shutting a business permanently and shutting it for a season are not
+     * the same decision. One permission covering both let either Mayor sign
+     * either letter; a permanent closure is the Lord Mayor's and a temporary
+     * one the Vice Mayor's.
+     */
+    public function closureApprovalPermission(): string
+    {
+        return $this->letter_type === 'closure_permanent'
+            ? 'document.approve.closure.permanent'
+            : 'document.approve.closure.temporary';
+    }
+
     protected $fillable = [
         'type', 'version', 'supersedes_id', 'inspection_id', 'status',
         'current_holder_id', 'district_id', 'reference_number',

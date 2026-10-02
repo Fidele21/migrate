@@ -91,9 +91,16 @@ class DocumentPolicy
      */
     private function mayApproveThisClosure(User $user, Document $document, string $permission): bool
     {
-        return $permission === 'document.approve'
-            && $document->isClosureLetter()
-            && $user->can('document.approve.closure');
+        if ($permission !== 'document.approve' || ! $document->isClosureLetter()) {
+            return false;
+        }
+
+        /* Which closure, and whose signature it takes. Shutting a business
+           permanently and shutting it for a season are not the same decision,
+           and one permission covering both let either Mayor sign either
+           letter. The two are now distinct, so the signature on a permanent
+           closure is the Lord Mayor's and nobody else's. */
+        return $user->can($document->closureApprovalPermission());
     }
 
     public function submit(User $user, Document $document): bool
