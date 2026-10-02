@@ -14,6 +14,7 @@ use App\Http\Controllers\InspectionController;
 use App\Http\Controllers\InspectionTypeController;
 use App\Http\Controllers\LetterController;
 use App\Http\Controllers\LetterTemplateController;
+use App\Http\Controllers\LetterTemplatesController;
 use App\Http\Controllers\LetterWorkflowController;
 use App\Http\Controllers\MyBoxController;
 use App\Http\Controllers\PasswordController;
@@ -137,6 +138,12 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     /* ---- Enforcement correspondence ---- */
     Route::get('/inspections/{inspection}/letter',  [LetterController::class, 'create'])->name('letter.create');
     Route::post('/inspections/{inspection}/letter', [LetterController::class, 'store'])->name('letter.store');
+
+    /* Which letters the unit can write, by inspection type. Declared
+       before /letters/{letter} or it would be read as a letter named
+       "templates". */
+    Route::get('/letters/templates', [LetterTemplatesController::class, 'index'])->name('letter.templates');
+
     Route::get('/letters/{letter}',                 [LetterController::class, 'show'])->name('letter.show');
     Route::get('/letters/{letter}/edit',            [LetterController::class, 'edit'])->name('letter.edit');
     Route::put('/letters/{letter}',                 [LetterController::class, 'update'])->name('letter.update');

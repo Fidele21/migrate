@@ -31,32 +31,15 @@
   $failed = $inspection->answers->where('status', 'no')
       ->map(fn ($a) => $a->item?->label)->filter()->values();
 
-  $sub = fn (string $t) => strtr($t, [
-      ':authority'       => $cfg['authority'][$inspection->type_code] ?? $cfg['authority']['building'],
-      ':inspection_date' => $inspection->inspection_date->translatedFormat('j F Y'),
-      ':premises'        => mb_strtoupper($e->name),
-      ':sector'          => $e->sector,
-      ':district'        => $e->district,
-      ':upi'             => $e->upis->first()->upi ?? $e->upi ?? '—',
-      ':deadline'        => $letter->deadline_days ?? $type['deadline'],
-      ':prior_ref'       => $letter->prior_reference ?? '—',
-      ':prior_date'      => $letter->prior_date?->format('d/m/Y') ?? '—',
-      ':reply_date'      => $letter->reply_date?->format('d/m/Y') ?? '—',
-  ]);
-
   /* The same values the Word export is filled with — the one source
      both this review page and show.blade.php read, so a reviewer sees
      exactly the letter that will be signed and served, not a separate
      reconstruction of it. */
   $f = \App\Http\Controllers\LetterTemplateController::fields($letter);
 
-  /* The signing role, not a person — matches show.blade.php exactly,
-     so the signature block here shows the same image and name it will
-     show once approved. */
-  $signatory = \App\Models\User::whereHas('roles',
-        fn ($q) => $q->where('name', $cfg['signatory']['role'] ?? 'Chief Inspector'))
-      ->where('is_active', true)
-      ->first();
+  /* The letter as one assembly, shared with the letter page, the print
+     view and the Word export. */
+  $body = \App\Services\LetterBody::for($letter);
 @endphp
 
 <div class="page-head">
@@ -70,10 +53,10 @@
     </p>
   </div>
     <div class="head-actions">
-    <a href="{{ route('letter.docx', $letter) }}"
+    <a href="{{ route('letter.word', $letter) }}"
        class="btn btn-primary btn-lg"
        style="font-weight:700">
-      &#128196; Open Official Letter (Word)
+      &#128196; {{ $body['template']['ready'] ? 'Open Official Letter (Word)' : 'Open Letter (Word)' }}
     </a>
     <a href="{{ route('inspection.word', $inspection) }}" class="btn btn-ghost">Report (Word)</a>
   </div>
@@ -218,83 +201,23 @@
 {{-- ---------- Letter ---------- --}}
 <section id="pane-letter" class="pane">
 
-  {{-- ---------- Main letter page ---------- --}}
-  <div class="page letter-page">
-    @include('partials.letterhead')
-
-    <div class="letter-header">
-      <div class="l-ref">Ref N<sup>o</sup> {{ $f['ref'] }}/07.01.14/{{ $f['year'] }}</div>
-      <div class="l-date">Kigali, ku wa {{ $f['date'] }}</div>
+  {{--
+    The letter, from partials/letter-document - the same assembly the
+    letter page, the print view and the Word export render from. A
+    reviewer approving a letter here is approving what the premises will
+    actually receive, which was not previously true: this pane printed the
+    enforcement paragraphs whatever letter it was shown.
+  --}}
+  @if($body['template']['refusal'])
+    <div class="note no-print" style="border-left-color:var(--warning);background:#FFF8E1">
+      <strong style="color:#8D6E63">Not yet printable</strong>
+      {{ $body['template']['refusal'] }}
     </div>
+  @endif
 
-    <div class="l-to">
-      <strong>Bwana/Madamu {{ $f['owner'] }}</strong><br>
-      <strong>Tel: {{ $f['tel'] }}</strong><br>
-      <span class="u-bold">KIGALI</span>
-    </div>
+  @include('partials.letter-cautions', ['body' => $body, 'letter' => $letter])
 
-    <div class="l-subject"><span class="u-bold">Impamvu</span>: {{ $f['subject'] }}</div>
-    <div class="l-salut">{{ $f['salutation'] }}</div>
-
-    <p class="l-body">{{ $sub($cfg['clauses']['authority']) }}</p>
-
-    <p class="l-body">
-      Dushingiye ku bugenzuzi bwakozwe ku wa {{ $f['insp_date'] }}
-      mu nyubako yanyu ({{ $f['premises'] }})
-      iherereye mu murenge wa {{ $f['sector'] }}
-      mu kibanza gifite UPI: {{ $f['upi'] }}
-      yasuwe bikagaragara ko bimwe mu bikoresho nkenerwa byifashishwa
-      mu gukumira inkongi z'umuriro no kurinda umutekano bibura;
-    </p>
-
-    <p class="l-body">
-      Tubandikiye tubasaba ko mwashyira mu bikorwa ibigaragazwa ku mugereka
-      w'iyi baruwa bitarenze iminsi {{ $f['deadline'] }}, mutabikora mugahanwa
-      hakurikijwe amategeko.
-    </p>
-
-    <div class="l-closing">Mugire amahoro.</div>
-
-    <div class="l-sig">
-      @if($signatory?->signature_path && $letter->signatures->count())
-        <img src="{{ Storage::disk('public')->url($signatory->signature_path) }}"
-             alt="Signature" class="sig-img">
-      @endif
-      <strong>{{ $f['signatory'] }}</strong><br>
-      <strong>{{ data_get($cfg, 'signatory.title', 'Chief Inspector') }}</strong>
-      @if($letter->signatures->count())
-        <div class="signed">Signed {{ $letter->signatures->first()->signed_at->format('j F Y, H:i') }}</div>
-      @endif
-    </div>
-
-    <div class="l-copies">
-      <span class="u-bold">Bimenyeshejwe:</span>
-      @foreach(data_get($cfg, 'distribution', []) as $line)
-        <div>- {{ strtr($line, [':district' => $f['district'], ':sector' => $f['sector']]) }}</div>
-      @endforeach
-    </div>
-
-    <div class="u-bold" style="margin-top:22px">KIGALI</div>
-
-    <div class="l-footer">Umujyi wa Kigali B.P.3527 Kigali&nbsp;|&nbsp;Hotline:3260&nbsp;|&nbsp;Info@kigalicity.gov.rw&nbsp;|&nbsp;www.kigalicity.gov.rw
-    </div>
-  </div>
-
-  {{-- ---------- Annex page ---------- --}}
-  <div class="page annex-page">
-    @include('partials.letterhead')
-
-    <div class="u-bold" style="text-align:center;margin-bottom:14px">
-      ANNEX: RECOMMENDATIONS / IBISABWA
-    </div>
-    <ol class="l-reqs">
-      @foreach($f['recommendations'] as $r)<li>{{ $r }}</li>@endforeach
-    </ol>
-
-    <div class="l-footer">Umujyi wa Kigali B.P.3527 Kigali&nbsp;|&nbsp;Hotline:3260&nbsp;|&nbsp;Info@kigalicity.gov.rw&nbsp;|&nbsp;www.kigalicity.gov.rw
-    </div>
-  </div>
-
+  @include('partials.letter-document', ['body' => $body, 'forWord' => false])
 </section>
 
 {{-- ---------- Report ---------- --}}
@@ -328,7 +251,14 @@
     </ol>
   @endif
 
-  @foreach($inspection->template->sections as $section)
+  {{--
+    An inspection may have no checklist template behind it - one recorded
+    before the template for its type was published, or an inspection type
+    that works from observations rather than a checklist. Reading sections
+    off null turned the whole review page into a 500, which stopped the
+    letter being reviewed at all over something the reviewer did not need.
+  --}}
+  @foreach(optional($inspection->template)->sections ?? [] as $section)
     @php
       $earned = 0; $possible = 0;
       foreach ($section->items as $it) {

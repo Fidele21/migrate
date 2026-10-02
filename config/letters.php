@@ -26,12 +26,21 @@ return [
 
     /* ----------------------------------------------------------
        Legal authority
+
+       The citation the letter opens with, by inspection type. A letter
+       about a petrol station cites the RURA regulation; one about an
+       occupied building does not. 'default' is used where a type has no
+       citation of its own, and is deliberately the general building
+       instruction rather than silence.
        ---------------------------------------------------------- */
-       
-    'clauses' => [
-        'legal_basis' => "Dushingiye ku Iteka rya Minisitiri No 03/Cab.M/019 ryo ku wa 15/04/2019 rishyiraho amabwiriza ajyanye n'imitunganyirize y'imijyi n'imyubakire mu mugereka wa II urebana n'amabwiriza y'imyubakire, igice cya 5 mu gika cyawo cya 14, aho ibigo bicuruza lisansi bigomba gukorerwa ubugenzuzi mu rwego rwo kugenzura umutekano w'ikigo n'uw'abagikoresha no kugenzura uburyo buhari bwo gukumira inkongi z'umuriro; Dushingiye ku mabwiriza agenga sitasiyo za lisanse mu Rwanda no: 010/energy/rura/2025 yo ku wa 12/08/2025;",
-    ],
     'authority' => [
+
+        /* Used where an inspection type has no citation of its own. The
+           general building instruction rather than silence: a letter that
+           cites nothing has no authority behind it. */
+        'default' => 'Iteka rya Minisitiri No 03/Cab.M/019 ryo ku wa 15/04/2019 '
+            . "rishyiraho amabwiriza ajyanye n'imitunganyirize y'imijyi n'imyubakire",
+
         'building' => 'Iteka rya Minisitiri No 03/Cab.M/019 ryo ku wa 15/04/2019 '
             . "rishyiraho amabwiriza ajyanye n'imitunganyirize y'imijyi n'imyubakire "
             . 'mu mugereka wa II urebana n\'amabwiriza y\'imyubakire mu gika cyawo cya 14, '
@@ -67,6 +76,11 @@ return [
        Letter types
        'template' — the approved .docx that download() fills. Null
        where no file has been provided yet; download refuses cleanly.
+       'requires' — the clause that makes this the kind of letter it is.
+       Dropped for want of a fact, the letter is incomplete: the approved
+       .docx cannot leave a paragraph out, so it would print the gap the
+       screen avoided and the printed letter would stop matching the one
+       that was read and approved. Export refuses instead.
        'body' — the sequence of clauses (keys into 'clauses' below)
        used only to assemble the starting text shown in the editor on
        first open. Editing afterward is free text — this list only
@@ -76,6 +90,7 @@ return [
 
         'enforcement' => [
             'name'     => 'Enforcement Notice',
+            'requires' => ['requirements'],
             'name_rw'  => 'Ibaruwa y\'ubugenzuzi',
             'subject'  => 'Ibisabwa nyuma y\'ubugenzuzi bwakozwe',
             'deadline' => 30,
@@ -85,6 +100,7 @@ return [
 
         'fine' => [
             'name'     => 'Notice of Fine',
+            'requires' => ['fine'],
             'name_rw'  => 'Ibaruwa y\'ihazabu',
             'subject'  => 'Ihazabu ryatanzwe nyuma y\'ubugenzuzi',
             'deadline' => 30,
@@ -94,6 +110,7 @@ return [
 
         'extension' => [
             'name'     => 'Extension of Deadline',
+            'requires' => ['extension'],
             'name_rw'  => 'Gusubiza ibaruwa',
             'subject'  => 'Gusubiza ibaruwa yanyu',
             'deadline' => 30,
@@ -103,6 +120,7 @@ return [
 
         'closure_permanent' => [
             'name'     => 'Notice of Closure (Permanent)',
+            'requires' => ['closure'],
             'name_rw'  => 'Ibaruwa yo guhagarika ibikorwa burundu',
             'subject'  => 'Guhagarika burundu ibikorwa by\'ikigo',
             'deadline' => 0,
@@ -112,6 +130,7 @@ return [
 
         'closure_temporary' => [
             'name'     => 'Notice of Closure (Temporary)',
+            'requires' => ['closure_temporary'],
             'name_rw'  => 'Ibaruwa yo guhagarika ibikorwa by\'igihe gito',
             'subject'  => 'Guhagarika by\'agateganyo ibikorwa by\'ikigo',
             'deadline' => 0,
@@ -121,6 +140,7 @@ return [
 
         'clearance' => [
             'name'     => 'Certificate of Compliance',
+            'requires' => ['clearance'],
             'name_rw'  => 'Icyemezo cyo kubahiriza ibisabwa',
             'subject'  => 'Kubahiriza ibisabwa nyuma y\'ubugenzuzi',
             'deadline' => 0,
@@ -136,10 +156,17 @@ return [
 
         'authority' => 'Dushingiye ku :authority;',
 
+        /* The full citation, spelled out, for the letters whose approved
+           form prints it in one paragraph rather than by reference. */
+        'legal_basis' => "Dushingiye ku Iteka rya Minisitiri No 03/Cab.M/019 ryo ku wa 15/04/2019 rishyiraho amabwiriza ajyanye n'imitunganyirize y'imijyi n'imyubakire mu mugereka wa II urebana n'amabwiriza y'imyubakire, igice cya 5 mu gika cyawo cya 14, aho ibigo bicuruza lisansi bigomba gukorerwa ubugenzuzi mu rwego rwo kugenzura umutekano w'ikigo n'uw'abagikoresha no kugenzura uburyo buhari bwo gukumira inkongi z'umuriro; Dushingiye ku mabwiriza agenga sitasiyo za lisanse mu Rwanda no: 010/energy/rura/2025 yo ku wa 12/08/2025;",
+
+        /* The general wording. Inspection types whose findings read
+           differently override this in 'clause_overrides' below - a
+           wastewater inspection does not report missing extinguishers. */
         'inspection' => 'Dushingiye ku bugenzuzi bwakozwe ku wa :inspection_date '
-            . 'mu nyubako yanyu (:premises) iherereye mu murenge wa :sector '
-            . 'mu kibanza gifite UPI: :upi yasuwe bikagaragara ko bimwe mu bikoresho '
-            . "nkenerwa byifashishwa mu gukumira inkongi z'umuriro no kurinda umutekano bibura;",
+            . 'mu kigo cyanyu (:premises) giherereye mu murenge wa :sector '
+            . 'mu kibanza gifite UPI: :upi, hakagaragara ko bimwe mu bisabwa '
+            . "n'amategeko bitubahirijwe;",
 
         'requirements' => 'Tubandikiye tubasaba gukosora ibitagenda byose byagaragajwe '
             . 'mu bugenzuzi, mu gihe cy\'iminsi :deadline (:deadline days) '
@@ -162,14 +189,12 @@ return [
             . 'kugeza igihe ibyasabwe byose bizaba byubahirijwe, hakurikijwe '
             . 'Iteka ryavuzwe haruguru;',
       
-        'closure_temporary' => "[UMWANDIKO NTIWEMEJWE — DRAFT PENDING CHIEF INSPECTOR REVIEW] "
-            . "Tubandikiye tubamenyesha ko ibikorwa by'ikigo bihagaritswe by'agateganyo, "
+        'closure_temporary' => "Tubandikiye tubamenyesha ko ibikorwa by'ikigo bihagaritswe by'agateganyo, "
             . "kugeza igihe ibisabwa byose bizaba byubahirijwe. Ibikorwa bizasubukurwa "
             . "gusa nyuma y'ubugenzuzi bwo kwemeza ko ibisabwa byose byujujwe, "
             . "hakurikijwe amategeko.",
 
-        'fine' => "[UMWANDIKO NTIWEMEJWE — DRAFT PENDING CHIEF INSPECTOR REVIEW] "
-            . "Tubandikiye tubamenyesha ko, hakurikijwe ibyagaragajwe mu bugenzuzi, "
+        'fine' => "Tubandikiye tubamenyesha ko, hakurikijwe ibyagaragajwe mu bugenzuzi, "
             . "mwahawe ihazabu ry'amafaranga y'u Rwanda :fine_amount (RWF), "
             . "hashingiwe kuri :fine_legal_basis. Iri hazabu rigomba kwishyurwa "
             . "bitarenze ku wa :fine_due_date, mutabikora mukazahanwa hakurikijwe "
@@ -180,6 +205,59 @@ return [
 
         'thanks' => "Tuboneyeho kubashimira uruhare runini mudahwema kutugaragariza "
             . "mu iterambere ry'Umujyi wa Kigali;",
+    ],
+
+    /* ----------------------------------------------------------
+       Clauses whose wording the Chief Inspector has not yet approved.
+
+       Held here rather than written into the clause text itself. The
+       marker used to be part of the paragraph - "[UMWANDIKO NTIWEMEJWE]"
+       in front of the Kinyarwanda - which was harmless only while nothing
+       rendered these clauses. Now that the screen, the print view and the
+       Word export all read the same assembly, that marker would have been
+       served on a signed letter to a business. The caution belongs in
+       front of the officer, not on the paper.
+       ---------------------------------------------------------- */
+    'unapproved' => ['fine', 'closure_temporary'],
+
+    /* ----------------------------------------------------------
+       Clause wording that differs by inspection type.
+
+       The findings paragraph is the clearest case: for a building or a
+       petrol station it says that fire-prevention equipment was found
+       missing, which is simply untrue of a wastewater inspection or a road
+       corridor. Keyed by inspection type code, then by clause key; a
+       clause not overridden uses the general wording in 'clauses'.
+       ---------------------------------------------------------- */
+    'clause_overrides' => [
+
+        'building' => [
+            'inspection' => 'Dushingiye ku bugenzuzi bwakozwe ku wa :inspection_date '
+                . 'mu nyubako yanyu (:premises) iherereye mu murenge wa :sector '
+                . 'mu kibanza gifite UPI: :upi yasuwe bikagaragara ko bimwe mu bikoresho '
+                . "nkenerwa byifashishwa mu gukumira inkongi z'umuriro no kurinda umutekano bibura;",
+        ],
+
+        'petrol' => [
+            'inspection' => 'Dushingiye ku bugenzuzi bwakozwe ku wa :inspection_date '
+                . 'mu kigo cyanyu cya lisansi (:premises) giherereye mu murenge wa :sector '
+                . 'mu kibanza gifite UPI: :upi yasuwe bikagaragara ko bimwe mu bikoresho '
+                . "nkenerwa byifashishwa mu gukumira inkongi z'umuriro no kurinda umutekano bibura;",
+        ],
+
+        'waste_water' => [
+            'inspection' => 'Dushingiye ku bugenzuzi bwakozwe ku wa :inspection_date '
+                . "ku buryo bwo gucunga amazi mazi mu kigo cyanyu (:premises) "
+                . 'giherereye mu murenge wa :sector mu kibanza gifite UPI: :upi, '
+                . "hakagaragara ko bimwe mu bisabwa n'amategeko bitubahirijwe;",
+        ],
+
+        'construction' => [
+            'inspection' => 'Dushingiye ku bugenzuzi bwakozwe ku wa :inspection_date '
+                . "ku mirimo y'ubwubatsi iri gukorwa (:premises) iherereye mu murenge "
+                . 'wa :sector mu kibanza gifite UPI: :upi, hakagaragara ko bimwe mu '
+                . "bisabwa n'uruhushya rw'ubwubatsi bitubahirijwe;",
+        ],
     ],
 
     'salutation' => [
@@ -224,5 +302,63 @@ return [
     'signatory' => [
         'role'  => 'Chief Inspector',
         'title' => 'Chief Inspector',
+    ],
+    /* ----------------------------------------------------------
+       The approved .docx, by inspection type and letter type.
+
+       A letter about a petrol station, an occupied building, a
+       wastewater system and a road corridor are four different
+       documents: they cite different instruments, address different
+       obligations and are laid out differently on the page. One file
+       per letter type was therefore never enough - the file has to be
+       chosen by the inspection it came out of as well.
+
+       Keys are inspection type codes from config/inspection_types.php;
+       within each, letter type codes from 'types' above. A letter type
+       absent from an inspection type, or present as null, has no
+       approved form yet: the letter cannot be drafted for it, and
+       LetterTemplates reports it as outstanding rather than quietly
+       serving a different premises' wording.
+
+       Files live in storage/app/templates/.
+       ---------------------------------------------------------- */
+    'templates' => [
+
+        /* Fire prevention - the two types the approved files were drawn for */
+        'building' => [
+            'enforcement'       => 'letter_no_fine.docx',
+            'fine'              => 'letter_fine.docx',
+            'closure_temporary' => 'letter_closure_temporary.docx',
+            'closure_permanent' => 'letter_closure_permanent.docx',
+        ],
+
+        'petrol' => [
+            'enforcement'       => 'letter_no_fine.docx',
+            'fine'              => 'letter_fine.docx',
+            'closure_temporary' => 'letter_closure_temporary.docx',
+            'closure_permanent' => 'letter_closure_permanent.docx',
+        ],
+
+        /* Awaiting approved wording from the unit. Listed by name so the
+           gap is visible on the templates page rather than discovered by
+           an officer halfway through drafting. */
+        'construction'     => [],
+        'desk_review'      => [],
+        'waste_water'      => [],
+        'road_register'    => [],
+        'road_inspection'  => [],
+    ],
+
+    /* ----------------------------------------------------------
+       The four letters every inspection type is expected to have, in
+       the order they escalate. Used by the templates page to say what
+       is still outstanding, and by the drafting form to say what can be
+       written today.
+       ---------------------------------------------------------- */
+    'required_types' => [
+        'enforcement',
+        'fine',
+        'closure_temporary',
+        'closure_permanent',
     ],
 ];

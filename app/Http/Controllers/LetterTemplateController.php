@@ -4,22 +4,24 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\Inspection;
+use App\Services\LetterBody;
+use App\Services\LetterTemplates;
 use PhpOffice\PhpWord\Settings;
 use PhpOffice\PhpWord\TemplateProcessor;
 
 /**
  * Filling the City's own letter templates.
  *
- * Every letter type has its own approved .docx. The template to use is
- * looked up from config('letters.types'), keyed by the letter's own
- * letter_type. Where a type has been defined but no approved file exists
- * yet, the download refuses clearly rather than silently falling back to
- * a different letter's wording.
+ * The form is chosen by the inspection as well as by the letter: a notice
+ * to a petrol station cites the RURA regulation and a notice to a
+ * wastewater plant does not, so one .docx per letter type was never
+ * enough. App\Services\LetterTemplates holds the register of which
+ * approved file belongs to which pairing, and where none has been
+ * provided yet the download refuses in words an officer can act on
+ * rather than serving another premises' wording.
  */
 class LetterTemplateController extends Controller
 {
-    private const TEMPLATE_DIR = 'templates/';
-
     public function download(Document $letter)
     {
         abort_unless($letter->type === 'letter', 404);
@@ -29,16 +31,27 @@ class LetterTemplateController extends Controller
         abort_if(! $type, 500,
             "The letter type \"{$letter->letter_type}\" is not defined in config/letters.php.");
 
-        abort_if(empty($type['template']), 422,
-            "No approved template has been provided yet for \"{$type['name']}\" letters. "
-            . 'This letter type is defined but cannot be exported until the .docx file is '
-            . 'supplied and placed in storage/app/' . self::TEMPLATE_DIR);
+        $letter->loadMissing('inspection.entity');
 
-        $path = storage_path('app/' . self::TEMPLATE_DIR . $type['template']);
+        /* The refusal says which inspection type and which letter, and what
+           would have to happen for it to work - an officer halfway through
+           an enforcement action needs to know who to ask, not that
+           something is missing. */
+        if ($refusal = LetterTemplates::refusalFor($letter)) {
+            abort(422, $refusal);
+        }
 
-        abort_unless(is_file($path), 500,
-            "The template for \"{$type['name']}\" is missing. It should be at "
-            . 'storage/app/' . self::TEMPLATE_DIR . $type['template']);
+        /* A letter whose defining paragraph had to be left out - a notice of
+           fine with no fine recorded against the inspection - is not that
+           letter yet. The approved .docx has no way to omit a paragraph, so
+           it would print the gap the screen was careful to avoid, and the
+           printed letter would stop matching the one that was read and
+           approved. */
+        if ($incomplete = LetterBody::incompleteReason($letter)) {
+            abort(422, $incomplete);
+        }
+
+        $path = LetterTemplates::pathForLetter($letter);
 
         Settings::setOutputEscapingEnabled(false);
 
@@ -73,10 +86,26 @@ class LetterTemplateController extends Controller
         ])->deleteFileAfterSend(true);
     }
 
-    /** Whether this letter type has an approved template to export against. */
-    public static function isExportable(string $letterType): bool
+    /**
+     * Whether this letter can be exported for this inspection type.
+     *
+     * $typeCode is the inspection type code. Omitted, the question is only
+     * whether any inspection type has an approved form for this letter -
+     * which is what the drafting form asks before an inspection is known.
+     */
+    public static function isExportable(string $letterType, ?string $typeCode = null): bool
     {
-        return filled(config('letters.types.' . $letterType . '.template'));
+        if ($typeCode !== null) {
+            return LetterTemplates::has($typeCode, $letterType);
+        }
+
+        foreach (array_keys(config('letters.templates', [])) as $code) {
+            if (LetterTemplates::has($code, $letterType)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -95,7 +124,7 @@ class LetterTemplateController extends Controller
      */
     public static function isTemplated(Document $letter): bool
     {
-        return $letter->type === 'letter' && static::isExportable($letter->letter_type);
+        return $letter->type === 'letter' && LetterTemplates::hasFor($letter);
     }
 
     /**

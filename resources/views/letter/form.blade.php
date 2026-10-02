@@ -34,15 +34,41 @@
     <h3>Letter type</h3>
     <div class="desc">Determines which paragraphs appear and what the letter requires</div>
 
+    {{--
+      Which letters this inspection type has an approved form for.
+
+      Each inspection type carries its own set: a notice to a petrol
+      station cites the RURA regulation and a notice to a wastewater plant
+      does not, so the approved .docx is chosen by the inspection as well
+      as by the letter. A type with no form yet can still be drafted and
+      read, but has no City stationery to print on - and that is said here
+      rather than discovered after the letter has gone up the chain.
+    --}}
+    @if($outstanding)
+      <div class="note" style="border-left-color:var(--warning);background:#FFF8E1">
+        <strong style="color:#8D6E63">Awaiting approved wording</strong>
+        {{ $typeName }} has no approved form yet for
+        {{ collect($outstanding)->map(fn ($t) => \App\Services\LetterTemplates::typeName($t))->join(', ', ' or ') }}.
+        Those letters can be drafted and read here, but will export as a plain Word
+        document rather than on City stationery until the Inspection Unit supplies
+        the wording.
+        <a href="{{ route('letter.templates') }}">See every inspection type</a>
+      </div>
+    @endif
+
     <div class="type-grid">
       @foreach($types as $key => $t)
-        <label class="type-card">
+        @php $ready = in_array($key, $available, true); @endphp
+        <label class="type-card @unless($ready) no-form @endunless">
           <input type="radio" name="letter_type" value="{{ $key }}"
                  @checked(old('letter_type', $letter?->letter_type ?? 'enforcement') === $key)
                  data-subject="{{ $t['subject'] }}" data-deadline="{{ $t['deadline'] }}">
           <b>{{ $t['name'] }}</b>
           <span class="rw">{{ $t['name_rw'] }}</span>
           @if($t['deadline'])<span class="dl">{{ $t['deadline'] }} days</span>@endif
+          <span class="form-state {{ $ready ? 'ok' : 'gap' }}">
+            {{ $ready ? 'Approved form ready' : 'No approved form yet' }}
+          </span>
         </label>
       @endforeach
     </div>
@@ -154,6 +180,11 @@
   .type-card .dl{display:inline-block;margin-top:8px;font-family:var(--f-head);font-size:10.5px;
                  font-weight:600;letter-spacing:.5px;background:var(--canvas);color:var(--tertiary);
                  padding:2px 9px;text-transform:uppercase}
+  .type-card.no-form{border-style:dashed}
+  .form-state{display:block;margin-top:9px;font-family:var(--f-head);font-size:10.5px;
+              font-weight:600;letter-spacing:.4px;text-transform:uppercase}
+  .form-state.ok{color:var(--success,#2E7D32)}
+  .form-state.gap{color:#8D6E63}
   .fgrid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
   .fgrid .f2{grid-column:span 2}
   @media(max-width:660px){.fgrid .f2{grid-column:span 1}}

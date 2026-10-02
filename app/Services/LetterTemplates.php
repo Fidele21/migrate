@@ -1,0 +1,257 @@
+<?php
+
+namespace App\Services;
+
+use App\Http\Controllers\InspectionTypeController;
+use App\Models\Document;
+
+/**
+ * Which letters the unit can actually write, for which inspections.
+ *
+ * Every inspection type needs its own form of each letter: a notice to a
+ * petrol station and a notice to a wastewater plant cite different
+ * instruments and carry different obligations, so one .docx per letter
+ * type was never enough - the form has to be chosen by the inspection it
+ * arises from as well.
+ *
+ * Where no approved form exists, that is said plainly: on the templates
+ * page, on the drafting form, and in the refusal if a download is
+ * attempted anyway. Nothing falls back to another premises' wording,
+ * because a letter carrying the wrong citation is worse than no letter.
+ */
+final class LetterTemplates
+{
+    /** Relative to storage/app. */
+    public const DIR = 'templates/';
+
+    /** An approved form exists and the file is on disk. */
+    public const READY = 'ready';
+
+    /** The form is named in config but the file is not there. */
+    public const FILE_MISSING = 'file_missing';
+
+    /** No approved form has been provided for this combination yet. */
+    public const NOT_PROVIDED = 'not_provided';
+
+    /** The four letters every inspection type is expected to have. */
+    public static function requiredTypes(): array
+    {
+        return config('letters.required_types', []);
+    }
+
+    /** Every letter type the unit defines, required or not. */
+    public static function allTypes(): array
+    {
+        return array_keys(config('letters.types', []));
+    }
+
+    public static function typeName(string $letterType): string
+    {
+        return config("letters.types.{$letterType}.name", $letterType);
+    }
+
+    /* ==============================================================
+       Resolving one letter
+       ============================================================== */
+
+    /** The file named for this inspection type and letter type, if any. */
+    public static function fileFor(?string $typeCode, ?string $letterType): ?string
+    {
+        if ($typeCode === null || $letterType === null) {
+            return null;
+        }
+
+        $file = config("letters.templates.{$typeCode}.{$letterType}");
+
+        return filled($file) ? (string) $file : null;
+    }
+
+    /** Where that file should be, whether or not it is there. */
+    public static function expectedPath(?string $typeCode, ?string $letterType): ?string
+    {
+        $file = self::fileFor($typeCode, $letterType);
+
+        return $file === null ? null : storage_path('app/' . self::DIR . $file);
+    }
+
+    /** The file itself, or null if there is nothing to open. */
+    public static function pathFor(?string $typeCode, ?string $letterType): ?string
+    {
+        $path = self::expectedPath($typeCode, $letterType);
+
+        return ($path !== null && is_file($path)) ? $path : null;
+    }
+
+    public static function stateFor(?string $typeCode, ?string $letterType): string
+    {
+        if (self::fileFor($typeCode, $letterType) === null) {
+            return self::NOT_PROVIDED;
+        }
+
+        return self::pathFor($typeCode, $letterType) === null
+            ? self::FILE_MISSING
+            : self::READY;
+    }
+
+    public static function has(?string $typeCode, ?string $letterType): bool
+    {
+        return self::stateFor($typeCode, $letterType) === self::READY;
+    }
+
+    /* ==============================================================
+       Resolving for a letter already drafted
+       ============================================================== */
+
+    /**
+     * The inspection type a letter belongs to.
+     *
+     * A letter is always drafted from an inspection, so the type comes
+     * from there. Null for the handful of imported letters that carry no
+     * inspection - those are records of correspondence already sent, not
+     * documents this platform produces.
+     */
+    public static function typeCodeOf(Document $letter): ?string
+    {
+        return $letter->inspection?->type_code;
+    }
+
+    public static function pathForLetter(Document $letter): ?string
+    {
+        return self::pathFor(self::typeCodeOf($letter), $letter->letter_type);
+    }
+
+    public static function stateForLetter(Document $letter): string
+    {
+        return self::stateFor(self::typeCodeOf($letter), $letter->letter_type);
+    }
+
+    public static function hasFor(Document $letter): bool
+    {
+        return self::stateForLetter($letter) === self::READY;
+    }
+
+    /**
+     * Why a letter cannot be exported, in words an officer can act on.
+     * Null when it can.
+     */
+    public static function refusalFor(Document $letter): ?string
+    {
+        $typeCode  = self::typeCodeOf($letter);
+        $inspection = self::inspectionTypeName($typeCode);
+        $letterName = self::typeName((string) $letter->letter_type);
+
+        return match (self::stateForLetter($letter)) {
+            self::READY => null,
+
+            self::FILE_MISSING => "The approved form for the {$letterName} on {$inspection} "
+                . 'is recorded, but the file itself is not on this server. '
+                . 'Please ask the administrator to restore it.',
+
+            default => "There is no approved form yet for the {$letterName} on "
+                . "{$inspection}, so this letter cannot be printed on City "
+                . 'stationery. It can still be drafted, read and exported as a plain '
+                . 'Word document.',
+        };
+    }
+
+    /* ==============================================================
+       What can be written for a given inspection
+       ============================================================== */
+
+    /** Letter types that can be produced for this inspection type. */
+    public static function availableFor(?string $typeCode): array
+    {
+        return array_values(array_filter(
+            self::allTypes(),
+            fn ($t) => self::has($typeCode, $t)
+        ));
+    }
+
+    /** Required letters this inspection type still has no form for. */
+    public static function outstandingFor(?string $typeCode): array
+    {
+        return array_values(array_filter(
+            self::requiredTypes(),
+            fn ($t) => ! self::has($typeCode, $t)
+        ));
+    }
+
+    /* ==============================================================
+       The whole picture, for the templates page
+       ============================================================== */
+
+    /**
+     * Every live inspection type against the four required letters.
+     *
+     * Rows carry the inspection type's own name and group so the page
+     * reads as the unit's work rather than as configuration keys.
+     *
+     * @return array<int, array{code: string, name: string, group: string,
+     *                          letters: array<string, array{state: string, file: ?string, name: string}>,
+     *                          ready: int, outstanding: array<int, string>}>
+     */
+    public static function coverage(bool $liveOnly = true): array
+    {
+        $rows = [];
+
+        foreach (config('inspection_types.groups', []) as $group) {
+            foreach ($group['types'] ?? [] as $code => $type) {
+                if ($liveOnly && ! ($type['live'] ?? false)) {
+                    continue;
+                }
+
+                /* Fines are an enforcement ledger rather than an inspection
+                   anybody writes a letter from, so it is not held to the
+                   four-letter standard. */
+                if ($code === 'fines') {
+                    continue;
+                }
+
+                $letters = [];
+
+                foreach (self::requiredTypes() as $letterType) {
+                    $letters[$letterType] = [
+                        'state' => self::stateFor($code, $letterType),
+                        'file'  => self::fileFor($code, $letterType),
+                        'name'  => self::typeName($letterType),
+                    ];
+                }
+
+                $rows[] = [
+                    'code'        => $code,
+                    'name'        => $type['name'] ?? $code,
+                    'group'       => $group['label'] ?? '',
+                    'letters'     => $letters,
+                    'ready'       => count(array_filter(
+                        $letters, fn ($l) => $l['state'] === self::READY
+                    )),
+                    'outstanding' => self::outstandingFor($code),
+                ];
+            }
+        }
+
+        return $rows;
+    }
+
+    /** Inspection types with no complete set of letters, by name. */
+    public static function inspectionTypesWithGaps(): array
+    {
+        return array_values(array_map(
+            fn ($row) => $row['name'],
+            array_filter(self::coverage(), fn ($row) => $row['outstanding'] !== [])
+        ));
+    }
+
+    public static function inspectionTypeName(?string $typeCode): string
+    {
+        if ($typeCode === null) {
+            return 'this inspection';
+        }
+
+        try {
+            return InspectionTypeController::resolve($typeCode)['name'] ?? $typeCode;
+        } catch (\Throwable) {
+            return $typeCode;
+        }
+    }
+}

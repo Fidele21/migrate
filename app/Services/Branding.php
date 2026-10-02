@@ -55,6 +55,42 @@ class Branding
     }
 
     /**
+     * A signer's mark, as a URL on screen and embedded in a document.
+     *
+     * The same reasoning as the City's own logo: a path to this server is
+     * meaningless once the file is opened on somebody else's machine, and a
+     * letter that arrives with a broken image where a signature should be
+     * looks forged rather than merely untidy.
+     *
+     * Null where the file is gone, so the caller can print the name alone
+     * rather than an empty frame.
+     */
+    public static function signature(?string $storagePath, bool $embed = false): ?string
+    {
+        if (! filled($storagePath)) {
+            return null;
+        }
+
+        $disk = \Illuminate\Support\Facades\Storage::disk('public');
+
+        if (! $disk->exists($storagePath)) {
+            return null;
+        }
+
+        if (! $embed) {
+            return $disk->url($storagePath);
+        }
+
+        $mime = match (strtolower(pathinfo($storagePath, PATHINFO_EXTENSION))) {
+            'jpg', 'jpeg' => 'image/jpeg',
+            'gif'         => 'image/gif',
+            default       => 'image/png',
+        };
+
+        return 'data:' . $mime . ';base64,' . base64_encode($disk->get($storagePath));
+    }
+
+    /**
      * The wide letterhead artwork, where the City has supplied one.
      *
      * Kept separate from the mark: the letterhead is the full-width banner

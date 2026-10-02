@@ -25,30 +25,7 @@
   $failed = $inspection?->answers->where('status', 'no')
       ->map(fn ($a) => $a->item?->label)->filter()->values() ?? collect();
 
-  $sub = function (string $text) use ($letter, $inspection, $e, $cfg, $type) {
-      if (! $inspection || ! $e) { return $text; }
-      return strtr($text, [
-          ':authority'       => $cfg['authority'][$inspection->type_code] ?? $cfg['authority']['building'],
-          ':inspection_date' => $inspection->inspection_date->translatedFormat('j F Y'),
-          ':premises'        => mb_strtoupper($e->name),
-          ':sector'          => $e->sector,
-          ':district'        => $e->district,
-          ':upi'             => $e->upis->first()->upi ?? $e->upi ?? '—',
-          ':deadline'        => $letter->deadline_days ?? $type['deadline'],
-          ':prior_ref'       => $letter->prior_reference ?? '—',
-          ':prior_date'      => $letter->prior_date?->format('d/m/Y') ?? '—',
-          ':reply_date'      => $letter->reply_date?->format('d/m/Y') ?? '—',
-      ]);
-  };
-
-  /* The signing role, not a person. Who holds it changes; the post does
-     not. If no active holder exists the letter still renders — an empty
-     signature block is a visible problem, a blank page is not. */
-  $signatory = \App\Models\User::whereHas('roles',
-        fn ($q) => $q->where('name', $cfg['signatory']['role'] ?? 'Chief Inspector'))
-      ->where('is_active', true)
-      ->first();
-  $lastMove  = $letter->transitionLog->last();
+  $lastMove = $letter->transitionLog->last();
 
   /* The same values the Word export is filled with, computed once here
      rather than inside the branch below. The annex page reads $f
@@ -57,6 +34,10 @@
      and without this, $f would be undefined by the time the annex tries
      to read $f['recommendations']. */
   $f = \App\Http\Controllers\LetterTemplateController::fields($letter);
+
+  /* The letter as one assembly - the same array the print view, the
+     review screen and the Word export render from. */
+  $body = \App\Services\LetterBody::for($letter);
 @endphp
 
 {{-- ══════════ Header (UI) ══════════ --}}
@@ -84,7 +65,9 @@
     @endif
 
     <a href="{{ route('letter.review', $letter) }}" class="btn btn-primary">Review &amp; Submit</a>
-    <a href="{{ route('letter.docx', $letter) }}" class="btn btn-success">Export Word</a>
+    <a href="{{ route('letter.word', $letter) }}" class="btn btn-success">
+      {{ $body['template']['ready'] ? 'Export Word (official form)' : 'Export Word' }}
+    </a>
     <button onclick="window.print()" class="btn btn-ghost">Print</button>
 
     @if($inspection)
@@ -175,98 +158,30 @@
 
 <div class="note">
   <strong>The document served</strong>
-  This is a reading of the letter. What is printed, signed and served is
-  the Word document — open it before approving.
+  This is the letter. The same assembly is printed, signed, and written
+  into the Word export, so what is read here is what the premises
+  receives.
 </div>
 
-{{-- ---------- Main letter page ---------- --}}
-<div class="page letter-page">
-  @include('partials.letterhead')
-
-  @if(!\App\Http\Controllers\LetterTemplateController::isTemplated($letter) && filled($letter->content_html))
-    {{-- Non‑templated letter --}}
-    {!! $letter->content_html !!}
-    {{-- Footer for this page --}}
-    <div class="l-footer">
-      Umujyi wa Kigali B.P.3527 Kigali &nbsp;|&nbsp; Hotline:3260&nbsp;|&nbsp;
-      Info@kigalicity.gov.rw &nbsp;|&nbsp; www.kigalicity.gov.rw
-    </div>
-  @else
-    <div class="letter-header">
-      <div class="l-ref">Ref N<sup>o</sup> {{ $f['ref'] }}/07.01.14/{{ $f['year'] }}</div>
-      <div class="l-date">Kigali, ku wa {{ $f['date'] }}</div>
-    </div>
-
-    <div class="l-to">
-      <strong>Bwana/Madamu {{ $f['owner'] }}</strong><br>
-      <strong>Tel: {{ $f['tel'] }}</strong><br>
-      <span class="u-bold">KIGALI</span>
-    </div>
-
-    <div class="l-subject"><span class="u-bold">Impamvu</span>: {{ $f['subject'] }}</div>
-    <div class="l-salut">{{ $f['salutation'] }}</div>
-
-    <p class="l-body">{{ $sub($cfg['clauses']['authority']) }}</p>
-
-    <p class="l-body">
-      Dushingiye ku bugenzuzi bwakozwe ku wa {{ $f['insp_date'] }}
-      mu nyubako yanyu ({{ $f['premises'] }})
-      iherereye mu murenge wa {{ $f['sector'] }}
-      mu kibanza gifite UPI: {{ $f['upi'] }}
-      yasuwe bikagaragara ko bimwe mu bikoresho nkenerwa byifashishwa
-      mu gukumira inkongi z'umuriro no kurinda umutekano bibura;
-    </p>
-
-    <p class="l-body">
-      Tubandikiye tubasaba ko mwashyira mu bikorwa ibigaragazwa ku mugereka
-      w'iyi baruwa bitarenze iminsi {{ $f['deadline'] }}, mutabikora mugahanwa
-      hakurikijwe amategeko.
-    </p>
-
-    <div class="l-closing">Mugire amahoro.</div>
-
-    <div class="l-sig">
-      @if($signatory?->signature_path && $letter->signatures->count())
-        <img src="{{ Storage::disk('public')->url($signatory->signature_path) }}"
-             alt="Signature" class="sig-img">
-      @endif
-      <strong>{{ $f['signatory'] }}</strong><br>
-      <strong>{{ data_get($cfg, 'signatory.title', 'Chief Inspector') }}</strong>
-      @if($letter->signatures->count())
-        <div class="signed">Signed {{ $letter->signatures->first()->signed_at->format('j F Y, H:i') }}</div>
-      @endif
-    </div>
-
-    <div class="l-copies">
-      <span class="u-bold">Bimenyeshejwe:</span>
-      @foreach(data_get($cfg, 'distribution', []) as $line)
-        <div>- {{ strtr($line, [':district' => $f['district'], ':sector' => $f['sector']]) }}</div>
-      @endforeach
-    </div>
-
-    <div class="u-bold" style="margin-top:22px">KIGALI</div>
-
-    {{-- Footer for the letter page --}}
-    <div class="l-footer">Umujyi wa Kigali B.P.3527 Kigali&nbsp;|&nbsp;Hotline:3260&nbsp;|&nbsp;Info@kigalicity.gov.rw&nbsp;|&nbsp;www.kigalicity.gov.rw
-    </div>
-  @endif
-</div>
-
-{{-- ---------- Annex page ---------- --}}
-<div class="page annex-page">
-  @include('partials.letterhead')
-
-  <div class="u-bold" style="text-align:center;margin-bottom:14px">
-    ANNEX: RECOMMENDATIONS / IBISABWA
+{{-- ---------- The letter itself ---------- --}}
+{{--
+  Rendered from partials/letter-document, the one assembly the print
+  view, the review screen and the Word export also read. What is on this
+  screen is what is printed, what is signed and what is served - before
+  this, the body was written out here as a fixed sequence of fire-safety
+  paragraphs, so a closure notice read on screen as a request to put
+  things right within thirty days.
+--}}
+@if($body['template']['refusal'])
+  <div class="note no-print" style="border-left-color:var(--warning);background:#FFF8E1">
+    <strong style="color:#8D6E63">Not yet printable</strong>
+    {{ $body['template']['refusal'] }}
   </div>
-  <ol class="l-reqs">
-    @foreach($f['recommendations'] as $r)<li>{{ $r }}</li>@endforeach
-  </ol>
+@endif
 
-  {{-- Footer for the annex page --}}
-  <div class="l-footer">Umujyi wa Kigali B.P.3527 Kigali&nbsp;|&nbsp;Hotline:3260&nbsp;|&nbsp;Info@kigalicity.gov.rw&nbsp;|&nbsp;www.kigalicity.gov.rw
-  </div>
-</div>
+@include('partials.letter-cautions', ['body' => $body, 'letter' => $letter])
+
+@include('partials.letter-document', ['body' => $body, 'forWord' => false])
 
 {{-- ══════════ Registry ══════════ --}}
 @can('letter.reference')

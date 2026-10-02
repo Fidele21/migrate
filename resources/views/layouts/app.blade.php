@@ -449,10 +449,16 @@
        the register it was loaded from, and the premises ordered demolished.
        Grouped so an officer collecting fines is not hunting through the
        dashboard's menu for them. --}}
-  @canany(['fine.view', 'fine.confirm'])
-    <details class="nav-group" {{ Str::startsWith($routeName, 'fine.') ? 'open' : '' }}>
+  @canany(['fine.view', 'fine.confirm', 'document.draft'])
+    <details class="nav-group" {{ Str::startsWith($routeName, 'fine.') || Str::startsWith($routeName, 'letter.') ? 'open' : '' }}>
       <summary>Enforcement</summary>
       <div class="nav-body">
+        {{-- Which letters the unit can write, by inspection type. An
+             officer about to draft one needs to know before starting, and
+             the unit needs to see what wording it still owes. --}}
+        @can('document.draft')
+          <a class="nav-link {{ $routeName === 'letter.templates' ? 'active' : '' }}" href="{{ route('letter.templates') }}">Letter Templates</a>
+        @endcan
         @can('fine.view')
           <a class="nav-link {{ Str::startsWith($routeName, 'fine.') && ! Str::startsWith($routeName, 'fine.import.') ? 'active' : '' }}" href="{{ route('fine.index') }}">Fines</a>
         @endcan

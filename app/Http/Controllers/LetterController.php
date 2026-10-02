@@ -4,7 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\Inspection;
-use App\Models\User;
+use App\Services\LetterBody;
+use App\Services\LetterTemplates;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -33,13 +34,7 @@ class LetterController extends Controller
         $failed = $inspection->answers->where('status', 'no')
             ->map(fn ($a) => $a->item?->label)->filter()->values();
 
-        return view('letter.form', [
-            'inspection' => $inspection,
-            'letter'     => null,
-            'failed'     => $failed,
-            'types'      => config('letters.types'),
-            'action'     => route('letter.store', $inspection),
-        ]);
+        return view('letter.form', $this->formData($inspection, null, $failed, route('letter.store', $inspection)));
     }
 
     public function store(Request $request, Inspection $inspection)
@@ -90,13 +85,7 @@ class LetterController extends Controller
         $failed = $inspection?->answers->where('status', 'no')
             ->map(fn ($a) => $a->item?->label)->filter()->values() ?? collect();
 
-        return view('letter.form', [
-            'inspection' => $inspection,
-            'letter'     => $letter,
-            'failed'     => $failed,
-            'types'      => config('letters.types'),
-            'action'     => route('letter.update', $letter),
-        ]);
+        return view('letter.form', $this->formData($inspection, $letter, $failed, route('letter.update', $letter)));
     }
 
     public function update(Request $request, Document $letter)
@@ -141,35 +130,64 @@ class LetterController extends Controller
         ]);
     }
 
-    /** Download in the unit's letter format. */
+    /**
+     * Download in the unit's letter format.
+     *
+     * Where the inspection type has an approved .docx, that file is served:
+     * it is the City's own stationery and the paper form the unit has
+     * agreed. Where it has not been supplied yet, the letter is written out
+     * as Word from the same assembly the screen shows, so an officer is
+     * never left with nothing - and never handed another premises' wording
+     * in its place.
+     */
     public function word(Document $letter)
     {
         abort_unless(auth()->user()->can('view', $letter), 403);
 
-        $inspection = Inspection::with(['entity.upis', 'answers.item'])->findOrFail($letter->inspection_id);
+        if (LetterTemplates::hasFor($letter)) {
+            return redirect()->route('letter.docx', $letter);
+        }
 
-        /* The post signs, not a person — whoever holds it. whereHas returns
-           nothing if the role is absent, rather than throwing: an empty
-           signature block is a visible problem, a blank page is not. */
-        $signatory = User::whereHas('roles', fn ($q) =>
-                $q->where('name', config('letters.signatory.role', 'Chief Inspector')))
-            ->where('is_active', true)
-            ->first();
+        $letter->loadMissing(['inspection.entity.upis', 'inspection.answers.item', 'signatures']);
 
-        $name = 'Ibaruwa-' . preg_replace('/[^A-Za-z0-9]+/', '-', $inspection->entity->name)
+        $body = LetterBody::for($letter);
+
+        $name = 'Ibaruwa-'
+              . preg_replace('/[^A-Za-z0-9]+/', '-', $letter->inspection?->entity?->name ?: 'letter')
               . '-' . ($letter->reference_number ?: 'draft') . '.doc';
 
-        /* One letter, one document. The HTML version produced a
-           different page layout from the template, which meant the
-           document approved on screen was not the document served. */
-        return redirect()->route('letter.docx', $letter);
-
-        $html = view('letter.word', compact('letter', 'inspection', 'signatory'))->render();
+        $html = view('letter.word', ['letter' => $letter, 'body' => $body])->render();
 
         return response($html, 200, [
             'Content-Type'        => 'application/msword; charset=UTF-8',
             'Content-Disposition' => 'attachment; filename="' . $name . '"',
         ]);
+    }
+
+    /**
+     * What the drafting form needs, including which letters this
+     * inspection type can actually produce.
+     *
+     * An officer used to be offered all six letter types for any
+     * inspection, choose one, and discover at the download that no
+     * approved form existed for it - after the letter had been drafted,
+     * reviewed and sent up the chain. The form now says so first.
+     */
+    private function formData(?Inspection $inspection, ?Document $letter, $failed, string $action): array
+    {
+        $typeCode = $inspection?->type_code;
+
+        return [
+            'inspection'  => $inspection,
+            'letter'      => $letter,
+            'failed'      => $failed,
+            'types'       => config('letters.types'),
+            'typeCode'    => $typeCode,
+            'typeName'    => LetterTemplates::inspectionTypeName($typeCode),
+            'available'   => LetterTemplates::availableFor($typeCode),
+            'outstanding' => LetterTemplates::outstandingFor($typeCode),
+            'action'      => $action,
+        ];
     }
 
     private function validated(Request $request): array

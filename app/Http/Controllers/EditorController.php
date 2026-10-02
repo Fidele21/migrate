@@ -1,7 +1,6 @@
 <?php
 
 namespace App\Http\Controllers;
-use App\Http\Controllers\LetterTemplateController;
 use App\Models\Document;
 use App\Models\Inspection;
 use Illuminate\Http\Request;
@@ -43,8 +42,14 @@ class EditorController extends Controller
             'This document has been signed and can no longer be edited.');
         abort_unless(auth()->user()->can('update', $document), 403);
 
-        if ($document->type === 'letter'
-            && LetterTemplateController::isExportable($document->letter_type)) {
+        /* Any letter drafted from an inspection is edited through its own
+           structured form, whether or not an approved .docx exists for its
+           inspection type yet. Free-text editing here would write a second
+           version of the letter into content_html, and a letter with two
+           versions is a letter nobody can say they signed. The general
+           editor remains for reports, and for correspondence imported with
+           no inspection behind it. */
+        if ($document->type === 'letter' && $document->inspection_id) {
             return redirect()->route('letter.edit', $document);
         }
 
