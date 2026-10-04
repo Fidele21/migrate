@@ -99,19 +99,31 @@ class InspectionController extends Controller
                 'stp'         => ChecklistTemplate::current($code, 'stp'),
                 'septic_tank' => ChecklistTemplate::current($code, 'septic_tank'),
             ],
+
+            /* All seven, for the same reason, and it matters more here.
+               Choosing the kind of application used to reload the page to
+               fetch its checklist, which threw away everything the officer
+               had typed - the premises, the dates, the team, the findings,
+               and any photographs chosen. The reason given was that seven
+               checklists is too many to hold at once; it is 122 items
+               against the 70 construction already carries. */
+            'desk_review' => collect(array_keys(config('construction.desk_review_kinds', [])))
+                ->mapWithKeys(fn ($kind) => [$kind => ChecklistTemplate::current($code, $kind)])
+                ->all(),
+
             default => ['' => ChecklistTemplate::current($code, $stage)],
         };
 
         $templates = array_filter($templates);
         $template  = collect($templates)->first();
 
-        /* Desk review opens with no checklist by design — the kind of
-           application is chosen on the form itself, and only then does
-           a checklist exist to show. Every other category needs a real,
-           already-decided template before the form means anything;
-           desk review is the one exception where "no template yet" is
-           the normal opening state, not a misconfiguration. */
-        if (! $template && $code !== 'desk_review') {
+        /* Desk review used to open with no checklist at all, because the
+           kind of application was chosen on the form and only then fetched.
+           Every kind is now on the page, so the ordinary rule applies to it
+           as well: a category with no published checklist is a
+           misconfiguration, and saying so beats a form that cannot be
+           completed. */
+        if (! $template) {
             return view('inspection.no-template', compact('type'));
         }
 
@@ -161,7 +173,18 @@ class InspectionController extends Controller
                 'stp'         => ChecklistTemplate::current($code, 'stp'),
                 'septic_tank' => ChecklistTemplate::current($code, 'septic_tank'),
             ],
-            
+
+            /* All seven, for the same reason, and it matters more here.
+               Choosing the kind of application used to reload the page to
+               fetch its checklist, which threw away everything the officer
+               had typed - the premises, the dates, the team, the findings,
+               and any photographs chosen. The reason given was that seven
+               checklists is too many to hold at once; it is 122 items
+               against the 70 construction already carries. */
+            'desk_review' => collect(array_keys(config('construction.desk_review_kinds', [])))
+                ->mapWithKeys(fn ($kind) => [$kind => ChecklistTemplate::current($code, $kind)])
+                ->all(),
+
             default => ['' => ChecklistTemplate::current($code, $stage)],
         };
 
@@ -352,11 +375,11 @@ class InspectionController extends Controller
                 'Choose whether the works are substructure or superstructure.'
             );
         }
-               if ($code === 'desk_review') {
+        if ($code === 'desk_review') {
             $stage = $request->input('stage');
 
             abort_unless(
-                in_array($stage, ['ncp','op','renew','mod','rwo','rwi','fence'], true),
+                array_key_exists((string) $stage, config('construction.desk_review_kinds', [])),
                 422,
                 'Choose the kind of application being reviewed.'
             );
@@ -387,7 +410,7 @@ class InspectionController extends Controller
                 'upi'       => $upis->first(),
                 'owner'     => $data['owner'],
                 'telephone' => $data['telephone'],
-                'email'     => $data['email'],
+                'email'     => $data['email'] ?? null,
                 'use_type'  => $data['use_type'],
                 'zoning'    => $data['zoning'],
                 'district'  => $data['district'],
@@ -591,7 +614,7 @@ class InspectionController extends Controller
                 'upi'       => $upis->first(),
                 'owner'     => $data['owner'],
                 'telephone' => $data['telephone'],
-                'email'     => $data['email'],
+                'email'     => $data['email'] ?? null,
                 'use_type'  => $data['use_type'],
                 'zoning'    => $data['zoning'],
                 'district'  => $data['district'],
@@ -885,10 +908,17 @@ class InspectionController extends Controller
             'inspection_date' => ['required', 'date', 'before_or_equal:today'],
             /* Construction has two stages, desk review seven kinds.
                Both live in the same column. */
-            'stage' => ['nullable', 'in:substructure,superstructure,ncp,op,renew,mod,rwo,rwi,fence'],
+            'stage' => ['nullable', 'in:substructure,superstructure,'
+                . implode(',', array_keys(config('construction.desk_review_kinds', [])))],
             'owner'           => ['required', 'string', 'max:160'],
             'telephone'       => ['required', 'string', 'max:40'],
-            'email'           => ['required', 'email', 'max:180'],
+            /* Optional. Many premises have no address to give - a small
+               shop, a plot with nothing built on it yet - and nothing is
+               ever sent to it: the column is displayed and no more, and
+               enforcement letters go out on paper. Requiring it meant an
+               officer inventing one to get past the form, which is worse
+               than a blank. */
+            'email'           => ['nullable', 'email', 'max:180'],
             /* Every other category zones a premises as part of what is
                being judged. A wastewater inspection is not a zoning
                judgement, and the paper form this follows does not ask
@@ -987,7 +1017,6 @@ class InspectionController extends Controller
             'photos.*'        => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:32768'],
         ], [
             'upis.*.regex'   => 'Each parcel identifier must look like 1/02/05/03/4745.',
-            'email.required' => 'An email address is required — enforcement letters are sent to it.',
             'photos.max'     => 'A maximum of three photographs may be attached.',
             
         ]);

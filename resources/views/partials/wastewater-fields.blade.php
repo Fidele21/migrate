@@ -49,7 +49,9 @@
 
     <div class="cx-field">
       <label for="wastewater_system_type">Type of wastewater system</label>
-      <select name="wastewater_system_type" id="wastewater_system_type" required>
+      {{-- Declares itself as the field that decides which checklist
+           applies; the shared toggle in the form reads it. --}}
+      <select name="wastewater_system_type" id="wastewater_system_type" data-stage-select required>
         <option value="">Choose &mdash; this decides the checklist</option>
         <option value="stp"          @selected(old('wastewater_system_type', $inspection->wastewater_system_type ?? '') === 'stp')>Sewage Treatment Plant (STP)</option>
         <option value="septic_tank"  @selected(old('wastewater_system_type', $inspection->wastewater_system_type ?? '') === 'septic_tank')>Septic Tank</option>
@@ -293,43 +295,28 @@
 
   </div>
 </section>
-@endif
 
 @push('scripts')
 <script>
-/* The system type decides which checklist applies and which of the two
-   detail sections above shows — exactly the same disabled-as-well-as-
-   hidden rule the stage toggle for construction uses, on this select's
-   own id rather than sharing "building_status", so the two categories'
-   scripts never collide even though both live in this same file. */
+/* Which of the two detail sections above shows, and the free-text field
+   for a system that is none of the listed kinds.
+
+   Which checklist applies is no longer decided here: this select declares
+   itself with data-stage-select and the form's one shared toggle reads it,
+   the same as construction's status of the works and a desk review's kind
+   of application. Three copies of that logic existed, and the copy here
+   was the only one that did not announce the change, so the tallies went
+   on showing the checklist that had just been swapped out. */
 (function () {
   var sel = document.getElementById('wastewater_system_type');
   if (!sel) return; 
 
-  var sets = document.querySelectorAll('.stage-set');
   var stpOnly    = document.querySelector('.ww-stp-only');
   var septicOnly = document.querySelector('.ww-septic-only');
   var otherField = document.getElementById('wastewater_system_type_other_field');
 
   function apply() {
     var v = sel.value;
-
-    /* On create/follow-up, two stage-sets exist ("stp", "septic_tank")
-       and must toggle between them. On edit, only one exists, keyed by
-       an empty string — the stage was already decided when the
-       inspection was created, and there is nothing to toggle between.
-       Touching it here would only ever hide the one real checklist,
-       since an empty string never matches "stp" or "septic_tank". */
-    if (sets.length > 1) {
-      sets.forEach(function (set) {
-        var on = set.dataset.stage === v;
-        set.classList.toggle('on', on);
-        set.style.display = on ? '' : 'none';
-        set.querySelectorAll('input, select, textarea').forEach(function (el) {
-          el.disabled = ! on;
-        });
-      });
-    }
 
     [[stpOnly, 'stp'], [septicOnly, 'septic_tank']].forEach(function (pair) {
       var el = pair[0], match = pair[1];
@@ -375,3 +362,5 @@
   .ww-stp-only, .ww-septic-only{border-left-color:#1565C0}
 </style>
 @endpush
+
+@endif

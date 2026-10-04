@@ -5,26 +5,31 @@
   was submitted and judges whether it is complete and sound; for a new
   construction permit, nothing has been built yet.
 
-  The type is chosen here rather than before the form opens, and choosing
-  it loads the matching checklist. Seven checklists is too many to hold on
-  one page — 122 items — so this reloads rather than toggling. Nothing is
-  lost: the type is the first thing an officer establishes, as they would
-  pick up the right paper form.
+  The kind of application is the first thing asked, because it decides
+  which of the seven checklists the review is scored against. It used to
+  reload the page to fetch that checklist, which threw away everything the
+  officer had already typed — the project, the dates, the team, the
+  findings, and any photographs chosen. Every checklist is now on the page
+  and the choice shows one of them, the same way construction switches
+  between substructure and superstructure. So the kind can be changed at
+  any point and nothing is lost.
 --}}
 
 @if(($type['code'] ?? null) === 'desk_review')
 @php
-  $deskTypes = [
-      'ncp'   => 'New Construction Permit',
-      'op'    => 'Occupation Permit',
-      'renew' => 'Permit Renewal',
-      'mod'   => 'Modification Permit',
-      'rwo'   => 'Refurbishment — with structural alteration',
-      'rwi'   => 'Refurbishment — without structural alteration',
-      'fence' => 'Fence Permit',
-  ];
+  $deskTypes = config('construction.desk_review_kinds', []);
 
   $chosen = $stage ?? $inspection->stage ?? null;
+
+  /* Only the kinds whose checklist is actually on the page can be chosen.
+     On an edit there is no list of them - the kind was settled at creation
+     and the select is disabled - so every kind is named, in order to
+     display the one that was chosen. */
+  $loadable = filled($templates ?? null)
+      ? array_keys($templates)
+      : array_keys($deskTypes);
+
+  $unavailable = array_diff(array_keys($deskTypes), $loadable);
 @endphp
 
 <section class="dr-block">
@@ -36,28 +41,53 @@
   </div>
 
   <div class="dr-type">
-    <label for="desk_type">Kind of application</label>
-    <select id="desk_type" {{ $inspection?->exists ? 'disabled' : '' }}>
+    <label for="desk_type">Kind of application <span class="req">*</span></label>
+
+    {{--
+      The select carries the stage itself. A hidden field used to carry it
+      instead, written from the query string on the last reload — with the
+      reload gone it would have posted whatever the page opened with while
+      the officer had chosen something else.
+
+      Disabled once recorded, and a disabled select posts nothing: update()
+      never re-reads the stage for a desk review, because the answers
+      belong to the checklist already attached and cannot be moved to
+      another.
+    --}}
+    <select name="stage" id="desk_type" data-stage-select
+            {{ $inspection?->exists ? 'disabled' : 'required' }}>
       <option value="">Choose &mdash; this decides the checklist</option>
       @foreach($deskTypes as $k => $label)
-        <option value="{{ $k }}" @selected($chosen === $k)>{{ $label }}</option>
+        @if(in_array($k, $loadable, true))
+          <option value="{{ $k }}" @selected(old('stage', $chosen) === $k)>{{ $label }}</option>
+        @endif
       @endforeach
     </select>
 
-    <input type="hidden" name="stage" value="{{ $chosen }}">
+    @if($unavailable && ! $inspection?->exists)
+      <div class="note" style="border-left-color:var(--warning);background:#FFF8E1;margin-top:12px">
+        <strong style="color:#8D6E63">Not available</strong>
+        No checklist has been published for
+        {{ collect($unavailable)->map(fn ($k) => $deskTypes[$k])->join(', ', ' or ') }},
+        so those cannot be reviewed here yet. Ask the Inspection Unit to
+        publish the checklist.
+      </div>
+    @endif
 
     <div class="dr-note">
       @if($inspection?->exists)
         Fixed once the review is recorded &mdash; the answers belong to
         this checklist and cannot be moved to another.
       @else
-        Choosing this loads the checklist for that kind of application.
+        This decides which checklist applies. You can change it later
+        without losing what you have entered.
       @endif
     </div>
   </div>
 
-  @if($chosen)
-    <div class="dr-grid">
+  {{-- Shown once a kind is chosen. Not disabled with it: these belong to
+       the review whatever kind it is, and are nullable either way. --}}
+  <div class="dr-grid" id="dr-details" @unless($chosen) style="display:none" @endunless>
       <div class="dr-field">
         <label for="application_number">Application number</label>
         <input type="text" name="application_number" id="application_number" maxlength="60"
@@ -103,8 +133,7 @@
           <option value="0" @selected(($inspection->has_physical_plan ?? null) === false || old('has_physical_plan') === '0')>No</option>
         </select>
       </div>
-    </div>
-  @endif
+  </div>
 </section>
 
 @push('styles')
@@ -126,21 +155,21 @@
 
 @push('scripts')
 <script>
-/* Choosing the kind of application loads its checklist.
-   Seven checklists is 122 items — too many to hold on one page and
-   toggle, as construction does with two. Reloading costs nothing here
-   because the type is the first thing an officer establishes. */
+/* The particulars appear once there is a kind of application for them to
+   belong to. Switching the checklist is handled by the shared stage
+   toggle in the form, which this select drives by way of
+   data-stage-select — there is no reload, so nothing typed is lost. */
 (function () {
-  var sel = document.getElementById('desk_type');
-  if (!sel || sel.disabled) return;
+  var sel     = document.getElementById('desk_type');
+  var details = document.getElementById('dr-details');
+  if (!sel || !details) return;
 
-  sel.addEventListener('change', function () {
-    if (!sel.value) return;
+  function apply() {
+    details.style.display = sel.value ? '' : 'none';
+  }
 
-    var u = new URL(window.location.href);
-    u.searchParams.set('stage', sel.value);
-    window.location = u.toString();
-  });
+  sel.addEventListener('change', apply);
+  apply();
 })();
 
 /* A review examines a permit that has already been granted, so the permit
@@ -181,4 +210,5 @@
 })();
 </script>
 @endpush
+
 @endif

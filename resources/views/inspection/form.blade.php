@@ -7,6 +7,12 @@
   /* A desk review opens with no checklist: the kind of application
      decides which one applies, and it is chosen on this form. */
   $itemCount = $template?->sections->sum(fn($s) => $s->items->count()) ?? 0;
+
+  /* A desk review and an ongoing construction are of a project, not of a
+     premises: for a new construction permit nothing has been built yet,
+     and there may be nothing on the plot to name. "Premises name" asked
+     the officer for something that does not exist. */
+  $isProject = in_array($type['code'], ['desk_review', 'construction'], true);
   $existingUpis = $entity?->upis->pluck('upi')->all() ?? [];
   if (empty($existingUpis)) { $existingUpis = ['']; }
 @endphp
@@ -22,7 +28,11 @@
       @else
         <span id="tpl-name">
           @if(count($templates ?? []) > 1)
-            Choose the status of the works to load the checklist
+            {{-- Replaced by the stage toggle once a choice is made, from
+                 the data attributes on each checklist below. --}}
+            {{ $type['code'] === 'desk_review'
+                ? 'Choose the kind of application to load its checklist'
+                : 'Choose the status of the works to load the checklist' }}
           @else
             @if($template)
               {{ $template->name }} &middot; version {{ $template->version }} &middot; {{ $itemCount }} items
@@ -56,20 +66,27 @@
   <input type="hidden" name="visit_type" value="{{ $visitType }}">
   @if($previous)<input type="hidden" name="previous_inspection_id" value="{{ $previous->id }}">@endif
 
-  {{-- ✅ FIX: include the stage so the controller knows which construction stage --}}
-  <input type="hidden" name="stage" value="{{ $stage ?? '' }}">
+  {{--
+    What is being reviewed comes first, and for a desk review that is the
+    kind of application: it decides which of the seven checklists applies,
+    so nothing below it means anything until it is answered.
 
-  {{-- What is being inspected or reviewed comes first: for a desk review
-       the kind of application decides which checklist applies, and for a
-       new construction permit the plot may hold nothing to name yet. --}}
+    A hidden "stage" field used to sit here, written from the query string
+    on the last page load. The desk review select carries the stage itself
+    now, and construction and wastewater each derive it from their own
+    field server-side, so this was posting an empty value that three
+    categories then had to overwrite.
+  --}}
+  @include('partials.desk-review-fields')
+
   {{-- ═══════════ 1. PREMISES ═══════════ --}}
   <div class="step">
-    <div class="step-bar"><span class="step-no">1</span> Premises Information</div>
+    <div class="step-bar"><span class="step-no">1</span> {{ $isProject ? 'Project Information' : 'Premises Information' }}</div>
     <div class="step-body">
 
       <div class="fgrid">
         <div class="f2">
-          <label class="fl">Premises name <span class="req">*</span></label>
+          <label class="fl">{{ $isProject ? 'Project Name' : 'Premises name' }} <span class="req">*</span></label>
           <input class="fi" name="name" required value="{{ old('name', $entity->name ?? '') }}">
         </div>
         <div>
@@ -87,10 +104,13 @@
                  value="{{ old('telephone', $entity->telephone ?? '') }}">
         </div>
         <div>
-          <label class="fl">Email <span class="req">*</span></label>
-          <input class="fi" type="email" name="email" required
+          <label class="fl">Email</label>
+          <input class="fi" type="email" name="email"
                  value="{{ old('email', $entity->email ?? '') }}">
-          <div class="hint">Enforcement letters are dispatched to this address.</div>
+          {{-- Optional, and the hint no longer claims otherwise: nothing is
+               sent to this address. Enforcement letters go out on paper,
+               and the column is displayed and no more. --}}
+          <div class="hint">Where one is known.</div>
         </div>
       </div>
 
@@ -202,16 +222,28 @@
     </div>
   </div>
 @include('partials.construction-fields')
-@include('partials.desk-review-fields')
 @include('partials.wastewater-fields')
-      {{-- A desk review opens with no checklist: the kind of application
-       decides which one applies, and until it is chosen there is
-       nothing to answer. --}}
   @if($template)
 
   {{-- ═══════════ 2. CHECKLIST ═══════════ --}}
   <div class="step">
     <div class="step-bar"><span class="step-no">2</span> Assessment Checklist</div>
+  </div>
+
+  {{-- Shown by the stage toggle while no checklist is in use: a blank
+       space where a hundred questions should be is alarming, and an empty
+       progress bar reading "0 of 0" explains nothing. --}}
+  <div class="note" id="stage-prompt" style="display:none">
+    <strong>No checklist showing</strong>
+    @if($type['code'] === 'desk_review')
+      Choose the kind of application above and its checklist will appear here.
+      Changing it later keeps everything else you have entered.
+    @elseif($type['code'] === 'waste_water')
+      The checklist follows the type of system. A public sewer, a soak pit
+      or none has no checklist of its own &mdash; record the findings below.
+    @else
+      Choose the status of the works above and its checklist will appear here.
+    @endif
   </div>
 
   <div class="progress-bar" id="progress-bar">
@@ -227,13 +259,18 @@
   
   
 
-  {{-- Both checklists are on the page. The officer chooses the stage
-       under Status of the works; reloading to fetch one would discard
-       whatever had already been answered. The set not in use is disabled
-       as well as hidden, because a hidden input still posts. --}}
+  {{-- Every checklist the category offers is on the page, and the officer's
+       choice shows one of them. Reloading to fetch one discarded whatever
+       had already been entered, which for a desk review meant the project,
+       the dates, the team, the findings and any photographs chosen. The set
+       not in use is disabled as well as hidden, because a hidden input
+       still posts. --}}
   @foreach(($templates ?? ['' => $template]) as $stageName => $tpl)
     <div class="stage-set {{ $loop->first && count($templates ?? []) < 2 ? 'on' : '' }}"
          data-stage="{{ $stageName }}"
+         data-tpl-name="{{ $tpl->name }}"
+         data-tpl-version="{{ $tpl->version }}"
+         data-tpl-items="{{ $tpl->sections->sum(fn ($sec) => $sec->items->count()) }}"
          @if(count($templates ?? []) > 1) style="display:none" @endif>
 
   @foreach($tpl->sections as $section)
@@ -279,11 +316,6 @@
 
     @include('partials.faults-panel')
 
-  @else
-    <div class="note">
-      <strong>No checklist yet</strong>
-      Choose the kind of application above and its checklist will load.
-    </div>
   @endif
   {{-- ═══════════ 3. PHOTOGRAPHS ═══════════ --}}
   <div class="step">
@@ -473,30 +505,75 @@
   </div>
 </form>
 <script>
-/* With two checklists on the page, every tally must count only the one in
-   use. Passing the form in keeps this usable from either closure. */
+/* With more than one checklist on the page, every tally must count only
+   the one in use. Passing the form in keeps this usable from either
+   closure. */
+const NO_SET = document.createElement('div');
+
 function activeSet(form) {
-  return form.querySelector('.stage-set.on') || form;
+  const on = form.querySelector('.stage-set.on');
+  if (on) return on;
+
+  /* A stage has to be chosen and has not been. Falling back to the whole
+     form here would tally every hidden checklist at once - for a desk
+     review, all seven, reading "0 of 122". */
+  if (form.querySelector('[data-stage-select]') && form.querySelector('.stage-set')) {
+    return NO_SET;
+  }
+
+  return form;
 }
 
 /* The stage decides which checklist applies. The set not in use is
    disabled as well as hidden: a hidden input still posts, and an officer
    who changed their mind mid-form would otherwise submit answers to
-   questions they never saw. */
+   questions they never saw.
+
+   One toggle for every category, driven by whichever field declares
+   itself with data-stage-select - the status of the works for
+   construction, the kind of application for a desk review, the type of
+   system for wastewater. There were three copies of this before, one of
+   them stale, and the desk review had none at all: it reloaded the page
+   instead and lost everything that had been typed. */
 (function () {
-  var sel  = document.getElementById('building_status');
-  var sets = document.querySelectorAll('.stage-set');
-  if (!sel || sets.length < 2) return;
+  var sets = Array.from(document.querySelectorAll('.stage-set'));
+  if (!sets.length) return;
+
+  var sel    = document.querySelector('[data-stage-select]');
+  var bar    = document.getElementById('progress-bar');
+  var prompt = document.getElementById('stage-prompt');
+  var label  = document.getElementById('tpl-name');
+
+  /* A single set keyed by an empty string is the only checklist there is:
+     the stage was settled when the inspection was created, and matching it
+     against a select value would only ever hide the one real checklist. */
+  if (!sel || (sets.length === 1 && sets[0].dataset.stage === '')) {
+    sets[0].classList.add('on');
+    return;
+  }
 
   function apply() {
+    var live = null;
+
     sets.forEach(function (set) {
       var on = set.dataset.stage === sel.value;
+      if (on) { live = set; }
       set.classList.toggle('on', on);
       set.style.display = on ? '' : 'none';
       set.querySelectorAll('input, select, textarea').forEach(function (el) {
         el.disabled = ! on;
       });
     });
+
+    if (bar)    { bar.style.display    = live ? '' : 'none'; }
+    if (prompt) { prompt.style.display = live ? 'none' : ''; }
+
+    if (label && live && live.dataset.tplName) {
+      label.textContent = live.dataset.tplName
+        + ' \u00b7 version ' + live.dataset.tplVersion
+        + ' \u00b7 ' + live.dataset.tplItems + ' items';
+    }
+
     document.dispatchEvent(new Event('stage:changed'));
   }
 
@@ -850,29 +927,6 @@ const KIGALI = @json(config('kigali'));
 
 
 <script>
-/* The stage decides which checklist applies. The set not in use is
-   disabled as well as hidden: a hidden input still posts, and an officer
-   who switched stages mid-form would otherwise submit answers to
-   questions they never saw. */
-(function () {
-  var sel  = document.getElementById('building_status');
-  var sets = document.querySelectorAll('.stage-set');
-  if (!sel || sets.length < 2) return;
-
-  function apply() {
-    sets.forEach(function (set) {
-      var on = set.dataset.stage === sel.value;
-      set.style.display = on ? '' : 'none';
-      set.querySelectorAll('input, select, textarea').forEach(function (el) {
-        el.disabled = ! on;
-      });
-    });
-  }
-
-  sel.addEventListener('change', apply);
-  apply();
-})();
-
 /* ---------- GPS ---------- */
 (function () {
   var lat  = document.getElementById('latitude');

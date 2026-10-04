@@ -94,7 +94,9 @@
 
     <div class="cx-field">
       <label for="building_status">Status of the works</label>
-      <select name="building_status" id="building_status" required>
+      {{-- Declares itself as the field that decides which checklist
+           applies; the shared toggle in the form reads it. --}}
+      <select name="building_status" id="building_status" data-stage-select required>
         <option value="">Choose &mdash; this decides the checklist</option>
         <option value="Substructure"   @selected(old('building_status', $inspection->building_status ?? '') === 'Substructure')>Substructure</option>
         <option value="Superstructure" @selected(old('building_status', $inspection->building_status ?? '') === 'Superstructure')>Superstructure</option>

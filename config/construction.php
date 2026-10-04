@@ -18,6 +18,26 @@ return [
     ],
 
     /*
+     * The kinds of application a desk review examines.
+     *
+     * Each has its own published checklist, keyed by this code in the
+     * stage column: a review of a fence permit asks eight questions and a
+     * new construction permit thirty-one. The code is what decides which
+     * checklist a review is scored against, so this list is the one
+     * declaration of it - the drafting form, the validation rules and the
+     * controller all read it here.
+     */
+    'desk_review_kinds' => [
+        'ncp'   => 'New Construction Permit',
+        'op'    => 'Occupation Permit',
+        'renew' => 'Permit Renewal',
+        'mod'   => 'Modification Permit',
+        'rwo'   => 'Refurbishment — with structural alteration',
+        'rwi'   => 'Refurbishment — without structural alteration',
+        'fence' => 'Fence Permit',
+    ],
+
+    /*
      * Main corridors.
      *
      * THIS LIST IS A PLACEHOLDER. It follows Kigali's road naming — KN
