@@ -31,40 +31,96 @@ class FaultScheduleSeeder extends Seeder
     {
         DB::transaction(function () {
             $n = 0;
+            $removed = 0;
+            $released = 0;
 
             foreach ($this->schedule() as $order => $f) {
                 $fault = Fault::updateOrCreate(
                     ['type_code' => 'construction', 'code' => $f['code']],
-                    ['title' => $f['title'], 'sort_order' => $order + 1, 'is_active' => true]
+                    [
+                        'title'      => $f['title'],
+                        /* The letters that impose these fines are written in
+                           Kinyarwanda, and the unit's schedule carries both
+                           names. The fault reached those letters in English
+                           because English was the only name held. */
+                        'title_rw'   => $f['title_rw'] ?? null,
+                        'sort_order' => $order + 1,
+                        'is_active'  => true,
+                    ]
                 );
 
-                $fault->sanctions()->delete();
+                /* Matched on the scope, so a row that is still in the
+                   schedule keeps its id. Deleting and rewriting them all
+                   broke outright once an inspection referenced one:
+                   inspection_faults.fault_sanction_id is a foreign key. */
+                $keep = [];
 
                 foreach ($f['sanctions'] as $s) {
-                    FaultSanction::create([
-                        'fault_id'   => $fault->id,
-                        'scope_kind' => $s['kind'],
-                        'scope'      => $s['scope'],
-                        'liable'     => $s['liable'],
-                        'amount'     => $s['amount'],
-                        'action'     => $s['action'],
-                    ]);
+                    $sanction = $fault->sanctions()->updateOrCreate(
+                        ['scope_kind' => $s['kind'], 'scope' => $s['scope']],
+                        [
+                            'liable' => $s['liable'],
+                            'amount' => $s['amount'],
+                            'action' => $s['action'],
+                        ]
+                    );
+
+                    $keep[] = $sanction->id;
                     $n++;
+                }
+
+                /* Rows the schedule no longer has - the compound "Category 4
+                   and 5" ones, now one row per category. A recorded fault
+                   keeps its own copy of the amount and the action, so the
+                   reference is released and the record left alone: what was
+                   owed on the day stands, whatever the schedule says since. */
+                $gone = $fault->sanctions()->whereNotIn('id', $keep)->pluck('id');
+
+                if ($gone->isNotEmpty()) {
+                    $released += DB::table('inspection_faults')
+                        ->whereIn('fault_sanction_id', $gone)
+                        ->update(['fault_sanction_id' => null]);
+
+                    $fault->sanctions()->whereIn('id', $gone)->delete();
+                    $removed += $gone->count();
                 }
             }
 
             $this->command->info(Fault::where('type_code', 'construction')->count()
-                . " faults, {$n} sanctions.");
+                . " faults, {$n} sanctions."
+                . ($removed ? " {$removed} superseded sanctions removed." : '')
+                . ($released ? " {$released} recorded faults released from a sanction that no"
+                    . ' longer exists; their recorded amounts are unchanged.' : ''));
         });
     }
 
-    /** The schedule as published. */
+    /**
+     * The schedule as the Inspection Unit publishes it.
+     *
+     * Generated from the unit's own document — "LIST OF FAULTS AND FINE",
+     * which lists twenty-two faults with the categories and amounts for
+     * each — rather than transcribed. It was transcribed once and two
+     * faults came out wrong: fault 8 lost its Category 4 and Category 5
+     * rows entirely, so neither attracted a fine, and fault 9's two
+     * different amounts were collapsed into one row carrying the higher,
+     * which charged a Category 4 premises FRW 5,000,000 where the schedule
+     * sets FRW 2,000,000.
+     *
+     * One row per category, never "Category 4 and 5". A compound label
+     * cannot be matched against a single category without guessing, and the
+     * guess that was there — does the chosen category appear inside the
+     * label? — found Category 4 and never Category 5.
+     *
+     * The action wording and the liable party are not in the document and
+     * are the unit's earlier text, carried forward.
+     */
     private function schedule(): array
     {
         return [
             [
-                'code'  => '1',
-                'title' => 'New Development started without permit, but complying with urban planning and building regulations requirements',
+                'code'     => '1',
+                'title'    => 'New development started without permit but complying with regulations',
+                'title_rw' => 'Gutangira inyubako nshya nta ruhushya, ariko yubahiriza amabwiriza',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -97,12 +153,13 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '2',
-                'title' => 'New development started without permit, not complying with urban planning and/or building regulations requirements',
+                'code'     => '2',
+                'title'    => 'New development started without permit and not complying with regulations',
+                'title_rw' => 'Gutangira inyubako nshya nta ruhushya kandi itubahiriza amabwiriza',
                 'sanctions' => [
                     [
                         'kind'   => 'all',
-                        'scope'  => 'All Categories',
+                        'scope'  => 'All categories',
                         'liable' => 'Defaulter',
                         'amount' => null,
                         'action' => 'Removal at cost of defaulter',
@@ -110,8 +167,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '3',
-                'title' => 'Rehabilitation (with or without structural alteration) development started without permit',
+                'code'     => '3',
+                'title'    => 'Rehabilitation development started without permit',
+                'title_rw' => 'Gutangira kuvugurura inyubako nta ruhushya',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -144,8 +202,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '4',
-                'title' => 'Development without requesting the mandatory foundation inspection',
+                'code'     => '4',
+                'title'    => 'Development without requesting mandatory foundation inspection',
+                'title_rw' => 'Kubaka nta gusaba igenzura ry’Umusingi ritegetswe',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -171,8 +230,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '5',
-                'title' => 'Occupation without permit',
+                'code'     => '5',
+                'title'    => 'Occupation without occupation permit',
+                'title_rw' => 'Gukoresha inyubako nta ruhushya rwo kuyikoresha',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -198,8 +258,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '6',
-                'title' => 'Change of building use without permit',
+                'code'     => '6',
+                'title'    => 'Change of building use without permit',
+                'title_rw' => 'Guhindura imikoreshereze y’inyubako nta ruhushya',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -232,8 +293,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '7',
-                'title' => 'Demolition without permit',
+                'code'     => '7',
+                'title'    => 'Demolition without permit',
+                'title_rw' => 'Gusenya inyubako nta ruhushya',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -252,8 +314,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '8',
-                'title' => 'Construction without certified architect and/or engineer',
+                'code'     => '8',
+                'title'    => 'Construction without certified architect/engineer',
+                'title_rw' => 'Kubaka nta muhanga wemewe mu by’ubwubatsi',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -262,15 +325,37 @@ class FaultScheduleSeeder extends Seeder
                         'amount' => 300000,
                         'action' => 'FRW 300,000, suspension of building activities until compliance',
                     ],
+                    [
+                        'kind'   => 'building_category',
+                        'scope'  => 'Category 4',
+                        'liable' => 'Permittee',
+                        'amount' => 1000000,
+                        'action' => 'FRW 1,000,000, suspension of building activities until compliance',
+                    ],
+                    [
+                        'kind'   => 'building_category',
+                        'scope'  => 'Category 5',
+                        'liable' => 'Permittee',
+                        'amount' => 2000000,
+                        'action' => 'FRW 2,000,000, suspension of building activities until compliance',
+                    ],
                 ],
             ],
             [
-                'code'  => '9',
-                'title' => 'Construction without contractor and supervisor',
+                'code'     => '9',
+                'title'    => 'Construction without contractor and supervisor',
+                'title_rw' => 'Kubaka nta rwiyemezamirimo n’umugenzuzi w’imirimo',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
-                        'scope'  => 'Category 4 and 5',
+                        'scope'  => 'Category 4',
+                        'liable' => 'Permittee',
+                        'amount' => 2000000,
+                        'action' => 'FRW 2,000,000 and request for permit; suspension until compliance',
+                    ],
+                    [
+                        'kind'   => 'building_category',
+                        'scope'  => 'Category 5',
                         'liable' => 'Permittee',
                         'amount' => 5000000,
                         'action' => 'FRW 5,000,000 and request for permit; suspension until compliance',
@@ -278,8 +363,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '10',
-                'title' => 'Building activities with expired permit and no request for renewal approved',
+                'code'     => '10',
+                'title'    => 'Continuing construction after building permit expiry',
+                'title_rw' => 'Gukomeza imirimo nyuma y’uko uruhushya rwo kubaka rurangiye',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -312,8 +398,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '11',
-                'title' => 'Building permit violating the provisions land use, rural and urban planning documents',
+                'code'     => '11',
+                'title'    => 'Building permit violating land-use and planning documents',
+                'title_rw' => 'Uruhushya rwo kubaka rutubahiriza inyandiko z’imikoreshereze y’ubutaka n’imitunganyirize y’imijyi',
                 'sanctions' => [
                     [
                         'kind'   => 'all',
@@ -325,8 +412,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '12',
-                'title' => 'Construction violating safety and stability of the building',
+                'code'     => '12',
+                'title'    => 'Construction violating building safety and stability',
+                'title_rw' => 'Kubaka binyuranyije n’umutekano n’ubudahangarwa bw’inyubako',
                 'sanctions' => [
                     [
                         'kind'   => 'all',
@@ -338,8 +426,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '13',
-                'title' => 'Incompliance (deviation) of any approved design of the development with the approved building plans',
+                'code'     => '13',
+                'title'    => 'Non-compliance with approved building plans',
+                'title_rw' => 'Kutubahiriza igishushanyo cy’inyubako cyemejwe',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -372,12 +461,20 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '14',
-                'title' => 'Incompliance with equipment and facilities related to fire safety',
+                'code'     => '14',
+                'title'    => 'Non-compliance with fire-safety equipment and facilities',
+                'title_rw' => 'Kutubahiriza ibikoresho n’ibikorwa byo kwirinda inkongi',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
-                        'scope'  => 'Public use buildings Category 4 and 5',
+                        'scope'  => 'Category 4',
+                        'liable' => null,
+                        'amount' => 2000000,
+                        'action' => 'FRW 2,000,000 and obligation to comply',
+                    ],
+                    [
+                        'kind'   => 'building_category',
+                        'scope'  => 'Category 5',
                         'liable' => null,
                         'amount' => 2000000,
                         'action' => 'FRW 2,000,000 and obligation to comply',
@@ -385,12 +482,20 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '15',
-                'title' => 'Incompliance with security equipment',
+                'code'     => '15',
+                'title'    => 'Non-compliance with security equipment',
+                'title_rw' => 'Kutubahiriza ibikoresho by’umutekano',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
-                        'scope'  => 'Public use buildings category 4 and 5',
+                        'scope'  => 'Category 4',
+                        'liable' => null,
+                        'amount' => 2000000,
+                        'action' => 'FRW 2,000,000 and obligation to comply',
+                    ],
+                    [
+                        'kind'   => 'building_category',
+                        'scope'  => 'Category 5',
                         'liable' => null,
                         'amount' => 2000000,
                         'action' => 'FRW 2,000,000 and obligation to comply',
@@ -398,8 +503,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '16',
-                'title' => 'Construction of a building without insurances',
+                'code'     => '16',
+                'title'    => 'Construction without required insurance',
+                'title_rw' => 'Kubaka nta bwishingizi busabwa',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -410,7 +516,14 @@ class FaultScheduleSeeder extends Seeder
                     ],
                     [
                         'kind'   => 'building_category',
-                        'scope'  => 'Category 4 and 5',
+                        'scope'  => 'Category 4',
+                        'liable' => null,
+                        'amount' => 2000000,
+                        'action' => 'FRW 2,000,000 and obligation to comply',
+                    ],
+                    [
+                        'kind'   => 'building_category',
+                        'scope'  => 'Category 5',
                         'liable' => null,
                         'amount' => 2000000,
                         'action' => 'FRW 2,000,000 and obligation to comply',
@@ -418,12 +531,20 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '17',
-                'title' => 'Building operating without insurances',
+                'code'     => '17',
+                'title'    => 'Occupation/use without required insurance',
+                'title_rw' => 'Gukoresha inyubako nta bwishingizi busabwa',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
-                        'scope'  => 'Category 4 and 5',
+                        'scope'  => 'Category 4',
+                        'liable' => null,
+                        'amount' => 2000000,
+                        'action' => 'FRW 2,000,000 and obligation to comply',
+                    ],
+                    [
+                        'kind'   => 'building_category',
+                        'scope'  => 'Category 5',
                         'liable' => null,
                         'amount' => 2000000,
                         'action' => 'FRW 2,000,000 and obligation to comply',
@@ -431,8 +552,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '18',
-                'title' => 'Incompliance with the instructions of inspectors',
+                'code'     => '18',
+                'title'    => 'Non-compliance with inspector\'s instructions',
+                'title_rw' => 'Kutubahiriza amabwiriza y’umugenzuzi',
                 'sanctions' => [
                     [
                         'kind'   => 'building_category',
@@ -465,8 +587,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '19',
-                'title' => 'Obstruction of inspector on duty',
+                'code'     => '19',
+                'title'    => 'Obstruction of an inspector on duty',
+                'title_rw' => 'Kubangamira umugenzuzi uri mu kazi',
                 'sanctions' => [
                     [
                         'kind'   => 'all',
@@ -478,8 +601,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '20',
-                'title' => 'Failure to display construction site signage',
+                'code'     => '20',
+                'title'    => 'Failure to display construction-site signage',
+                'title_rw' => 'Kudashyiraho icyapa cy’ahakorerwa ubwubatsi',
                 'sanctions' => [
                     [
                         'kind'   => 'all',
@@ -491,8 +615,9 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '21',
-                'title' => 'Unauthorized construction activities that interrupt public road usage on roads as categorized by UPC, or which encroach beyond the plot boundary without prior permission',
+                'code'     => '21',
+                'title'    => 'Unauthorized construction interfering with public road use or encroaching beyond plot boundary',
+                'title_rw' => 'Imirimo itemewe ibangamira ikoreshwa ry’umuhanda cyangwa irenga imbibi z’ikibanza',
                 'sanctions' => [
                     [
                         'kind'   => 'road_class',
@@ -525,36 +650,37 @@ class FaultScheduleSeeder extends Seeder
                 ],
             ],
             [
-                'code'  => '22',
-                'title' => 'Prohibited activity as defined by UPC in environmentally sensitive areas other than construction of a building',
+                'code'     => '22',
+                'title'    => 'Prohibited activity in environmentally sensitive areas',
+                'title_rw' => 'Igikorwa kibujijwe mu duce twangirika ku buryo bworoshye ku bidukikije',
                 'sanctions' => [
                     [
                         'kind'   => 'sensitive_area',
                         'scope'  => 'Flood plains',
                         'liable' => null,
                         'amount' => 100000,
-                        'action' => '100,000 and immediate stop and reversal of condition',
+                        'action' => 'FRW 100,000 and immediate stop and reversal of condition',
                     ],
                     [
                         'kind'   => 'sensitive_area',
                         'scope'  => 'Wetlands',
                         'liable' => null,
                         'amount' => 100000,
-                        'action' => '100,000 and immediate stop and reversal of condition',
+                        'action' => 'FRW 100,000 and immediate stop and reversal of condition',
                     ],
                     [
                         'kind'   => 'sensitive_area',
-                        'scope'  => 'Steep slopes, ridgelines and hilltops',
+                        'scope'  => 'Steep slopes / ridgelines / hilltops',
                         'liable' => null,
                         'amount' => 200000,
-                        'action' => '200,000 and immediate stop and reversal of condition',
+                        'action' => 'FRW 200,000 and immediate stop and reversal of condition',
                     ],
                     [
                         'kind'   => 'sensitive_area',
                         'scope'  => 'Natural open space',
                         'liable' => null,
                         'amount' => 50000,
-                        'action' => '50,000 and immediate stop and reversal of condition',
+                        'action' => 'FRW 50,000 and immediate stop and reversal of condition',
                     ],
                 ],
             ],

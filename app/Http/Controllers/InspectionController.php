@@ -305,7 +305,15 @@ class InspectionController extends Controller
         }
 
         $reason = $inspection->faults->values()->map(function ($f, $i) {
-            $line = ($i + 1) . '. ' . ($f->fault?->title ?? 'Fault');
+            /* Kinyarwanda first: this reason is what the Secretary reads
+               against the letter that issued, and the letter is in
+               Kinyarwanda. The English follows, because the report is in
+               English. A fault with no translation yet prints its English
+               name alone. */
+            $named = $f->fault?->nameInKinyarwanda() ?? 'Fault';
+
+            $line = ($i + 1) . '. ' . $named
+                . ($f->fault && $named !== $f->fault->title ? ' (' . $f->fault->title . ')' : '');
 
             if ($f->scope) {
                 $line .= ' (' . $f->scope . ')';

@@ -231,8 +231,13 @@ class FaultRecordingTest extends TestCase
         $list = substr($body, strpos($body, '<div class="fx-list"'));
         $list = substr($list, 0, strpos($list, '</details>'));
 
-        $this->assertSame(0, preg_match_all('/\srequired[\s>]/', $list),
-            'a fault is something observed, not something owed to the form');
+        /* The attribute on a field, not the word: two faults in the schedule
+           are named "...without required insurance". */
+        $this->assertSame(
+            0,
+            preg_match_all('/<(?:input|select|textarea)[^>]*\srequired[\s>\/]/', $list),
+            'a fault is something observed, not something owed to the form'
+        );
     }
 
     public function test_an_inspection_completes_with_no_fault_selected(): void

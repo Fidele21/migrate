@@ -116,16 +116,10 @@
         $rec  = $chosen->get($f->id);
         $kind = $f->scopeKind();
 
-        /* Resolved here, not inline: a multi-line expression inside
-           {!! !!} is more than Blade's parser will reliably take. */
-        $rows = $f->sanctions->map(fn ($s) => [
-            'id'     => $s->id,
-            'kind'   => $s->scope_kind,
-            'scope'  => $s->scope,
-            'amount' => $s->amount ? (float) $s->amount : null,
-            'action' => $s->action,
-            'liable' => $s->liable,
-        ])->toJson();
+        /* The sanction for every scope this fault can be found under,
+           resolved on the server. The panel used to carry the matching rule
+           a second time in JavaScript, and the two disagreed. */
+        $rows = json_encode($f->scheduleForPanel(), JSON_UNESCAPED_UNICODE);
       @endphp
 
       <div class="fx-item {{ $has ? 'on' : '' }}" data-fault="{{ $f->id }}">
@@ -274,27 +268,27 @@
     return 'FRW ' + n.toLocaleString('en-US');
   }
 
-  /* The sanction that applies: one scoped to every category if there is
-     one, otherwise the row matching what was chosen. */
+  /* The same key the server built the map with, so case and spacing cannot
+     divide a match. */
+  function key(v) {
+    return String(v).trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  /* A lookup, not a rule. Which sanction applies was decided on the server;
+     this only asks which scope the officer chose. Working it out here as
+     well is how the screen came to show no sanction while the record kept
+     FRW 2,000,000. */
   function resolve(faultId, category, scopeChoice) {
-    var rows = schedule[faultId] || [];
-    if (!rows.length) return null;
+    var f = schedule[faultId];
+    if (!f) return null;
 
-    var all = rows.find(function (r) { return r.kind === 'all'; });
-    if (all) return all;
+    /* A sanction scoped to every category applies whatever was chosen. */
+    if (f.any) return f.any;
 
-    if (rows[0].kind !== 'building_category') {
-      if (!scopeChoice) return null;
-      return rows.find(function (r) { return r.scope === scopeChoice; }) || null;
-    }
+    var chosen = f.kind === 'building_category' ? category : scopeChoice;
+    if (!chosen) return null;
 
-    if (!category) return null;
-
-    var hit = rows.find(function (r) {
-      return r.scope.toLowerCase().indexOf(category.toLowerCase()) !== -1;
-    });
-
-    return hit || null;
+    return f.by[key(chosen)] || null;
   }
 
   function refresh() {
