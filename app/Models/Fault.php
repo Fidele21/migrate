@@ -40,6 +40,30 @@ class Fault extends Model
     }
 
     /**
+     * The schedule of faults an inspection type draws on, or null where it
+     * records none.
+     *
+     * Asked here so the form and the save agree. The panel was shown for
+     * construction and saveFaults() returned early for everything else, so
+     * either could have been widened without the other and the faults an
+     * officer selected would have been silently dropped.
+     */
+    public static function scheduleFor(?string $typeCode): ?string
+    {
+        if ($typeCode === null) {
+            return null;
+        }
+
+        return config('construction.fault_schedules.' . $typeCode);
+    }
+
+    /** May an inspection of this type record a fault at all? */
+    public static function recordableFor(?string $typeCode): bool
+    {
+        return self::scheduleFor($typeCode) !== null;
+    }
+
+    /**
      * The sanction that applies to a premises of a given category.
      *
      * A sanction scoped to "all" applies whatever the category. Where a

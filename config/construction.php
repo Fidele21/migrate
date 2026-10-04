@@ -18,6 +18,50 @@ return [
     ],
 
     /*
+     * Which schedule of faults each inspection type draws on.
+     *
+     * A fault is not a checklist item. The checklist asks whether a
+     * requirement is met and scores the answer; a fault is a named
+     * contravention with a sanction attached, drawn from the administrative
+     * sanctions schedule in the Urban Planning Code.
+     *
+     * All of these draw on the same schedule, because the schedule is the
+     * law for all of them. "Occupation without permit" is a contravention
+     * whether it was noticed on a construction visit, while inspecting an
+     * occupied building, at a petrol station, or from the file during a
+     * desk review. Which of the twenty-two apply to which premises is a
+     * judgement for the officer in front of it, and the panel says so:
+     * select only what was actually observed, and nothing has to be
+     * selected at all.
+     *
+     * Narrowing the list per category would mean deciding which parts of a
+     * statutory schedule apply where, which is the Inspection Unit's to
+     * say and not this file's. A type absent from this list records no
+     * faults, and the panel does not appear for it.
+     */
+    'fault_schedules' => [
+        'construction' => 'construction',
+        'building'     => 'construction',
+        'petrol'       => 'construction',
+        'desk_review'  => 'construction',
+    ],
+
+    /*
+     * Inspection types whose own form already asks for the building
+     * category.
+     *
+     * Thirty-nine of the fifty-two sanctions in the schedule are set by
+     * it, so the faults panel asks for it where the form does not -
+     * otherwise a fault could be recorded carrying no amount at all, and
+     * nothing would say why.
+     *
+     * Listed rather than inferred because two fields with the same id
+     * would be worse than none: the panel's script reads the first it
+     * finds. InspectionFormTest asserts there is exactly one per form.
+     */
+    'category_asked_by' => ['construction', 'desk_review'],
+
+    /*
      * The kinds of application a desk review examines.
      *
      * Each has its own published checklist, keyed by this code in the

@@ -864,7 +864,11 @@ class InspectionController extends Controller
      */
     private function saveFaults(Request $request, Inspection $inspection): void
     {
-        if ($inspection->type_code !== 'construction') {
+        /* Asked of the model, so this and the panel that offers the
+           faults cannot disagree. Widening one without the other would
+           have meant an officer selecting faults that were then dropped
+           without a word. */
+        if (! \App\Models\Fault::recordableFor($inspection->type_code)) {
             return;
         }
 

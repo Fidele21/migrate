@@ -13,36 +13,101 @@
   Expects: $inspection (may be null on a new form), $type
 --}}
 
-@if(($type['code'] ?? null) === 'construction')
 @php
-  $faults = \App\Models\Fault::forType('construction')->with('sanctions')->get();
+  /* Which schedule this kind of inspection draws on, if any. Asked of the
+     model, which saveFaults() asks too, so the form cannot offer faults the
+     save would discard. */
+  $schedule = \App\Models\Fault::scheduleFor($type['code'] ?? null);
 
+  $faults = $schedule
+      ? \App\Models\Fault::forType($schedule)->with('sanctions')->get()
+      : collect();
+@endphp
+
+{{-- A schedule with nothing in it is not a panel. An installation whose
+     fault schedule has not been seeded would otherwise show a heading, a
+     building category nobody needs and "0 contraventions". --}}
+@if($faults->isNotEmpty())
+@php
   $chosen = $inspection?->faults?->keyBy('fault_id') ?? collect();
 
   $category = old('building_category', $inspection->building_category ?? '');
+
+  /* A desk review reads a file; it does not stand on the site. The same
+     contraventions can be found in an application - a development begun
+     without a permit shows in the paperwork - but they are not "found on
+     site", and the report should not say they were. */
+  $fromFile = ($type['code'] ?? null) === 'desk_review';
+
+  /* Thirty-nine of the fifty-two sanctions are set by building category.
+     Where the form does not ask for it, this panel does: a fault recorded
+     without it carries no amount, and nothing would say why. */
+  $asksCategory = ! in_array($type['code'] ?? null,
+                             config('construction.category_asked_by', []), true);
 @endphp
 
 <section class="fx-block">
   <div class="fx-head">
     <div>
-      <h3>Faults found</h3>
+      <h3>{{ $fromFile ? 'Faults found in the application' : 'Faults found' }}</h3>
       <div class="desc">
         Contraventions under the Urban Planning Code, separate from the
-        checklist above. Select only what was actually observed.
+        checklist above.
+        {{ $fromFile
+            ? 'Record only what the file actually shows.'
+            : 'Select only what was actually observed.' }}
+        None has to be selected.
       </div>
-    </div>
-    <div class="fx-total" id="fx-total">
-      <span>Schedule would set</span>
-      <b id="fx-amount">FRW 0</b>
-      <em id="fx-count">no faults selected</em>
     </div>
   </div>
 
   <div class="fx-warn" id="fx-nocat" style="display:none">
     <strong>Building category not set</strong>
-    Most sanctions depend on it. Choose the category above and the amounts
+    Most sanctions depend on it. Choose the category and the amounts
     will resolve.
   </div>
+
+  @if($asksCategory)
+    {{-- Asked here because the schedule needs it, not because the
+         inspection does. Blank is a perfectly good answer on a visit where
+         no fault is recorded. --}}
+    <div class="fx-category">
+      <label for="building_category">Building category</label>
+      <select name="building_category" id="building_category">
+        <option value="">Not established</option>
+        @foreach(config('construction.categories', []) as $c)
+          <option value="{{ $c }}" @selected($category === $c)>{{ $c }}</option>
+        @endforeach
+      </select>
+      <div class="fx-cat-note">
+        Most sanctions in the schedule are set by category. Needed only if
+        a fault is recorded.
+      </div>
+    </div>
+  @endif
+
+  {{--
+    Closed until asked for. Twenty-two contraventions is a long list to
+    scroll past on every inspection, and on most visits none of them
+    applies. Open already where faults are on the record, so an edit never
+    hides what was selected - and the running total sits in the summary,
+    which is visible either way.
+
+    A closed details element still posts what is inside it and still keeps
+    what was ticked, so collapsing the list loses nothing.
+  --}}
+  <details class="fx-reveal" @if($chosen->count()) open @endif>
+    <summary class="fx-summary">
+      <span class="fx-open">
+        <span class="fx-open-label">{{ $faults->count() }} contraventions in the schedule</span>
+        <span class="fx-open-hint">Click to show the list &mdash; optional</span>
+      </span>
+      <span class="fx-total" id="fx-total">
+        <span>Schedule would set</span>
+        <b id="fx-amount">FRW 0</b>
+        <em id="fx-count">no faults selected</em>
+      </span>
+    </summary>
 
   <div class="fx-list">
     @foreach($faults as $f)
@@ -99,6 +164,7 @@
       </div>
     @endforeach
   </div>
+  </details>
 
   <div class="fx-foot">
     Nothing is owed until the report is signed and a letter issued. These
@@ -128,6 +194,27 @@
            border-left:3px solid var(--warning);font-size:12.5px;color:#6B4A00}
   .fx-warn strong{display:block;font-family:var(--f-head);font-size:10.5px;font-weight:600;
                   letter-spacing:.8px;text-transform:uppercase;color:#8A6D00;margin-bottom:3px}
+
+  .fx-category{max-width:340px;margin-bottom:4px;padding-bottom:16px}
+  .fx-category label{display:block;font-family:var(--f-head);font-size:9.5px;font-weight:600;
+                     letter-spacing:.8px;text-transform:uppercase;color:var(--tertiary);
+                     margin-bottom:4px}
+  .fx-category select{font-size:13px;padding:7px 10px;width:100%}
+  .fx-cat-note{font-size:11.5px;color:var(--tertiary);margin-top:5px;line-height:1.5}
+
+  /* The list, closed until asked for. */
+  .fx-reveal{border-top:1px solid var(--border)}
+  .fx-summary{display:flex;align-items:center;justify-content:space-between;gap:18px;
+              flex-wrap:wrap;padding:14px 4px;cursor:pointer;list-style:none}
+  .fx-summary::-webkit-details-marker{display:none}
+  .fx-summary::before{content:'\25B8';font-size:13px;color:var(--tertiary);flex-shrink:0;
+                      transition:transform .15s}
+  .fx-reveal[open] .fx-summary::before{transform:rotate(90deg)}
+  .fx-summary:hover .fx-open-label{color:var(--primary)}
+  .fx-open{flex:1 1 200px}
+  .fx-open-label{display:block;font-family:var(--f-head);font-size:13.5px;font-weight:600;
+                 color:var(--ink)}
+  .fx-open-hint{display:block;font-size:11.5px;color:var(--tertiary);margin-top:2px}
 
   .fx-list{border-top:1px solid var(--border)}
   .fx-item{border-bottom:1px solid var(--border);padding:2px 0}
