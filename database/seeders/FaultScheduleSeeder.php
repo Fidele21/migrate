@@ -325,20 +325,6 @@ class FaultScheduleSeeder extends Seeder
                         'amount' => 300000,
                         'action' => 'FRW 300,000, suspension of building activities until compliance',
                     ],
-                    [
-                        'kind'   => 'building_category',
-                        'scope'  => 'Category 4',
-                        'liable' => 'Permittee',
-                        'amount' => 1000000,
-                        'action' => 'FRW 1,000,000, suspension of building activities until compliance',
-                    ],
-                    [
-                        'kind'   => 'building_category',
-                        'scope'  => 'Category 5',
-                        'liable' => 'Permittee',
-                        'amount' => 2000000,
-                        'action' => 'FRW 2,000,000, suspension of building activities until compliance',
-                    ],
                 ],
             ],
             [
@@ -350,8 +336,8 @@ class FaultScheduleSeeder extends Seeder
                         'kind'   => 'building_category',
                         'scope'  => 'Category 4',
                         'liable' => 'Permittee',
-                        'amount' => 2000000,
-                        'action' => 'FRW 2,000,000 and request for permit; suspension until compliance',
+                        'amount' => 5000000,
+                        'action' => 'FRW 5,000,000 and request for permit; suspension until compliance',
                     ],
                     [
                         'kind'   => 'building_category',

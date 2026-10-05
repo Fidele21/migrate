@@ -55,33 +55,36 @@ class FaultScheduleTest extends TestCase
        The two faults that were wrong
        ============================================================== */
 
-    /** Fault 8 sets a fine in three categories, not one. */
-    public function test_fault_8_is_priced_in_every_category_the_schedule_names(): void
+    /**
+     * Fault 8 is a Category 3 fault and nothing else.
+     *
+     * It had been read as rising through three categories, from an earlier
+     * draft of the schedule. The table the unit published sets one figure
+     * against it, in one category, and a figure the schedule does not set
+     * is not ours to invent.
+     */
+    public function test_fault_8_is_priced_in_category_3_alone(): void
     {
         $f = $this->fault('8');
 
-        $this->assertSame(300000.0,  (float) $f->sanctionFor('Category 3')?->amount);
-        $this->assertSame(1000000.0, (float) $f->sanctionFor('Category 4')?->amount);
-        $this->assertSame(2000000.0, (float) $f->sanctionFor('Category 5')?->amount);
+        $this->assertSame(300000.0, (float) $f->sanctionFor('Category 3')?->amount);
+
+        foreach (['Category 1', 'Category 2', 'Category 4', 'Category 5'] as $scope) {
+            $this->assertNull($f->sanctionFor($scope),
+                "the schedule sets nothing against fault 8 in a {$scope} premises");
+        }
     }
 
-    public function test_fault_8_prices_nothing_below_category_3(): void
-    {
-        $f = $this->fault('8');
-
-        $this->assertNull($f->sanctionFor('Category 1'));
-        $this->assertNull($f->sanctionFor('Category 2'));
-    }
-
-    /** Fault 9 charges two million in Category 4, not five. */
-    public function test_fault_9_charges_the_category_4_amount_in_category_4(): void
+    /** Fault 9 charges five million in both the categories it names. */
+    public function test_fault_9_charges_five_million_in_categories_4_and_5(): void
     {
         $f = $this->fault('9');
 
-        $this->assertSame(2000000.0, (float) $f->sanctionFor('Category 4')?->amount,
-            'a Category 4 premises was charged the Category 5 figure');
-
+        $this->assertSame(5000000.0, (float) $f->sanctionFor('Category 4')?->amount);
         $this->assertSame(5000000.0, (float) $f->sanctionFor('Category 5')?->amount);
+
+        $this->assertNull($f->sanctionFor('Category 3'),
+            'building without a contractor is a fault of the larger categories');
     }
 
     /* ==============================================================
@@ -243,7 +246,7 @@ class FaultScheduleTest extends TestCase
     public function test_the_schedule_holds_twenty_two_faults(): void
     {
         $this->assertSame(22, Fault::where('type_code', 'construction')->count());
-        $this->assertSame(59, DB::table('fault_sanctions')->count());
+        $this->assertSame(57, DB::table('fault_sanctions')->count());
     }
 
     public function test_every_fault_carries_at_least_one_sanction(): void
@@ -338,10 +341,10 @@ class FaultScheduleTest extends TestCase
     /** And a row still in the schedule keeps its id, so references survive. */
     public function test_re_seeding_keeps_the_identity_of_a_sanction(): void
     {
-        $was = $this->fault('8')->sanctionFor('Category 4')->id;
+        $was = $this->fault('8')->sanctionFor('Category 3')->id;
 
         $this->seed(FaultScheduleSeeder::class);
 
-        $this->assertSame($was, $this->fault('8')->sanctionFor('Category 4')->id);
+        $this->assertSame($was, $this->fault('8')->sanctionFor('Category 3')->id);
     }
 }

@@ -254,12 +254,12 @@ class ConstructionLetterTest extends TestCase
     /** The figure is the sum of the sanctions recorded. */
     public function test_it_cites_the_amount_the_schedule_sets(): void
     {
-        /* Fault 9 at Category 4 is 2,000,000 since the schedule was
-           corrected - it was 5,000,000, the Category 5 figure. */
+        /* Fault 9 charges 5,000,000 in Category 4 as in Category 5, which
+           is what the table the unit published sets against it. */
         $text = LetterBody::for($this->letter(['9', '14', '20']))['text'];
 
-        $this->assertStringContainsString('4,050,000', $text,
-            '2,000,000 + 2,000,000 + 50,000');
+        $this->assertStringContainsString('7,050,000', $text,
+            '5,000,000 + 2,000,000 + 50,000');
     }
 
     public function test_it_opens_with_the_construction_citation(): void
