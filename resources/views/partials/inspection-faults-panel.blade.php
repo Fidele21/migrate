@@ -6,9 +6,11 @@
   contravention with a penalty. A premises can score well and still carry
   one — good safety practice, built without a permit.
 
-  The fine follows the faults: completing the inspection raises the
-  proposal, and editing it adjusts the figure. Nothing is owed until the
-  report is signed and a letter served.
+  The fine follows the faults. Until the Director signs the report this is
+  what the schedule sets, shown so the officer can check it; the signature
+  raises it as a proposal, because a completed inspection is one officer's
+  account of what they saw and the signed report is the City's. Nothing is
+  owed until the Secretary confirms the proposal and a letter is served.
 --}}
 
 @php
@@ -36,8 +38,10 @@
         <a href="{{ route('fine.show', $fine) }}">
           {{ $fine->reference ?: 'Open the fine' }} &rsaquo;
         </a>
+      @elseif($inspection->hasSealedReport())
+        <em>no fine raised</em>
       @else
-        <em>no fine raised yet</em>
+        <em>raised when the Director signs</em>
       @endif
     </div>
   </div>

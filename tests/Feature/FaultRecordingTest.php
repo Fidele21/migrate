@@ -325,14 +325,21 @@ class FaultRecordingTest extends TestCase
     }
 
     /**
-     * And a completed inspection carrying a priced fault proposes a fine.
+     * And the fault it carries is priced here, as it is on a construction
+     * site.
      *
-     * The same consequence construction already had. A fault carries a
-     * sanction; recording one and then separately proposing a fine would
-     * ask the officer to do twice what the schedule decided once. Nothing
-     * is owed until the Secretary confirms it against the letter issued.
+     * The sanction is what makes recording a fault worth anything: a fault
+     * carries one, and asking the officer to record the fault and then
+     * separately type the fine would be doing twice what the schedule
+     * decided once.
+     *
+     * What becomes of that figure is not this file's subject. It is raised
+     * as a proposal by the Director's signature on the report, which
+     * ProposedFineTest covers end to end - a completed inspection is one
+     * officer's account of what they saw, and nothing stands against a
+     * premises until the City has said it.
      */
-    public function test_a_priced_fault_proposes_a_fine(): void
+    public function test_a_priced_fault_is_priced_from_the_schedule(): void
     {
         $officer = $this->officer();
 
@@ -356,14 +363,16 @@ class FaultRecordingTest extends TestCase
 
         $inspection = Inspection::where('type_code', 'petrol')->firstOrFail();
 
-        $this->assertCount(1, $inspection->fines,
-            'a priced fault proposes a fine, as it does on a construction site');
+        $recorded = $inspection->faults->sole();
 
-        $this->assertSame(
-            \App\Models\Fine::PROPOSED,
-            $inspection->fines->first()->status,
-            'proposed only - nothing is owed until a letter issues'
-        );
+        $sanction = $fault->sanctions->firstWhere('scope_kind', 'all');
+
+        $this->assertSame($sanction->id, $recorded->fault_sanction_id);
+        $this->assertSame((float) $sanction->amount, (float) $recorded->amount,
+            'the amount comes from the schedule, not from the officer');
+
+        $this->assertCount(0, $inspection->fines,
+            'and nothing is proposed yet: the Director has not signed the report');
     }
 
     /**

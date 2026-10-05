@@ -7,6 +7,7 @@ use App\Models\DocumentSignature;
 use App\Models\DocumentTransition;
 use App\Models\User;
 use App\Services\CertificateSigner;
+use App\Services\ProposedFine;
 use App\Services\ReportRenderer;
 use App\Services\ReportSealer;
 use App\Services\SignatureNotifier;
@@ -166,6 +167,15 @@ class ReportSignatureController extends Controller
                     . ($frozen['sealed_signature'] ?? null
                         ? ', and can be verified by anyone against the certificate.'
                         : '. No certificate was registered, so only its hash is published.'));
+
+                /* And the fine the faults carry becomes a proposal.
+                   A completed inspection is one officer's account of what
+                   they saw; this report is the City's, and the sanction
+                   follows it. Nothing is owed until the Secretary confirms
+                   the proposal against the letter that issued. */
+                if ($report->inspection) {
+                    app(ProposedFine::class)->sync($report->inspection->fresh());
+                }
             }
         });
 

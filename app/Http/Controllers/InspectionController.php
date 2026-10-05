@@ -11,6 +11,7 @@ use App\Models\Inspection;
 use App\Models\InspectionAnswer;
 use App\Models\InspectionPhoto;
 use App\Services\PhotoStore;
+use App\Services\ProposedFine;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -263,97 +264,17 @@ class InspectionController extends Controller
             'action'     => route('inspection.update', $inspection),
         ]);
     }
-    
-    
-        /**
+    /**
      * Keep the proposed fine in step with the faults.
      *
-     * A fault carries a sanction; recording one and then separately
-     * proposing a fine asked the officer to do twice what the schedule
-     * decided once. Completing the inspection raises the proposal, and
-     * editing it adjusts the figure.
-     *
-     * Only while the fine is still proposed. Once the Secretary has
-     * confirmed it against the letter that issued, it is what was served
-     * and the platform must not move it — by then the report is sealed
-     * and the faults cannot change anyway, but the guard says so rather
-     * than relying on that.
+     * Deferred to the service, because two things now raise it: an edit
+     * to the inspection, and the Director's signature sealing the report.
+     * Kept here, the signing controller would have had to reach into this
+     * one for it.
      */
     private function syncProposedFine(Inspection $inspection): void
     {
-        /* A draft is not a finding. An inspector part-way through a
-           checklist has not yet said anything the City would act on. */
-        if ($inspection->status !== 'completed') {
-            return;
-        }
-
-        $inspection->load('faults.fault', 'entity');
-
-        $priced = $inspection->faults->filter(fn ($f) => (float) $f->amount > 0);
-        $total  = (float) $priced->sum('amount');
-
-        $fine = $inspection->fines()
-            ->whereIn('status', [\App\Models\Fine::PROPOSED])
-            ->first();
-
-        /* Nothing to fine. Any proposal raised by an earlier version of
-           this inspection is withdrawn — the faults it rested on are no
-           longer recorded. */
-        if ($total <= 0) {
-            $fine?->delete();
-            return;
-        }
-
-        $reason = $inspection->faults->values()->map(function ($f, $i) {
-            /* Kinyarwanda first: this reason is what the Secretary reads
-               against the letter that issued, and the letter is in
-               Kinyarwanda. The English follows, because the report is in
-               English. A fault with no translation yet prints its English
-               name alone. */
-            $named = $f->fault?->nameInKinyarwanda() ?? 'Fault';
-
-            $line = ($i + 1) . '. ' . $named
-                . ($f->fault && $named !== $f->fault->title ? ' (' . $f->fault->title . ')' : '');
-
-            if ($f->scope) {
-                $line .= ' (' . $f->scope . ')';
-            }
-
-            $line .= ' — ' . ((float) $f->amount > 0
-                ? 'FRW ' . number_format((float) $f->amount, 0)
-                : 'no fine; ' . strtolower(rtrim($f->action ?? 'action as scheduled', '.')));
-
-            return $f->note ? $line . '. ' . $f->note : $line;
-        })->implode("\n");
-
-        $payload = [
-            'entity_id'      => $inspection->entity_id,
-            'district_id'    => $inspection->district_id,
-            'status'         => \App\Models\Fine::PROPOSED,
-            'amount'         => $total,
-            'reason'         => 'Faults found at the inspection of '
-                                . ($inspection->entity->name ?? 'the premises')
-                                . ' on ' . $inspection->inspection_date->format('j F Y')
-                                . ":\n\n" . $reason,
-            'legal_basis'    => 'Administrative sanctions schedule, Urban Planning Code',
-            'due_date'       => $inspection->inspection_date->copy()->addDays(30),
-            'proposed_by'    => auth()->id() ?? $inspection->inspector_id,
-            'proposed_at'    => now(),
-            'case_reference' => $inspection->case_reference,
-        ];
-
-        if ($fine) {
-            $fine->update($payload);
-            return;
-        }
-
-        /* Not raised twice. A fine already confirmed or paid stands, and
-           a new proposal beside it would double what the premises owes. */
-        if ($inspection->fines()->exists()) {
-            return;
-        }
-
-        $inspection->fines()->create($payload);
+        app(ProposedFine::class)->sync($inspection);
     }
 
     /* ==============================================================
@@ -719,6 +640,17 @@ class InspectionController extends Controller
             ])->save();
 
             $this->saveAnswers($inspection, $request->input('answers', []));
+
+            /* The faults the officer selected on this edit. Left out here,
+               an edit threw them away: ticking a fault did nothing and
+               unticking one left it on the record. The fine could not move
+               either, because it was recomputed from faults that had never
+               changed.
+
+               After the inspection itself is saved, so the sanctions are
+               priced against the building category just chosen. */
+            $this->saveFaults($request, $inspection);
+
             $this->saveTeam($inspection, $request->input('team', []));
             $this->savePhotos($inspection, $request);
             $inspection->recalculate();
