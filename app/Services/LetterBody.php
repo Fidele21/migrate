@@ -28,11 +28,12 @@ final class LetterBody
      * @return array{
      *   ref: string, registry: string, year: string, place_date: string,
      *   addressee: array<int, string>, subject: string, salutation: string,
-     *   paragraphs: array<int, string>, omitted: array<string, array<int, string>>,
+     *   paragraphs: array<int, array{text?: string, list?: array, clause: string}>,
+     *   text: string, omitted: array<string, array<int, string>>,
      *   unapproved: array<int, string>, closing: string,
      *   signatory: array{name: string, title: string, signature_path: ?string, signed_at: ?\Illuminate\Support\Carbon},
      *   distribution: array<int, string>,
-     *   annex: array{title: string, lines: array<int, string>},
+     *   annex: ?array{title: string, lines: array<int, string>},
      *   template: array{state: string, file: ?string, refusal: ?string, ready: bool},
      *   inspection_type: string, letter_type: string, letter_name: string
      * }
@@ -65,7 +66,13 @@ final class LetterBody
             'subject'    => $fields['subject'],
             'salutation' => $fields['salutation'],
 
+            /* Blocks, not strings: a paragraph carries 'text', and the
+               inspector's own list carries 'list'. */
             'paragraphs' => $assembled['paragraphs'],
+
+            /* Every word of the body, for anything that wants to read the
+               letter rather than lay it out. */
+            'text' => collect($assembled['paragraphs'])->pluck('text')->filter()->join(' '),
 
             /* Clauses left out for want of a fact, by clause key, and the
                facts each one wanted. */
@@ -84,15 +91,23 @@ final class LetterBody
 
             'signatory' => self::signatory($letter, $fields, $signature),
 
+            /* Who is copied. Ongoing construction copies the One Stop
+               Centre and does not copy the Inspectorate, so an inspection
+               type may replace the list. */
             'distribution' => array_map(
                 fn ($line) => strtr($line, [
                     ':district' => $fields['district'],
                     ':sector'   => $fields['sector'],
                 ]),
-                data_get($cfg, 'distribution', [])
+                data_get($cfg, "distribution_overrides.{$typeCode}")
+                    ?: data_get($cfg, 'distribution', [])
             ),
 
-            'annex' => [
+            /* Only where the body does not already set them out. The
+               ongoing-construction letter carries the inspector's list in
+               the body itself, as the unit's template does, so an annex
+               repeating it would be the same page twice. */
+            'annex' => $assembled['has_list'] ? null : [
                 'title' => 'UMUGEREKA: IBISABWA / ANNEX: REQUIREMENTS',
                 'lines' => $fields['recommendations'],
             ],
@@ -132,8 +147,15 @@ final class LetterBody
      */
     private static function assemble(Document $letter, array $fields, ?string $typeCode): array
     {
-        $cfg      = config('letters');
-        $sequence = data_get($cfg, "types.{$letter->letter_type}.body")
+        $cfg = config('letters');
+
+        /* The sequence this letter takes. A letter type declares a default;
+           an inspection type may replace it, because the fine letter for
+           ongoing construction is a different document from the fine letter
+           for an occupied building - it cites the building permit, names
+           every fault found, and asks for payment within seven days. */
+        $sequence = data_get($cfg, "bodies.{$typeCode}.{$letter->letter_type}")
+            ?: data_get($cfg, "types.{$letter->letter_type}.body")
             ?: data_get($cfg, 'types.enforcement.body', []);
 
         $substitutions = self::substitutions($letter, $fields, $typeCode);
@@ -143,6 +165,18 @@ final class LetterBody
         $unapproved = [];
 
         foreach ($sequence as $key) {
+            /* Not a sentence but the inspector's own words, set out where
+               the unit's template puts them. The ongoing-construction letter
+               carries them in the body; the occupied-building letters point
+               to an annex instead. */
+            if ($key === 'recommendations') {
+                $paragraphs[] = [
+                    'list'  => $fields['recommendations'],
+                    'clause' => 'recommendations',
+                ];
+                continue;
+            }
+
             /* Wording the inspection type states differently. A wastewater
                inspection does not report missing extinguishers. */
             $clause = data_get($cfg, "clause_overrides.{$typeCode}.{$key}")
@@ -172,19 +206,50 @@ final class LetterBody
                 $unapproved[] = $key;
             }
 
-            $paragraphs[] = $text;
+            $paragraphs[] = ['text' => $text, 'clause' => $key];
         }
 
-        $requires = data_get($cfg, "types.{$letter->letter_type}.requires", []);
+        /* The clause this letter cannot do without. An inspection type
+           with a body of its own names its own, because the clause the
+           general letter depends on may not appear in it at all. */
+        $requires = data_get($cfg, "requires_overrides.{$typeCode}.{$letter->letter_type}")
+            ?: data_get($cfg, "types.{$letter->letter_type}.requires", []);
 
         return [
             'paragraphs' => $paragraphs,
+
+            /* Whether the inspector's list is in the body, so the annex is
+               not a second copy of it. */
+            'has_list' => (bool) collect($paragraphs)->firstWhere('clause', 'recommendations'),
             'omitted'    => $omitted,
             'unapproved' => $unapproved,
 
             /* The clauses this letter cannot do without that were dropped. */
             'incomplete' => array_values(array_intersect($requires, array_keys($omitted))),
         ];
+    }
+
+    /**
+     * Every fault recorded against the inspection, as the letter cites them.
+     *
+     * Named in Kinyarwanda where the unit has given a translation, because
+     * the letter is in Kinyarwanda. Empty where none was recorded, which
+     * drops the clause that cites them - a fine letter naming no fault is
+     * not a fine letter, and the export refuses it.
+     */
+    private static function faultList(Document $letter): string
+    {
+        $faults = $letter->inspection?->faults;
+
+        if (blank($faults)) {
+            return '';
+        }
+
+        return $faults
+            ->map(fn ($f) => trim(($f->fault?->code ? $f->fault->code . ': ' : '')
+                . ($f->fault?->nameInKinyarwanda() ?? '')))
+            ->filter()
+            ->join(', ', ' no ');
     }
 
     /**
@@ -220,9 +285,23 @@ final class LetterBody
             ?: data_get($cfg, 'authority.default')
             ?: data_get($cfg, 'authority.building', '');
 
+        $inspection = $letter->inspection;
+
         return [
             ':authority'        => $authority,
             ':inspection_date'  => $fields['insp_date'],
+
+            /* The permit the works are being carried out under, and where
+               they are. An ongoing-construction letter cites both. */
+            ':permit_number'    => $inspection?->permit_number ?: '',
+            ':permit_date'      => $inspection?->permit_issued_on?->format('d/m/Y') ?: '',
+            ':cell'             => $fields['cell'],
+            ':village'          => $inspection?->entity?->village ?: '',
+
+            /* Every fault recorded, by its number and its Kinyarwanda name:
+               "9: Kubaka nta rwiyemezamirimo…, 14: Kutubahiriza…". The
+               unit's template names three; a letter names what was found. */
+            ':faults'           => self::faultList($letter),
             ':premises'         => $fields['premises'],
             ':sector'           => $fields['sector'],
             ':upi'              => $fields['upi'],

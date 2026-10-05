@@ -167,6 +167,10 @@ class LetterTemplateController extends Controller
             'sector'     => $entity?->sector ?: '……...',
             'upi'        => $entity?->upi ?: '—',
             'district'   => $entity?->district ?: '……...',
+            /* An ongoing-construction letter locates the works down to
+               the cell and the village, as the unit's template does. */
+            'cell'       => $entity?->cell ?: '……...',
+            'village'    => $entity?->village ?: '……...',
 
             'deadline'   => (string) ($letter->deadline_days
                 ?: data_get($cfg, "types.{$letter->letter_type}.deadline", 30)),

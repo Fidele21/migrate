@@ -107,7 +107,7 @@ class LetterTemplateTest extends TestCase
     {
         $body = LetterBody::for($this->letter('closure_permanent'));
 
-        $joined = implode(' ', $body['paragraphs']);
+        $joined = $body['text'];
 
         $this->assertStringContainsString('bihagaritswe', $joined,
             'a closure notice must state that activity is stopped');
@@ -119,7 +119,7 @@ class LetterTemplateTest extends TestCase
 
         $this->assertStringNotContainsString(
             'Tubandikiye tubasaba gukosora',
-            implode(' ', $body['paragraphs']),
+            $body['text'],
             'the improvement wording must not appear on a closure notice'
         );
     }
@@ -128,7 +128,7 @@ class LetterTemplateTest extends TestCase
     {
         $body = LetterBody::for($this->letter('enforcement'));
 
-        $joined = implode(' ', $body['paragraphs']);
+        $joined = $body['text'];
 
         $this->assertStringContainsString('Tubandikiye tubasaba gukosora', $joined);
         $this->assertStringContainsString('30', $joined, 'the deadline must be stated');
@@ -138,7 +138,7 @@ class LetterTemplateTest extends TestCase
     {
         $this->assertStringNotContainsString(
             'bihagaritswe',
-            implode(' ', LetterBody::for($this->letter('enforcement'))['paragraphs'])
+            LetterBody::for($this->letter('enforcement'))['text']
         );
     }
 
@@ -147,7 +147,7 @@ class LetterTemplateTest extends TestCase
     {
         $bodies = collect(['enforcement', 'fine', 'closure_temporary', 'closure_permanent'])
             ->mapWithKeys(fn ($t) => [
-                $t => implode(' ', LetterBody::for($this->letter($t))['paragraphs']),
+                $t => LetterBody::for($this->letter($t))['text'],
             ]);
 
         $this->assertCount(4, $bodies->unique(),
@@ -160,7 +160,7 @@ class LetterTemplateTest extends TestCase
 
     public function test_a_letter_answering_nothing_omits_the_prior_correspondence_clause(): void
     {
-        $joined = implode(' ', LetterBody::for($this->letter('closure_permanent'))['paragraphs']);
+        $joined = LetterBody::for($this->letter('closure_permanent'))['text'];
 
         $this->assertStringNotContainsString('Ref No:  yo ku wa', $joined);
         $this->assertDoesNotMatchRegularExpression('/:prior_(ref|date)/', $joined,
@@ -170,7 +170,7 @@ class LetterTemplateTest extends TestCase
     public function test_no_placeholder_survives_into_any_letter(): void
     {
         foreach (LetterTemplates::requiredTypes() as $type) {
-            $joined = implode(' ', LetterBody::for($this->letter($type))['paragraphs']);
+            $joined = LetterBody::for($this->letter($type))['text'];
 
             $this->assertDoesNotMatchRegularExpression('/:[a-z_]{3,}/', $joined,
                 "an unfilled placeholder reached a {$type} letter");
@@ -183,7 +183,7 @@ class LetterTemplateTest extends TestCase
 
         $this->assertStringNotContainsString(
             'ihazabu',
-            implode(' ', $body['paragraphs']),
+            $body['text'],
             'a fine paragraph with a blank amount must not be printed'
         );
 
@@ -214,12 +214,12 @@ class LetterTemplateTest extends TestCase
 
             $this->assertStringNotContainsString(
                 'NTIWEMEJWE',
-                implode(' ', $body['paragraphs']),
+                $body['text'],
                 "a draft marker reached a {$type} letter"
             );
             $this->assertStringNotContainsString(
                 'PENDING CHIEF INSPECTOR REVIEW',
-                implode(' ', $body['paragraphs'])
+                $body['text']
             );
         }
     }
@@ -255,14 +255,14 @@ class LetterTemplateTest extends TestCase
     {
         $body = LetterBody::for($this->letter('enforcement', 'petrol'));
 
-        $this->assertStringContainsString('rura', mb_strtolower(implode(' ', $body['paragraphs'])));
+        $this->assertStringContainsString('rura', mb_strtolower($body['text']));
     }
 
     public function test_a_building_letter_does_not_cite_the_rura_regulation(): void
     {
         $body = LetterBody::for($this->letter('enforcement', 'building'));
 
-        $this->assertStringNotContainsString('rura', mb_strtolower(implode(' ', $body['paragraphs'])));
+        $this->assertStringNotContainsString('rura', mb_strtolower($body['text']));
     }
 
     /* ==============================================================

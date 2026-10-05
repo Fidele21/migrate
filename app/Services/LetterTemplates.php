@@ -33,6 +33,20 @@ final class LetterTemplates
     /** No approved form has been provided for this combination yet. */
     public const NOT_PROVIDED = 'not_provided';
 
+    /**
+     * The platform sets this letter out itself, from the clauses in
+     * config/letters.php, rather than filling an approved .docx.
+     *
+     * Not a lesser state than READY. The unit's Ongoing.docx carries the
+     * wording for an ongoing-construction fine but not the markers a
+     * TemplateProcessor fills - its placeholders are {plain} braces - so
+     * filling it would serve a letter reading "{Owner}". The wording is
+     * transcribed into the clauses and rendered, which also means the
+     * letter read on screen and the letter that prints are the same
+     * assembly rather than two kept in step by hand.
+     */
+    public const RENDERED = 'rendered';
+
     /** The four letters every inspection type is expected to have. */
     public static function requiredTypes(): array
     {
@@ -66,6 +80,20 @@ final class LetterTemplates
         return filled($file) ? (string) $file : null;
     }
 
+    /** Does the platform set this letter out from its own clauses? */
+    public static function isRendered(?string $typeCode, ?string $letterType): bool
+    {
+        if ($typeCode === null || $letterType === null) {
+            return false;
+        }
+
+        return in_array(
+            $letterType,
+            config('letters.rendered.' . $typeCode, []),
+            true
+        );
+    }
+
     /** Where that file should be, whether or not it is there. */
     public static function expectedPath(?string $typeCode, ?string $letterType): ?string
     {
@@ -85,7 +113,9 @@ final class LetterTemplates
     public static function stateFor(?string $typeCode, ?string $letterType): string
     {
         if (self::fileFor($typeCode, $letterType) === null) {
-            return self::NOT_PROVIDED;
+            return self::isRendered($typeCode, $letterType)
+                ? self::RENDERED
+                : self::NOT_PROVIDED;
         }
 
         return self::pathFor($typeCode, $letterType) === null
@@ -93,9 +123,26 @@ final class LetterTemplates
             : self::READY;
     }
 
+    /** Is there an approved .docx to fill? */
     public static function has(?string $typeCode, ?string $letterType): bool
     {
         return self::stateFor($typeCode, $letterType) === self::READY;
+    }
+
+    /**
+     * Can this letter be produced at all, by either route?
+     *
+     * What the drafting form and the templates page ask. Whether it comes
+     * from the City's own .docx or from the clauses is a matter of how it
+     * is laid out, not of whether an officer may write it.
+     */
+    public static function producible(?string $typeCode, ?string $letterType): bool
+    {
+        return in_array(
+            self::stateFor($typeCode, $letterType),
+            [self::READY, self::RENDERED],
+            true
+        );
     }
 
     /* ==============================================================
@@ -141,7 +188,7 @@ final class LetterTemplates
         $letterName = self::typeName((string) $letter->letter_type);
 
         return match (self::stateForLetter($letter)) {
-            self::READY => null,
+            self::READY, self::RENDERED => null,
 
             self::FILE_MISSING => "The approved form for the {$letterName} on {$inspection} "
                 . 'is recorded, but the file itself is not on this server. '
@@ -163,16 +210,16 @@ final class LetterTemplates
     {
         return array_values(array_filter(
             self::allTypes(),
-            fn ($t) => self::has($typeCode, $t)
+            fn ($t) => self::producible($typeCode, $t)
         ));
     }
 
-    /** Required letters this inspection type still has no form for. */
+    /** Required letters this inspection type still has no wording for. */
     public static function outstandingFor(?string $typeCode): array
     {
         return array_values(array_filter(
             self::requiredTypes(),
-            fn ($t) => ! self::has($typeCode, $t)
+            fn ($t) => ! self::producible($typeCode, $t)
         ));
     }
 
@@ -223,7 +270,8 @@ final class LetterTemplates
                     'group'       => $group['label'] ?? '',
                     'letters'     => $letters,
                     'ready'       => count(array_filter(
-                        $letters, fn ($l) => $l['state'] === self::READY
+                        $letters,
+                        fn ($l) => in_array($l['state'], [self::READY, self::RENDERED], true)
                     )),
                     'outstanding' => self::outstandingFor($code),
                 ];

@@ -50,9 +50,17 @@
 
   <div class="l-salut"{!! $s('margin-bottom:10pt') !!}>{{ $body['salutation'] }}</div>
 
-  {{-- The body this letter type declares, and no other letter's --}}
+  {{-- The body this letter type declares, and no other letter's. A block
+       is a paragraph, or the inspector's own list where the letter sets it
+       out in the body rather than an annex. --}}
   @forelse($body['paragraphs'] as $paragraph)
-    <p class="l-body"{!! $s('text-align:justify;margin:0 0 10pt') !!}>{{ $paragraph }}</p>
+    @if(! empty($paragraph['list']))
+      <ol class="l-reqs"{!! $s('margin:0 0 10pt 20pt;line-height:1.8') !!}>
+        @foreach($paragraph['list'] as $line)<li>{{ $line }}</li>@endforeach
+      </ol>
+    @elseif(filled($paragraph['text'] ?? null))
+      <p class="l-body"{!! $s('text-align:justify;margin:0 0 10pt') !!}>{{ $paragraph['text'] }}</p>
+    @endif
   @empty
     <p class="l-body"{!! $s('text-align:justify;margin:0 0 10pt') !!}>
       <em>No standard wording has been recorded for a {{ $body['letter_name'] }}.
@@ -91,6 +99,10 @@
 </div>
 
 {{-- ---------- Page two: the annex ---------- --}}
+{{-- Only where the body does not already set the list out. The
+     ongoing-construction letter carries it inline, as the unit's own
+     template does, and an annex would be the same page twice. --}}
+@if($body['annex'])
 <div class="page annex-page" @if($forWord) style="page-break-before:always" @endif>
   @include('partials.letterhead', ['forWord' => $forWord])
 
@@ -106,3 +118,4 @@
     Umujyi wa Kigali B.P. 3527 Kigali&nbsp;|&nbsp;Hotline: 3260&nbsp;|&nbsp;Info@kigalicity.gov.rw&nbsp;|&nbsp;www.kigalicity.gov.rw
   </div>
 </div>
+@endif

@@ -95,6 +95,12 @@
                     <span class="pill good">Ready</span>
                     <div class="mini">{{ $cell['file'] }}</div>
                     @break
+                  @case(LT::RENDERED)
+                    {{-- Not a lesser state: the wording is in the platform
+                         and what is read on screen is what prints. --}}
+                    <span class="pill good">Ready</span>
+                    <div class="mini">Set out by the platform</div>
+                    @break
                   @case(LT::FILE_MISSING)
                     <span class="pill bad">File missing</span>
                     <div class="mini">{{ $cell['file'] }} is not on this server</div>

@@ -35,6 +35,12 @@ return [
        ---------------------------------------------------------- */
     'authority' => [
 
+        /* Ongoing construction cites the instrument plainly, without the
+           appendix and paragraph an occupied-building letter names. Taken
+           from the unit's Ongoing.docx. */
+        'construction' => "iteka rya Minisitiri N° 03/CAB.M/019 ryo ku wa 15/04/2019 "
+            . "rishyiraho amabwiriza ajyanye n’imitunganyirize y’imijyi n’imyubakire",
+
         /* Used where an inspection type has no citation of its own. The
            general building instruction rather than silence: a letter that
            cites nothing has no authority behind it. */
@@ -205,6 +211,115 @@ return [
 
         'thanks' => "Tuboneyeho kubashimira uruhare runini mudahwema kutugaragariza "
             . "mu iterambere ry'Umujyi wa Kigali;",
+
+        /* ----------------------------------------------------------
+           The ongoing-construction fine letter.
+
+           Transcribed from the unit's own Ongoing.docx, sentence for
+           sentence. The wording is theirs and is not to be reworded here:
+           it is what a court would read. Its placeholders were written as
+           {plain} braces rather than ${marker} ones, so the file fills
+           nothing through a TemplateProcessor - which is why the letter is
+           rendered from these clauses instead, and why what is read on
+           screen is exactly what prints.
+           ---------------------------------------------------------- */
+
+        'permit_and_report' => "Dushingiye kuruhushya rwo kubaka nimero: :permit_number "
+            . "rwo ku wa :permit_date na raporo y’ubugenzuzi bwo ku wa :inspection_date "
+            . "bwakozwe ku nyubako yanyu mwubaka mu kibanza gifite UPI: :upi "
+            . "giherereye mu Karere ka :district, Umurenge wa :sector, "
+            . "Akagari ka :cell Umudugudu :village igaragaza ko mwubaka mukora amakosa.",
+
+        'faults_found' => "Turabamenyesha ko mwakoze amakosa nomero: :faults, "
+            . "ahanishwa ibihano biteganywa n’umugereka wa IV w’Iteka rya Minisitiri "
+            . "n° 03/cab.m/019 ryo ku wa 15/04/2019 rishyiraho amabwiriza ajyanye "
+            . "n’imitunganyirize y’imijyi n’imyubakire, hakurikijwe ibyiciro "
+            . "by’inyubako zakozweho amakosa;",
+
+        'required_actions' => 'Bityo murasabwa ibi bikurikira:',
+
+        'fine_payment' => "Kwishyura amande angana n’amafaranga y’u Rwanda ibihumbi "
+            . "(:fine_amount Frw) mubanje kuyamenyekanisha munyuze ku rubuga "
+            . "https://localgov.rra.gov.rw/ mu gihe kitarenze iminsi irindwi (7) "
+            . "uhereye igihe muboneye uru rwandiko;",
+    ],
+
+    /* ----------------------------------------------------------
+       The body a letter takes for a particular inspection type.
+
+       A letter type declares a default sequence under 'types'; an entry
+       here replaces it. The fine letter for ongoing construction is a
+       different document from the fine letter for an occupied building -
+       it cites the building permit, names every fault found, and asks for
+       payment within seven days through the RRA portal - so it is given
+       its own sequence rather than the general one with pieces bolted on.
+
+       'recommendations' is not a sentence but the inspector's own list,
+       set out where the unit's template puts it: in the body, not an
+       annex.
+       ---------------------------------------------------------- */
+    'bodies' => [
+
+        'construction' => [
+            'fine' => [
+                'authority',
+                'permit_and_report',
+                'faults_found',
+                'required_actions',
+                'fine_payment',
+                'recommendations',
+            ],
+        ],
+    ],
+
+    /* ----------------------------------------------------------
+       The clause a letter cannot do without, where the body differs.
+
+       'requires' under 'types' names the clause for the general letter;
+       an entry here replaces it for an inspection type with a body of its
+       own. The ongoing-construction fine letter is not a fine letter
+       without the paragraph naming the faults and the one asking for
+       payment, and neither is the clause the general letter uses.
+       ---------------------------------------------------------- */
+    'requires_overrides' => [
+
+        'construction' => [
+            'fine' => ['faults_found', 'fine_payment'],
+        ],
+    ],
+
+    /* ----------------------------------------------------------
+       Letters the platform sets out itself, rather than filling an
+       approved .docx.
+
+       The unit's Ongoing.docx carries the wording but not the markers a
+       TemplateProcessor fills - its placeholders are {plain} braces - so
+       filling it would serve a letter reading "{Owner}". The wording is
+       transcribed into the clauses above and rendered, which also means
+       the letter on screen and the letter that prints are the same
+       assembly rather than two that have to be kept in step.
+       ---------------------------------------------------------- */
+    'rendered' => [
+        'construction' => ['fine'],
+    ],
+
+    /* ----------------------------------------------------------
+       Who is copied, where an inspection type's letter differs.
+
+       Ongoing construction copies the One Stop Centre and the Director
+       General for economic development, and does not copy the Inspectorate.
+       ---------------------------------------------------------- */
+    'distribution_overrides' => [
+
+        'construction' => [
+            "Bwana Umuyobozi w'Umujyi wa Kigali;",
+            "Bwana/Madamu Umuyobozi w'Umujyi wa Kigali Wungirije (Bombi);",
+            "Madamu Umuyobozi Mukuru w'Ibikorwa by'Umujyi wa Kigali;",
+            "Bwana Umuyobozi Nshingwabikorwa w'Akarere ka :district;",
+            "Bwana Umuyobozi mukuru ushinzwe iterambere n'ubukungu, Umujyi wa Kigali;",
+            "Bwana Umunyamabanga Nshingwabikorwa w'Umurenge wa :sector;",
+            "Bwana Umuyobozi w'Agateganyo wa OSC, Umujyi wa Kigali;",
+        ],
     ],
 
     /* ----------------------------------------------------------
