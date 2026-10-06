@@ -300,7 +300,18 @@ return [
        assembly rather than two that have to be kept in step.
        ---------------------------------------------------------- */
     'rendered' => [
-        'construction' => ['fine'],
+        /* Empty.
+
+           The ongoing-construction fine notice was the only entry, standing
+           in for a file that could not then be filled. It can be filled
+           now, and the unit has asked for it to be used, so the letter
+           comes from the file and there is no second copy of it competing
+           to be the letter.
+
+           Nothing else belongs here. A letter type with no approved form is
+           pending and says so; writing one from the general clauses, which
+           are a fire-safety enforcement notice, is worse than saying there
+           is not one yet. */
     ],
 
     /* ----------------------------------------------------------
@@ -381,6 +392,203 @@ return [
         'company' => 'Bwana/Madamu;',
     ],
 
+    /* ----------------------------------------------------------
+       How the unit's forms spell their markers.
+
+       The forms were written by hand over time and do not agree with each
+       other about what a marker is called: the construction fine notice
+       asks for ${permit_issue_date} and ${inspection date} - with a space
+       in it - where the platform holds permit_date and insp_date, and the
+       building fine notice asks for ${inspectiondate} and ${fineamount}
+       for the same two facts. One of them carries ${fault_number)}, with
+       the bracket typed by mistake.
+
+       Rather than correct the approved files, which are the record of what
+       the unit signed off and are read and never written, each spelling is
+       named here against the fact it means. A form therefore fills as its
+       author intended it to, and the file an officer opens in Word is
+       still byte for byte the one the unit approved.
+
+       Keyed by the spelling in the form, valued by the fact in
+       LetterTemplateController::fields().
+       ---------------------------------------------------------- */
+    'marker_aliases' => [
+
+        /* construction/letter_fine.docx. The unit has since corrected two
+           of this form's typos itself - ${fault_number)} lost its stray
+           bracket and the reference line its stray "2" - so only the
+           spellings below are still in use. The bracket is kept named
+           because older copies of the form are still about, and an alias
+           for a marker nobody writes any more costs nothing. */
+        'inspection date'   => 'insp_date',
+        'permit_issue_date' => 'permit_date',
+        'fault_number)'     => 'fault_number',
+        'District'          => 'district',
+        'Sector'            => 'sector',
+
+        /* building/letter_fine.docx */
+        'inspectiondate'    => 'insp_date',
+        'faultnumber'       => 'fault_number',
+        'faultname'         => 'fault_name',
+        'fineamount'        => 'fine_amount',
+        'money_wordsi'      => 'fine_amount_words',
+        'ownername'         => 'owner',
+        'Buildingcategory'  => 'building_category',
+    ],
+
+    /* ----------------------------------------------------------
+       Markers a form wrote in plain braces.
+
+       A TemplateProcessor fills ${marker} and nothing else, so {marker}
+       is printed as it stands - "Bwana/Madamu {ownername}" went out with
+       the braces showing. Named here, these are promoted to ${marker} in
+       the working copy the platform fills, never in the approved file.
+
+       Listed explicitly rather than promoting every brace found, because
+       a letter is free text and a brace in it is not necessarily a marker.
+       ---------------------------------------------------------- */
+    'plain_brace_markers' => ['ownername', 'Buildingcategory'],
+
+    /* ----------------------------------------------------------
+       Salutations a form typed out instead of marking.
+
+       The body of a letter is found between the salutation standing on a
+       line of its own and the closing. Three of the unit's forms mark that
+       line ${salutation}; building/letter_fine.docx has "Madam/Bwana,"
+       typed into it, so the body could not be found at all and the whole
+       form was unusable - which is why a building fine notice was being
+       written from the clauses instead of from the unit's own letter.
+
+       A line matching one of these is treated as the salutation and, in
+       the working copy only, becomes the marker - so the body is found and
+       the salutation prints as the one the officer chose rather than as
+       whichever was typed into the file.
+       ---------------------------------------------------------- */
+    'salutation_lines' => [
+        'Madam/Bwana,', 'Madamu/Bwana,', 'Bwana/Madamu,',
+        'Madam/Bwana;', 'Madamu/Bwana;',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Facts a letter cannot do without
+    |--------------------------------------------------------------------------
+    |
+    | By marker rather than by clause, because a letter whose body is the
+    | officer's own wording has no clauses to name - but it still has to
+    | state the thing that makes it the letter it claims to be. A notice of
+    | fine with no amount is not a notice of fine, so the paragraph is
+    | dropped and the export refuses rather than printing a sentence with a
+    | hole where the money should be.
+    |
+    | 'requires' under 'types' does the same by clause key, and still
+    | governs letters assembled from the clause sequence.
+    |
+    */
+
+    'requires_markers' => [
+        /* The amount, and - where the form prints it - the amount written
+           out in words.
+
+           Only a form that asks for the words can be short of them, so
+           naming them here does not hold the petrol-station fine notice to
+           something its own form never prints: a fact a form does not
+           mention is never omitted, so never missing. The building fine
+           notice does print them, and without them the whole paragraph
+           imposing the fine is dropped - the letter would go out stating
+           no amount, no payment through the RRA portal and no seven-day
+           deadline, and nothing on the page would say so. */
+        /* And the fault, where the form names one. A notice of fine citing
+           no fault is not a notice of fine: it imposes a penalty for
+           nothing in particular. Only a form that marks the fault can drop
+           it, so this does not hold the petrol-station notice - which
+           cites the inspection rather than a numbered fault - to something
+           its form never prints. */
+        'fine'              => ['fine_amount', 'fine_amount_words', 'fault_number'],
+        'extension'         => ['reply_date'],
+        'closure_permanent' => [],
+        'closure_temporary' => [],
+        'enforcement'       => [],
+        'clearance'         => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | What a letter of this kind must actually say
+    |--------------------------------------------------------------------------
+    |
+    | Narrower than 'requires_markers' above, and asking a different
+    | question of a different failure.
+    |
+    | 'requires_markers' is about a paragraph dropped for want of a fact:
+    | the fine is unknown, the paragraph goes, the export refuses. It lists
+    | every fact whose absence should be fatal, including facts a form needs
+    | only because of how it words things - the building notice prints the
+    | amount in words as well as in figures, so without the words its whole
+    | payment paragraph is dropped and that must refuse.
+    |
+    | This is about a form with nowhere to put a fact at all. The amount is
+    | what makes a notice of fine a notice of fine; the words are one form's
+    | way of stating it. So only the amount is named here, and a form that
+    | states the amount in figures alone is not accused of hiding it.
+    |
+    | LetterBody reports these as 'unstated' and the screens caution on
+    | them. It is deliberately not a refusal: which form a letter is written
+    | on is the unit's decision.
+    |
+    */
+    'must_state' => [
+        'fine' => ['fine_amount'],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | How the exported Word letter is laid out
+    |--------------------------------------------------------------------------
+    |
+    | The body of an exported letter is not the paragraphs the form shipped
+    | with: those are removed and one is cloned per paragraph of the letter,
+    | so that a letter with four paragraphs gets four and one with seven
+    | gets seven. The clones inherit the form's face and justification,
+    | which is the point - but they cannot inherit its spacing, because the
+    | form spaced its paragraphs with empty paragraphs between them and
+    | those are part of what gets removed. So every paragraph ran into the
+    | next one.
+    |
+    | Spacing is therefore stated here and set on each paragraph as real
+    | Word paragraph spacing, which also survives an officer editing the
+    | letter afterwards in a way empty paragraphs would not.
+    |
+    | 'font_size' is applied to the whole exported document, not only the
+    | body, so the letter is one size throughout rather than a body in one
+    | size inside stationery in another.
+    |
+    | Nothing here is written to the approved forms. They are read, never
+    | written; this applies to the working copy that becomes the export.
+    |
+    */
+    'word' => [
+
+        /* Points. Word stores half-points, so 10.5 becomes w:sz 21. */
+        'font_size' => 10.5,
+
+        /* Points of space after each body paragraph, in place of the empty
+           paragraphs the forms used. */
+        'space_after' => 10,
+
+        /* Multiple of single line spacing, as Word's own 1.15. */
+        'line_spacing' => 1.15,
+
+        /* The inspector's own list is set left rather than justified.
+           Justifying a short numbered line stretches the words across the
+           page to meet a right margin that is not there, which reads as a
+           mistake - and these are list items, not prose. */
+        'list_alignment' => 'left',
+
+        /* And the prose is justified, as the unit's forms set it. */
+        'text_alignment' => 'both',
+    ],
+
     'closing' => 'Mugire amahoro.',
 
     /* ----------------------------------------------------------
@@ -435,29 +643,86 @@ return [
        LetterTemplates reports it as outstanding rather than quietly
        serving a different premises' wording.
 
-       Files live in storage/app/templates/.
+       Files live in storage/app/templates/, in a folder per inspection
+       type. They used to sit in one flat directory, which is why the
+       petrol-station forms were the only ones that could be named: a
+       second letter_no_fine.docx had nowhere to go. The folder is part of
+       the value here, so two inspection types can each have their own
+       form of the same letter under the same filename.
        ---------------------------------------------------------- */
     'templates' => [
 
-        /* Fire prevention - the two types the approved files were drawn for */
+        /* Occupied buildings now have their own enforcement notice, which
+           cites the general building instruction.
+
+           They were previously pointed at the petrol-station files, which
+           cite the RURA regulation governing fuel stations - so an
+           occupied building was served a letter resting on an instrument
+           that has nothing to do with it. The screen never showed this,
+           because it assembled the building clauses instead; only the
+           exported file carried it, which is the half nobody was reading.
+
+           'fine' is still absent. The file the unit supplied for it
+           (building/letter_fine.docx) cannot be filled: its body cannot be
+           located, several of its markers are spelled in ways nothing
+           fills, and its fault-and-fine table is a pasted EMF picture
+           rather than a table, so no value can be put into it. It is left
+           out rather than named, because a named file that cannot be
+           filled would print a letter full of markers.
+
+           Both defects are now repaired as the form is read rather than in
+           the file - the typed salutation becomes the marker, so the body
+           can be found, and the plain-brace markers are promoted - so the
+           unit's own building fine notice is what a building fine notice
+           now is. Its fault-and-fine table is still a pasted EMF picture
+           and nothing can fill that; it prints as the unit drew it. */
         'building' => [
-            'enforcement'       => 'letter_no_fine.docx',
-            'fine'              => 'letter_fine.docx',
-            'closure_temporary' => 'letter_closure_temporary.docx',
-            'closure_permanent' => 'letter_closure_permanent.docx',
+            'enforcement' => 'building/letter_no_fine.docx',
+            'fine'        => 'building/letter_fine.docx',
         ],
 
         'petrol' => [
-            'enforcement'       => 'letter_no_fine.docx',
-            'fine'              => 'letter_fine.docx',
-            'closure_temporary' => 'letter_closure_temporary.docx',
-            'closure_permanent' => 'letter_closure_permanent.docx',
+            'enforcement'       => 'petrol/letter_no_fine.docx',
+            'fine'              => 'petrol/letter_fine.docx',
+            'closure_temporary' => 'petrol/letter_closure_temporary.docx',
+            'closure_permanent' => 'petrol/letter_closure_permanent.docx',
+        ],
+
+        /* Ongoing construction fills the unit's own file, at the unit's
+           instruction.
+
+           Its marker spellings are handled by 'marker_aliases' below -
+           ${permit_issue_date}, ${inspection date}, ${fault_number)} and
+           ${District} are all named there against the facts they mean -
+           and the file fills with no marker left showing.
+
+           One thing to know about this form: it does not state the fine.
+           Its body runs authority, permit and report, the faults and their
+           penalty citation, "Bityo murasabwa ibi bikurikira:", and then
+           straight into ${recommendations}. There is no amount, no payment
+           through https://localgov.rra.gov.rw/ and no seven-day deadline -
+           all three of which the unit's earlier Ongoing.docx carried, and
+           all three of which building/letter_fine.docx still carries.
+
+           That is the unit's form and the unit's decision. But it is not
+           something the platform can let pass unremarked, because
+           'requires_markers' catches a paragraph dropped for want of a
+           fact and cannot catch a fact the form never mentions. So
+           LetterBody reports it as 'unstated' and the officer and every
+           reviewer are told, on the screen they sign from, that this
+           notice of fine does not state a fine. See partials/letter-cautions.
+
+           The clause wording that was standing in for this form is kept in
+           'clauses' below - permit_and_report, faults_found,
+           required_actions, fine_payment - and is what to restore the
+           'bodies' entry to if the full wording is wanted again. */
+        'construction'     => [
+            'fine' => 'construction/letter_fine.docx',
         ],
 
         /* Awaiting approved wording from the unit. Listed by name so the
            gap is visible on the templates page rather than discovered by
            an officer halfway through drafting. */
-        'construction'     => [],
         'desk_review'      => [],
         'waste_water'      => [],
         'road_register'    => [],

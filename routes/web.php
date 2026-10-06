@@ -150,6 +150,13 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/letters/{letter}/word',            [LetterController::class, 'word'])->name('letter.word');
     Route::get('/letters/{letter}/docx',            [LetterTemplateController::class, 'download'])->name('letter.docx');
 
+    /* A letter the unit wrote in Word, for what the approved forms do not
+       cover. Open to the officers who conducted the inspection - the same
+       authority that lets them draft the letter - and recorded as an
+       import, so the reviewers know the wording is the officer's. */
+    Route::post('/letters/{letter}/import',   [LetterController::class, 'import'])->name('letter.import');
+    Route::delete('/letters/{letter}/import', [LetterController::class, 'discardImport'])->name('letter.import.discard');
+
     Route::get('/letters/{letter}/review',   [LetterWorkflowController::class, 'review'])->name('letter.review');
     Route::post('/letters/{letter}/submit',  [LetterWorkflowController::class, 'submit'])->name('letter.submit');
     Route::post('/letters/{letter}/advance', [LetterWorkflowController::class, 'advance'])->name('letter.advance');

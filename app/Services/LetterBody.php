@@ -87,6 +87,15 @@ final class LetterBody
                not a fine notice, and must not be printed as one. */
             'incomplete' => $assembled['incomplete'],
 
+            /* Facts this kind of letter must state, which the letter will
+               not state - not because they are unknown, but because the
+               approved form has nowhere to put them.
+               'incomplete' above is the other half of the same question
+               and cannot answer this one: it catches a paragraph dropped
+               for want of a fact, and says nothing about a fact the form
+               never mentions at all. */
+            'unstated' => self::unstated($letter, $fields, $assembled),
+
             'closing' => data_get($cfg, 'closing', 'Mugire amahoro.'),
 
             'signatory' => self::signatory($letter, $fields, $signature),
@@ -148,6 +157,33 @@ final class LetterBody
     private static function assemble(Document $letter, array $fields, ?string $typeCode): array
     {
         $cfg = config('letters');
+
+        /* The letter's own body, where it has one - stored on the letter
+           because an officer edited it, or read out of the approved .docx
+           for its inspection type. Either way it is the one body: the
+           screen, the print view, the reviewer's copy and the Word export
+           all render what comes back from here.
+
+           The clause assembly below is what remains, and it is what an
+           inspection type with no approved form still gets - construction,
+           desk review, wastewater. It can also seed a stored body, so a
+           clause letter becomes editable like any other. */
+        if (LetterText::sourceOf($letter) !== LetterText::CLAUSE) {
+            $resolved = LetterText::resolve($letter);
+
+            return [
+                'paragraphs' => $resolved['paragraphs'],
+                'has_list'   => $resolved['has_list'],
+                'omitted'    => $resolved['omitted'],
+
+                /* Where the form itself says the wording is still awaiting
+                   the Chief Inspector. The bracket saying so is taken out
+                   of the letter - it was being served on businesses - but
+                   the officer is still told. */
+                'unapproved' => $resolved['unapproved'],
+                'incomplete' => $resolved['incomplete'],
+            ];
+        }
 
         /* The sequence this letter takes. A letter type declares a default;
            an inspection type may replace it, because the fine letter for
@@ -275,6 +311,18 @@ final class LetterBody
         return array_values(array_unique($missing));
     }
 
+    /**
+     * The facts a body can draw on beyond the form's own markers.
+     *
+     * Exposed for App\Services\LetterText, so a stored body and a clause
+     * assembly resolve from one list rather than two that have to be kept
+     * in step - which is the mistake this whole arrangement exists to undo.
+     */
+    public static function bodyFacts(Document $letter, array $fields): array
+    {
+        return self::substitutions($letter, $fields, LetterTemplates::typeCodeOf($letter));
+    }
+
     private static function substitutions(Document $letter, array $fields, ?string $typeCode): array
     {
         $cfg = config('letters');
@@ -292,9 +340,18 @@ final class LetterBody
             ':inspection_date'  => $fields['insp_date'],
 
             /* The permit the works are being carried out under, and where
-               they are. An ongoing-construction letter cites both. */
-            ':permit_number'    => $inspection?->permit_number ?: '',
-            ':permit_date'      => $inspection?->permit_issued_on?->format('d/m/Y') ?: '',
+               they are. An ongoing-construction letter cites both.
+
+               Taken from $fields rather than read off the inspection
+               again. They were being resolved twice, here and in
+               LetterTemplateController::fields(), and this copy won -
+               which meant giving the permit a dotted fallback there had no
+               effect and the paragraph citing the permit, the report, the
+               UPI, the district, the sector and the cell went on being
+               dropped whole whenever a permit number had not been typed
+               in. One definition, so there is nothing to disagree with. */
+            ':permit_number'    => $fields['permit_number'],
+            ':permit_date'      => $fields['permit_date'],
             ':cell'             => $fields['cell'],
             ':village'          => $inspection?->entity?->village ?: '',
 
@@ -338,7 +395,13 @@ final class LetterBody
 
         return [
             'role'  => $role,
-            'name'  => $signature->signer_name ?? $holder?->name ?? $fields['signatory'],
+
+            /* Whoever signed, or whoever holds the post - and nobody at
+               all where neither is known, which leaves the line blank for
+               a signature by hand. It used to fall back to the name of the
+               post, so a permanent closure printed "Chief Inspector" where
+               the person's name belongs and "Lord Mayor" underneath it. */
+            'name'  => $signature->signer_name ?? $holder?->name ?? '',
             'title' => $role,
 
             /* The image recorded with the signature, not the one on the
@@ -348,6 +411,119 @@ final class LetterBody
             'signature_path' => $signature?->signature_path,
             'signed_at'      => $signature?->signed_at,
         ];
+    }
+
+    /**
+     * Facts the letter must state that it is not going to state.
+     *
+     * 'requires_markers' names what makes each letter the letter it claims
+     * to be - a notice of fine, its amount. Until now that was enforced
+     * one way only: the paragraph carrying the fact is dropped when the
+     * fact is unknown, and the export refuses. That catches a letter whose
+     * fine has not been recorded.
+     *
+     * It cannot catch a form with nowhere to print the fine. The
+     * ongoing-construction fine notice is exactly that: the amount is
+     * known, nothing is dropped, nothing refuses, and the letter goes out
+     * imposing no fine - the quietest possible failure, on a document that
+     * may be read in court.
+     *
+     * So the question is also asked the other way round: of each fact this
+     * letter must state and does have, does the letter actually say it
+     * anywhere? A fact the form marks, in the body or in the stationery,
+     * counts as said. A fact nowhere in the form and nowhere in the body
+     * the officer wrote does not.
+     *
+     * This is a caution and not a refusal. Which form a letter is written
+     * on is the unit's decision, not the platform's; what the platform owes
+     * them is that nobody signs it without being told.
+     *
+     * @return array<int, string>
+     */
+    private static function unstated(Document $letter, array $fields, array $assembled): array
+    {
+        /* 'must_state' and not 'requires_markers': the latter includes
+           facts a form needs only because of how it words things - the
+           building notice prints the amount in words as well as in
+           figures - and a form stating the amount in figures alone is not
+           hiding it. See the note in config/letters.php. */
+        $required = config('letters.must_state.' . $letter->letter_type, []);
+
+        if ($required === []) {
+            return [];
+        }
+
+        $path    = LetterTemplates::pathForLetter($letter);
+        $markers = $path === null ? [] : LetterDocx::markersOf($path);
+
+        /* Everything the letter will say, the inspector's own list
+           included.
+           The list is where the amount goes on an ongoing-construction
+           notice: that form has no fine paragraph, and the unit's practice
+           is that the inspector writes the amount into the recommendations
+           themselves. Reading only the sentences missed it and reported
+           a letter as stating no fine when the inspector had just written
+           it in - which is the way a caution stops being read. */
+        $body = collect($assembled['paragraphs'])
+            ->map(fn ($p) => $p['text'] ?? implode(' ', $p['list'] ?? []))
+            ->filter()
+            ->join(' ');
+
+        $out = [];
+
+        foreach ($required as $fact) {
+            /* A form that marks the fact can print it, so whether it does
+               is the other question's business: unknown, the paragraph is
+               dropped and 'incomplete' refuses the export. Reporting it
+               here as well would say the same thing twice. */
+            if (in_array($fact, $markers, true)) {
+                continue;
+            }
+
+            $value = trim((string) ($fields[$fact] ?? ''));
+
+            /* The officer may have written it in themselves, which is the
+               remedy this caution asks for - and on an ongoing-construction
+               notice it is the unit's own practice rather than a remedy.
+               Matched on the digits alone, so an amount written 7050000 or
+               7.050.000 or "Frw 7,050,000" counts as stated: the question
+               is whether the letter says the sum, not whether the officer
+               punctuated it the way number_format does. */
+            if ($value !== '' && self::saysTheSame($body, $value)) {
+                continue;
+            }
+
+            /* Otherwise the letter will not say it - and this holds whether
+               the fact is known or not. A form with nowhere to print the
+               fine states no fine either way, and the unknown case is the
+               worse of the two: nothing is dropped, so nothing refuses,
+               and no other check in the platform can see it. */
+            $out[] = $fact;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Does this text state that value, however it is written?
+     *
+     * Compared on the digits where the value carries any, so an amount the
+     * platform holds as "7,050,000" is recognised in a sentence an officer
+     * typed as "7050000 Frw" or "7.050.000". A caution that fires because
+     * of a comma is a caution that gets ignored.
+     *
+     * Values with no digits in them - a name, a reference - are compared
+     * as they stand.
+     */
+    private static function saysTheSame(string $text, string $value): bool
+    {
+        $digits = preg_replace('/\D+/', '', $value) ?? '';
+
+        if ($digits === '') {
+            return str_contains($text, $value);
+        }
+
+        return str_contains(preg_replace('/\D+/', '', $text) ?? '', $digits);
     }
 
     /**
@@ -367,8 +543,11 @@ final class LetterBody
             return null;
         }
 
+        /* A clause letter names clauses here and looks up what each one
+           wanted; a letter with its own wording names the facts directly,
+           because its paragraphs are numbered rather than named. */
         $wants = collect($body['incomplete'])
-            ->flatMap(fn ($clause) => $body['omitted'][$clause] ?? [])
+            ->flatMap(fn ($key) => $body['omitted'][$key] ?? [$key])
             ->unique()
             ->map(fn ($fact) => str_replace('_', ' ', $fact))
             ->join(', ', ' and ');

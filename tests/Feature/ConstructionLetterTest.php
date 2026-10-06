@@ -20,18 +20,23 @@ use Tests\TestCase;
 /**
  * The fine letter for ongoing construction.
  *
- * Transcribed from the unit's own Ongoing.docx, which carries the wording
- * but not the markers a TemplateProcessor fills: its placeholders are
- * {plain} braces, so filling that file would have served a letter reading
- * "{Owner}" to a developer. The wording is held as clauses and rendered,
- * which is also what makes the letter on screen the letter that prints -
- * one assembly, not two kept in step by hand.
+ * Filled from the unit's own construction/letter_fine.docx, at the unit's
+ * instruction. Its marker spellings are handled by 'marker_aliases' in
+ * config/letters.php, so the file fills with no marker left showing, and
+ * the letter on screen is read back out of the same file that prints.
  *
- * It is a different document from the fine letter for an occupied building.
- * It cites the building permit the works are carried out under, names every
- * fault found rather than a fixed three, asks for payment within seven days
- * through the RRA portal, and sets the inspector's own list out in the body
- * instead of an annex.
+ * It was previously rendered from clauses transcribed out of an earlier
+ * Ongoing.docx. That transcription carried three things the current file
+ * does not: the fine amount, payment through the RRA portal, and the
+ * seven-day deadline. The unit asked for their file to be used anyway, so
+ * these tests record what it does and does not say - and assert that the
+ * platform tells the officer about the gap rather than letting a notice of
+ * fine go out imposing no fine.
+ *
+ * It remains a different document from the fine letter for an occupied
+ * building: it cites the building permit the works are carried out under,
+ * names the faults found, copies the One Stop Centre, and sets the
+ * inspector's own list out in the body instead of an annex.
  */
 class ConstructionLetterTest extends TestCase
 {
@@ -146,28 +151,43 @@ class ConstructionLetterTest extends TestCase
        It can be written at all
        ============================================================== */
 
-    public function test_the_platform_sets_this_letter_out_itself(): void
+    public function test_the_letter_comes_from_the_unit_s_own_form(): void
     {
         $this->assertSame(
-            LetterTemplates::RENDERED,
+            LetterTemplates::READY,
             LetterTemplates::stateFor('construction', 'fine')
         );
 
+        $this->assertSame(
+            'construction/letter_fine.docx',
+            LetterTemplates::fileFor('construction', 'fine')
+        );
+
         $this->assertTrue(LetterTemplates::producible('construction', 'fine'));
+        $this->assertFalse(LetterTemplates::isPending('construction', 'fine'));
     }
 
     /**
-     * And is not held to have an approved .docx.
+     * And it is filled, not written out.
      *
-     * The unit's Ongoing.docx has no fillable markers, so registering it
-     * would serve a letter reading "{Owner}". hasFor() stays the question
-     * "is there a file to fill", which decides how the Word export is
-     * produced - not whether the letter may be written.
+     * The file's markers were once the obstacle - one carries a bracket
+     * typed by mistake, another a space in the middle of its name - and
+     * are now named in 'marker_aliases' against the facts they mean. So
+     * there is a file to fill, and nothing refuses it.
      */
-    public function test_it_carries_no_approved_docx(): void
+    public function test_it_carries_an_approved_docx(): void
     {
-        $this->assertFalse(LetterTemplates::has('construction', 'fine'));
+        $this->assertTrue(LetterTemplates::has('construction', 'fine'));
         $this->assertNull(LetterTemplates::refusalFor($this->letter()));
+    }
+
+    /** And no marker reaches the letter, however the file spells it. */
+    public function test_no_marker_of_the_form_survives_into_the_letter(): void
+    {
+        $text = LetterBody::for($this->letter(['9', '14']))['text'];
+
+        $this->assertDoesNotMatchRegularExpression('/\$\{[^}]{0,45}\}/', $text,
+            'a marker of the form reached the letter');
     }
 
     public function test_the_drafting_form_offers_it(): void
@@ -198,13 +218,23 @@ class ConstructionLetterTest extends TestCase
         $this->assertStringContainsString('Dushingiye kuruhushya rwo kubaka', $text);
     }
 
-    public function test_it_locates_the_works_down_to_the_village(): void
+    /**
+     * The works are located to the cell, which is as far as the form goes.
+     *
+     * The transcribed wording this replaced went one step further and named
+     * the village. The unit's file does not, so neither does the letter -
+     * recorded here so the difference stays visible rather than discovered.
+     */
+    public function test_it_locates_the_works_down_to_the_cell(): void
     {
         $text = LetterBody::for($this->letter())['text'];
 
-        foreach (['1/02/13/02/762', 'Gasabo', 'Remera', 'Rukiri I', 'Amajyambere'] as $where) {
+        foreach (['1/02/13/02/762', 'Gasabo', 'Remera', 'Rukiri I'] as $where) {
             $this->assertStringContainsString($where, $text, "the letter must say {$where}");
         }
+
+        $this->assertStringNotContainsString('Amajyambere', $text,
+            'the form does not name the village; if it starts to, this can go');
     }
 
     /**
@@ -214,6 +244,15 @@ class ConstructionLetterTest extends TestCase
      * it names them in Kinyarwanda, because the letter is in Kinyarwanda -
      * which is what the title_rw column is for.
      */
+    /**
+     * Every fault found, by number and in Kinyarwanda.
+     *
+     * The unit's form words this with the numbers in one place and the
+     * names in another, so the letter reads "amakosa nomero: 9, 14 no 20:"
+     * and then the three names. The transcribed wording paired them,
+     * "9: name no 14: name". Both name every fault found, in Kinyarwanda;
+     * the form's sentence is the unit's and is left as they wrote it.
+     */
     public function test_it_names_every_fault_found_in_kinyarwanda(): void
     {
         $text = LetterBody::for($this->letter(['9', '14', '20']))['text'];
@@ -221,8 +260,11 @@ class ConstructionLetterTest extends TestCase
         foreach (['9', '14', '20'] as $code) {
             $fault = Fault::where('code', $code)->firstOrFail();
 
-            $this->assertStringContainsString($code . ': ' . $fault->title_rw, $text,
-                "fault {$code} must be named by its number and its Kinyarwanda name");
+            $this->assertStringContainsString($code, $text,
+                "fault {$code} must be named by its number");
+
+            $this->assertStringContainsString($fault->title_rw, $text,
+                "fault {$code} must be named in Kinyarwanda");
 
             $this->assertStringNotContainsString($fault->title, $text,
                 'the English name does not belong on a Kinyarwanda letter');
@@ -243,23 +285,135 @@ class ConstructionLetterTest extends TestCase
         );
     }
 
-    public function test_it_asks_for_payment_within_seven_days_through_the_portal(): void
+    /**
+     * The form does not ask for payment, and the platform says so.
+     *
+     * This is the one thing the unit's file lost against the transcription
+     * it replaced. Nowhere in it - body, table, header or footer - does it
+     * mention the amount, the RRA portal or the seven days. Nothing is
+     * dropped, so 'incomplete' cannot see it and the export cannot refuse.
+     *
+     * So it is reported as 'unstated' instead, and the officer and every
+     * reviewer are told on the screen they sign from. Whether to send a
+     * notice of fine that imposes no fine is the unit's decision; being
+     * told is not optional.
+     */
+    public function test_the_form_states_no_fine_and_the_platform_says_so(): void
     {
-        $text = LetterBody::for($this->letter())['text'];
+        /* The schedule charges 5,000,000 + 2,000,000 + 50,000 for these
+           three, so the amount is known. */
+        $letter = $this->letter(['9', '14', '20']);
+        $body   = LetterBody::for($letter);
 
-        $this->assertStringContainsString('https://localgov.rra.gov.rw/', $text);
-        $this->assertStringContainsString('iminsi irindwi (7)', $text);
+        $this->assertStringNotContainsString('7,050,000', $body['text'],
+            'the form has nowhere to print the amount');
+        $this->assertStringNotContainsString('localgov.rra.gov.rw', $body['text']);
+        $this->assertStringNotContainsString('iminsi irindwi (7)', $body['text']);
+
+        /* Nothing was dropped, which is exactly why this needs saying. */
+        $this->assertSame([], $body['incomplete']);
+        $this->assertNull(LetterBody::incompleteReason($letter));
+
+        /* And so it is said. */
+        $this->assertContains('fine_amount', $body['unstated']);
     }
 
-    /** The figure is the sum of the sanctions recorded. */
-    public function test_it_cites_the_amount_the_schedule_sets(): void
+    /** The caution reaches the officer and the reviewer, not the letter. */
+    public function test_the_unstated_fine_is_shown_on_screen_and_not_printed(): void
     {
-        /* Fault 9 charges 5,000,000 in Category 4 as in Category 5, which
-           is what the table the unit published sets against it. */
-        $text = LetterBody::for($this->letter(['9', '14', '20']))['text'];
+        $letter  = $this->letter(['9', '14', '20']);
+        $officer = User::find($letter->created_by);
 
-        $this->assertStringContainsString('7,050,000', $text,
-            '5,000,000 + 2,000,000 + 50,000');
+        foreach ([route('letter.show', $letter), route('letter.review', $letter)] as $url) {
+            $this->actingAs($officer)->get($url)->assertOk()
+                ->assertSee('Write the fine into this letter')
+                ->assertSee('Put it in the recommendations');
+        }
+
+        /* And the caution itself is no part of the letter. */
+        $this->assertStringNotContainsString('Write the fine into this letter',
+            LetterBody::for($letter)['text']);
+    }
+
+    /**
+     * And once the inspector writes it in, the caution goes.
+     *
+     * This form has no fine paragraph; the unit's practice is that the
+     * inspector states the amount in the recommendations. So the amount
+     * written there is the amount stated, and nothing is left to warn
+     * about - otherwise the caution would stand on every construction
+     * fine notice ever written and stop being read.
+     */
+    public function test_the_caution_clears_once_the_amount_is_in_the_recommendations(): void
+    {
+        $letter = $this->letter(['9', '14', '20']);
+
+        $this->assertContains('fine_amount', LetterBody::for($letter)['unstated']);
+
+        $letter->inspection->update([
+            'recommendations' => "Guhagarika imirimo.\n"
+                . 'Kwishyura amande y\'amafaranga 7,050,000 Frw.',
+        ]);
+
+        $body = LetterBody::for($letter->fresh());
+
+        $this->assertSame([], $body['unstated'],
+            'the amount is in the recommendations, so the letter does state it');
+
+        /* Read from the list rather than from ['text'], which is the
+           sentences: the inspector's own lines are a block of their own. */
+        $list = collect($body['paragraphs'])->firstWhere('clause', 'recommendations');
+
+        $this->assertStringContainsString('7,050,000', implode(' ', $list['list']));
+    }
+
+    /**
+     * Written any way the inspector likes, so long as the figures are there.
+     *
+     * The platform holds the amount as "7,050,000". An inspector writing
+     * "7050000 Frw" has stated the same sum, and a caution that fired over
+     * a comma would be noise.
+     */
+    public function test_the_amount_is_recognised_however_it_is_punctuated(): void
+    {
+        foreach (['7050000', '7.050.000', 'Frw 7,050,000'] as $written) {
+            $letter = $this->letter(['9', '14', '20']);
+
+            $letter->inspection->update([
+                'recommendations' => "Kwishyura amande {$written}.",
+            ]);
+
+            $this->assertSame([], LetterBody::for($letter->fresh())['unstated'],
+                "an amount written \"{$written}\" states the fine");
+        }
+    }
+
+    /**
+     * The paragraph citing the permit prints even with no permit recorded.
+     *
+     * It is the paragraph that says what the letter is about - the permit,
+     * the inspection report, the UPI, the district, the sector and the cell.
+     * Dropping all six because a permit number had not been typed in left
+     * the letter opening on its authority and going straight to the faults,
+     * with nothing saying which works were inspected.
+     */
+    public function test_the_permit_paragraph_prints_with_dots_when_the_permit_is_unknown(): void
+    {
+        $letter = $this->letter(['9']);
+
+        $letter->inspection->update([
+            'permit_number'    => null,
+            'permit_issued_on' => null,
+        ]);
+
+        $body = LetterBody::for($letter->fresh());
+
+        $this->assertSame([], $body['omitted'],
+            'the paragraph locating the works must not be dropped');
+
+        $this->assertStringContainsString('Dushingiye kuruhushya rwo kubaka', $body['text']);
+        $this->assertStringContainsString('1/02/13/02/762', $body['text'], 'the UPI still prints');
+        $this->assertStringContainsString('Rukiri I', $body['text'], 'and the cell');
     }
 
     public function test_it_opens_with_the_construction_citation(): void
@@ -354,31 +508,33 @@ class ConstructionLetterTest extends TestCase
     }
 
     /**
-     * And a fine letter with no fine is refused.
+     * A fine letter with no fine recorded is still said to state no fine.
      *
-     * 'requires' named the clause the general fine letter uses, which this
-     * body does not contain - so without its own entry a construction fine
-     * letter would have printed with no payment paragraph and exported
-     * regardless.
+     * It cannot be refused here, because this form has no fine paragraph
+     * to drop - and that is the worse of the two cases, not the better
+     * one: the amount is unknown AND unprintable, and no check in the
+     * platform other than this one can see it.
      */
-    public function test_a_fine_letter_with_no_fine_recorded_is_refused(): void
+    public function test_a_fine_letter_with_no_fine_recorded_is_still_reported(): void
     {
         $letter = $this->letter(['9'], withFine: false);
 
-        $body = LetterBody::for($letter);
-
-        $this->assertContains('fine_payment', $body['incomplete'],
-            'the paragraph asking for payment is what makes this a fine letter');
-
-        $this->assertNotNull(LetterBody::incompleteReason($letter));
+        $this->assertContains('fine_amount', LetterBody::for($letter)['unstated'],
+            'the amount is neither known nor printable, and that must be said');
     }
 
-    /** And one with no fault recorded, likewise. */
+    /** And one with no fault recorded is refused outright. */
     public function test_a_fine_letter_with_no_fault_recorded_is_refused(): void
     {
-        $body = LetterBody::for($this->letter([], withFine: false));
+        $letter = $this->letter([], withFine: false);
+        $body   = LetterBody::for($letter);
 
-        $this->assertContains('faults_found', $body['incomplete']);
+        /* The form marks the fault, so with none recorded the paragraph
+           naming it is dropped - and a notice of fine citing no fault
+           imposes a penalty for nothing in particular. */
+        $this->assertContains('fault_number', collect($body['omitted'])->flatten()->all());
+        $this->assertContains('fault_number', $body['incomplete']);
+        $this->assertNotNull(LetterBody::incompleteReason($letter));
     }
 
     /* ==============================================================
@@ -400,11 +556,7 @@ class ConstructionLetterTest extends TestCase
         $own   = 'Dushingiye kuruhushya rwo kubaka';
         $other = "Tubandikiye tubamenyesha ko, hakurikijwe ibyagaragajwe mu bugenzuzi";
 
-        foreach ([
-            route('letter.show', $letter),
-            route('letter.review', $letter),
-            route('letter.word', $letter),
-        ] as $url) {
+        foreach ([route('letter.show', $letter), route('letter.review', $letter)] as $url) {
             $content = $this->actingAs($officer)->get($url)->assertOk()->getContent();
 
             $this->assertStringContainsString($own, $content,
@@ -413,18 +565,32 @@ class ConstructionLetterTest extends TestCase
             $this->assertStringNotContainsString($other, $content,
                 "the general fine letter's wording appears on {$url}");
         }
+
+        $xml = $this->exportedXml($letter);
+
+        $this->assertStringContainsString($own, $xml,
+            'the permit citation is missing from the exported file');
+        $this->assertStringNotContainsString($other, $xml,
+            'the general fine letter wording appears in the exported file');
     }
 
-    /** And the Word export is the rendered letter, not a redirect to a file. */
-    public function test_the_word_export_is_the_rendered_letter(): void
+    /** And the Word export is now the unit's own file, not a rendered page. */
+    public function test_the_word_export_is_the_unit_s_file(): void
     {
         $letter  = $this->letter();
         $officer = User::find($letter->created_by);
 
         $this->actingAs($officer)
             ->get(route('letter.word', $letter))
+            ->assertRedirect(route('letter.docx', $letter));
+
+        $this->actingAs($officer)
+            ->get(route('letter.docx', $letter))
             ->assertOk()
-            ->assertHeader('Content-Type', 'application/msword; charset=UTF-8');
+            ->assertHeader(
+                'Content-Type',
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            );
     }
 
     /** Every fault named on screen is named in the export. */
@@ -436,8 +602,7 @@ class ConstructionLetterTest extends TestCase
         $screen = $this->actingAs($officer)->get(route('letter.show', $letter))
             ->assertOk()->getContent();
 
-        $export = $this->actingAs($officer)->get(route('letter.word', $letter))
-            ->assertOk()->getContent();
+        $export = $this->exportedXml($letter);
 
         foreach (['9', '14'] as $code) {
             $named = Fault::where('code', $code)->value('title_rw');
@@ -445,5 +610,20 @@ class ConstructionLetterTest extends TestCase
             $this->assertStringContainsString($named, $screen);
             $this->assertStringContainsString($named, $export);
         }
+    }
+
+    /** The document.xml of the exported file, through the officer's route. */
+    private function exportedXml(Document $letter): string
+    {
+        $response = $this->actingAs(User::find($letter->created_by))
+            ->get(route('letter.docx', $letter))
+            ->assertOk();
+
+        $zip = new \ZipArchive();
+        $zip->open($response->baseResponse->getFile()->getPathname());
+        $xml = (string) $zip->getFromName('word/document.xml');
+        $zip->close();
+
+        return $xml;
     }
 }

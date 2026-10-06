@@ -31,6 +31,10 @@
     </w:WordDocument>
   </xml><![endif]-->
 
+  {{-- One number, from config/letters.php, so this file and the filled
+       .docx cannot drift to different sizes. --}}
+  @php $pt = config('letters.word.font_size', 10.5); @endphp
+
   <style>
     @page {
       size: 21cm 29.7cm;
@@ -40,7 +44,7 @@
 
     body {
       font-family: 'Montserrat', Arial, sans-serif;
-      font-size: 11pt;
+      font-size: {{ $pt }}pt;
       line-height: 1.6;
       color: #000;
       margin: 0;
@@ -48,7 +52,7 @@
 
     p, div, td, li, span {
       font-family: 'Montserrat', Arial, sans-serif;
-      font-size: 11pt;
+      font-size: {{ $pt }}pt;
     }
 
     .letterhead { margin: 0 0 14pt; }
@@ -64,7 +68,11 @@
       color: #00B0F0;
       text-align: center;
     }
-    .l-reqs li { margin-bottom: 5pt; text-align: justify; }
+    /* The inspector's list is set left, not justified: stretching three
+       words of a numbered line across the page to meet a right margin
+       that is not there reads as a mistake. The filled .docx sets the
+       same paragraph left for the same reason - see LetterDocx::layout. */
+    .l-reqs li { margin-bottom: 5pt; text-align: left; }
 
     /* Each .page is a sheet: the second one starts a new page in Word. */
     .page + .page { page-break-before: always; }

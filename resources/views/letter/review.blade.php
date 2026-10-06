@@ -215,9 +215,27 @@
     </div>
   @endif
 
-  @include('partials.letter-cautions', ['body' => $body, 'letter' => $letter])
+  @php
+    $imported = \App\Services\LetterFile::isImported($letter);
+    $pending  = ! $imported && \App\Services\LetterTemplates::isPendingFor($letter);
+  @endphp
 
-  @include('partials.letter-document', ['body' => $body, 'forWord' => false])
+  @unless($pending)
+    @include('partials.letter-cautions', ['body' => $body, 'letter' => $letter])
+  @endunless
+
+  {{-- A pending letter has no wording to approve, and an imported one is a
+       file the platform did not write, so there is no assembly to render.
+       An imported letter's own wording is read out of the file: a reviewer
+       must approve the letter that will be served, not the one the
+       platform would have written in its place. --}}
+  @if($pending)
+    @include('partials.letter-pending', ['body' => $body, 'letter' => $letter])
+  @elseif($imported)
+    @include('partials.letter-imported', ['letter' => $letter])
+  @else
+    @include('partials.letter-document', ['body' => $body, 'forWord' => false])
+  @endif
 </section>
 
 {{-- ---------- Report ---------- --}}

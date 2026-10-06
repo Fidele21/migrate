@@ -5,9 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Document;
 use App\Models\Inspection;
 use App\Services\LetterBody;
+use App\Services\LetterFile;
 use App\Services\LetterTemplates;
-use PhpOffice\PhpWord\Settings;
-use PhpOffice\PhpWord\TemplateProcessor;
 
 /**
  * Filling the City's own letter templates.
@@ -25,6 +24,20 @@ class LetterTemplateController extends Controller
     public function download(Document $letter)
     {
         abort_unless($letter->type === 'letter', 404);
+
+        /* This route had no check of its own, so any signed-in user could
+           download any letter - another district's, another officer's -
+           by its id. Every other route onto a letter asks the policy; so
+           does this one now. */
+        abort_unless(auth()->user()->can('view', $letter), 403);
+
+        /* An imported letter is the file the officer supplied. There is no
+           approved form behind it to refuse about and no paragraph of it
+           the platform assembled, so the checks below - which are about
+           filling a form - do not apply to it. It is served as it stands. */
+        if (LetterFile::isImported($letter)) {
+            return $this->serve($letter);
+        }
 
         $type = config('letters.types.' . $letter->letter_type);
 
@@ -51,39 +64,33 @@ class LetterTemplateController extends Controller
             abort(422, $incomplete);
         }
 
-        $path = LetterTemplates::pathForLetter($letter);
+        return $this->serve($letter);
+    }
 
-        Settings::setOutputEscapingEnabled(false);
-
-        $t = new TemplateProcessor($path);
-
-        $set = fn (string $k, ?string $v) => $t->setValue(
-            $k, htmlspecialchars((string) $v, ENT_QUOTES | ENT_XML1, 'UTF-8')
-        );
-
-        $fields = static::fields($letter);
-
-        foreach ($fields as $key => $value) {
-            if ($key === 'recommendations') {
-                continue;
-            }
-            $set($key, (string) $value);
+    /**
+     * The letter's own file, written if it is not there or has gone stale.
+     *
+     * The filling itself moved to App\Services\LetterFile, because the
+     * file is now kept rather than built and thrown away on each
+     * download: an officer can open it, and an imported one can take its
+     * place. What the form supplies and what the letter supplies has not
+     * changed - the stationery is the unit's, the wording is the letter's,
+     * and it is the same assembly the screen shows and a reviewer
+     * approves.
+     */
+    private function serve(Document $letter)
+    {
+        try {
+            $path = LetterFile::ensure($letter);
+        } catch (\RuntimeException $e) {
+            abort(422, $e->getMessage());
         }
 
-        $this->fillAnnex($t, $fields['recommendations']);
-
-        $entity = $letter->inspection?->entity;
-
-        $name = 'Ibaruwa-'
-              . preg_replace('/[^A-Za-z0-9]+/', '-', $entity?->name ?: 'letter')
-              . '-' . ($letter->reference_number ?: $letter->id) . '.docx';
-
-        $tmp = storage_path('app/' . uniqid('letter_', true) . '.docx');
-        $t->saveAs($tmp);
-
-        return response()->download($tmp, $name, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        ])->deleteFileAfterSend(true);
+        return response()->download(
+            $path,
+            LetterFile::downloadName($letter),
+            ['Content-Type' => LetterFile::mimeFor($letter)]
+        );
     }
 
     /**
@@ -182,11 +189,74 @@ class LetterTemplateController extends Controller
             'fine_legal_basis' => $fine?->legal_basis ?: '',
             'fine_due_date'    => $fine?->due_date?->format('d/m/Y') ?: '',
 
+            /* The amount in words, which the unit's building fine notice
+               prints beside the figures as a legal instrument does. The
+               officer writes it: rendering a number into Kinyarwanda is a
+               question of grammar, and a platform that gets it slightly
+               wrong mis-states a sum on a signed notice nobody would think
+               to check. See the migration that records it. */
+            'fine_amount_words' => $letter->fine_amount_words ?: '',
+
+            /* The permit the works are carried out under.
+
+               Dotted rather than empty where it is not recorded, as the
+               reference, the date and every other locator in this letter
+               already are. A paragraph resting on an empty fact is dropped
+               whole - and this is the paragraph of the construction fine
+               notice that identifies the works at all, citing the permit,
+               the inspection report, the UPI, the district, the sector and
+               the cell. Losing all six because the permit number had not
+               been typed in left the letter with no statement of what it
+               was about, which is worse than a line of dots an officer can
+               see and fill in. */
+            'permit_number' => $inspection?->permit_number ?: str_repeat('.', 14),
+            'permit_date'   => $inspection?->permit_issued_on?->format('d/m/Y')
+                                ?: '../.../202.',
+
+            /* The faults, by number and by name, apart.
+
+               A clause cites them as one run of text - ":faults" gives
+               "9: Kubaka nta rwiyemezamirimo no 14: Kutubahiriza". The
+               unit's own forms set them out in two places in the sentence
+               - "ikosa no ${fault_number}: ${fault_name}" - so they are
+               offered apart as well as together. An inspection may carry
+               several of each; the letter names what was found rather than
+               the one the sentence was written for. */
+            'fault_number' => static::faultsOf($inspection, 'code'),
+            'fault_name'   => static::faultsOf($inspection, 'name'),
+
+            /* The category the building falls in, which decides the scale
+               of the penalty the schedule sets. */
+            'building_category' => $inspection?->building_category ?: '',
+
             /* Always the inspector's own recommendations, written during
                the visit — never a list of failed checklist items, and
                never content_html. One letter, one source. */
             'recommendations' => static::recommendationLines($inspection),
         ];
+    }
+
+    /**
+     * The faults recorded, by number or by name.
+     *
+     * Joined the way the letter reads them - "9 no 14" - rather than as a
+     * list, because they are being put into the middle of a Kinyarwanda
+     * sentence the unit wrote.
+     */
+    private static function faultsOf(?Inspection $inspection, string $part): string
+    {
+        $faults = $inspection?->faults;
+
+        if (blank($faults)) {
+            return '';
+        }
+
+        return $faults
+            ->map(fn ($f) => $part === 'code'
+                ? trim((string) $f->fault?->code)
+                : trim((string) $f->fault?->nameInKinyarwanda()))
+            ->filter()
+            ->join(', ', ' no ');
     }
 
     private static function recommendationLines(?Inspection $inspection): array
@@ -202,13 +272,4 @@ class LetterTemplateController extends Controller
         return array_values(array_filter(array_map('trim', $lines), fn ($l) => $l !== ''));
     }
 
-    private function fillAnnex(TemplateProcessor $t, array $lines): void
-    {
-        $escaped = array_map(
-            fn ($l) => htmlspecialchars($l, ENT_QUOTES | ENT_XML1, 'UTF-8'),
-            $lines
-        );
-
-        $t->setValue('recommendations', implode('</w:t><w:br/><w:t>', $escaped));
-    }
 }

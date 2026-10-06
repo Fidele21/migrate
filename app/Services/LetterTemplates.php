@@ -145,6 +145,35 @@ final class LetterTemplates
         );
     }
 
+    /**
+     * Is this letter awaiting wording the unit has not supplied?
+     *
+     * The opposite of producible, and said as its own question because it
+     * is what the screens now show. A letter with no approved form used to
+     * be written out from the standard clauses so that an officer was
+     * never left with nothing - which meant the platform served letters
+     * whose wording the Chief Inspector had never approved, for inspection
+     * types the unit had not yet written a letter for at all.
+     *
+     * Such a letter is now pending: the screen says so, and the export
+     * refuses. Writing one from wording nobody approved is worse than
+     * saying there is not one yet.
+     *
+     * The ongoing-construction fine notice is not pending - it is RENDERED,
+     * from the unit's own wording transcribed clause by clause, which is a
+     * different thing from the general clauses standing in for a letter
+     * nobody has written.
+     */
+    public static function isPending(?string $typeCode, ?string $letterType): bool
+    {
+        return ! self::producible($typeCode, $letterType);
+    }
+
+    public static function isPendingFor(Document $letter): bool
+    {
+        return self::isPending(self::typeCodeOf($letter), $letter->letter_type);
+    }
+
     /* ==============================================================
        Resolving for a letter already drafted
        ============================================================== */
@@ -165,6 +194,16 @@ final class LetterTemplates
     public static function pathForLetter(Document $letter): ?string
     {
         return self::pathFor(self::typeCodeOf($letter), $letter->letter_type);
+    }
+
+    /**
+     * The approved form named for this letter, by its path under
+     * storage/app/templates - which is what a letter records as the form
+     * it was born from, so a reviewer can be told which one that was.
+     */
+    public static function fileForLetter(Document $letter): ?string
+    {
+        return self::fileFor(self::typeCodeOf($letter), $letter->letter_type);
     }
 
     public static function stateForLetter(Document $letter): string

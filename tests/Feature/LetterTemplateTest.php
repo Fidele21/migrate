@@ -124,14 +124,47 @@ class LetterTemplateTest extends TestCase
         );
     }
 
+    /**
+     * Taken on wastewater, which has no approved form, because this is a
+     * test of the standard clauses rather than of a form.
+     *
+     * It used to be taken on an occupied building, which had no form
+     * either. The unit has since supplied one, so a building enforcement
+     * notice now reads from that form - the right wording, but the form's
+     * and not these clauses'. The clauses still have to say what they say,
+     * for every type that has no form yet.
+     */
     public function test_an_improvement_notice_asks_for_correction_within_a_deadline(): void
     {
-        $body = LetterBody::for($this->letter('enforcement'));
+        $body = LetterBody::for($this->letter('enforcement', 'waste_water'));
 
         $joined = $body['text'];
 
         $this->assertStringContainsString('Tubandikiye tubasaba gukosora', $joined);
         $this->assertStringContainsString('30', $joined, 'the deadline must be stated');
+    }
+
+    /**
+     * And an occupied building reads from the form the unit supplied.
+     *
+     * The companion to the test above: where a form exists, the body is
+     * the form's own wording, read out of the file rather than assembled
+     * from the clauses - so the screen cannot drift from the print.
+     */
+    public function test_a_building_notice_reads_from_the_approved_building_form(): void
+    {
+        $letter = $this->letter('enforcement', 'building');
+
+        $this->assertSame(LetterTemplates::READY,
+            LetterTemplates::stateForLetter($letter));
+
+        $text = LetterBody::for($letter)['text'];
+
+        $this->assertStringContainsString('mugereka', $text,
+            "the building form asks for what its annex sets out");
+
+        $this->assertStringNotContainsString('rura', mb_strtolower($text),
+            'an occupied building does not cite the regulation governing fuel stations');
     }
 
     public function test_an_improvement_notice_does_not_say_the_premises_is_closed(): void
@@ -177,20 +210,40 @@ class LetterTemplateTest extends TestCase
         }
     }
 
+    /**
+     * Taken on the unit's own building fine notice, which is where the
+     * paragraph imposing the fine now comes from.
+     *
+     * It used to be taken on the clause assembly, and named the dropped
+     * clause 'fine'. The unit has since supplied a form, so the body is
+     * the form's own paragraphs and they are numbered rather than named -
+     * the omission is reported as body_5. What has to stay true is that
+     * the paragraph is not printed with a hole in it, and that the officer
+     * is told which fact it was waiting for.
+     */
     public function test_a_fine_letter_with_no_fine_recorded_omits_the_fine_paragraph(): void
     {
         $body = LetterBody::for($this->letter('fine'));
 
         $this->assertStringNotContainsString(
-            'ihazabu',
+            'amande angana',
             $body['text'],
             'a fine paragraph with a blank amount must not be printed'
         );
 
-        $this->assertArrayHasKey('fine', $body['omitted'],
+        $this->assertNotEmpty($body['omitted'],
             'the officer must be told why the fine paragraph is missing');
 
-        $this->assertContains('fine_amount', $body['omitted']['fine']);
+        $wants = collect($body['omitted'])->flatten()->all();
+
+        /* By the fact's own name, not by the spelling the form used for it
+           - the form asks for ${fineamount} and ${money_wordsi}. */
+        $this->assertContains('fine_amount', $wants);
+        $this->assertContains('fine_amount_words', $wants);
+
+        /* And the letter refuses to print, rather than going out stating
+           no amount at all. */
+        $this->assertNotNull(LetterBody::incompleteReason($this->letter('fine')));
     }
 
     /* ==============================================================
@@ -232,10 +285,19 @@ class LetterTemplateTest extends TestCase
             'the officer must be told this wording is not yet approved');
     }
 
+    /**
+     * Taken on a petrol station, which has an approved temporary-closure
+     * form carrying the unapproved-wording note.
+     *
+     * It stood on an occupied building, which has no such form - so the
+     * letter is now pending and no assembly is rendered for it at all,
+     * cautions included. The caution still has to reach the screen and
+     * still has to stay off the letter.
+     */
     public function test_the_caution_is_on_the_screen_and_not_on_the_letter(): void
     {
         $inspector = $this->inspector();
-        $letter    = $this->letter('closure_temporary');
+        $letter    = $this->letter('closure_temporary', 'petrol');
 
         $letter->inspection->update(['inspector_id' => $inspector->id]);
         $letter->update(['created_by' => $inspector->id]);
@@ -300,9 +362,32 @@ class LetterTemplateTest extends TestCase
 
     public function test_a_template_is_chosen_by_inspection_type_as_well_as_letter_type(): void
     {
-        $this->assertTrue(LetterTemplates::has('building', 'enforcement'));
+        $this->assertTrue(LetterTemplates::has('petrol', 'enforcement'));
+
         $this->assertFalse(LetterTemplates::has('waste_water', 'enforcement'),
             'wastewater has no approved form yet and must not borrow one');
+
+        /* An occupied building now has an enforcement notice of its own.
+
+           It previously had none and was pointed at the petrol station's
+           four files, which cite the regulation governing fuel stations -
+           so a building was served a letter resting on an instrument with
+           nothing to do with it. The unit has since supplied its own form.
+           What must stay true is that it is a different file: the point
+           was never that a building has no form, but that it must not
+           print the petrol station's. */
+        $this->assertTrue(LetterTemplates::has('building', 'enforcement'),
+            'an occupied building has its own enforcement notice');
+
+        $this->assertNotSame(
+            LetterTemplates::fileFor('petrol', 'enforcement'),
+            LetterTemplates::fileFor('building', 'enforcement'),
+            'an occupied building must not borrow the petrol station form'
+        );
+
+        $this->assertStringStartsWith('building/',
+            (string) LetterTemplates::fileFor('building', 'enforcement'),
+            "a building's form is kept with the other building forms");
     }
 
     public function test_every_inspection_type_is_held_to_the_four_letters(): void
@@ -325,7 +410,8 @@ class LetterTemplateTest extends TestCase
         $gaps = LetterTemplates::inspectionTypesWithGaps();
 
         $this->assertContains('Wastewater Management Inspection', $gaps);
-        $this->assertNotContains('Occupied Building', $gaps);
+        $this->assertContains('Occupied Building', $gaps);
+        $this->assertNotContains('Petrol Station', $gaps);
     }
 
     public function test_an_outstanding_letter_refuses_with_a_reason_naming_both_types(): void
@@ -339,7 +425,7 @@ class LetterTemplateTest extends TestCase
 
     public function test_a_ready_letter_has_nothing_to_refuse(): void
     {
-        $this->assertNull(LetterTemplates::refusalFor($this->letter('enforcement', 'building')));
+        $this->assertNull(LetterTemplates::refusalFor($this->letter('enforcement', 'petrol')));
     }
 
     /* ==============================================================
@@ -357,7 +443,14 @@ class LetterTemplateTest extends TestCase
     public function test_the_screen_the_review_and_the_word_export_agree(): void
     {
         $inspector = $this->inspector();
-        $letter    = $this->letter('closure_temporary', 'waste_water');
+
+        /* A petrol station, which has the approved form. This stood on
+           wastewater, which has none - so that letter is now pending and
+           there is no assembly on any of the three screens to agree
+           about. The property under test is unchanged: wherever a letter
+           IS produced, the screen, the review and the export produce the
+           same one. */
+        $letter = $this->letter('closure_temporary', 'petrol');
 
         $letter->inspection->update(['inspector_id' => $inspector->id]);
         $letter->update(['created_by' => $inspector->id]);
@@ -365,11 +458,7 @@ class LetterTemplateTest extends TestCase
         $own   = 'bihagaritswe';
         $other = 'Tubandikiye tubasaba gukosora';
 
-        foreach ([
-            route('letter.show', $letter),
-            route('letter.review', $letter),
-            route('letter.word', $letter),
-        ] as $url) {
+        foreach ([route('letter.show', $letter), route('letter.review', $letter)] as $url) {
             $response = $this->actingAs($inspector)->get($url)->assertOk();
 
             $this->assertStringContainsString($own, $response->getContent(),
@@ -377,13 +466,28 @@ class LetterTemplateTest extends TestCase
             $this->assertStringNotContainsString($other, $response->getContent(),
                 "the improvement wording appears on {$url}");
         }
+
+        /* And the file, which for a letter on City stationery is served by
+           the docx route rather than written out inline. */
+        $file = $this->actingAs($inspector)
+            ->get(route('letter.docx', $letter))->assertOk();
+
+        $zip = new \ZipArchive();
+        $zip->open($file->baseResponse->getFile()->getPathname());
+        $xml = (string) $zip->getFromName('word/document.xml');
+        $zip->close();
+
+        $this->assertStringContainsString($own, $xml,
+            'the closure wording is missing from the exported file');
+        $this->assertStringNotContainsString($other, $xml,
+            'the improvement wording appears in the exported file');
     }
 
     /** With an approved form, the Word button serves that file. */
     public function test_the_word_export_serves_the_approved_docx_where_one_exists(): void
     {
         $inspector = $this->inspector();
-        $letter    = $this->letter('enforcement', 'building');
+        $letter    = $this->letter('enforcement', 'petrol');
 
         $letter->inspection->update(['inspector_id' => $inspector->id]);
         $letter->update(['created_by' => $inspector->id]);
@@ -495,14 +599,15 @@ class LetterTemplateTest extends TestCase
         $this->actingAs($inspector)
             ->get(route('letter.create', $inspection))
             ->assertOk()
-            ->assertSee('Awaiting approved wording')
+            ->assertSee('Pending')
+            ->assertSee('cannot be produced until the Inspection Unit supplies')
             ->assertSee('No approved form yet');
     }
 
     public function test_the_drafting_form_confirms_the_letters_that_are_ready(): void
     {
         $inspector  = $this->inspector();
-        $inspection = $this->inspection('building', $inspector);
+        $inspection = $this->inspection('petrol', $inspector);
 
         $this->actingAs($inspector)
             ->get(route('letter.create', $inspection))

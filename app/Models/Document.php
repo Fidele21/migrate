@@ -69,7 +69,10 @@ class Document extends Model
         'current_holder_id', 'district_id', 'reference_number',
         'title', 'body_html', 'created_by',
         'letter_type', 'subject', 'salutation', 'deadline_days', 'deadline_date','prior_reference', 'prior_date', 'reply_date', 'serial',
-        'content_html', 'is_manual', 'imported_from', 'case_reference', 'signature_stage', 'signatures_opened_at', 'sealed_at', 'sealed_hash',
+        /* The fine in words, which the officer writes. See the migration
+           that records it, and LetterTemplateController::fields(). */
+        'fine_amount_words',
+        'content_html', 'letter_body', 'is_manual', 'imported_from', 'case_reference', 'signature_stage', 'signatures_opened_at', 'sealed_at', 'sealed_hash',
         /* The frozen artefact: the file that was signed, rather than the
            content a download would re-render. See ReportSealer. */
         'sealed_path', 'sealed_file_hash', 'sealed_bytes', 'sealed_format',
@@ -103,6 +106,10 @@ class Document extends Model
             'edited_at' => 'datetime',
             'signatures_opened_at' => 'datetime',
             'sealed_at' => 'datetime',
+            /* When the letter's own file was last written. Compared
+               against updated_at to decide whether a derived file is a
+               stale copy of a letter since edited. See LetterFile. */
+            'letter_file_at' => 'datetime',
         ];
         
     }
@@ -188,6 +195,19 @@ class Document extends Model
 
     /** Who closed the report, and the certificate the file was signed with. */
     public function sealer(): BelongsTo { return $this->belongsTo(User::class, 'sealed_by'); }
+
+    /**
+     * Who supplied this letter's file, where it was imported rather than
+     * drafted from the approved form.
+     *
+     * An import puts the officer's own wording in place of the unit's, so
+     * the reviewers are shown whose wording they are reading. See
+     * App\Services\LetterFile.
+     */
+    public function importer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'letter_imported_by');
+    }
 
     public function sealedCertificate(): BelongsTo
     {

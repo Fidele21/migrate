@@ -38,6 +38,15 @@
   /* The letter as one assembly - the same array the print view, the
      review screen and the Word export render from. */
   $body = \App\Services\LetterBody::for($letter);
+
+  /* Whether this letter is a file the officer supplied rather than one
+     the platform wrote. An imported letter has no assembly to show, so
+     most of what follows reads differently for it. */
+  $imported = \App\Services\LetterFile::isImported($letter);
+
+  /* And whether the unit has supplied any wording for it at all. An
+     imported letter is never pending: the officer supplied the wording. */
+  $pending = ! $imported && \App\Services\LetterTemplates::isPendingFor($letter);
 @endphp
 
 {{-- ══════════ Header (UI) ══════════ --}}
@@ -60,14 +69,40 @@
   </div>
 
   <div class="head-actions">
+    {{-- Straight to the letter's own form. It used to go to the general
+         editor, which turned round and redirected here anyway. --}}
     @if($letter->isEditable() && auth()->user()->can('update', $letter))
-      <a href="{{ route('editor.edit', $letter) }}" class="btn btn-primary">Edit</a>
+      <a href="{{ route('letter.edit', $letter) }}" class="btn btn-primary">Edit</a>
     @endif
 
     <a href="{{ route('letter.review', $letter) }}" class="btn btn-primary">Review &amp; Submit</a>
-    <a href="{{ route('letter.word', $letter) }}" class="btn btn-success">
-      {{ $body['template']['ready'] ? 'Export Word (official form)' : 'Export Word' }}
-    </a>
+
+    {{--
+      Open in Word, and download.
+
+      The ms-word: scheme hands the file to the desktop application
+      instead of the browser's download tray, which is what an officer
+      wants when the next step is to print it on headed paper. Word
+      cannot save back over it, so this is for reading and printing -
+      the wording is edited in the application, where the reviewer sees
+      what was changed.
+    --}}
+    @if($body['template']['ready'] || $imported)
+      <a href="ms-word:ofe|u|{{ route('letter.docx', $letter) }}" class="btn btn-success">
+        Open in Word
+      </a>
+    @endif
+
+    {{-- Nothing to download while the wording is pending. --}}
+    @unless($pending)
+      <a href="{{ route('letter.word', $letter) }}" class="btn btn-success">
+        @if($imported)
+          Download (imported file)
+        @else
+          {{ $body['template']['ready'] ? 'Download (official form)' : 'Download Word' }}
+        @endif
+      </a>
+    @endunless
     <button onclick="window.print()" class="btn btn-ghost">Print</button>
 
     @if($inspection)
@@ -156,12 +191,32 @@
 
 {{-- ══════════ The letter (pages) ══════════ --}}
 
+@php $bodySource = \App\Services\LetterText::sourceOf($letter); @endphp
+
+@unless($pending)
 <div class="note">
   <strong>The document served</strong>
-  This is the letter. The same assembly is printed, signed, and written
-  into the Word export, so what is read here is what the premises
-  receives.
+  @if($imported)
+    This letter is the file an officer imported. The wording below is read
+    out of that file, so it is what the premises receives — but the file,
+    not this screen, is the document: its layout and anything in it that
+    cannot be read back as text live there.
+  @else
+    This is the letter. These paragraphs are what prints, what is signed and
+    what the Word export carries, so what is read here is what the premises
+    receives.
+    @if($bodySource === \App\Services\LetterText::STORED)
+      The wording was edited on this letter.
+    @elseif($bodySource === \App\Services\LetterText::FORM)
+      The wording is the City's approved form for {{ $body['inspection_type'] }},
+      read from the form itself.
+    @else
+      The wording is the unit's standard clauses; {{ $body['inspection_type'] }} has
+      no approved form for this letter yet.
+    @endif
+  @endif
 </div>
+@endunless
 
 {{-- ---------- The letter itself ---------- --}}
 {{--
@@ -172,16 +227,97 @@
   paragraphs, so a closure notice read on screen as a request to put
   things right within thirty days.
 --}}
-@if($body['template']['refusal'])
+{{-- An imported letter has no approved form behind it, so there is nothing
+     for a missing form to refuse. --}}
+@if(! $imported && $body['template']['refusal'])
   <div class="note no-print" style="border-left-color:var(--warning);background:#FFF8E1">
     <strong style="color:#8D6E63">Not yet printable</strong>
     {{ $body['template']['refusal'] }}
   </div>
 @endif
 
-@include('partials.letter-cautions', ['body' => $body, 'letter' => $letter])
+{{-- The cautions describe an assembly. A pending letter has none: there
+     is nothing assembled and nothing to be incomplete about. --}}
+@unless($pending)
+  @include('partials.letter-cautions', ['body' => $body, 'letter' => $letter])
+@endunless
 
-@include('partials.letter-document', ['body' => $body, 'forWord' => false])
+@if($pending)
+  @include('partials.letter-pending', ['body' => $body, 'letter' => $letter])
+@elseif($imported)
+  @include('partials.letter-imported', ['letter' => $letter])
+@else
+  @include('partials.letter-document', ['body' => $body, 'forWord' => false])
+@endif
+
+{{-- ══════════ A letter written in Word ══════════ --}}
+{{--
+  Importing, and giving an import up again.
+
+  The approved forms cover the letters the unit writes often, not every
+  letter it has to write. Before this, an officer with such a letter had
+  nowhere to put it: it stayed in Word, on a laptop, outside the approval
+  chain and outside the registry. Now it can be brought in, and it then
+  travels the same chain as any other - the Director, the Senior
+  Inspector, the Chief - with the reviewers told plainly whose wording
+  they are reading.
+
+  Only while the letter is still editable, and only for the officers who
+  conducted the inspection: the same authority that lets them draft it.
+--}}
+@if($letter->isEditable() && auth()->user()->can('update', $letter))
+<section class="no-print">
+  <h3>{{ $imported ? 'The imported file' : 'Import a letter written in Word' }}</h3>
+  <div class="desc">
+    @if($imported)
+      This letter is the file below. Replace it, or give it up and go back to
+      the wording the platform writes.
+    @else
+      For a letter the approved forms do not cover. The file becomes the
+      letter: nothing regenerates it and the reviewers read it as it stands.
+    @endif
+  </div>
+
+  @if($errors->any())
+    <div class="callout">
+      <b>The file was not imported</b>
+      <p style="font-size:14px;font-weight:400">{{ $errors->first() }}</p>
+    </div>
+  @endif
+
+  <form method="POST" action="{{ route('letter.import', $letter) }}"
+        enctype="multipart/form-data" style="max-width:620px">
+    @csrf
+
+    <label for="letter_file">The Word document (.docx or .doc, up to 20 MB)</label>
+    <input type="file" name="letter_file" id="letter_file"
+           accept=".docx,.doc" required>
+
+    <label for="import_reason" style="margin-top:14px">
+      Why is this letter being imported rather than drafted from the approved form?
+    </label>
+    <textarea name="import_reason" id="import_reason" rows="3" required
+              placeholder="The reviewers read this before they sign."
+              >{{ old('import_reason') }}</textarea>
+
+    <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+      <button type="submit" class="btn btn-primary">
+        {{ $imported ? 'Replace the file' : 'Import this file' }}
+      </button>
+    </div>
+  </form>
+
+  @if($imported)
+    <form method="POST" action="{{ route('letter.import.discard', $letter) }}"
+          style="margin-top:12px"
+          onsubmit="return confirm('Give up the imported file? This letter will be written from the approved wording again, and the file will be deleted.')">
+      @csrf
+      @method('DELETE')
+      <button type="submit" class="btn btn-ghost">Give up the imported file</button>
+    </form>
+  @endif
+</section>
+@endif
 
 {{-- ══════════ Registry ══════════ --}}
 @can('letter.reference')

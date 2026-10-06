@@ -45,13 +45,24 @@
       rather than discovered after the letter has gone up the chain.
     --}}
     @if($outstanding)
+      {{--
+        What is pending for this inspection type.
+
+        This used to say those letters "will export as a plain Word
+        document rather than on City stationery", which was true and was
+        the problem: the plain document was the general standard clauses -
+        a fire-safety enforcement notice - standing in for whatever letter
+        had not been written. They are pending now, and say so.
+      --}}
       <div class="note" style="border-left-color:var(--warning);background:#FFF8E1">
-        <strong style="color:#8D6E63">Awaiting approved wording</strong>
+        <strong style="color:#8D6E63">Pending &mdash; no approved wording yet</strong>
         {{ $typeName }} has no approved form yet for
         {{ collect($outstanding)->map(fn ($t) => \App\Services\LetterTemplates::typeName($t))->join(', ', ' or ') }}.
-        Those letters can be drafted and read here, but will export as a plain Word
-        document rather than on City stationery until the Inspection Unit supplies
-        the wording.
+        Those letters cannot be produced until the Inspection Unit supplies the
+        wording: nothing is written in their place, because standard clauses
+        serving as a letter nobody has approved is worse than saying there is
+        not one yet. A letter you have to send today can be written in Word and
+        imported instead.
         <a href="{{ route('letter.templates') }}">See every inspection type</a>
       </div>
     @endif
@@ -100,6 +111,39 @@
     </div>
   </section>
 
+  {{--
+    The fine, written out.
+
+    The unit's fine notice states the amount twice, as a legal instrument
+    does: once in words and once in figures. The figures the platform has,
+    from the fine recorded against the inspection. The words it does not,
+    and it does not invent them - rendering a number into Kinyarwanda is a
+    question of grammar, and a platform that gets it slightly wrong
+    mis-states a sum on a signed notice beside figures that are right,
+    which nobody would think to check.
+
+    Without it the paragraph imposing the fine is dropped and the export
+    refuses, so the letter cannot go out silently stating no amount.
+  --}}
+  <section id="fine-block">
+    <h3>The fine, in words</h3>
+    <div class="desc">
+      The notice prints the amount in words and then in figures. The figures
+      come from the fine recorded against this inspection; the words are yours.
+    </div>
+
+    <label for="fine_amount_words">Amount in words (Kinyarwanda)</label>
+    <input type="text" name="fine_amount_words" id="fine_amount_words"
+           maxlength="255" placeholder="ibihumbi magana atanu"
+           value="{{ old('fine_amount_words', $letter?->fine_amount_words) }}">
+    @if($letter && filled($bodyFacts['fine_amount'] ?? null))
+      <div class="mini" style="margin-top:6px">
+        The figures for this letter are
+        <strong>{{ $bodyFacts['fine_amount'] }} Frw</strong>.
+      </div>
+    @endif
+  </section>
+
   <section id="prior-block">
     <h3>Earlier correspondence</h3>
     <div class="desc">Where this letter answers or follows a previous notice</div>
@@ -125,6 +169,98 @@
 
 
 
+  {{--
+    The letter itself.
+
+    A letter used to have no body of its own: the screen assembled one from
+    the clauses in config/letters.php while the Word export filled the
+    approved .docx, which carried its own wording. They drifted - a
+    permanent closure read on screen as a suspension until the requirements
+    were met and printed as a closure for good.
+
+    What is typed here is the letter. It is what the screen shows, what the
+    reviewer reads, what prints, and what the Word export carries. Not
+    offered when drafting, because the body depends on which letter it is
+    and that is chosen on this same form - draft it first, then correct the
+    wording with the letter in front of you.
+  --}}
+  @if($letter)
+  <section>
+    <h3>The letter itself</h3>
+    <div class="desc">
+      The wording that will be read, signed, printed and exported &mdash; one letter, not two
+    </div>
+
+    @if($bodySource === \App\Services\LetterText::STORED)
+      <div class="note" style="border-left-color:var(--tertiary)">
+        <strong style="color:#A08B68">Your own wording</strong>
+        This letter carries wording that was edited here. It no longer follows
+        the approved form, so a change to that form will not reach it.
+      </div>
+    @elseif($bodySource === \App\Services\LetterText::FORM)
+      <div class="note">
+        <strong>From the approved form</strong>
+        Taken from <code>{{ $bodyFile }}</code>, the City's approved stationery for
+        {{ $typeName }}. Edit it and this letter keeps what you write; leave it and
+        it follows the form.
+      </div>
+    @else
+      <div class="note">
+        <strong>From the standard clauses</strong>
+        {{ $typeName }} has no approved form for this letter yet, so the wording is
+        the unit's standard clauses. Edit it and this letter keeps what you write.
+      </div>
+    @endif
+
+    <label for="letter_body">Body &mdash; one paragraph per block, separated by a blank line</label>
+    <textarea name="letter_body" id="letter_body" rows="18" class="l-body"
+      >{{ old('letter_body', $bodyText) }}</textarea>
+
+    {{--
+      What each marker will become, with the value this letter actually
+      carries. An officer editing wording needs to know that ${premises}
+      is not a typo and what it will print as - and a paragraph whose
+      marker has no value is left out of the letter rather than printed
+      with a gap, so the blanks matter.
+    --}}
+    <details class="l-facts">
+      <summary>Markers you can use &mdash; {{ count($bodyFacts) }} facts from this inspection</summary>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th style="width:190px">Marker</th><th>Prints as</th></tr></thead>
+          <tbody>
+            @foreach($bodyFacts as $name => $value)
+              <tr>
+                <td><code>${{ '{' . $name . '}' }}</code></td>
+                <td>
+                  @if(filled($value))
+                    {{ \Illuminate\Support\Str::limit($value, 90) }}
+                  @else
+                    <em style="color:#8D6E63">not recorded &mdash; a paragraph using it is left out</em>
+                  @endif
+                </td>
+              </tr>
+            @endforeach
+            <tr>
+              <td><code>${{ '{recommendations}' }}</code></td>
+              <td>The inspector's own list, as its own block. On a line of its own.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+
+    @if($bodySource === \App\Services\LetterText::STORED)
+      <div style="margin-top:14px">
+        <button type="submit" name="body_action" value="restore" class="btn btn-ghost"
+                onclick="return confirm('Discard your wording and go back to the approved form?')">
+          Restore the approved wording
+        </button>
+      </div>
+    @endif
+  </section>
+  @endif
+
   <div class="save-bar">
     <div class="sb-note">The letter is drafted in Kinyarwanda using the unit's standard wording.
       Review the generated document before submitting it for verification.</div>
@@ -143,6 +279,15 @@
   var deadline = document.getElementById('deadline');
   var prior = document.getElementById('prior-block');
 
+  /* The amount in words is asked for on a notice of fine and on nothing
+     else, so the block is shown for that one letter type. */
+  var fine = document.getElementById('fine-block');
+
+  function show(type) {
+    prior.style.display = (type === 'enforcement') ? 'none' : '';
+    fine.style.display  = (type === 'fine') ? '' : 'none';
+  }
+
   document.querySelectorAll('input[name=letter_type]').forEach(function (r) {
     r.addEventListener('change', function () {
       if (!subject.value || subject.dataset.auto !== 'no') {
@@ -150,7 +295,7 @@
         subject.dataset.auto = 'yes';
       }
       if (r.dataset.deadline && r.dataset.deadline !== '0') deadline.value = r.dataset.deadline;
-      prior.style.display = (r.value === 'enforcement') ? 'none' : '';
+      show(r.value);
     });
   });
 
@@ -159,7 +304,9 @@
   var checked = document.querySelector('input[name=letter_type]:checked');
   if (checked) {
     if (!subject.value) subject.value = checked.dataset.subject;
-    prior.style.display = (checked.value === 'enforcement') ? 'none' : '';
+    show(checked.value);
+  } else {
+    fine.style.display = 'none';
   }
 })();
 </script>
@@ -185,6 +332,13 @@
               font-weight:600;letter-spacing:.4px;text-transform:uppercase}
   .form-state.ok{color:var(--success,#2E7D32)}
   .form-state.gap{color:#8D6E63}
+  .l-body{width:100%;min-height:300px;font-family:var(--f-body);font-size:14.5px;
+           line-height:1.8;padding:14px;border:1px solid var(--border);resize:vertical}
+  .l-facts{margin-top:16px;border:1px solid var(--border)}
+  .l-facts summary{cursor:pointer;padding:11px 14px;font-family:var(--f-head);font-size:12px;
+           font-weight:600;letter-spacing:.4px;text-transform:uppercase;color:var(--tertiary);
+           background:var(--canvas)}
+  .l-facts code{font-size:12.5px;background:var(--canvas);padding:1px 5px}
   .fgrid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
   .fgrid .f2{grid-column:span 2}
   @media(max-width:660px){.fgrid .f2{grid-column:span 1}}

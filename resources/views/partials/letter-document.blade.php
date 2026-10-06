@@ -55,7 +55,7 @@
        out in the body rather than an annex. --}}
   @forelse($body['paragraphs'] as $paragraph)
     @if(! empty($paragraph['list']))
-      <ol class="l-reqs"{!! $s('margin:0 0 10pt 20pt;line-height:1.8') !!}>
+      <ol class="l-reqs"{!! $s('margin:0 0 10pt 20pt;line-height:1.8;text-align:left') !!}>
         @foreach($paragraph['list'] as $line)<li>{{ $line }}</li>@endforeach
       </ol>
     @elseif(filled($paragraph['text'] ?? null))

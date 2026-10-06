@@ -4,8 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\Inspection;
-use App\Services\LetterBody;
+use App\Services\LetterFile;
 use App\Services\LetterTemplates;
+use App\Services\LetterText;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -62,7 +63,7 @@ class LetterController extends Controller
                 'prior_reference' => $data['prior_reference'] ?? null,
                 'prior_date'      => $data['prior_date'] ?? null,
                 'reply_date'      => $data['reply_date'] ?? null,
-                'body_html'       => $data['body_html'] ?? null,
+                'fine_amount_words' => $data['fine_amount_words'] ?? null,
                 'created_by'      => auth()->id(),
                 'current_holder_id' => auth()->id(),
             ]);
@@ -111,10 +112,40 @@ class LetterController extends Controller
             'prior_reference' => $data['prior_reference'] ?? null,
             'prior_date'      => $data['prior_date'] ?? null,
             'reply_date'      => $data['reply_date'] ?? null,
-            'body_html'       => $data['body_html'] ?? null,
+            'fine_amount_words' => $data['fine_amount_words'] ?? null,
+            'letter_body'     => $this->bodyFrom($request, $letter),
         ])->save();
 
-        return redirect()->route('letter.show', $letter)->with('status', 'Letter updated.');
+        return redirect()->route('letter.show', $letter)
+            ->with('status', 'Letter updated. What you have read here is what will print.');
+    }
+
+    /**
+     * The wording to store, or null to go on following the form.
+     *
+     * Submitting the form unchanged must not freeze the letter: an officer
+     * who only corrected the deadline should still get the approved wording
+     * if the unit revises it. So the body is stored only once it differs
+     * from whatever default was shown - and "Restore the approved wording"
+     * clears it again.
+     */
+    private function bodyFrom(Request $request, Document $letter): ?string
+    {
+        if ($request->input('body_action') === 'restore') {
+            return null;
+        }
+
+        $submitted = trim((string) $request->input('letter_body', ''));
+
+        if ($submitted === '') {
+            return null;
+        }
+
+        $normalise = fn (string $t) => LetterText::join(LetterText::split($t));
+
+        return $normalise($submitted) === $normalise(LetterText::startingDraft($letter))
+            ? null
+            : $normalise($submitted);
     }
 
     public function show(Document $letter)
@@ -135,33 +166,118 @@ class LetterController extends Controller
      *
      * Where the inspection type has an approved .docx, that file is served:
      * it is the City's own stationery and the paper form the unit has
-     * agreed. Where it has not been supplied yet, the letter is written out
-     * as Word from the same assembly the screen shows, so an officer is
-     * never left with nothing - and never handed another premises' wording
-     * in its place.
+     * agreed. So is a file the officer imported, which is the letter as it
+     * stands. Where neither applies, the letter is written out as Word
+     * from the same assembly the screen shows, so an officer is never left
+     * with nothing - and never handed another premises' wording instead.
+     *
+     * Either way the file is now held rather than rebuilt and discarded on
+     * each download: App\Services\LetterFile writes it, keeps it under
+     * storage/app/private/letters, and writes it again whenever the letter
+     * or the form behind it changes.
      */
     public function word(Document $letter)
     {
         abort_unless(auth()->user()->can('view', $letter), 403);
 
-        if (LetterTemplates::hasFor($letter)) {
+        if (LetterFile::isImported($letter) || LetterTemplates::hasFor($letter)) {
             return redirect()->route('letter.docx', $letter);
         }
 
-        $letter->loadMissing(['inspection.entity.upis', 'inspection.answers.item', 'signatures']);
+        /* A letter the unit has supplied no wording for is pending, and
+           nothing is written in its place. The platform could fall back on
+           its standard clauses - it used to - but those are a fire-safety
+           enforcement notice, and serving them as a road closure order
+           would put wording on City stationery, over the Chief Inspector's
+           name, that nobody at the unit has approved. The refusal names
+           both the letter and the inspection type. */
+        if ($refusal = LetterTemplates::refusalFor($letter)) {
+            abort(422, $refusal);
+        }
 
-        $body = LetterBody::for($letter);
+        $path = LetterFile::ensure($letter);
 
-        $name = 'Ibaruwa-'
-              . preg_replace('/[^A-Za-z0-9]+/', '-', $letter->inspection?->entity?->name ?: 'letter')
-              . '-' . ($letter->reference_number ?: 'draft') . '.doc';
-
-        $html = view('letter.word', ['letter' => $letter, 'body' => $body])->render();
-
-        return response($html, 200, [
+        /* Served inline, as it always has been: this file is Word's own
+           HTML rather than a .docx, and it carries the letterhead and the
+           signature image that a document assembled from parts would
+           lose. Word opens it as a document. */
+        return response(file_get_contents($path), 200, [
             'Content-Type'        => 'application/msword; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="' . $name . '"',
+            'Content-Disposition' => 'attachment; filename="'
+                                     . LetterFile::downloadName($letter) . '"',
         ]);
+    }
+
+    /* ==============================================================
+       A letter the unit wrote in Word
+       ============================================================== */
+
+    /**
+     * Take the officer's own file as this letter.
+     *
+     * The approved forms cover the letters the unit writes often. They do
+     * not cover every letter it has to write, and an officer who had to
+     * write one outside the platform previously had nowhere to put it:
+     * the letter lived in Word, on a laptop, outside the approval chain
+     * and outside the registry.
+     *
+     * So a file may be imported, and it then is the letter - nothing
+     * regenerates it and nothing overwrites it. What it does not do is
+     * shorten the chain: the letter still goes to the Director, the Senior
+     * Inspector and the Chief, and the reviewers are told plainly that the
+     * wording in front of them is the officer's rather than the unit's
+     * approved form. That is what the reason is for, and why it is asked
+     * for rather than offered.
+     *
+     * Open to the officers who conducted the inspection, which is the same
+     * authority that lets them draft and edit the letter at all.
+     */
+    public function import(Request $request, Document $letter)
+    {
+        abort_unless($letter->isEditable(), 422, 'This letter can no longer be changed.');
+        abort_unless(auth()->user()->can('update', $letter), 403);
+
+        $inspection = Inspection::find($letter->inspection_id);
+
+        abort_unless($inspection && $inspection->conductedBy(auth()->user()), 403,
+            'A letter may only be imported by an officer who conducted the inspection.');
+
+        $data = $request->validate([
+            'letter_file'   => ['required', 'file', 'mimes:' . implode(',', LetterFile::ACCEPTS), 'max:20480'],
+            'import_reason' => ['required', 'string', 'min:5', 'max:500'],
+        ], [
+            'letter_file.mimes'      => 'A letter must be imported as a Word document (.docx or .doc).',
+            'import_reason.required' => 'Please say why this letter is being imported rather than '
+                                        . 'drafted from the approved form. The reviewers read it.',
+        ]);
+
+        LetterFile::import($letter, $request->file('letter_file'), $data['import_reason']);
+
+        return redirect()->route('letter.show', $letter)
+            ->with('status', 'Imported. This file is now the letter, and it is what '
+                           . 'the reviewers will read and what will print.');
+    }
+
+    /**
+     * Give the imported file up and go back to the letter the platform
+     * writes - the approved form where there is one, the clauses where
+     * there is not.
+     */
+    public function discardImport(Document $letter)
+    {
+        abort_unless($letter->isEditable(), 422, 'This letter can no longer be changed.');
+        abort_unless(auth()->user()->can('update', $letter), 403);
+
+        $inspection = Inspection::find($letter->inspection_id);
+
+        abort_unless($inspection && $inspection->conductedBy(auth()->user()), 403,
+            'This letter may only be changed by an officer who conducted the inspection.');
+
+        LetterFile::discard($letter);
+
+        return redirect()->route('letter.show', $letter)
+            ->with('status', 'The imported file has been given up. This letter is '
+                           . 'written from the approved wording again.');
     }
 
     /**
@@ -187,6 +303,16 @@ class LetterController extends Controller
             'available'   => LetterTemplates::availableFor($typeCode),
             'outstanding' => LetterTemplates::outstandingFor($typeCode),
             'action'      => $action,
+
+            /* The wording, for the screen that edits it. Only an existing
+               letter has one: the body depends on which letter it is, and
+               that is chosen on this same form. */
+            'bodySource'  => $letter ? LetterText::sourceOf($letter) : null,
+            'bodyText'    => $letter ? LetterText::join(LetterText::rawFor($letter)) : '',
+            'bodyFacts'   => $letter ? LetterText::facts($letter) : [],
+            'bodyFile'    => $letter
+                ? LetterTemplates::fileFor($typeCode, $letter->letter_type)
+                : null,
         ];
     }
 
@@ -197,10 +323,18 @@ class LetterController extends Controller
             'subject'         => ['required', 'string', 'max:255'],
             'salutation'      => ['required', 'in:male,female,company'],
             'deadline_days'   => ['nullable', 'integer', 'min:1', 'max:365'],
+
+            /* The fine written out in words, which the unit's building fine
+               notice prints beside the figures. The officer writes it: the
+               platform does not render numbers into Kinyarwanda, because
+               getting the grammar slightly wrong would mis-state a sum on a
+               signed notice nobody would think to check. */
+            'fine_amount_words' => ['nullable', 'string', 'max:255'],
             'prior_reference' => ['nullable', 'string', 'max:60'],
             'prior_date'      => ['nullable', 'date'],
             'reply_date'      => ['nullable', 'date'],
-            'body_html'       => ['nullable', 'string'],
+            'letter_body'     => ['nullable', 'string', 'max:40000'],
+            'body_action'     => ['nullable', 'in:restore'],
         ]);
     }
 }
