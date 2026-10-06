@@ -238,22 +238,18 @@ class ConstructionLetterTest extends TestCase
     }
 
     /**
-     * Every fault found, by number and in Kinyarwanda.
-     *
-     * The unit's template names three; a letter names what was found. And
-     * it names them in Kinyarwanda, because the letter is in Kinyarwanda -
-     * which is what the title_rw column is for.
-     */
-    /**
-     * Every fault found, by number and in Kinyarwanda.
+     * Every fault found, by number and by name.
      *
      * The unit's form words this with the numbers in one place and the
      * names in another, so the letter reads "amakosa nomero: 9, 14 no 20:"
-     * and then the three names. The transcribed wording paired them,
-     * "9: name no 14: name". Both name every fault found, in Kinyarwanda;
-     * the form's sentence is the unit's and is left as they wrote it.
+     * and then the three names.
+     *
+     * Named in English, at the unit's instruction. The letter around it is
+     * Kinyarwanda and these names were too, but a fault is a legal
+     * classification out of the Building Code and the unit cites it by the
+     * name the Code gives it.
      */
-    public function test_it_names_every_fault_found_in_kinyarwanda(): void
+    public function test_it_names_every_fault_found_in_english(): void
     {
         $text = LetterBody::for($this->letter(['9', '14', '20']))['text'];
 
@@ -263,11 +259,8 @@ class ConstructionLetterTest extends TestCase
             $this->assertStringContainsString($code, $text,
                 "fault {$code} must be named by its number");
 
-            $this->assertStringContainsString($fault->title_rw, $text,
-                "fault {$code} must be named in Kinyarwanda");
-
-            $this->assertStringNotContainsString($fault->title, $text,
-                'the English name does not belong on a Kinyarwanda letter');
+            $this->assertStringContainsString($fault->title, $text,
+                "fault {$code} must be named by the name the Code gives it");
         }
     }
 
@@ -276,11 +269,11 @@ class ConstructionLetterTest extends TestCase
         $text = LetterBody::for($this->letter(['20']))['text'];
 
         $this->assertStringContainsString(
-            Fault::where('code', '20')->value('title_rw'), $text
+            Fault::where('code', '20')->value('title'), $text
         );
 
         $this->assertStringNotContainsString(
-            Fault::where('code', '9')->value('title_rw'), $text,
+            Fault::where('code', '9')->value('title'), $text,
             'a fault that was not recorded must not be cited'
         );
     }
@@ -605,7 +598,7 @@ class ConstructionLetterTest extends TestCase
         $export = $this->exportedXml($letter);
 
         foreach (['9', '14'] as $code) {
-            $named = Fault::where('code', $code)->value('title_rw');
+            $named = Fault::where('code', $code)->value('title');
 
             $this->assertStringContainsString($named, $screen);
             $this->assertStringContainsString($named, $export);

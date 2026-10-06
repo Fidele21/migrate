@@ -57,8 +57,15 @@ final class LetterBody
 
             'place_date' => 'Kigali, ku wa ' . $fields['date'],
 
+            /* The salutation the officer chose, not a fixed one. This
+               read "Bwana/Madamu" on every letter however the drafting
+               form was answered, so a notice addressed to a named woman
+               was headed to "Bwana/Madamu" while the filled .docx beside
+               it - which does fill ${salutation} - said "Madamu". The
+               screen and the file now address the same person the same
+               way. */
             'addressee' => array_values(array_filter([
-                'Bwana/Madamu ' . $fields['owner'],
+                trim($fields['salutation'] . ' ' . $fields['owner']),
                 'Tel: ' . $fields['tel'],
                 'KIGALI',
             ])),

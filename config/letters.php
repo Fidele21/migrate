@@ -386,10 +386,22 @@ return [
         ],
     ],
 
+    /*
+    | The salutation is a word, not a punctuated line.
+    |
+    | These carried their own semicolon, which read correctly on the line
+    | above the body and nowhere else. The forms also use ${salutation} in
+    | the address block - "${salutation} ${owner}" - so an envelope line
+    | came out as "Bwana/Madamu; MURERWA ANNET", and a form writing
+    | "${salutation};" on the salutation line printed it twice over.
+    |
+    | Punctuation belongs to the place the word is used, so the word is
+    | kept plain here and nothing has to strip it back off.
+    */
     'salutation' => [
-        'male'    => 'Bwana;',
-        'female'  => 'Madamu;',
-        'company' => 'Bwana/Madamu;',
+        'male'    => 'Bwana',
+        'female'  => 'Madamu',
+        'company' => 'Bwana/Madamu',
     ],
 
     /* ----------------------------------------------------------

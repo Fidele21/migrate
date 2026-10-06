@@ -262,17 +262,25 @@ class LetterFileTest extends TestCase
         $this->assertStringContainsString('iminsi irindwi (7)', $text);
     }
 
-    /** The salutation prints once, not twice. */
-    public function test_a_form_that_punctuates_its_own_salutation_does_not_double_it(): void
+    /**
+     * The salutation is a word, and carries no punctuation of its own.
+     *
+     * It used to be configured as "Bwana/Madamu;" - correct on the line
+     * above the body and wrong everywhere else. The forms also use
+     * ${salutation} in the address block, so an envelope line came out as
+     * "Bwana/Madamu; MURERWA ANNET", and a form writing "${salutation};"
+     * printed the semicolon twice. The unit asked for it gone.
+     */
+    public function test_the_salutation_carries_no_punctuation(): void
     {
         $text = $this->textOf(
             $letter = $this->fineLetter(),
             LetterFile::ensure($letter)
         );
 
-        $this->assertStringContainsString('Bwana/Madamu;', $text);
-        $this->assertStringNotContainsString('Bwana/Madamu;;', $text,
-            'the form writes "${salutation};" and the value already ends in one');
+        $this->assertStringContainsString('Bwana/Madamu', $text);
+        $this->assertStringNotContainsString('Bwana/Madamu;', $text,
+            'the salutation must print without a semicolon');
     }
 
     /**

@@ -72,7 +72,7 @@
        words of a numbered line across the page to meet a right margin
        that is not there reads as a mistake. The filled .docx sets the
        same paragraph left for the same reason - see LetterDocx::layout. */
-    .l-reqs li { margin-bottom: 5pt; text-align: left; }
+    .l-reqs .l-req { margin-bottom: 5pt; text-align: left; }
 
     /* Each .page is a sheet: the second one starts a new page in Word. */
     .page + .page { page-break-before: always; }

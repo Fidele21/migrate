@@ -70,8 +70,14 @@
 
   <div class="head-actions">
     {{-- Straight to the letter's own form. It used to go to the general
-         editor, which turned round and redirected here anyway. --}}
-    @if($letter->isEditable() && auth()->user()->can('update', $letter))
+         editor, which turned round and redirected here anyway.
+
+         Offered to the reviewer holding the letter as well as to the
+         officers who drafted it: a Director who finds a wrong deadline
+         should be able to correct it rather than send the whole letter
+         back down the chain for one line. --}}
+    @if(($letter->isEditable() && auth()->user()->can('update', $letter))
+        || $letter->mayBeEditedBy(auth()->user()))
       <a href="{{ route('letter.edit', $letter) }}" class="btn btn-primary">Edit</a>
     @endif
 
@@ -106,6 +112,11 @@
     <button onclick="window.print()" class="btn btn-ghost">Print</button>
 
     @if($inspection)
+      {{-- The report the letter rests on. A letter states findings and the
+           signed report is what evidences them, so the reviewer about to
+           sign it can read the evidence without going looking for it. --}}
+      <a href="{{ route('inspection.preview', $inspection) }}" target="_blank"
+         class="btn btn-ghost">Report (PDF)</a>
       <a href="{{ route('inspection.show', $inspection) }}" class="btn btn-ghost">Inspection</a>
     @endif
   </div>
@@ -127,7 +138,12 @@
       @case($D::PENDING_SENIOR)   with the Senior Inspector at the CoK office. @break
       @case($D::PENDING_CHIEF)    awaiting the Chief Inspector's signature. @break
     @endswitch
-    It cannot be edited or resubmitted until it is approved or returned to you.
+    @if($letter->mayBeEditedBy(auth()->user()))
+      It is with you: correct it here if the change is small, or return it
+      with a reason if the inspector needs to answer for it.
+    @else
+      It cannot be edited or resubmitted until it is approved or returned to you.
+    @endif
   </div>
 
 @elseif($letter->status === $D::APPROVED)
@@ -487,7 +503,8 @@
   .l-salut{margin-bottom:18px}
   .l-body{text-align:justify;margin-bottom:16px}
   .l-reqs{margin:0 0 16px 20px;line-height:1.8}
-  .l-reqs li{margin-bottom:6px}
+  /* The inspector numbers their own lines; nothing is added here. */
+  .l-reqs .l-req{margin-bottom:6px}
   .l-closing{margin:22px 0 40px}
   .l-sig{margin-bottom:34px;line-height:1.5}
   .sig-img{display:block;height:56px;margin-bottom:4px}

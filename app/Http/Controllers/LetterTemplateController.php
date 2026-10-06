@@ -165,7 +165,7 @@ class LetterTemplateController extends Controller
                this at all: it always printed "Bwana;" regardless of what
                was chosen, because the field was never wired to the
                document. */
-            'salutation' => data_get($cfg, 'salutation.' . ($letter->salutation ?? 'company'), 'Bwana/Madamu;'),
+            'salutation' => data_get($cfg, 'salutation.' . ($letter->salutation ?? 'company'), 'Bwana/Madamu'),
 
             'subject'    => $letter->subject ?: data_get($cfg, "types.{$letter->letter_type}.subject", ''),
 
@@ -242,6 +242,13 @@ class LetterTemplateController extends Controller
      * Joined the way the letter reads them - "9 no 14" - rather than as a
      * list, because they are being put into the middle of a Kinyarwanda
      * sentence the unit wrote.
+     *
+     * Named in English, at the unit's instruction. The schedule carries
+     * both a Kinyarwanda title and an English one, and the letters used
+     * the Kinyarwanda because the letter around it is in Kinyarwanda - but
+     * a fault is a legal classification out of the Building Code, and the
+     * unit cites it by the name the Code gives it. The ${fault_name} their
+     * forms ask for is that name.
      */
     private static function faultsOf(?Inspection $inspection, string $part): string
     {
@@ -254,7 +261,7 @@ class LetterTemplateController extends Controller
         return $faults
             ->map(fn ($f) => $part === 'code'
                 ? trim((string) $f->fault?->code)
-                : trim((string) $f->fault?->nameInKinyarwanda()))
+                : trim((string) $f->fault?->title))
             ->filter()
             ->join(', ', ' no ');
     }

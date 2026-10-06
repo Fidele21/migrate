@@ -172,6 +172,68 @@ class Document extends Model
         return in_array($this->status, [self::DRAFT, self::RETURNED], true);
     }
 
+    /**
+     * Is this person the reviewer the document is currently waiting on?
+     *
+     * Read off the transition table rather than listed again, so there is
+     * one statement of who holds a document at each stage. Moving it
+     * forward is what counts: returning it for revision is something any
+     * reviewer may do and is not a claim to be holding it.
+     *
+     * The Mayors are the exception the table cannot express. A closure
+     * notice awaiting signature is approved on a permission of its own -
+     * permanent is the Lord Mayor's, temporary the Vice Mayor's - so that
+     * is asked separately.
+     */
+    public function reviewerMayAct(?User $user): bool
+    {
+        if (! $user || ! $user->is_active || ! $this->isAwaitingReview()) {
+            return false;
+        }
+
+        if (! $user->coversDistrict($this->district_id)) {
+            return false;
+        }
+
+        foreach (self::transitions()[$this->status] ?? [] as $to => $permission) {
+            if ($to !== self::RETURNED && $user->can($permission)) {
+                return true;
+            }
+        }
+
+        return $this->status === self::PENDING_CHIEF
+            && $this->isClosureLetter()
+            && $user->can($this->closureApprovalPermission());
+    }
+
+    /**
+     * May this person change the wording as it stands today?
+     *
+     * A letter used to be editable by its drafter and by nobody else, and
+     * only while it was a draft or had been returned. So a Director who
+     * found a wrong deadline had one move available: send the whole letter
+     * back down the chain, wait for the inspector to retype one line, and
+     * wait for it to climb again - for a correction they were about to
+     * sign off anyway.
+     *
+     * The reviewer holding it may now correct it where it stands. They
+     * may still return it, and should where the fault is the inspector's
+     * to answer for; this is for the small corrections that do not need a
+     * journey. Every edit is the same single body the screen, the review
+     * and the export all read, so there is no version to reconcile.
+     *
+     * Approved and issued letters are not covered: a signature that does
+     * not fix the content is not a signature.
+     */
+    public function mayBeEditedBy(?User $user): bool
+    {
+        if (! $user || $this->sealed_at || $this->isFrozen()) {
+            return false;
+        }
+
+        return $this->reviewerMayAct($user);
+    }
+
     /** Approved and issued documents are frozen for legal reasons. */
     public function isFrozen(): bool
     {

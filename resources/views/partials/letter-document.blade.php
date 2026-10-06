@@ -55,9 +55,17 @@
        out in the body rather than an annex. --}}
   @forelse($body['paragraphs'] as $paragraph)
     @if(! empty($paragraph['list']))
-      <ol class="l-reqs"{!! $s('margin:0 0 10pt 20pt;line-height:1.8;text-align:left') !!}>
-        @foreach($paragraph['list'] as $line)<li>{{ $line }}</li>@endforeach
-      </ol>
+      {{-- The inspector's own lines, set down as they wrote them.
+
+           This was an <ol>, which numbered them - and the inspector
+           numbers them too, so the letter went out reading "1. 1. TO STOP
+           ACTIVITIES". The numbering in these lines is theirs, whether
+           they used numbers, letters, dashes or nothing at all, and it is
+           not the platform's business to add a second scheme on top of
+           it. --}}
+      <div class="l-reqs"{!! $s('margin:0 0 10pt 20pt;line-height:1.8;text-align:left') !!}>
+        @foreach($paragraph['list'] as $line)<div class="l-req"{!! $s('margin:0 0 5pt') !!}>{{ $line }}</div>@endforeach
+      </div>
     @elseif(filled($paragraph['text'] ?? null))
       <p class="l-body"{!! $s('text-align:justify;margin:0 0 10pt') !!}>{{ $paragraph['text'] }}</p>
     @endif
@@ -110,9 +118,10 @@
     {{ $body['annex']['title'] }}
   </div>
 
-  <ol class="l-reqs"{!! $s('margin:0 0 0 20pt;line-height:1.8') !!}>
-    @foreach($body['annex']['lines'] as $line)<li>{{ $line }}</li>@endforeach
-  </ol>
+  {{-- Numbered by the inspector if at all, never by the annex. --}}
+  <div class="l-reqs"{!! $s('margin:0 0 0 20pt;line-height:1.8') !!}>
+    @foreach($body['annex']['lines'] as $line)<div class="l-req"{!! $s('margin:0 0 5pt') !!}>{{ $line }}</div>@endforeach
+  </div>
 
   <div class="l-footer">
     Umujyi wa Kigali B.P. 3527 Kigali&nbsp;|&nbsp;Hotline: 3260&nbsp;|&nbsp;Info@kigalicity.gov.rw&nbsp;|&nbsp;www.kigalicity.gov.rw

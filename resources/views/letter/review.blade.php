@@ -58,7 +58,19 @@
        style="font-weight:700">
       &#128196; {{ $body['template']['ready'] ? 'Open Official Letter (Word)' : 'Open Letter (Word)' }}
     </a>
+    {{-- The report the letter rests on, as it will be read: a letter
+         states findings and the signed report is what evidences them, so
+         whoever is about to sign this can read the evidence without going
+         looking for it. --}}
+    <a href="{{ route('inspection.preview', $inspection) }}" target="_blank"
+       class="btn btn-ghost">Report (PDF)</a>
     <a href="{{ route('inspection.word', $inspection) }}" class="btn btn-ghost">Report (Word)</a>
+
+    {{-- A reviewer holding the letter may correct it here rather than
+         send it back down the chain for one line. --}}
+    @if($letter->mayBeEditedBy(auth()->user()))
+      <a href="{{ route('letter.edit', $letter) }}" class="btn btn-primary">Edit the wording</a>
+    @endif
   </div>
 </div>
 

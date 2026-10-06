@@ -126,15 +126,47 @@ class LetterController extends Controller
             . 'inspection, or by the Director of Inspection for its district.');
     }
 
+    /**
+     * Who may change the wording, and when.
+     *
+     * Two kinds of person, asked in one place because edit() and update()
+     * were asking separately.
+     *
+     * The officers who conducted the inspection, while the letter is
+     * theirs - a draft, or one returned to them.
+     *
+     * And the reviewer the letter is currently waiting on. A Director who
+     * found a wrong deadline previously had one move available: send the
+     * whole letter back down the chain, wait for the inspector to retype
+     * one line, and wait for it to climb again - for a correction they
+     * were about to sign off anyway. They may correct it where it stands
+     * now. Returning it is still there, and is still the right move where
+     * the fault is the inspector's to answer for.
+     *
+     * An approved or issued letter is nobody's to change. A signature that
+     * does not fix the content is not a signature.
+     */
+    private function assertMayEdit(Document $letter): void
+    {
+        $user = auth()->user();
+
+        if ($letter->mayBeEditedBy($user)) {
+            return;
+        }
+
+        abort_unless($letter->isEditable(), 422, 'This letter can no longer be edited.');
+        abort_unless($user->can('update', $letter), 403);
+
+        abort_unless($letter->inspection?->conductedBy($user), 403,
+            'This letter may be changed by an officer who conducted the inspection, '
+            . 'or by the reviewer it is currently with.');
+    }
+
     public function edit(Document $letter)
     {
-        abort_unless($letter->isEditable(), 422, 'This letter can no longer be edited.');
-        abort_unless(auth()->user()->can('update', $letter), 403);
+        $this->assertMayEdit($letter);
 
         $inspection = Inspection::with(['entity.upis', 'answers.item'])->find($letter->inspection_id);
-
-        abort_unless($inspection && $inspection->conductedBy(auth()->user()), 403,
-            'This letter may only be edited by an officer who conducted the inspection.');
 
         $failed = $inspection?->answers->where('status', 'no')
             ->map(fn ($a) => $a->item?->label)->filter()->values() ?? collect();
@@ -144,13 +176,7 @@ class LetterController extends Controller
 
     public function update(Request $request, Document $letter)
     {
-        abort_unless($letter->isEditable(), 422, 'This letter can no longer be edited.');
-        abort_unless(auth()->user()->can('update', $letter), 403);
-
-        $inspection = Inspection::find($letter->inspection_id);
-
-        abort_unless($inspection && $inspection->conductedBy(auth()->user()), 403,
-            'This letter may only be edited by an officer who conducted the inspection.');
+        $this->assertMayEdit($letter);
 
         $data = $this->validated($request);
 
