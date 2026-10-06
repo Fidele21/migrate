@@ -107,12 +107,22 @@
          proposal from the faults, and editing it adjusts the figure. A
          second way in would let an officer raise a duplicate. --}}
 
-    {{-- A letter states findings; the sealed report evidences them. --}}
-    @can('document.draft')
-      @if($inspection->status === 'completed' && $mine && $sealed)
-        <a href="{{ route('letter.create', $inspection) }}" class="btn btn-primary">Draft Letter</a>
-      @endif
-    @endcan
+    {{--
+      A letter states findings; the sealed report evidences them.
+
+      The rule is asked of the inspection rather than spelled out here, so
+      the button and the controller behind it cannot disagree - they did,
+      and the controller was the looser of the two. It now also covers the
+      Director of Inspection, who may write a letter for their district,
+      and closes once a letter has been served.
+    --}}
+    @if($inspection->letterMayBeDraftedBy(auth()->user()))
+      <a href="{{ route('letter.create', $inspection) }}" class="btn btn-primary">Draft Letter</a>
+    @elseif($served = $inspection->servedLetter())
+      <span class="pill good" title="Served {{ $served->dispatched_at?->format('j F Y') }}">
+        Letter served
+      </span>
+    @endif
 
     @if(count($history) > 1)
       <a href="{{ route('inspection.show', $history->firstWhere('visit_number', $inspection->visit_number - 1) ?? $inspection) }}"

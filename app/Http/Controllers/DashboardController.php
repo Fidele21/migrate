@@ -57,7 +57,10 @@ class DashboardController extends Controller
     {
         $scope = $user->isCityWide() ? [] : ['district' => $user->district?->name];
 
-        $mine = Inspection::where('inspector_id', $user->id);
+        /* The work this officer was on, not the work their account typed
+           in - the same rule the tiles and My Box use. See
+           Inspection::scopeConductedBy. */
+        $mine = Inspection::forOfficer($user);
 
         /* Counted through the same queries the tiles now link to, so a tile
            reading 2 cannot open a list of 3. See MyWork. */

@@ -24,7 +24,7 @@ class MyWork
     public const SETS = [
         'drafts' => [
             'label'   => 'My drafts',
-            'heading' => 'Inspections you have started but not completed',
+            'heading' => 'Inspections you were on that are not yet completed',
             'empty'   => 'You have no inspections in progress.',
         ],
         'returned' => [
@@ -39,12 +39,12 @@ class MyWork
         ],
         'month' => [
             'label'   => 'Completed this month',
-            'heading' => 'Inspections you completed this month',
+            'heading' => 'Inspections you were on that were completed this month',
             'empty'   => 'You have completed no inspections this month.',
         ],
         'completed' => [
             'label'   => 'Completed in total',
-            'heading' => 'Every inspection you have completed',
+            'heading' => 'Every inspection you were on that has been completed',
             'empty'   => 'You have completed no inspections yet.',
         ],
     ];
@@ -96,10 +96,19 @@ class MyWork
             : $query->with('entity')->orderByDesc('updated_at');
     }
 
-    /** An officer's own inspections. Theirs alone: this is a personal view. */
+    /**
+     * The inspections this officer carried out.
+     *
+     * Work they were on, not work their account happened to type in. This
+     * asked for inspector_id alone, so two officers who inspected a
+     * premises together saw one count each of one and the same visit
+     * counted for whoever reached the form first - while both were
+     * entitled to edit it and both were asked to sign the report. A visit
+     * belongs to the officers who made it.
+     */
     private function inspections(User $user)
     {
-        return Inspection::where('inspector_id', $user->id);
+        return Inspection::forOfficer($user);
     }
 
     /**

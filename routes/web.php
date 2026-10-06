@@ -11,6 +11,7 @@ use App\Http\Controllers\FineController;
 use App\Http\Controllers\FineImportController;
 use App\Http\Controllers\FineExportController;
 use App\Http\Controllers\InspectionController;
+use App\Http\Controllers\InspectionPhotoController;
 use App\Http\Controllers\InspectionTypeController;
 use App\Http\Controllers\LetterController;
 use App\Http\Controllers\LetterTemplateController;
@@ -111,6 +112,13 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/inspections/{inspection}',      [InspectionController::class, 'show'])->name('inspection.show');
     Route::get('/inspections/{inspection}/edit', [InspectionController::class, 'edit'])->name('inspection.edit');
     Route::get('/inspections/{inspection}/word', [InspectionController::class, 'word'])->name('inspection.word');
+
+    /* A photograph is evidence and is served through the application, never
+       off the public disk: the request is checked against the district and
+       the inspection team before any bytes are sent. It was a public file,
+       openable by anybody holding the address. */
+    Route::get('/inspections/{inspection}/photos/{photo}',
+        [InspectionPhotoController::class, 'show'])->name('inspection.photo');
     /* The report as it will be signed, so an officer signs what they read. */
     Route::get('/inspections/{inspection}/report.pdf', [InspectionController::class, 'preview'])->name('inspection.preview');
 

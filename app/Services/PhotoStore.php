@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\InspectionPhoto;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 
@@ -41,6 +42,17 @@ class PhotoStore
     /**
      * Store an uploaded photograph, compressed, and report what happened.
      *
+     * Written to the private disk - storage/app/private - because an
+     * inspection photograph is evidence. These went to the public disk,
+     * which the web server reads straight off the filesystem, so anybody
+     * holding the address could open one without signing in. They are
+     * served by InspectionPhotoController now, which asks who is looking
+     * before sending any bytes.
+     *
+     * The stored path keeps its shape - inspections/{id}/{file} - so a
+     * photograph taken before this change is still found where it is. See
+     * InspectionPhoto::disk().
+     *
      * @return array{path: string, bytes: int, original_bytes: int, compressed: bool}
      */
     public function store(UploadedFile $file, string $directory): array
@@ -52,7 +64,7 @@ class PhotoStore
             /* Not an image GD can work with, or too large to process safely.
                Kept as it arrived: an uncompressed photograph is worth more
                than no photograph. */
-            $path = $file->store($directory, 'public');
+            $path = $file->store($directory, InspectionPhoto::PRIVATE_DISK);
 
             return [
                 'path'           => $path,
@@ -63,7 +75,7 @@ class PhotoStore
         }
 
         $path = $directory . '/' . uniqid('', true) . '.jpg';
-        Storage::disk('public')->put($path, $compressed);
+        Storage::disk(InspectionPhoto::PRIVATE_DISK)->put($path, $compressed);
 
         return [
             'path'           => $path,

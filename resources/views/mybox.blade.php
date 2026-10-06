@@ -155,21 +155,65 @@
 </section>
 @endif
 
-{{-- ---------- Returned to me ---------- --}}
+{{--
+  ---------- Returned to me ----------
+
+  Only documents a reviewer actually sent back. This listed every draft
+  the officer had started as well, under this heading and over this
+  button, so ordinary unfinished work was reported as a rejection and the
+  reason column showed when it was last touched rather than why it came
+  back. Their own drafts have their own panel below.
+--}}
 @if($returned->count())
 <section>
   <h3>Returned for revision</h3>
-  <div class="desc">Sent back with comments &mdash; correct and resubmit</div>
+  <div class="desc">Sent back by a reviewer &mdash; read the reason, correct it and resubmit</div>
   <div class="tbl-wrap">
     <table>
-      <thead><tr><th>Document</th><th>Premises</th><th>Returned</th><th></th></tr></thead>
+      <thead><tr><th>Document</th><th>Premises</th><th>Returned by</th><th>Reason given</th><th></th></tr></thead>
       <tbody>
         @foreach($returned as $d)
+          @php $sentBack = $d->transitionLog->last(); @endphp
           <tr>
-            <td><strong>{{ ucfirst($d->type) }}</strong></td>
+            <td><strong>{{ $d->type === 'letter' ? \App\Services\LetterTemplates::typeName($d->letter_type) : ucfirst($d->type) }}</strong></td>
+            <td>{{ $d->title }}</td>
+            <td style="font-size:12.5px">
+              {{ $sentBack?->actor?->name ?? '—' }}
+              <br><span class="mini">{{ $d->updated_at->diffForHumans() }}</span>
+            </td>
+            <td style="font-size:12.5px">{{ $sentBack?->comment ?: 'No reason was recorded.' }}</td>
+            <td class="num">
+              {{-- The letter's own form. This pointed at the general
+                   editor, which only redirected here anyway. --}}
+              <a href="{{ $d->type === 'letter' ? route('letter.edit', $d) : route('editor.edit', $d) }}"
+                 class="btn btn-primary btn-sm">Revise</a>
+            </td>
+          </tr>
+        @endforeach
+      </tbody>
+    </table>
+  </div>
+</section>
+@endif
+
+{{-- ---------- My own drafts, not yet submitted ---------- --}}
+@if($documentDrafts->count())
+<section>
+  <h3>Letters and reports in draft</h3>
+  <div class="desc">Started but not yet submitted for review &mdash; nobody is waiting on these</div>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>Document</th><th>Premises</th><th>Last edited</th><th></th></tr></thead>
+      <tbody>
+        @foreach($documentDrafts as $d)
+          <tr>
+            <td><strong>{{ $d->type === 'letter' ? \App\Services\LetterTemplates::typeName($d->letter_type) : ucfirst($d->type) }}</strong></td>
             <td>{{ $d->title }}</td>
             <td style="font-size:12.5px;color:var(--body-text)">{{ $d->updated_at->diffForHumans() }}</td>
-            <td class="num"><a href="{{ route('editor.edit', $d) }}" class="btn btn-primary btn-sm">Revise</a></td>
+            <td class="num">
+              <a href="{{ $d->type === 'letter' ? route('letter.show', $d) : route('editor.edit', $d) }}"
+                 class="btn btn-ghost btn-sm">Open</a>
+            </td>
           </tr>
         @endforeach
       </tbody>

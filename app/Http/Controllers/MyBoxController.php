@@ -23,22 +23,26 @@ class MyBoxController extends Controller
         $user = auth()->user();
         $has  = fn (string $p) => $user->can($p);
 
-        /* ---- Inspections ---- */
+        /* ---- Inspections ----
+           Work this officer was on, not work their account typed in. Two
+           officers who inspect a premises together both edit the record
+           and both sign the report, so it belongs on both their desks. */
         $myDrafts = Inspection::with('entity')
-            ->where('inspector_id', $user->id)
+            ->forOfficer($user)
             ->where('status', 'draft')
             ->orderByDesc('updated_at')->get();
 
         $myCompleted = Inspection::with('entity')
-            ->where('inspector_id', $user->id)
+            ->forOfficer($user)
             ->where('status', 'completed')
             ->orderByDesc('inspection_date')->limit(20)->get();
 
         /* ---- Documents, where the table exists ---- */
-        $awaiting = collect();
-        $returned = collect();
-        $sentOn   = collect();
-        $signed   = collect();
+        $awaiting         = collect();
+        $returned         = collect();
+        $myDocumentDrafts = collect();
+        $sentOn           = collect();
+        $signed           = collect();
 
         if (class_exists(Document::class) && \Schema::hasTable('documents')) {
 
@@ -84,8 +88,29 @@ class MyBoxController extends Controller
                 ))->orderBy('submitted_at')->get();
             }
 
-            $returned = Document::where('created_by', $user->id)
-                ->whereIn('status', [Document::RETURNED, Document::DRAFT])
+            /* Returned means returned.
+
+               This asked for RETURNED or DRAFT, so every draft an officer
+               had ever started appeared under "Returned for revision -
+               sent back with comments", over a Revise button. Nothing had
+               been sent back and there were no comments to read: a letter
+               begun that morning was reported as a reviewer's rejection.
+               A warning that cries wolf about ordinary work is worse than
+               no warning, because it teaches the officer to close the
+               panel without reading it - and a letter the Director really
+               did return is sitting in the same list.
+
+               An officer's own drafts are below, under their own heading
+               and without the alarm. */
+            $returned = Document::with(['inspection.entity', 'transitionLog.actor'])
+                ->where('created_by', $user->id)
+                ->where('status', Document::RETURNED)
+                ->orderByDesc('updated_at')->get();
+
+            /* And the drafts they have not yet submitted, said plainly. */
+            $myDocumentDrafts = Document::with('inspection.entity')
+                ->where('created_by', $user->id)
+                ->where('status', Document::DRAFT)
                 ->orderByDesc('updated_at')->get();
 
             $sentOn = Document::where('created_by', $user->id)
@@ -123,6 +148,7 @@ class MyBoxController extends Controller
             'myCompleted'     => $myCompleted,
             'awaiting'        => $awaiting,
             'returned'        => $returned,
+            'documentDrafts'  => $myDocumentDrafts,
             'sentOn'          => $sentOn,
             'signed'          => $signed,
             'toSign'          => $toSign,

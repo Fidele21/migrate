@@ -648,11 +648,16 @@
   <tr>
     @foreach($photos as $i => $photo)
       @php
-        $path = storage_path('app/public/' . $photo->path);
+        /* Asked of the photograph rather than built from a hardcoded
+           storage/app/public, which stopped being where photographs live
+           when they became evidence served through the application. A
+           photograph taken before that is still found on the public
+           disk. */
+        $path = $photo->absolutePath();
         $data = null;
         $w = $h = null;
 
-        if (is_file($path) && filesize($path) < 12_000_000) {
+        if ($path && is_file($path) && filesize($path) < 12_000_000) {
             $mime = mime_content_type($path) ?: 'image/jpeg';
             $data = 'data:' . $mime . ';base64,' . base64_encode(file_get_contents($path));
 

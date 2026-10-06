@@ -58,7 +58,10 @@
      machine cannot reach a path on this server. */
   $inline = function (?string $path, int $limit = 2_000_000): ?string {
       if (! $path) { return null; }
-      $disk = \Illuminate\Support\Facades\Storage::disk('public');
+      /* Whichever disk holds it: the letterhead and the signatures are
+         public, an inspection photograph is private, and a photograph
+         taken before that change is still on the public disk. */
+      $disk = \App\Services\StoredImage::diskFor($path);
       if (! $disk->exists($path) || $disk->size($path) > $limit) { return null; }
       return 'data:' . ($disk->mimeType($path) ?: 'image/jpeg')
            . ';base64,' . base64_encode($disk->get($path));
@@ -79,7 +82,10 @@
   $photograph = function (?string $path): ?string {
       if (! $path) { return null; }
 
-      $disk = \Illuminate\Support\Facades\Storage::disk('public');
+      /* Whichever disk holds it: the letterhead and the signatures are
+         public, an inspection photograph is private, and a photograph
+         taken before that change is still on the public disk. */
+      $disk = \App\Services\StoredImage::diskFor($path);
 
       if (! $disk->exists($path)) { return null; }
 

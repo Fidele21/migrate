@@ -53,7 +53,13 @@ class InspectionController extends Controller
         } elseif ($user->can('inspection.view.district')) {
             $query->where('district_id', $user->district_id);
         } else {
-            $query->where('inspector_id', $user->id);
+            /* Every draft this officer was on, not only the ones their own
+               account saved. Two officers inspect a premises together, one
+               of them saves the draft, and both are entitled to finish it -
+               but this asked for inspector_id, so the colleague's own
+               Drafts screen was empty and the only way to the work was a
+               link from somebody else. */
+            $query->forOfficer($user);
         }
 
         if ($code = $request->query('type')) {
@@ -66,7 +72,7 @@ class InspectionController extends Controller
                 ? 'All districts'
                 : ($user->can('inspection.view.district')
                     ? ($user->district?->name ?? 'Your district')
-                    : 'Your inspections'),
+                    : 'Inspections you were on'),
         ]);
     }
 

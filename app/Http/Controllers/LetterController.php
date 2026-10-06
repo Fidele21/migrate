@@ -24,11 +24,7 @@ class LetterController extends Controller
     /** Draft a letter from an inspection. */
     public function create(Inspection $inspection)
     {
-        abort_unless(auth()->user()->can('document.draft'), 403);
-        abort_unless($inspection->conductedBy(auth()->user()), 403,
-            'A letter may only be drafted by an officer who conducted this inspection.');
-        abort_unless($inspection->status === 'completed', 422,
-            'A letter can only be drafted from a completed inspection.');
+        $this->assertMayDraft($inspection);
 
         $inspection->load(['entity.upis', 'answers.item', 'template']);
 
@@ -40,9 +36,7 @@ class LetterController extends Controller
 
     public function store(Request $request, Inspection $inspection)
     {
-        abort_unless(auth()->user()->can('document.draft'), 403);
-        abort_unless($inspection->conductedBy(auth()->user()), 403,
-            'A letter may only be drafted by an officer who conducted this inspection.');
+        $this->assertMayDraft($inspection);
 
         $data = $this->validated($request);
 
@@ -71,6 +65,65 @@ class LetterController extends Controller
 
         return redirect()->route('letter.show', $letter)
             ->with('status', 'Letter drafted for ' . $inspection->entity->name . '.');
+    }
+
+    /**
+     * Who may start a letter from this inspection, and when.
+     *
+     * Three rules, asked in one place because create() and store() were
+     * asking two of them separately and could have drifted apart.
+     *
+     * The inspection must be completed. A letter cites findings; a draft
+     * inspection has none that anybody has stood behind.
+     *
+     * The officers who conducted it may write it - which is the ordinary
+     * case - and so may the Director of Inspection for their district,
+     * once the report has been signed. The Director could not before: they
+     * hold the right to draft but were refused for not having been on the
+     * visit, so a letter nobody on the team got round to writing could not
+     * be written at all. The signed report is what makes it theirs to
+     * write: it is the moment the findings stop being one officer's
+     * account and become the City's.
+     *
+     * And once a letter has been served on the owner, no further letter is
+     * drafted from the same inspection. What was sent was sent; the next
+     * step in an enforcement ladder rests on the next visit, which is its
+     * own inspection with its own findings. Before this, a second letter
+     * could be raised against an inspection already answered and would
+     * have gone out citing the same visit twice.
+     */
+    private function assertMayDraft(Inspection $inspection): void
+    {
+        $user = auth()->user();
+
+        /* The rule itself lives on the model, because the inspection page
+           has to ask the same question to decide whether to offer the
+           button at all - and when the two were written separately the
+           button was stricter than the check behind it. */
+        if ($inspection->letterMayBeDraftedBy($user)) {
+            return;
+        }
+
+        /* Refused. What follows only works out which refusal to say. */
+        abort_unless($user->can('document.draft'), 403);
+
+        abort_unless($inspection->status === Inspection::COMPLETED, 422,
+            'A letter can only be drafted from a completed inspection.');
+
+        abort_unless($inspection->reportIsSigned(), 422,
+            'A letter states findings and the signed report is what evidences '
+            . 'them, so the report for this inspection has to be signed first.');
+
+        if ($served = $inspection->servedLetter()) {
+            abort(422, 'A ' . LetterTemplates::typeName((string) $served->letter_type)
+                . ' for this inspection was already served'
+                . ($served->dispatched_at ? ' on ' . $served->dispatched_at->format('j F Y') : '')
+                . '. No further letter is drafted from an inspection that has been '
+                . 'answered - a further step rests on a follow-up inspection.');
+        }
+
+        abort(403, 'A letter may be drafted by an officer who conducted this '
+            . 'inspection, or by the Director of Inspection for its district.');
     }
 
     public function edit(Document $letter)

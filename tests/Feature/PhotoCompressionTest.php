@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\InspectionPhoto;
 use App\Services\PhotoStore;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -21,7 +22,11 @@ class PhotoCompressionTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Storage::fake('public');
+        /* Photographs are evidence and are written to the private disk
+           now, served through the application rather than off the public
+           disk. What this file tests - that a camera-sized photograph is
+           stored at a useful size - is unchanged; only where it lands. */
+        Storage::fake(InspectionPhoto::PRIVATE_DISK);
         $this->store = new PhotoStore();
     }
 
@@ -59,11 +64,11 @@ class PhotoCompressionTest extends TestCase
 
         $this->assertTrue($result['compressed']);
         $this->assertLessThan($before, $result['bytes'], 'The stored photograph should be smaller.');
-        Storage::disk('public')->assertExists($result['path']);
+        Storage::disk(InspectionPhoto::PRIVATE_DISK)->assertExists($result['path']);
 
         /* The figure recorded is the stored one, not what was uploaded. */
         $this->assertSame(
-            Storage::disk('public')->size($result['path']),
+            Storage::disk(InspectionPhoto::PRIVATE_DISK)->size($result['path']),
             $result['bytes']
         );
     }
@@ -73,7 +78,7 @@ class PhotoCompressionTest extends TestCase
         $result = $this->store->store($this->photo(4000, 3000), 'inspections/1');
 
         [$width, $height] = getimagesizefromstring(
-            Storage::disk('public')->get($result['path'])
+            Storage::disk(InspectionPhoto::PRIVATE_DISK)->get($result['path'])
         );
 
         $this->assertSame(PhotoStore::MAX_EDGE, max($width, $height));
@@ -87,7 +92,7 @@ class PhotoCompressionTest extends TestCase
         $result = $this->store->store($this->photo(3000, 4000), 'inspections/1');
 
         [$width, $height] = getimagesizefromstring(
-            Storage::disk('public')->get($result['path'])
+            Storage::disk(InspectionPhoto::PRIVATE_DISK)->get($result['path'])
         );
 
         $this->assertLessThan($height, $width, 'A portrait photograph should stay taller than it is wide.');
@@ -100,7 +105,7 @@ class PhotoCompressionTest extends TestCase
         $result = $this->store->store($this->photo(800, 600), 'inspections/1');
 
         [$width, $height] = getimagesizefromstring(
-            Storage::disk('public')->get($result['path'])
+            Storage::disk(InspectionPhoto::PRIVATE_DISK)->get($result['path'])
         );
 
         $this->assertSame(800, $width);
@@ -112,7 +117,7 @@ class PhotoCompressionTest extends TestCase
     {
         $result = $this->store->store($this->photo(2400, 1800), 'inspections/1');
 
-        $info = getimagesizefromstring(Storage::disk('public')->get($result['path']));
+        $info = getimagesizefromstring(Storage::disk(InspectionPhoto::PRIVATE_DISK)->get($result['path']));
 
         $this->assertNotFalse($info);
         $this->assertSame(IMAGETYPE_JPEG, $info[2]);
@@ -135,7 +140,7 @@ class PhotoCompressionTest extends TestCase
             'inspections/1'
         );
 
-        $stored = imagecreatefromstring(Storage::disk('public')->get($result['path']));
+        $stored = imagecreatefromstring(Storage::disk(InspectionPhoto::PRIVATE_DISK)->get($result['path']));
         $corner = imagecolorsforindex($stored, imagecolorat($stored, 5, 5));
         imagedestroy($stored);
 
@@ -156,7 +161,7 @@ class PhotoCompressionTest extends TestCase
         );
 
         $this->assertFalse($result['compressed']);
-        Storage::disk('public')->assertExists($result['path']);
+        Storage::disk(InspectionPhoto::PRIVATE_DISK)->assertExists($result['path']);
     }
 
     /** Two photographs uploaded together must not overwrite each other. */
@@ -166,7 +171,7 @@ class PhotoCompressionTest extends TestCase
         $second = $this->store->store($this->photo(1200, 900, 'a.jpg'), 'inspections/1');
 
         $this->assertNotSame($first['path'], $second['path']);
-        Storage::disk('public')->assertExists($first['path']);
-        Storage::disk('public')->assertExists($second['path']);
+        Storage::disk(InspectionPhoto::PRIVATE_DISK)->assertExists($first['path']);
+        Storage::disk(InspectionPhoto::PRIVATE_DISK)->assertExists($second['path']);
     }
 }

@@ -596,6 +596,8 @@ class LetterTemplateTest extends TestCase
         $inspector  = $this->inspector();
         $inspection = $this->inspection('waste_water', $inspector);
 
+        $this->signedReport($inspection);
+
         $this->actingAs($inspector)
             ->get(route('letter.create', $inspection))
             ->assertOk()
@@ -609,10 +611,35 @@ class LetterTemplateTest extends TestCase
         $inspector  = $this->inspector();
         $inspection = $this->inspection('petrol', $inspector);
 
+        $this->signedReport($inspection);
+
         $this->actingAs($inspector)
             ->get(route('letter.create', $inspection))
             ->assertOk()
             ->assertSee('Approved form ready')
             ->assertDontSee('Awaiting approved wording');
+    }
+
+    /**
+     * The signed report a letter now rests on.
+     *
+     * The drafting form had never needed one: the inspection page required
+     * a sealed report before it would offer the Draft Letter button, but
+     * the route behind it asked only that the inspection be completed, and
+     * these tests went through the route. One rule now, and it is the
+     * stricter one - a letter states findings and the signed report is
+     * what evidences them.
+     */
+    private function signedReport(Inspection $inspection): Document
+    {
+        return Document::create([
+            'type'          => 'report',
+            'inspection_id' => $inspection->id,
+            'status'        => Document::APPROVED,
+            'district_id'   => $inspection->district_id,
+            'title'         => $inspection->entity->name,
+            'created_by'    => $inspection->inspector_id,
+            'sealed_at'     => now(),
+        ]);
     }
 }

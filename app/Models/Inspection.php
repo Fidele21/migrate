@@ -383,6 +383,42 @@ class Inspection extends Model
             && ! $this->team()->exists();
     }
 
+    /**
+     * The same question as conductedBy(), asked of a list.
+     *
+     * conductedBy() answers it for one record and is what the edit and
+     * signature checks use. Every listing asked something different -
+     * "inspector_id is me" - so an officer who was on the visit but whose
+     * colleague typed the record in had the right to edit work that never
+     * appeared on their own dashboard, in their drafts, or in their
+     * completed count. The team has equal rights over the work; now the
+     * lists say so too.
+     *
+     * The two definitions must stay in step, which a test asserts by
+     * running both over the same records.
+     *
+     * Named forOfficer() rather than conductedBy() because a scope cannot
+     * share a name with a real method: PHP resolves Inspection::conductedBy()
+     * to the instance method above and never reaches the scope at all.
+     */
+    public function scopeForOfficer($query, User $user)
+    {
+        $name = mb_strtolower(trim($user->name));
+
+        return $query->where(function ($q) use ($user, $name) {
+            $q->whereHas('team', fn ($t) => $t
+                    ->where('user_id', $user->id)
+                    ->orWhereRaw('LOWER(TRIM(name)) = ?', [$name]))
+
+                /* The recorder stands only where there is no team to read:
+                   a draft saved before anybody was named, and the records
+                   made before the team became a list of accounts. */
+                ->orWhere(fn ($r) => $r
+                    ->where('inspector_id', $user->id)
+                    ->whereDoesntHave('team'));
+        });
+    }
+
     /** The officer recorded as leading the visit. */
     public function lead(): ?InspectionTeamMember
     {
@@ -397,6 +433,81 @@ class Inspection extends Model
     public function report(): ?Document
     {
         return $this->documents()->where('type', 'report')->latest('id')->first();
+    }
+
+    /** Has the Director closed this inspection's report? */
+    public function reportIsSigned(): bool
+    {
+        return $this->documents()
+            ->where('type', 'report')
+            ->whereNotNull('sealed_at')
+            ->exists();
+    }
+
+    /**
+     * A letter from this inspection that has already gone to the owner.
+     *
+     * Either recorded as issued or actually dispatched; the registry sets
+     * the second and the workflow the first, and a letter that has one
+     * without the other has still been served.
+     */
+    public function servedLetter(): ?Document
+    {
+        return $this->documents()
+            ->where('type', 'letter')
+            ->where(fn ($q) => $q
+                ->where('status', Document::ISSUED)
+                ->orWhereNotNull('dispatched_at'))
+            ->latest('id')
+            ->first();
+    }
+
+    /**
+     * May this officer raise a letter from this inspection?
+     *
+     * One definition, because there were two: the inspection page showed
+     * the Draft Letter button only for an officer on the visit and only
+     * once the report was sealed, while the controller behind it asked for
+     * neither - so the rule the unit could see and the rule the platform
+     * enforced were different rules, and the looser one was the one that
+     * counted.
+     *
+     * The rule is the stricter of the two, with one addition:
+     *
+     *   the inspection is completed, and its report has been signed. A
+     *   letter states findings and the sealed report is what evidences
+     *   them; until the Director has closed it they are one officer's
+     *   account rather than the City's
+     *
+     *   the officer was on the visit - or is the Director of Inspection
+     *   for that district, which is new. The Director held the right to
+     *   draft and was refused for not having been there, so a letter
+     *   nobody on the team got round to writing could not be written
+     *
+     *   and no letter from this inspection has been served yet. What was
+     *   sent was sent; a further step rests on a follow-up inspection,
+     *   which has findings of its own
+     */
+    public function letterMayBeDraftedBy(?User $user): bool
+    {
+        if (! $user || ! $user->can('document.draft')) {
+            return false;
+        }
+
+        if ($this->status !== self::COMPLETED || ! $this->reportIsSigned()) {
+            return false;
+        }
+
+        if ($this->servedLetter()) {
+            return false;
+        }
+
+        if ($this->conductedBy($user)) {
+            return true;
+        }
+
+        return $user->can('report.approve')
+            && $user->coversDistrict($this->district_id);
     }
 
     /** Has the report been signed by the team and the Director? */
