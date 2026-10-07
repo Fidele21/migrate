@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Fault;
 use App\Models\Fine;
 use App\Models\FineImport;
 use App\Services\FineImporter;
@@ -36,6 +37,11 @@ class FineImportController extends Controller
                     'fines as confirmed_count' => fn ($q) => $q->whereNot('status', Fine::PROPOSED),
                 ])
                 ->latest()->get(),
+
+            /* For the fault select on the "type one in" form, so a fine
+               typed by hand rests on the schedule's own wording rather
+               than whatever an officer happens to type. */
+            'faults' => Fault::where('is_active', true)->orderBy('sort_order')->get(['id', 'code', 'title']),
         ]);
     }
 
@@ -87,6 +93,91 @@ class FineImportController extends Controller
             ->with('status', $batch->fines_created . ' fines proposed from '
                            . number_format($batch->rows_read) . ' rows. Nothing is owed until they '
                            . 'are confirmed.');
+    }
+
+    /**
+     * Record one premises by typing, rather than uploading a register.
+     *
+     * For the fine that does not belong in a spreadsheet of its own: one
+     * figure, served on one premises. It goes through the same checks a
+     * row from a sheet gets - matched against the sanction schedule,
+     * checked against the three districts - and is held as a batch of
+     * its own so it stays traceable the same way. See
+     * FineImporter::recordOne().
+     *
+     * Governed by the same permission as uploading a register: this is
+     * the same act, typed instead of read from a file.
+     */
+    public function storeManual(Request $request, FineImporter $importer)
+    {
+        $this->authorise();
+
+        $data = $request->validateWithBag('manual', [
+            'district'          => ['required', 'string', 'max:40'],
+            'sector'            => ['nullable', 'string', 'max:120'],
+            'cell'              => ['nullable', 'string', 'max:120'],
+            'upi'               => ['nullable', 'required_without:owner', 'string', 'max:60'],
+            'owner'             => ['nullable', 'required_without:upi', 'string', 'max:160'],
+            'telephone'         => ['nullable', 'string', 'max:40'],
+            'building_category' => ['nullable', 'string', 'max:40'],
+            /* Picked from the schedule rather than typed, so a fine always
+               rests on a fault the platform can price - the whole reason
+               "refer to the existing list of faults" was asked for. */
+            'faults'            => ['required', 'array', 'min:1'],
+            'faults.*'          => ['integer', 'exists:faults,id'],
+            'amount'            => ['required', 'string', 'max:40'],
+            'action'            => ['nullable', 'string', 'max:200'],
+            'inspection_date'   => ['required', 'date'],
+            'letter_reference'  => ['nullable', 'string', 'max:80'],
+            'issued_date'       => ['nullable', 'date'],
+            'paid'              => ['nullable', 'string', 'max:40'],
+            'manual_note'       => ['nullable', 'string', 'max:500'],
+            /* Optional here: an officer typing the premises may not have
+               the scan to hand yet, and is not blocked for want of it -
+               only confirming is. See Fine::hasLetter(). */
+            'evidence'          => ['nullable', 'file', 'max:10240',
+                                    'mimes:pdf,jpg,jpeg,png,tif,tiff'],
+        ], [
+            'upi.required_without'   => 'Enter the UPI or the owner\'s name, so the premises can be identified.',
+            'owner.required_without' => 'Enter the owner\'s name or the UPI, so the premises can be identified.',
+            'faults.required'        => 'Select at least one fault from the schedule.',
+            'evidence.max'           => 'That scan is larger than 10 MB. Scan it at a lower resolution.',
+            'evidence.mimes'         => 'Attach the letter as a PDF or a scanned image.',
+        ]);
+
+        /* The faults are selected by id; FineImporter::recordOne() matches
+           them by title, the same way a sheet's own text cell is matched -
+           so the exact titles of what was picked are what it is given. */
+        $data['faults'] = Fault::whereIn('id', $data['faults'])->pluck('title')->implode(', ');
+
+        try {
+            $result = $importer->recordOne($data, $request->user(), [
+                'note'   => $data['manual_note'] ?? null,
+                'status' => Fine::PROPOSED,
+            ]);
+        } catch (\RuntimeException $e) {
+            return back()->withErrors(['manual' => $e->getMessage()], 'manual')->withInput();
+        }
+
+        $fine = $result['fine'];
+
+        if ($request->hasFile('evidence')) {
+            $this->attachEvidence($request, $fine);
+            $fine->save();
+        }
+
+        $status = 'Fine proposed for ' . $fine->entity->name
+                . '. Nothing is owed until it is confirmed.';
+
+        if ($request->hasFile('evidence')) {
+            $status .= ' The letter is attached.';
+        }
+
+        foreach ($result['warnings'] as $warning) {
+            $status .= ' ' . $warning;
+        }
+
+        return redirect()->route('fine.show', $fine)->with('status', $status);
     }
 
     public function show(Request $request, FineImport $import)
@@ -277,6 +368,38 @@ class FineImportController extends Controller
 
         return back()->with('status', 'Fine ' . ($fine->reference ?: $fine->id)
             . ' confirmed. It is now owed.');
+    }
+
+    /**
+     * Attach the letter to a fine that has none - confirmed or not.
+     *
+     * Separate from updateFine(), which locks the figures once a fine is
+     * confirmed: a business already told what it owes should not have
+     * that figure quietly edited. Attaching the proof that was missing is
+     * not an adjustment to the penalty, though, and it has to stay
+     * possible however the fine arrived - typed, loaded from a register,
+     * or raised from an inspection - and however long ago it was
+     * confirmed with nothing attached. Some of the register's seventeen
+     * hundred rows arrived confirmed already, with no scan to show for
+     * it; this is how one of those is finished.
+     */
+    public function attachLetter(Request $request, Fine $fine)
+    {
+        $this->authorise();
+
+        $request->validate([
+            'evidence' => ['required', 'file', 'max:10240', 'mimes:pdf,jpg,jpeg,png,tif,tiff'],
+        ], [
+            'evidence.required' => 'Choose the scanned letter to attach.',
+            'evidence.max'      => 'That scan is larger than 10 MB. Scan it at a lower resolution.',
+            'evidence.mimes'    => 'Attach the letter as a PDF or a scanned image.',
+        ]);
+
+        $this->attachEvidence($request, $fine);
+        $fine->save();
+
+        return back()->with('status', 'Letter attached to '
+            . ($fine->reference ?: 'fine ' . $fine->id) . '.');
     }
 
     /** Remove a proposal that should not have been loaded. */

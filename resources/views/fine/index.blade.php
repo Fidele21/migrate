@@ -158,8 +158,18 @@
           @endphp
           <tr class="{{ $over ? 'overdue' : '' }}">
             <td>
-              <strong>{{ $f->reference ?: '—' }}</strong>
-              @if($f->case_reference)<br><span class="mini">{{ $f->case_reference }}</span>@endif
+              {{-- The letter's own reference, as it is written on the
+                   letter - not the platform's internal tracking number -
+                   and linked straight to the letter where one can be
+                   opened. See Fine::letterLink(). --}}
+              @php $link = $f->letterLink(auth()->user()); @endphp
+              @if($link)
+                <a href="{{ $link['url'] }}" @if($link['kind'] === 'scan') target="_blank" @endif>
+                  {{ $link['reference'] }}
+                </a>
+              @else
+                {{ $f->case_reference ?: '—' }}
+              @endif
             </td>
             <td>
               {{ $f->entity->name ?? '—' }}

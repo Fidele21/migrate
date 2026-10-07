@@ -58,6 +58,151 @@
       <button type="submit" class="btn btn-success">Read the file</button>
     </div>
   </form>
+
+  <div style="margin-top:18px;padding-top:18px;border-top:1px solid var(--border)">
+    <button type="button" class="btn btn-ghost" id="manual-btn">
+      Record one premises by typing, instead
+    </button>
+  </div>
+</section>
+
+{{--
+  One premises, typed rather than uploaded.
+
+  For the fine that does not belong in a spreadsheet of its own. It goes
+  through the same checks a row from a sheet gets - the sanction schedule,
+  the three districts - and is held as a batch of one so it can be traced
+  the same way a sheet of many rows is. See FineImporter::recordOne().
+
+  Open by default when the 'manual' error bag is not empty, so a failed
+  submission reopens showing the problem rather than snapping shut on it.
+--}}
+<section id="manual-form" @if(! $errors->manual->any()) style="display:none" @endif>
+  <h3>Record one premises</h3>
+  <div class="desc">For a single fine that does not belong in a spreadsheet of its own.
+    Checked the same way a row from the register is: matched against the sanction
+    schedule, and held as a batch of one so it can be traced back the same way.</div>
+
+  @if($errors->manual->any())
+    <div class="callout">
+      <b>That premises was not recorded</b>
+      <p style="font-size:13.5px;font-weight:400">
+        @foreach($errors->manual->all() as $e)&bull; {{ $e }}<br>@endforeach
+      </p>
+    </div>
+  @endif
+
+  <form method="post" action="{{ route('fine.import.manual') }}" enctype="multipart/form-data">
+    @csrf
+
+    <div style="display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+      <div>
+        <label class="fl">District <span style="color:var(--red)">*</span></label>
+        <select class="fi" name="district" id="manual-district" required>
+          <option value="">Choose a district</option>
+          @foreach(array_keys(config('kigali')) as $d)
+            <option value="{{ $d }}" @selected(old('district') === $d)>{{ $d }}</option>
+          @endforeach
+        </select>
+      </div>
+      <div>
+        <label class="fl">Sector</label>
+        <select class="fi" name="sector" id="manual-sector">
+          <option value="">Select a district first</option>
+        </select>
+      </div>
+      <div>
+        <label class="fl">Cell</label>
+        <select class="fi" name="cell" id="manual-cell">
+          <option value="">Select a sector first</option>
+        </select>
+      </div>
+      <div>
+        <label class="fl">UPI</label>
+        <input class="fi" type="text" name="upi" maxlength="60" value="{{ old('upi') }}"
+               placeholder="Leave blank if unknown and the owner's name is given">
+      </div>
+      <div>
+        <label class="fl">Name of owner</label>
+        <input class="fi" type="text" name="owner" maxlength="160" value="{{ old('owner') }}">
+      </div>
+      <div>
+        <label class="fl">Phone number</label>
+        <input class="fi" type="text" name="telephone" maxlength="40" value="{{ old('telephone') }}">
+      </div>
+      <div>
+        <label class="fl">Building category</label>
+        <select class="fi" name="building_category">
+          <option value="">Not recorded</option>
+          @for($i = 1; $i <= 5; $i++)
+            <option value="Category {{ $i }}" @selected(old('building_category') === 'Category ' . $i)>
+              Category {{ $i }}
+            </option>
+          @endfor
+        </select>
+      </div>
+      <div style="grid-column:1/-1">
+        <label class="fl">Faults <span style="color:var(--red)">*</span></label>
+        {{-- Picked from the schedule, not typed - the same list an
+             inspection is scored against - so a typed fine always rests
+             on a fault the platform can price. Several may be held. --}}
+        <select class="fi" name="faults[]" multiple size="6" required
+                style="height:auto">
+          @foreach($faults as $fault)
+            <option value="{{ $fault->id }}" @selected(in_array((string) $fault->id, (array) old('faults', []), true))>
+              {{ $fault->code }} &mdash; {{ $fault->title }}
+            </option>
+          @endforeach
+        </select>
+        <div class="hint">Ctrl/Cmd-click, or drag, to select more than one.</div>
+      </div>
+      <div>
+        <label class="fl">Fine (RWF) <span style="color:var(--red)">*</span></label>
+        <input class="fi" type="text" name="amount" maxlength="40" required
+               value="{{ old('amount') }}" placeholder="300,000">
+      </div>
+      <div>
+        <label class="fl">Action taken</label>
+        <input class="fi" type="text" name="action" maxlength="200" value="{{ old('action') }}">
+      </div>
+      <div>
+        <label class="fl">Inspection date <span style="color:var(--red)">*</span></label>
+        <input class="fi" type="date" name="inspection_date" required
+               max="{{ date('Y-m-d') }}" value="{{ old('inspection_date') }}">
+      </div>
+      <div>
+        <label class="fl">Letter ref. number</label>
+        <input class="fi" type="text" name="letter_reference" maxlength="80" value="{{ old('letter_reference') }}">
+      </div>
+      <div>
+        <label class="fl">Issued date</label>
+        <input class="fi" type="date" name="issued_date" max="{{ date('Y-m-d') }}" value="{{ old('issued_date') }}">
+        <div class="hint">When the letter was served. Left blank, payment falls due a week
+          after the inspection date instead.</div>
+      </div>
+      <div>
+        <label class="fl">Already paid (RWF)</label>
+        <input class="fi" type="text" name="paid" maxlength="40" value="{{ old('paid') }}">
+      </div>
+      <div style="grid-column:1/-1">
+        <label class="fl">Note</label>
+        <input class="fi" type="text" name="manual_note" maxlength="500" value="{{ old('manual_note') }}"
+               placeholder="Where this came from, if worth recording">
+      </div>
+      <div style="grid-column:1/-1">
+        <label class="fl">Scanned letter</label>
+        <input class="fi" type="file" name="evidence" accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff">
+        <div class="hint">Optional here - the fine can be recorded without it and the scan
+          attached afterwards, from the fine's own page. It is required before the fine
+          can be confirmed.</div>
+      </div>
+    </div>
+
+    <div style="margin-top:18px;display:flex;gap:10px">
+      <button type="submit" class="btn btn-success">Record the Fine</button>
+      <button type="button" class="btn btn-ghost" id="manual-cancel">Cancel</button>
+    </div>
+  </form>
 </section>
 
 <section>
@@ -121,6 +266,60 @@
 </section>
 
 <footer>City of Kigali &mdash; Digital Inspection Platform &middot; Fine register</footer>
+
+<script>
+(function () {
+  var mb = document.getElementById('manual-btn');
+  var mf = document.getElementById('manual-form');
+  var mc = document.getElementById('manual-cancel');
+  if (mb && mf) {
+    mb.addEventListener('click', function () {
+      mf.style.display = '';
+      mf.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
+  if (mc) mc.addEventListener('click', function () { mf.style.display = 'none'; });
+})();
+
+/* ---------- Cascading sector / cell, same structure as the inspection
+   form: district picks the sectors, sector picks the cells. ---------- */
+(function () {
+  var KIGALI = @json(config('kigali'));
+
+  var dEl = document.getElementById('manual-district');
+  var sEl = document.getElementById('manual-sector');
+  var cEl = document.getElementById('manual-cell');
+
+  var savedSector = @json(old('sector', ''));
+  var savedCell   = @json(old('cell', ''));
+
+  function fill(select, values, selected, placeholder) {
+    select.innerHTML = '<option value="">' + placeholder + '</option>';
+    values.forEach(function (v) {
+      var o = document.createElement('option');
+      o.value = v; o.textContent = v;
+      if (v === selected) o.selected = true;
+      select.appendChild(o);
+    });
+    select.disabled = values.length === 0;
+  }
+
+  function onDistrict(keepSector) {
+    var sectors = KIGALI[dEl.value] ? Object.keys(KIGALI[dEl.value]) : [];
+    fill(sEl, sectors, keepSector ? savedSector : '', sectors.length ? 'Select sector' : 'Select a district first');
+    onSector(keepSector);
+  }
+
+  function onSector(keepCell) {
+    var cells = (KIGALI[dEl.value] && KIGALI[dEl.value][sEl.value]) || [];
+    fill(cEl, cells, keepCell ? savedCell : '', cells.length ? 'Select cell' : 'Select a sector first');
+  }
+
+  dEl.addEventListener('change', function () { onDistrict(false); });
+  sEl.addEventListener('change', function () { onSector(false); });
+  onDistrict(true);
+})();
+</script>
 
 @endsection
 

@@ -6,6 +6,7 @@ use App\Models\Fine;
 use App\Models\FinePayment;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Penalties.
@@ -55,7 +56,15 @@ class FineController extends Controller
                 'entity', 'proposer', 'confirmer', 'adjuster',
                 'inspection.faults.fault', 'document',
             ])
-            ->orderByRaw("FIELD(status,'confirmed','part_paid','proposed','paid','waived','cancelled')")
+            /* CASE rather than MySQL's FIELD(): the two order rows
+               identically, but CASE also runs on the SQLite connection
+               the test suite uses - FIELD() does not exist there at all,
+               and this route had never been exercised by a test until
+               now to notice. */
+            ->orderByRaw("CASE status
+                WHEN 'confirmed' THEN 1 WHEN 'part_paid' THEN 2 WHEN 'proposed' THEN 3
+                WHEN 'paid' THEN 4 WHEN 'waived' THEN 5 WHEN 'cancelled' THEN 6
+                ELSE 7 END")
             ->orderBy('due_date');
 
         if (! $user->can('inspection.view.all')) {
@@ -175,6 +184,22 @@ class FineController extends Controller
     {
         abort_unless(auth()->user()->can('fine.confirm'), 403);
         abort_unless($fine->status === Fine::PROPOSED, 422, 'This fine has already been decided.');
+
+        /* Nothing becomes owed on a proposal alone, typed or raised from an
+           inspection. A letter - the City's own document, or a scan
+           attached by hand - is what would be produced if the debt were
+           ever disputed, and without one there is nothing to produce.
+           The import review screen has refused to confirm a typed fine
+           with no scan since it arrived; this is the same question, asked
+           here too, so confirming through this form cannot do what
+           confirming there already refuses to. */
+        if (! $fine->hasLetter()) {
+            throw ValidationException::withMessages([
+                'decision' => 'This fine has no letter yet - neither a scanned one attached, '
+                            . 'nor one drafted from the inspection. Attach the letter, or draft '
+                            . 'and sign one, before confirming.',
+            ]);
+        }
 
         $data = $request->validate([
             'note' => ['nullable', 'string', 'max:1000'],

@@ -69,6 +69,31 @@ class Fine extends Model
     }
 
     /**
+     * The enforcement letter that carries this fine, wherever it can be
+     * found.
+     *
+     * Once the Secretary assigns a reference, the letter is this fine's
+     * own document - SecretaryController sets document_id at that point -
+     * and is returned directly. Before that, a fine proposed from an
+     * inspection's faults has no document_id yet, but the letter already
+     * exists: it is being drafted and reviewed against the same
+     * inspection, so it is found there instead.
+     *
+     * Null for a fine with neither - a paper import has no platform
+     * letter at all, only the scanned one. See hasEvidence().
+     */
+    public function letter(): ?Document
+    {
+        if ($this->document && $this->document->type === 'letter') {
+            return $this->document;
+        }
+
+        return $this->inspection
+            ? $this->inspection->documents()->where('type', 'letter')->latest('id')->first()
+            : null;
+    }
+
+    /**
      * Is the letter that served this fine attached?
      *
      * Asked before a fine is confirmed. A row somebody typed is not proof
@@ -78,6 +103,73 @@ class Fine extends Model
     public function hasEvidence(): bool
     {
         return $this->evidence_path !== null && $this->evidence_path !== '';
+    }
+
+    /**
+     * Does any letter exist for this fine at all - the City's own
+     * document, or a scanned one attached by hand?
+     *
+     * The single gate asked before a fine becomes payable, whatever
+     * route it is confirmed through. A fine raised from an inspection
+     * has its letter as a Document, found by letter(); a fine loaded
+     * from paper or typed in has it as a scan, attached separately
+     * because there is no platform document to point at. Either is a
+     * letter; a proposal with neither is not confirmed, because there
+     * would be nothing to produce if the figure were ever disputed.
+     */
+    public function hasLetter(): bool
+    {
+        return $this->hasEvidence() || $this->letter() !== null;
+    }
+
+    /**
+     * Where to send someone who wants to read this fine's letter, and
+     * the reference to show for it - or null where there is nothing to
+     * offer them.
+     *
+     * One answer, used everywhere a fine's reference appears: its own
+     * page, and its row in the register. The reference shown is the
+     * letter's own - case_reference, what the business was actually
+     * quoted, "as is on letter" rather than the platform's internal
+     * tracking number - falling back to the Document's reference_number,
+     * and then to the fine's own reference, so the link is never left
+     * with nothing to say.
+     *
+     * A Document is offered only to someone who may actually open it,
+     * through the same policy the letter page itself asks. A scan is
+     * offered to anyone who may view fines at all - which is the same
+     * permission already required to have reached this page - so the
+     * Recovery Officer sees it exactly as a Secretary does.
+     *
+     * 'kind' says which: 'document' is a page in the platform, opened the
+     * normal way; 'scan' is a raw file, worth opening in a new tab so
+     * following it does not navigate away from the fine.
+     *
+     * @return array{url: string, reference: string, kind: string}|null
+     */
+    public function letterLink(?User $viewer): ?array
+    {
+        if (! $viewer) {
+            return null;
+        }
+
+        if (($letter = $this->letter()) && $viewer->can('view', $letter)) {
+            return [
+                'url'       => route('letter.show', $letter),
+                'reference' => $this->case_reference ?: $letter->reference_number ?: $this->reference,
+                'kind'      => 'document',
+            ];
+        }
+
+        if ($this->hasEvidence() && $viewer->can('fine.view')) {
+            return [
+                'url'       => route('fine.import.fine.evidence', $this),
+                'reference' => $this->case_reference ?: $this->reference,
+                'kind'      => 'scan',
+            ];
+        }
+
+        return null;
     }
 
     public function isPayable(): bool

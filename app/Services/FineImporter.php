@@ -391,6 +391,10 @@ class FineImporter
             'telephone' => $data['telephone'] ?: null,
             'district'  => $data['district'] ?: null,
             'sector'    => $data['sector'] ?: null,
+            /* The register's own sheet carries no cell column, so this is
+               empty for every CSV row and nothing changes for that path.
+               A fine typed in through recordOne() can name it. */
+            'cell'      => ($data['cell'] ?? '') !== '' ? $data['cell'] : null,
         ]);
 
         $entityCreated = Entity::count() > $before;
@@ -444,6 +448,129 @@ class FineImporter
         return ['fine' => $fine, 'entity_created' => $entityCreated];
     }
 
+    /**
+     * Record one premises by hand, through the same checks a register gets.
+     *
+     * For the odd fine that does not belong in a spreadsheet of its own:
+     * one figure, served on one premises, typed in rather than uploaded.
+     * It is matched against the sanction schedule, checked against the
+     * three districts, and resolved to the same premises record a row
+     * from a sheet would be - the same entity resolution, the same
+     * due-date rule, the same disputed-amount check - so a fine typed by
+     * hand is not a lesser or a differently-trusted record than one
+     * loaded from a file.
+     *
+     * Held as a FineImport of its own, with one row in it. The
+     * distinction the platform draws is between a fine raised from an
+     * inspection here and a fine served on paper, however the paper
+     * reached this screen - and a batch of one is still a batch, traced
+     * the same way a sheet of seventeen hundred rows is.
+     *
+     * @param  array<string, string>  $input  the fields a sheet carries -
+     *         district, sector, upi, telephone, owner, building_category,
+     *         faults, amount, action, inspection_date, letter_reference,
+     *         issued_date, paid - plus cell, which no sheet column holds
+     *         but the typed-in form now asks for
+     * @return array{fine: Fine, entity_created: bool, warnings: list<string>}
+     */
+    public function recordOne(array $input, User $actor, array $options = []): array
+    {
+        [$amount, $amountSuspect] = $this->money((string) ($input['amount'] ?? ''));
+        [$paid] = $this->money((string) ($input['paid'] ?? ''));
+
+        $data = [
+            'serial'            => '',
+            'submitted_at'      => null,
+            'issued_date'       => $this->date((string) ($input['issued_date'] ?? '')),
+            'district'          => $this->district((string) ($input['district'] ?? '')),
+            'sector'            => trim((string) ($input['sector'] ?? '')),
+            'cell'              => trim((string) ($input['cell'] ?? '')),
+            'telephone'         => trim((string) ($input['telephone'] ?? '')),
+            'owner'             => trim((string) ($input['owner'] ?? '')),
+            'upi'               => trim((string) ($input['upi'] ?? '')),
+            'building_category' => $this->category((string) ($input['building_category'] ?? '')),
+            'faults'            => trim((string) ($input['faults'] ?? '')),
+            'amount'            => $amount,
+            'paid'              => $paid,
+            'action'            => trim((string) ($input['action'] ?? '')),
+            'inspection_date'   => $this->date((string) ($input['inspection_date'] ?? '')),
+            'letter_reference'  => trim((string) ($input['letter_reference'] ?? '')),
+        ];
+
+        if ($amountSuspect) {
+            throw new \RuntimeException(
+                'The fine amount is not a figure the platform can read. Write it as a '
+                . 'plain number, such as 300000 or 300,000.'
+            );
+        }
+
+        if ($fail = $this->validate($data)) {
+            throw new \RuntimeException($fail);
+        }
+
+        [$faultIds, $unmatched] = $this->matchFaults($data['faults']);
+
+        $warnings = [];
+
+        foreach ($unmatched as $text) {
+            $warnings[] = 'The fault "' . $text . '" is not in the schedule and was '
+                        . 'recorded as typed, with no price checked against it.';
+        }
+
+        if ($faultIds) {
+            $prescribed = $this->prescribedAmount($faultIds[0], $data['building_category']);
+
+            if ($prescribed !== null && abs($prescribed - $data['amount']) > 0.01) {
+                $warnings[] = 'The schedule prices this fault at ' . number_format($prescribed)
+                    . ' RWF for ' . ($data['building_category'] ?: 'this building category')
+                    . '; ' . number_format($data['amount']) . ' RWF was recorded instead.';
+            }
+        }
+
+        $fine = null;
+        $entityCreated = false;
+
+        DB::transaction(function () use ($data, $faultIds, $actor, $options, &$fine, &$entityCreated) {
+            /* Who typed it is already recorded properly, on user_id - a
+               structured column, not shown on a fine's own page. This
+               used to also write the officer's name into the filename
+               itself, "Typed by [name]", which then surfaced on the fine
+               through confirm_note's "Loaded from [filename]" sentence:
+               an identity shown nowhere on purpose, reaching the page
+               through the one field nobody thought to check for it. */
+            $batch = FineImport::create([
+                'user_id'   => $actor->id,
+                'filename'  => 'Typed entry',
+                'file_hash' => hash('sha256', implode('|', [
+                    $actor->id, microtime(), $data['upi'], $data['owner'],
+                ])),
+                'note' => $options['note'] ?? 'Recorded by typing one premises, not from a register file.',
+            ]);
+
+            $created = $this->writeRow(
+                $data,
+                $faultIds,
+                $actor,
+                $batch,
+                $options['due_rule'] ?? 'letter_plus_week',
+                $options['fallback_name'] ?? 'owner',
+                $options['status'] ?? Fine::PROPOSED
+            );
+
+            $batch->update([
+                'rows_read'        => 1,
+                'fines_created'    => 1,
+                'entities_created' => $created['entity_created'] ? 1 : 0,
+                'total_amount'     => $data['amount'],
+            ]);
+
+            $fine          = $created['fine'];
+            $entityCreated = $created['entity_created'];
+        });
+
+        return ['fine' => $fine, 'entity_created' => $entityCreated, 'warnings' => $warnings];
+    }
+
     /* ==============================================================
        Reading
        ============================================================== */
@@ -473,6 +600,10 @@ class FineImporter
             'issued_date'       => $this->date($get('issued_date')),
             'district'          => $this->district($get('district')),
             'sector'            => $get('sector'),
+            /* No heading in the register maps to this - $get() returns ''
+               for a field absent from $map - so every CSV row carries an
+               empty cell, exactly as before this column existed. */
+            'cell'              => $get('cell'),
             'telephone'         => $get('telephone'),
             'owner'             => $get('owner'),
             'upi'               => $get('upi'),

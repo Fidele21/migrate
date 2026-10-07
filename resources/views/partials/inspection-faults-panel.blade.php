@@ -101,12 +101,10 @@
         {{ $fine->status === 'confirmed' ? 'Approved' : Str::headline($fine->status) }}
       </span>
       @if($fine->status === 'proposed')
-        Proposed on {{ $fine->proposed_at?->format('j F Y') }}. Nothing is
-        owed until the report is signed and a letter served.
+        Nothing is owed until the report is signed and a letter served.
       @else
-        Confirmed {{ $fine->confirmed_at?->format('j F Y') }}
         @if($fine->amount_paid > 0)
-          &middot; FRW {{ number_format((float) $fine->amount_paid, 0) }} paid
+          FRW {{ number_format((float) $fine->amount_paid, 0) }} paid
         @endif
       @endif
     </div>

@@ -14,6 +14,15 @@
     @if($fine->inspection)
       <a href="{{ route('inspection.show', $fine->inspection) }}" class="btn btn-ghost">Inspection</a>
     @endif
+    {{--
+      The letter that carries this fine, in whichever of its two shapes
+      it actually has - Fine::letterLink() answers for both, so this and
+      the "Letter" row in the table below cannot disagree.
+    --}}
+    @if($link = $fine->letterLink(auth()->user()))
+      <a href="{{ $link['url'] }}" class="btn btn-ghost"
+         @if($link['kind'] === 'scan') target="_blank" @endif>Letter</a>
+    @endif
     <a href="{{ route('fine.index') }}" class="btn btn-ghost">Register</a>
   </div>
 </div>
@@ -59,16 +68,70 @@
         <tr><td class="k">Reason</td><td>{{ $fine->reason }}</td></tr>
         <tr><td class="k">Legal basis</td><td>{{ $fine->legal_basis ?: '—' }}</td></tr>
         <tr><td class="k">Due</td><td>{{ $fine->due_date?->format('j F Y') ?: 'Not set' }}</td></tr>
-        <tr><td class="k">Proposed by</td><td>{{ $fine->proposer?->name }}<br>
-          <span class="mini">{{ $fine->proposed_at->format('j M Y, H:i') }}</span></td></tr>
-        @if($fine->confirmed_at)
-          <tr><td class="k">Decided by</td><td>{{ $fine->confirmer?->name }}<br>
-            <span class="mini">{{ $fine->confirmed_at->format('j M Y, H:i') }}</span>
-            @if($fine->confirm_note)<br>{{ $fine->confirm_note }}@endif</td></tr>
-        @endif
+        {{-- Who proposed and who decided, and on what date, are not shown
+             here: the penalty is the schedule's, not an individual's.
+
+             This used to show confirm_note's own text instead - an
+             auto-generated audit sentence such as "Served on paper.
+             Loaded from Typed by [name], letter [ref]." for a fine
+             recorded on paper, which put the officer's name back on the
+             page through the one note nobody was reading for identity.
+             The reference it was trying to name is shown directly now,
+             as the link that actually opens the letter. --}}
+        @php $link = $fine->letterLink(auth()->user()); @endphp
+        <tr>
+          <td class="k">Letter</td>
+          <td>
+            @if($link)
+              <a href="{{ $link['url'] }}" @if($link['kind'] === 'scan') target="_blank" @endif>
+                {{ $link['reference'] }}
+              </a>
+            @elseif($fine->case_reference)
+              {{ $fine->case_reference }}
+            @else
+              &mdash;
+            @endif
+          </td>
+        </tr>
       </tbody>
     </table>
   </section>
+
+  {{--
+    No letter yet - shown and fixable regardless of status.
+
+    Independent of $canConfirm, which is true only while the fine is
+    still proposed: a fine already confirmed - some of the register's own
+    rows arrived that way, with nothing scanned - needs this exactly as
+    much, and previously had no way at all to get it. Whoever holds
+    fine.confirm may attach it here; nobody else is offered the form,
+    since paperwork rather than collection is their part in this.
+  --}}
+  @can('fine.confirm')
+    @unless($fine->hasLetter())
+      <section>
+        <div class="callout">
+          <b>No letter yet</b>
+          <p style="font-size:13.5px;font-weight:400">
+            @if($fine->status === \App\Models\Fine::PROPOSED)
+              Nothing is confirmed until the letter exists - either a scanned one
+              attached to this fine, or one drafted and signed from the inspection.
+            @else
+              This fine is {{ $fine->status }}, but no letter was ever attached to
+              it - nothing to show the business was served, or a court, if the
+              debt were ever disputed.
+            @endif
+          </p>
+          <form method="post" action="{{ route('fine.import.fine.attach', $fine) }}"
+                enctype="multipart/form-data" style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            @csrf
+            <input type="file" name="evidence" accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff" required>
+            <button type="submit" class="btn btn-success btn-sm">Attach the scanned letter</button>
+          </form>
+        </div>
+      </section>
+    @endunless
+  @endcan
 
   <section>
     @if($canConfirm)

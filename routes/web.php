@@ -216,11 +216,18 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
        which is owed by nobody until it is confirmed. */
     Route::get('/fines-import',          [FineImportController::class, 'index'])->name('fine.import.index');
     Route::post('/fines-import',         [FineImportController::class, 'store'])->name('fine.import.store');
+    /* One premises, typed instead of uploaded - the same act, so the same
+       permission governs it. See FineImportController::storeManual(). */
+    Route::post('/fines-import/manual',  [FineImportController::class, 'storeManual'])->name('fine.import.manual');
     Route::get('/fines-import/removals', [FineImportController::class, 'removals'])->name('fine.import.removals');
     Route::get('/fines-import/{import}', [FineImportController::class, 'show'])->name('fine.import.show');
     Route::post('/fines-import/{import}/confirm-all', [FineImportController::class, 'confirmAll'])->name('fine.import.confirmAll');
     Route::put('/fines-import/fines/{fine}',          [FineImportController::class, 'updateFine'])->name('fine.import.fine.update');
     Route::post('/fines-import/fines/{fine}/confirm', [FineImportController::class, 'confirmFine'])->name('fine.import.fine.confirm');
+    /* Attaching the missing letter to a fine, confirmed or not - distinct
+       from updateFine(), which stays locked once a fine is confirmed.
+       See FineImportController::attachLetter(). */
+    Route::post('/fines-import/fines/{fine}/attach-letter', [FineImportController::class, 'attachLetter'])->name('fine.import.fine.attach');
     Route::delete('/fines-import/fines/{fine}',       [FineImportController::class, 'destroyFine'])->name('fine.import.fine.destroy');
     /* The scanned letter is served through the application, never from a
        public path: it names a person and what they were accused of. */
