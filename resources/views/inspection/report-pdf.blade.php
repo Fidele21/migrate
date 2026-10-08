@@ -225,6 +225,13 @@
       <td>{{ $inspection->permit_expiry?->format('j F Y') ?: '—' }}</td>
     </tr>
   @endif
+  @if($inspection->permit_issued_on)
+    <tr>
+      <td class="k">Permit issued</td>
+      <td>{{ $inspection->permit_issued_on->format('j F Y') }}</td>
+      <td class="k"></td><td></td>
+    </tr>
+  @endif
   @if($inspection->contractor || $inspection->supervisor)
     <tr>
       <td class="k">Contractor</td><td>{{ $inspection->contractor ?: '—' }}</td>

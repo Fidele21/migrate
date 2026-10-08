@@ -78,6 +78,77 @@
   </div>
 </div>
 
+{{-- ══════════ Filter bar ══════════
+     Narrows every section below by the premises it concerns - district,
+     sector, cell, UPI - and by the inspection itself - type, date. A
+     letter or report is narrowed through the inspection it rests on, see
+     MyBoxController::$onDocument, so one filter bar reaches the whole
+     page rather than one page having six different ones. --}}
+<form method="get" class="fbar" id="fpanel"
+      data-sector="{{ $filters['sector'] }}" data-cell="{{ $filters['cell'] }}">
+  <div class="fb-id">
+    <span class="fb-crumb">My Box</span>
+    <span class="fb-name">Filter</span>
+    @if($active)
+      <span class="fb-scope">{{ $active }} {{ Str::plural('filter', $active) }} applied</span>
+    @endif
+  </div>
+
+  <div class="fb-fields">
+    <div class="fb-group">
+      <label for="district">District</label>
+      <select name="district" id="district">
+        <option value="">All districts</option>
+        @foreach(array_keys(config('kigali')) as $d)
+          <option value="{{ $d }}" @selected($filters['district'] === $d)>{{ $d }}</option>
+        @endforeach
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="sector">Sector</label>
+      <select name="sector" id="sector"><option value="">All sectors</option></select>
+    </div>
+
+    <div class="fb-group">
+      <label for="cell">Cell</label>
+      <select name="cell" id="cell"><option value="">All cells</option></select>
+    </div>
+
+    <div class="fb-group">
+      <label for="type">Inspection type</label>
+      <select name="type" id="type">
+        <option value="">Any type</option>
+        @foreach($types as $code => $name)
+          <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $name }}</option>
+        @endforeach
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="upi">UPI</label>
+      <input type="text" name="upi" id="upi" value="{{ $filters['upi'] }}" placeholder="Parcel number">
+    </div>
+
+    <div class="fb-group">
+      <label for="from">From</label>
+      <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] }}">
+    </div>
+
+    <div class="fb-group">
+      <label for="to">To</label>
+      <input type="date" name="to" id="to" max="{{ date('Y-m-d') }}" value="{{ $filters['to'] }}">
+    </div>
+
+    <div class="fb-group fb-end">
+      <label>&nbsp;</label>
+      <a href="{{ route('mybox') }}" class="fb-reset {{ $active ? 'live' : '' }}">
+        Reset @if($active)<i>{{ $active }}</i>@endif
+      </a>
+    </div>
+  </div>
+</form>
+
 @if(session('status'))
   <div class="note" style="border-left-color:var(--success);background:#E8F5E9">
     <strong style="color:#2E7D32">Done</strong>{{ session('status') }}
@@ -106,8 +177,14 @@
 @if($total === 0 && $myCompleted->count() === 0)
   <section>
     <div class="empty">
-      <b>Your box is empty</b>
-      @if(($assignmentCount ?? 0) > 0)
+      @if($active)
+        <b>No work matches this filter</b>
+        <span>
+          Nothing on your desk fits the {{ $active }} {{ Str::plural('filter', $active) }} chosen above.
+          <a href="{{ route('mybox') }}">Reset the filter</a> to see everything again.
+        </span>
+      @elseif(($assignmentCount ?? 0) > 0)
+        <b>Your box is empty</b>
         <span>
           Nothing is in progress, but
           {{ $assignmentCount }} {{ Str::plural('assignment', $assignmentCount) }}
@@ -115,6 +192,7 @@
           <a href="{{ route('assignment.index') }}">See what was assigned</a>.
         </span>
       @else
+        <b>Your box is empty</b>
         <span>Nothing is waiting on you. Start an inspection and it will appear here while in progress.</span>
       @endif
       @can('inspection.create')
@@ -314,6 +392,10 @@
 
 @push('styles')
 <style>
+  .fb-group input[type=text],.fb-group input[type=date]{width:100%;padding:8px 11px;
+             border:1px solid var(--border);font-family:var(--f-body);font-size:13px;height:35px}
+  .fb-group input:focus{outline:none;border-color:var(--primary)}
+
   section.urgent{border-left:4px solid var(--danger)}
   .ref{font-family:var(--f-head);font-size:11px;color:var(--tertiary);letter-spacing:.5px}
   .mini{height:7px;background:var(--canvas);overflow:hidden;margin-bottom:4px}

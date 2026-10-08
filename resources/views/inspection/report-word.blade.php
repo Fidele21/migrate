@@ -235,8 +235,13 @@
       </td>
     </tr>
     <tr>
+      <td class="k">Permit issued</td>
+      <td>{{ $inspection->permit_issued_on?->format('j F Y') ?: '—' }}</td>
       <td class="k">Building category</td><td>{{ $inspection->building_category ?: '—' }}</td>
+    </tr>
+    <tr>
       <td class="k">Status of works</td><td>{{ $inspection->building_status ?: '—' }}</td>
+      <td class="k"></td><td></td>
     </tr>
     <tr>
       <td class="k">Contractor</td><td>{{ $inspection->contractor ?: '—' }}</td>

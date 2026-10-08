@@ -16,7 +16,12 @@
 @endphp
 
 {{-- ══════════ Filter bar ══════════ --}}
-<form method="get" class="fbar" id="fpanel">
+{{-- data-sector/data-cell carry the current selection past the cascading
+     script's rebuild of those two selects on load - see the shared #fpanel
+     script in layouts.app, which reads them to keep a filter chosen before
+     a page reload selected rather than silently falling back to "All". --}}
+<form method="get" class="fbar" id="fpanel"
+      data-sector="{{ $filters['sector'] }}" data-cell="{{ $filters['cell'] }}">
   <div class="fb-id">
     <span class="fb-crumb">Enforcement</span>
     <span class="fb-name">Fines</span>
@@ -33,6 +38,20 @@
         @foreach(array_keys(config('kigali')) as $d)
           <option value="{{ $d }}" @selected(($filters['district'] ?? '') === $d)>{{ $d }}</option>
         @endforeach
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="sector">Sector</label>
+      <select name="sector" id="sector">
+        <option value="">All sectors</option>
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="cell">Cell</label>
+      <select name="cell" id="cell">
+        <option value="">All cells</option>
       </select>
     </div>
 
@@ -175,7 +194,12 @@
               {{ $f->entity->name ?? '—' }}
               @if($f->entity?->owner)<br><span class="mini">{{ $f->entity->owner }}</span>@endif
             </td>
-            <td style="font-size:12.5px">{{ $f->entity->district ?? '—' }}</td>
+            <td style="font-size:12.5px">
+              {{ $f->entity->district ?? '—' }}
+              @if($f->entity?->sector)
+                <br><span class="mini">{{ collect([$f->entity->sector, $f->entity->cell])->filter()->implode(' · ') }}</span>
+              @endif
+            </td>
             <td class="num">{{ $money($f->amount) }}</td>
             <td class="num">{{ $f->amount_paid ? $money($f->amount_paid) : '—' }}</td>
             <td class="num">

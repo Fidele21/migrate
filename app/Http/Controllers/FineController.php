@@ -47,6 +47,8 @@ class FineController extends Controller
         $filters = [
             'status'   => $request->query('status'),
             'district' => $request->query('district'),
+            'sector'   => $request->query('sector'),
+            'cell'     => $request->query('cell'),
             'from'     => $request->query('from'),
             'to'       => $request->query('to'),
             'q'        => trim((string) $request->query('q', '')),
@@ -81,6 +83,14 @@ class FineController extends Controller
 
         if ($filters['district']) {
             $query->whereHas('entity', fn ($q) => $q->where('district', $filters['district']));
+        }
+
+        if ($filters['sector']) {
+            $query->whereHas('entity', fn ($q) => $q->where('sector', $filters['sector']));
+        }
+
+        if ($filters['cell']) {
+            $query->whereHas('entity', fn ($q) => $q->where('cell', $filters['cell']));
         }
 
         if ($filters['from']) {

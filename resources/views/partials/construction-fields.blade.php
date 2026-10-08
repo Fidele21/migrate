@@ -28,6 +28,12 @@
     </div>
 
     <div class="cx-field">
+      <label for="permit_issued_on">Permit issued</label>
+      <input type="date" name="permit_issued_on" id="permit_issued_on" max="{{ date('Y-m-d') }}"
+             value="{{ old('permit_issued_on', optional($inspection->permit_issued_on ?? null)->format('Y-m-d')) }}">
+    </div>
+
+    <div class="cx-field">
       <label for="permit_expiry">Permit expires</label>
       <input type="date" name="permit_expiry" id="permit_expiry"
              value="{{ old('permit_expiry', optional($inspection->permit_expiry ?? null)->format('Y-m-d')) }}">

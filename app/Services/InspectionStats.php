@@ -98,6 +98,11 @@ class InspectionStats
                 $q->where($column, $f[$key]);
             }
         }
+
+        if (! empty($f['upi'])) {
+            $q->where('entities.upi', 'like', '%' . $f['upi'] . '%');
+        }
+
         if (! empty($f['from'])) {
             $q->whereDate('inspections.inspection_date', '>=', $f['from']);
         }

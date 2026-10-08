@@ -23,6 +23,54 @@ class MyBoxController extends Controller
         $user = auth()->user();
         $has  = fn (string $p) => $user->can($p);
 
+        $filters = [
+            'district' => request()->query('district'),
+            'sector'   => request()->query('sector'),
+            'cell'     => request()->query('cell'),
+            'type'     => request()->query('type'),
+            'upi'      => trim((string) request()->query('upi', '')),
+            'from'     => request()->query('from'),
+            'to'       => request()->query('to'),
+        ];
+        $active = collect($filters)->filter()->count();
+
+        /* The one place both kinds of query narrow by the same facts.
+           An Inspection is narrowed directly; a Document has none of
+           these itself and is narrowed through the inspection it rests
+           on - so a document resting on no inspection (a closure notice
+           raised with nothing to inspect, in particular) drops out of
+           view the moment any filter is chosen, and stays visible with
+           none chosen, exactly as before this existed. */
+        $onInspection = function ($q) use ($filters) {
+            if ($filters['district']) {
+                $q->whereHas('entity', fn ($e) => $e->where('district', $filters['district']));
+            }
+            if ($filters['sector']) {
+                $q->whereHas('entity', fn ($e) => $e->where('sector', $filters['sector']));
+            }
+            if ($filters['cell']) {
+                $q->whereHas('entity', fn ($e) => $e->where('cell', $filters['cell']));
+            }
+            if ($filters['type']) {
+                $q->where('type_code', $filters['type']);
+            }
+            if ($filters['upi']) {
+                $q->whereHas('entity', fn ($e) => $e->where('upi', 'like', "%{$filters['upi']}%"));
+            }
+            if ($filters['from']) {
+                $q->whereDate('inspection_date', '>=', $filters['from']);
+            }
+            if ($filters['to']) {
+                $q->whereDate('inspection_date', '<=', $filters['to']);
+            }
+        };
+
+        $onDocument = function ($q) use ($filters, $onInspection) {
+            if (array_filter($filters)) {
+                $q->whereHas('inspection', $onInspection);
+            }
+        };
+
         /* ---- Inspections ----
            Work this officer was on, not work their account typed in. Two
            officers who inspect a premises together both edit the record
@@ -30,11 +78,13 @@ class MyBoxController extends Controller
         $myDrafts = Inspection::with('entity')
             ->forOfficer($user)
             ->where('status', 'draft')
+            ->tap($onInspection)
             ->orderByDesc('updated_at')->get();
 
         $myCompleted = Inspection::with('entity')
             ->forOfficer($user)
             ->where('status', 'completed')
+            ->tap($onInspection)
             ->orderByDesc('inspection_date')->limit(20)->get();
 
         /* ---- Documents, where the table exists ---- */
@@ -87,7 +137,7 @@ class MyBoxController extends Controller
                                 ->whereIn('letter_type', $closureTypes));
                         }
                     }
-                ))->orderBy('submitted_at')->get();
+                ))->tap($onDocument)->orderBy('submitted_at')->get();
             }
 
             /* Returned means returned.
@@ -107,20 +157,23 @@ class MyBoxController extends Controller
             $returned = Document::with(['inspection.entity', 'transitionLog.actor'])
                 ->where('created_by', $user->id)
                 ->where('status', Document::RETURNED)
+                ->tap($onDocument)
                 ->orderByDesc('updated_at')->get();
 
             /* And the drafts they have not yet submitted, said plainly. */
             $myDocumentDrafts = Document::with('inspection.entity')
                 ->where('created_by', $user->id)
                 ->where('status', Document::DRAFT)
+                ->tap($onDocument)
                 ->orderByDesc('updated_at')->get();
 
             $sentOn = Document::where('created_by', $user->id)
                 ->whereIn('status', [
                     Document::PENDING_DIRECTOR, Document::PENDING_SENIOR, Document::PENDING_CHIEF,
-                ])->orderByDesc('submitted_at')->get();
+                ])->tap($onDocument)->orderByDesc('submitted_at')->get();
 
             $signed = Document::whereHas('signatures', fn ($q) => $q->where('signer_id', $user->id))
+                ->tap($onDocument)
                 ->orderByDesc('approved_at')->limit(15)->get();
         }
 
@@ -131,6 +184,7 @@ class MyBoxController extends Controller
         $toSign = Document::where('type', 'report')
             ->where('signature_stage', 'pending_signatures')
             ->whereNull('sealed_at')
+            ->tap($onDocument)
             ->with('inspection.entity', 'inspection.team', 'signatures')
             ->get()
             ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
@@ -163,6 +217,25 @@ class MyBoxController extends Controller
                checking only those four left $awaiting carrying their
                closure notice while canReview hid the section it sat in. */
             'canReview'       => $statuses !== [] || $closureOnly,
+            'filters'         => $filters,
+            'active'          => $active,
+            'types'           => $this->liveTypes(),
         ]);
+    }
+
+    /** Every recordable inspection type, for the filter's own dropdown. */
+    private function liveTypes(): array
+    {
+        $out = [];
+
+        foreach (config('inspection_types.groups') as $group) {
+            foreach ($group['types'] as $code => $type) {
+                if ($type['live']) {
+                    $out[$code] = $type['name'];
+                }
+            }
+        }
+
+        return $out;
     }
 }

@@ -55,15 +55,46 @@ class DashboardController extends Controller
        ============================================================== */
     private function inspector(User $user, string $role)
     {
-        $scope = $user->isCityWide() ? [] : ['district' => $user->district?->name];
+        $request = request();
+
+        /* An Inspector is bound to their own district whatever the URL
+           says, the same rule the supervisor dashboard enforces - this
+           role's own work never leaves it anyway, but the lock is stated
+           rather than assumed. */
+        $filters = array_filter([
+            'district' => $user->isCityWide() ? $request->query('district') : $user->district?->name,
+            'sector'   => $request->query('sector'),
+            'cell'     => $request->query('cell'),
+            'type'     => $request->query('type'),
+            'upi'      => trim((string) $request->query('upi', '')),
+            'from'     => $request->query('from'),
+            'to'       => $request->query('to'),
+        ]);
+
+        /* The lists and the charts below read the same filters, so a chart
+           reading one picture cannot disagree with the list sitting next
+           to it. See InspectionStats::base(). */
+        $scope = $filters;
 
         /* The work this officer was on, not the work their account typed
            in - the same rule the tiles and My Box use. See
            Inspection::scopeConductedBy. */
         $mine = Inspection::forOfficer($user);
 
+        $filtered = (clone $mine)
+            ->when($filters['district'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('district', $v)))
+            ->when($filters['sector'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('sector', $v)))
+            ->when($filters['cell'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('cell', $v)))
+            ->when($filters['type'] ?? null, fn ($q, $v) => $q->where('type_code', $v))
+            ->when($filters['upi'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('upi', 'like', "%{$v}%")))
+            ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('inspection_date', '>=', $v))
+            ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('inspection_date', '<=', $v));
+
         /* Counted through the same queries the tiles now link to, so a tile
-           reading 2 cannot open a list of 3. See MyWork. */
+           reading 2 cannot open a list of 3. See MyWork. These stay the
+           officer's true totals regardless of the filter above - a filter
+           narrows the lists and the charts below, not what the tiles
+           themselves have always counted. */
         $work = app(MyWork::class);
 
         return view('dashboard.inspector', [
@@ -77,13 +108,21 @@ class DashboardController extends Controller
             ],
             'returned' => $work->count('returned', $user),
             'inReview' => $work->count('reviewers', $user),
-            'drafts'   => (clone $mine)->with('entity')->where('status', 'draft')
+            'drafts'   => (clone $filtered)->with('entity')->where('status', 'draft')
                                 ->orderByDesc('updated_at')->limit(5)->get(),
-            'recent'   => (clone $mine)->with('entity')->where('status', 'completed')
+            'recent'   => (clone $filtered)->with('entity')->where('status', 'completed')
                                 ->orderByDesc('inspection_date')->limit(6)->get(),
             'overview'     => $this->stats->overview($scope),
             'distribution' => $this->stats->distribution($scope),
             'failures'     => $this->stats->topFailures($scope, 5),
+
+            'filters'  => array_merge([
+                'district' => null, 'sector' => null, 'cell' => null,
+                'type' => null, 'upi' => '', 'from' => null, 'to' => null,
+            ], $filters),
+            'active'   => collect($filters)->except($user->isCityWide() ? [] : ['district'])->filter()->count(),
+            'cityWide' => $user->isCityWide(),
+            'types'    => $this->liveTypes(),
         ]);
     }
 
@@ -285,6 +324,22 @@ class DashboardController extends Controller
     /* ==============================================================
        Helpers
        ============================================================== */
+
+    /** Every recordable inspection type, for a filter's own dropdown. */
+    private function liveTypes(): array
+    {
+        $out = [];
+
+        foreach (config('inspection_types.groups') as $group) {
+            foreach ($group['types'] as $code => $type) {
+                if ($type['live']) {
+                    $out[$code] = $type['name'];
+                }
+            }
+        }
+
+        return $out;
+    }
 
     /** Every inspection category, grouped as the sidebar groups them. */
     private function activityList(): array

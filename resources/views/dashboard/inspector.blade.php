@@ -30,6 +30,81 @@
   </div>
 </div>
 
+{{-- ══════════ Filter bar ══════════
+     Narrows "Continue where you left off", "My recent inspections" and
+     the two panels beside them below - one filter, read by the lists and
+     the charts alike, see DashboardController::inspector(). The tiles
+     above stay the officer's true totals regardless: a filter narrows
+     what is shown, not what has actually happened. --}}
+<form method="get" class="fbar" id="fpanel"
+      data-sector="{{ $filters['sector'] }}" data-cell="{{ $filters['cell'] }}">
+  <div class="fb-id">
+    <span class="fb-crumb">Dashboard</span>
+    <span class="fb-name">Filter</span>
+    @if($active)
+      <span class="fb-scope">{{ $active }} {{ Str::plural('filter', $active) }} applied</span>
+    @endif
+  </div>
+
+  <div class="fb-fields">
+    <div class="fb-group">
+      <label for="district">District</label>
+      <select name="district" id="district" {{ $cityWide ? '' : 'disabled' }}>
+        @if($cityWide)
+          <option value="">All districts</option>
+          @foreach(array_keys(config('kigali')) as $d)
+            <option value="{{ $d }}" @selected($filters['district'] === $d)>{{ $d }}</option>
+          @endforeach
+        @else
+          <option>{{ $district }}</option>
+        @endif
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="sector">Sector</label>
+      <select name="sector" id="sector"><option value="">All sectors</option></select>
+    </div>
+
+    <div class="fb-group">
+      <label for="cell">Cell</label>
+      <select name="cell" id="cell"><option value="">All cells</option></select>
+    </div>
+
+    <div class="fb-group">
+      <label for="type">Inspection type</label>
+      <select name="type" id="type">
+        <option value="">Any type</option>
+        @foreach($types as $code => $name)
+          <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $name }}</option>
+        @endforeach
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="upi">UPI</label>
+      <input type="text" name="upi" id="upi" value="{{ $filters['upi'] }}" placeholder="Parcel number">
+    </div>
+
+    <div class="fb-group">
+      <label for="from">From</label>
+      <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] }}">
+    </div>
+
+    <div class="fb-group">
+      <label for="to">To</label>
+      <input type="date" name="to" id="to" max="{{ date('Y-m-d') }}" value="{{ $filters['to'] }}">
+    </div>
+
+    <div class="fb-group fb-end">
+      <label>&nbsp;</label>
+      <a href="{{ route('dashboard') }}" class="fb-reset {{ $active ? 'live' : '' }}">
+        Reset @if($active)<i>{{ $active }}</i>@endif
+      </a>
+    </div>
+  </div>
+</form>
+
 {{-- Each count opens what it counted. A figure on its own tells an officer
      that something is waiting without telling them what, and they should not
      have to go looking for it. Mean compliance is not a list of anything, so
@@ -81,8 +156,15 @@
         <div class="v">{{ round((float) $i->compliance, 1) }}%</div>
       </div>
     @empty
-      <div class="empty" style="padding:30px"><b>No completed inspections yet</b>
-        <span>Your work will appear here.</span></div>
+      <div class="empty" style="padding:30px">
+        @if($active)
+          <b>No match for this filter</b>
+          <span><a href="{{ route('dashboard') }}">Reset it</a> to see your recent work again.</span>
+        @else
+          <b>No completed inspections yet</b>
+          <span>Your work will appear here.</span>
+        @endif
+      </div>
     @endforelse
   </section>
 
@@ -143,5 +225,9 @@
 @push('styles')
 <style>
   section.urgent{border-left:4px solid var(--warning)}
+
+  .fb-group input[type=text],.fb-group input[type=date]{width:100%;padding:8px 11px;
+             border:1px solid var(--border);font-family:var(--f-body);font-size:13px;height:35px}
+  .fb-group input:focus{outline:none;border-color:var(--primary)}
 </style>
 @endpush
