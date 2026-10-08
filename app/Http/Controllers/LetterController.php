@@ -9,6 +9,7 @@ use App\Services\LetterTemplates;
 use App\Services\LetterText;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Enforcement correspondence.
@@ -85,12 +86,15 @@ class LetterController extends Controller
      * write: it is the moment the findings stop being one officer's
      * account and become the City's.
      *
-     * And once a letter has been served on the owner, no further letter is
-     * drafted from the same inspection. What was sent was sent; the next
-     * step in an enforcement ladder rests on the next visit, which is its
-     * own inspection with its own findings. Before this, a second letter
-     * could be raised against an inspection already answered and would
-     * have gone out citing the same visit twice.
+     * And no second letter stands against the same inspection. What was
+     * served was served, and a letter still being drafted or reviewed is
+     * still the one answer this inspection has; the next step in an
+     * enforcement ladder rests on the next visit, which is its own
+     * inspection with its own findings. Before this, a second letter could
+     * be raised alongside the first and would have gone out citing the
+     * same visit twice. Discarding the one in the way - open to the
+     * drafting officer while it is still a draft, or has been returned to
+     * them - clears this and lets a fresh one be started.
      */
     private function assertMayDraft(Inspection $inspection): void
     {
@@ -122,8 +126,46 @@ class LetterController extends Controller
                 . 'answered - a further step rests on a follow-up inspection.');
         }
 
+        if ($active = $inspection->activeLetter()) {
+            abort(422, 'A ' . LetterTemplates::typeName((string) $active->letter_type)
+                . ' is already in progress for this inspection (' . Str::headline($active->status) . '). '
+                . 'Discard it first if a different letter is needed.');
+        }
+
         abort(403, 'A letter may be drafted by an officer who conducted this '
             . 'inspection, or by the Director of Inspection for its district.');
+    }
+
+    /**
+     * May this letter be discarded, clearing the way for a fresh one?
+     *
+     * The same authority as editing it, and nothing wider: the officers
+     * who conducted the inspection, while the letter is still a draft or
+     * has been returned to them. Not the reviewer currently holding it -
+     * their move is to act on it or return it, not to make it disappear
+     * from under the inspector who wrote it.
+     */
+    private function assertMayDiscard(Document $letter): void
+    {
+        abort_unless($letter->isEditable() && auth()->user()->can('update', $letter), 403,
+            'This letter may be discarded by an officer who conducted the inspection, '
+            . 'while it is still a draft or has been returned to them.');
+    }
+
+    /**
+     * Discard a letter that never went anywhere, freeing its inspection to
+     * start a fresh one.
+     */
+    public function destroy(Document $letter)
+    {
+        $this->assertMayDiscard($letter);
+
+        $inspectionId = $letter->inspection_id;
+
+        $letter->delete();
+
+        return redirect()->route('inspection.show', $inspectionId)
+            ->with('status', 'Letter discarded. A new one can be drafted for this inspection.');
     }
 
     /**

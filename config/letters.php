@@ -98,7 +98,7 @@ return [
             'name'     => 'Enforcement Notice',
             'requires' => ['requirements'],
             'name_rw'  => 'Ibaruwa y\'ubugenzuzi',
-            'subject'  => 'Ibisabwa nyuma y\'ubugenzuzi bwakozwe',
+            'subject'  => 'Ubugenzuzi bwakorewe inyubako yanyu',
             'deadline' => 30,
             'template' => 'letter_no_fine.docx',
             'body'     => ['authority', 'inspection', 'requirements', 'deadline', 'thanks'],
@@ -108,7 +108,7 @@ return [
             'name'     => 'Notice of Fine',
             'requires' => ['fine'],
             'name_rw'  => 'Ibaruwa y\'ihazabu',
-            'subject'  => 'Ihazabu ryatanzwe nyuma y\'ubugenzuzi',
+            'subject'  => 'Ubugenzuzi bwakorewe inyubako yanyu',
             'deadline' => 30,
             'template' => 'letter_fine.docx',
             'body'     => ['authority', 'inspection', 'fine', 'thanks'],
@@ -128,7 +128,7 @@ return [
             'name'     => 'Notice of Closure (Permanent)',
             'requires' => ['closure'],
             'name_rw'  => 'Ibaruwa yo guhagarika ibikorwa burundu',
-            'subject'  => 'Guhagarika burundu ibikorwa by\'ikigo',
+            'subject'  => 'Guhagarika burundu ibikorwa by\'ikigo cyanyu',
             'deadline' => 0,
             'template' => 'letter_closure_permanent.docx',
             'body'     => ['authority', 'inspection', 'prior_correspondence', 'closure'],
@@ -137,8 +137,8 @@ return [
         'closure_temporary' => [
             'name'     => 'Notice of Closure (Temporary)',
             'requires' => ['closure_temporary'],
-            'name_rw'  => 'Ibaruwa yo guhagarika ibikorwa by\'igihe gito',
-            'subject'  => 'Guhagarika by\'agateganyo ibikorwa by\'ikigo',
+            'name_rw'  => 'Ibaruwa yo guhagarika ibikorwa by\'agateganyo',
+            'subject'  => 'Guhagarika by\'agateganyo ibikorwa by\'ikigo cyanyu',
             'deadline' => 0,
             'template' => 'letter_closure_temporary.docx',
             'body'     => ['authority', 'inspection', 'prior_correspondence', 'closure_temporary'],
@@ -452,7 +452,7 @@ return [
        Markers a form wrote in plain braces.
 
        A TemplateProcessor fills ${marker} and nothing else, so {marker}
-       is printed as it stands - "Bwana/Madamu {ownername}" went out with
+       is printed as it stands - "Bwana/Madamu Muyobozi{ownername}" went out with
        the braces showing. Named here, these are promoted to ${marker} in
        the working copy the platform fills, never in the approved file.
 

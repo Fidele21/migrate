@@ -463,6 +463,21 @@ class Inspection extends Model
     }
 
     /**
+     * The letter standing against this inspection right now, if any.
+     *
+     * Soft-deleted letters do not count - that is what discarding one is
+     * for, see LetterController::destroy() - so this is the one answer to
+     * "is a letter already in progress here", for both a letter still
+     * being drafted and one already served: at most one may ever stand at
+     * once. A second letter against the same findings would cite the same
+     * visit twice.
+     */
+    public function activeLetter(): ?Document
+    {
+        return $this->documents()->where('type', 'letter')->latest('id')->first();
+    }
+
+    /**
      * May this officer raise a letter from this inspection?
      *
      * One definition, because there were two: the inspection page showed
@@ -484,9 +499,11 @@ class Inspection extends Model
      *   draft and was refused for not having been there, so a letter
      *   nobody on the team got round to writing could not be written
      *
-     *   and no letter from this inspection has been served yet. What was
-     *   sent was sent; a further step rests on a follow-up inspection,
-     *   which has findings of its own
+     *   and no letter already stands against this inspection - served or
+     *   still on its way there. What was sent was sent, and a draft not
+     *   yet sent is still the one answer this inspection has; a second
+     *   letter would cite the same visit twice. Discarding the one in the
+     *   way is what reopens this, see activeLetter()
      */
     public function letterMayBeDraftedBy(?User $user): bool
     {
@@ -498,7 +515,7 @@ class Inspection extends Model
             return false;
         }
 
-        if ($this->servedLetter()) {
+        if ($this->activeLetter()) {
             return false;
         }
 

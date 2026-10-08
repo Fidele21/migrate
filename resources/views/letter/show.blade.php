@@ -81,6 +81,19 @@
       <a href="{{ route('letter.edit', $letter) }}" class="btn btn-primary">Edit</a>
     @endif
 
+    {{-- Discard a letter that never left draft, freeing the inspection to
+         start a fresh one. Narrower than Edit above: open only to the
+         drafting officer, not the reviewer currently holding it - see
+         LetterController::assertMayDiscard(). --}}
+    @if($canEdit)
+      <form method="post" action="{{ route('letter.destroy', $letter) }}"
+            onsubmit="return confirm('Discard this letter? This cannot be undone, and a new one may then be drafted for this inspection.')"
+            style="display:inline">
+        @csrf @method('DELETE')
+        <button type="submit" class="btn btn-ghost">Discard</button>
+      </form>
+    @endif
+
     <a href="{{ route('letter.review', $letter) }}" class="btn btn-primary">Review &amp; Submit</a>
 
     {{--

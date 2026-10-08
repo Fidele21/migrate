@@ -294,15 +294,15 @@ class TeamWorkAccessTest extends TestCase
     }
 
     /**
-     * Once a letter has been served, no further letter is drafted from the
-     * same inspection.
+     * No second letter stands against the same inspection, at any stage.
      *
-     * What was sent was sent. A further step in an enforcement ladder
-     * rests on the next visit, which is its own inspection with its own
-     * findings - otherwise a second letter goes out citing the same visit
-     * twice.
+     * One was draftable while the first sat merely approved and not yet
+     * issued - a gap, since what a second letter cites is the same visit
+     * twice regardless of whether the first has gone out yet. At most one
+     * letter may stand at a time; discarding it, not waiting for it to be
+     * served, is what reopens the inspection to a fresh one.
      */
-    public function test_no_further_letter_is_drafted_once_one_has_been_served(): void
+    public function test_no_second_letter_stands_against_the_same_inspection(): void
     {
         $inspector = $this->officer('UWIKUNDA Idesbald');
 
@@ -312,12 +312,12 @@ class TeamWorkAccessTest extends TestCase
 
         $letter = $this->letter($inspection, $inspector);
 
-        /* Still draftable while the first letter is merely approved. */
+        /* Blocked while the first is merely approved and not yet issued. */
         $letter->forceFill(['status' => Document::APPROVED])->save();
 
         $this->actingAs($inspector)
             ->get(route('letter.create', $inspection))
-            ->assertOk();
+            ->assertStatus(422);
 
         $letter->forceFill([
             'status'        => Document::ISSUED,
@@ -336,6 +336,53 @@ class TeamWorkAccessTest extends TestCase
                 'salutation'  => 'company',
             ])
             ->assertStatus(422);
+    }
+
+    /**
+     * Discarding a letter that never left draft reopens the inspection to
+     * a fresh one - the one way around the lock above.
+     */
+    public function test_discarding_a_draft_letter_allows_a_fresh_one(): void
+    {
+        $inspector = $this->officer('UWIKUNDA Idesbald');
+
+        $inspection = $this->inspection($inspector, 'completed', [$inspector]);
+
+        $this->report($inspection, sealed: true);
+
+        $letter = $this->letter($inspection, $inspector);
+
+        $this->actingAs($inspector)
+            ->get(route('letter.create', $inspection))
+            ->assertStatus(422);
+
+        $this->actingAs($inspector)
+            ->delete(route('letter.destroy', $letter))
+            ->assertRedirect(route('inspection.show', $inspection));
+
+        $this->assertSoftDeleted('documents', ['id' => $letter->id]);
+
+        $this->actingAs($inspector)
+            ->get(route('letter.create', $inspection))
+            ->assertOk();
+    }
+
+    /** A reviewer holding the letter may not discard it - only return it. */
+    public function test_a_reviewer_may_not_discard_a_letter_they_do_not_hold_as_drafter(): void
+    {
+        $inspector = $this->officer('UWIKUNDA Idesbald');
+        $director  = $this->director();
+
+        $inspection = $this->inspection($inspector, 'completed', [$inspector]);
+
+        $this->report($inspection, sealed: true);
+
+        $letter = $this->letter($inspection, $inspector);
+        $letter->forceFill(['status' => Document::PENDING_DIRECTOR])->save();
+
+        $this->actingAs($director)
+            ->delete(route('letter.destroy', $letter))
+            ->assertForbidden();
     }
 
     /* ==============================================================

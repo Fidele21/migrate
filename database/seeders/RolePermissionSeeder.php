@@ -105,10 +105,17 @@ class RolePermissionSeeder extends Seeder
             'audit.view.district',
         ]);
 
+        /* document.verify.district and document.verify.city are each one
+           stage's own action - the Director's and the Senior Inspector's -
+           and are deliberately left out here. Held higher up as well, a
+           letter still waiting on the Director could be verified straight
+           past them by a Senior or Chief Inspector who happened to hold the
+           same permission, which is how a stage meant for one person came
+           to answer to six. document.return stays shared: any reviewer may
+           still send a letter back, whichever stage holds it. */
         $chief = array_merge($field, [
             'inspection.view.all', 'inspection.view.district',
             'inspection.archive',
-            'document.verify.district', 'document.verify.city',
             'document.approve', 'document.return', 'document.issue',
             'fine.confirm',
             'checklist.publish',
@@ -130,16 +137,16 @@ class RolePermissionSeeder extends Seeder
                 'document.verify.district',
                 'document.return',
                 /* Closing an inspection report is the Director's alone.
-                   document.verify.district is about reviewing documents in a
-                   district generally and six roles hold it, so keying the
-                   report's approval to it put every one of them in the
-                   signing queue for work they had no part in. */
+                   document.verify.district was then a wider thing, reviewing
+                   documents in a district generally, and six roles held it -
+                   so keying the report's approval to it put every one of
+                   them in the signing queue for work they had no part in. */
                 'report.approve',
             ]),
 
             'Senior Inspector' => array_merge($field, [
                 'inspection.view.all', 'inspection.view.district',
-                'document.verify.district', 'document.verify.city',
+                'document.verify.city',
                 'document.return', 'document.issue',
                 'fine.confirm',
                 'audit.view.all',

@@ -90,6 +90,95 @@ class DocumentWorkflowTest extends TestCase
         $this->assertFalse($senior->can('verifyAsSenior', $d), 'Senior must not act before the director');
     }
 
+    /**
+     * A stage answers to the one role whose stage it is, not to whoever
+     * else happens to hold the same permission.
+     *
+     * document.verify.district is the Director's own action, and
+     * document.verify.city the Senior Inspector's - each used to be held
+     * by every role above it as well, so a Senior or Chief Inspector could
+     * verify-and-advance a letter still sitting on the Director's desk,
+     * skipping that review entirely. See the migration that narrowed this.
+     */
+    public function test_a_senior_inspector_cannot_verify_a_letter_still_with_the_director(): void
+    {
+        $inspector = $this->userWith('Inspector', 'GASABO');
+        $senior    = $this->userWith('Senior Inspector');
+
+        $d = $this->doc(Document::PENDING_DIRECTOR, 'GASABO', $inspector);
+
+        $this->assertFalse($senior->can('verifyAsDirector', $d));
+        $this->assertFalse($d->reviewerMayAct($senior));
+        $this->assertFalse($d->mayBeEditedBy($senior));
+    }
+
+    public function test_a_chief_inspector_cannot_verify_a_letter_still_with_the_director(): void
+    {
+        $inspector = $this->userWith('Inspector', 'GASABO');
+        $chief     = $this->userWith('Chief Inspector');
+
+        $d = $this->doc(Document::PENDING_DIRECTOR, 'GASABO', $inspector);
+
+        $this->assertFalse($chief->can('verifyAsDirector', $d));
+        $this->assertFalse($d->mayBeEditedBy($chief));
+    }
+
+    public function test_a_chief_inspector_cannot_verify_a_letter_still_with_the_senior(): void
+    {
+        $inspector = $this->userWith('Inspector', 'GASABO');
+        $chief     = $this->userWith('Chief Inspector');
+
+        $d = $this->doc(Document::PENDING_SENIOR, 'GASABO', $inspector);
+
+        $this->assertFalse($chief->can('verifyAsSenior', $d));
+        $this->assertFalse($d->mayBeEditedBy($chief));
+    }
+
+    /** Each stage's own reviewer may still act, and may correct it inline. */
+    public function test_each_reviewer_still_acts_and_edits_at_their_own_stage(): void
+    {
+        $inspector = $this->userWith('Inspector', 'GASABO');
+        $director  = $this->userWith('Director of Inspection', 'GASABO');
+        $senior    = $this->userWith('Senior Inspector');
+
+        $atDirector = $this->doc(Document::PENDING_DIRECTOR, 'GASABO', $inspector);
+        $this->assertTrue($director->can('verifyAsDirector', $atDirector));
+        $this->assertTrue($atDirector->mayBeEditedBy($director));
+
+        $atSenior = $this->doc(Document::PENDING_SENIOR, 'GASABO', $inspector);
+        $this->assertTrue($senior->can('verifyAsSenior', $atSenior));
+        $this->assertTrue($atSenior->mayBeEditedBy($senior));
+    }
+
+    /** Returning a letter is left exactly as it was: any reviewer may. */
+    public function test_any_reviewer_may_still_return_a_letter(): void
+    {
+        $inspector = $this->userWith('Inspector', 'GASABO');
+        $chief     = $this->userWith('Chief Inspector');
+
+        $d = $this->doc(Document::PENDING_DIRECTOR, 'GASABO', $inspector);
+
+        $this->assertTrue($chief->can('returnForRevision', $d));
+    }
+
+    /** The inspector regains editing only once it is returned to them. */
+    public function test_the_inspector_cannot_edit_while_the_director_holds_it(): void
+    {
+        $inspector = $this->userWith('Inspector', 'GASABO');
+
+        $d = $this->doc(Document::PENDING_DIRECTOR, 'GASABO', $inspector);
+        $d->created_by = $inspector->id;
+        $d->save();
+
+        $this->assertFalse($inspector->can('update', $d));
+        $this->assertFalse($d->mayBeEditedBy($inspector));
+
+        $d->status = Document::RETURNED;
+        $d->save();
+
+        $this->assertTrue($inspector->can('update', $d));
+    }
+
     public function test_an_approved_document_cannot_be_edited(): void
     {
         $inspector = $this->userWith('Inspector', 'GASABO');

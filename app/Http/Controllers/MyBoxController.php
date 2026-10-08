@@ -43,6 +43,8 @@ class MyBoxController extends Controller
         $myDocumentDrafts = collect();
         $sentOn           = collect();
         $signed           = collect();
+        $statuses         = [];
+        $closureOnly      = false;
 
         if (class_exists(Document::class) && \Schema::hasTable('documents')) {
 
@@ -154,8 +156,13 @@ class MyBoxController extends Controller
             'toSign'          => $toSign,
             'assignmentCount' => $assignmentCount,
             'role'            => $user->roles->pluck('name')->first() ?? 'Inspector',
-            'canReview'       => $has('document.verify.district') || $has('document.verify.city')
-                                 || $has('document.approve') || $has('letter.reference'),
+            /* Exactly the condition that built $awaiting above, so the two
+               cannot drift apart. A Mayor holds none of the four listed
+               permissions - a closure notice reaches their desk on the
+               narrower permission a Mayor's own signature takes - and
+               checking only those four left $awaiting carrying their
+               closure notice while canReview hid the section it sat in. */
+            'canReview'       => $statuses !== [] || $closureOnly,
         ]);
     }
 }

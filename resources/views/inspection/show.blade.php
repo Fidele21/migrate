@@ -122,6 +122,12 @@
       <span class="pill good" title="Served {{ $served->dispatched_at?->format('j F Y') }}">
         Letter served
       </span>
+    @elseif($active = $inspection->activeLetter())
+      {{-- At most one letter stands against an inspection at a time; this
+           one is still on its way. See Inspection::activeLetter(). --}}
+      <a href="{{ route('letter.show', $active) }}" class="btn btn-ghost">
+        Letter in progress &middot; {{ Str::headline($active->status) }}
+      </a>
     @endif
 
     @if(count($history) > 1)

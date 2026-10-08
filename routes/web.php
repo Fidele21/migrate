@@ -158,6 +158,10 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/letters/{letter}/word',            [LetterController::class, 'word'])->name('letter.word');
     Route::get('/letters/{letter}/docx',            [LetterTemplateController::class, 'download'])->name('letter.docx');
 
+    /* Discard a letter that never left draft, freeing its inspection to
+       start a fresh one. See Inspection::activeLetter(). */
+    Route::delete('/letters/{letter}', [LetterController::class, 'destroy'])->name('letter.destroy');
+
     /* A letter the unit wrote in Word, for what the approved forms do not
        cover. Open to the officers who conducted the inspection - the same
        authority that lets them draft the letter - and recorded as an
