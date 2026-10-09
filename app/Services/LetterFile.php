@@ -480,10 +480,15 @@ final class LetterFile
 
         $extension = pathinfo((string) $letter->letter_file_path, PATHINFO_EXTENSION) ?: 'docx';
 
+        /* The registry writes a reference as "435/07.01.14/26" - right
+           for a letterhead, fatal in a download filename: Symfony refuses
+           any filename carrying a "/" or "\", so a letter once referenced
+           could not be downloaded at all. Slugged the same way the
+           premises name already was, for the same reason. */
         return 'Ibaruwa-'
             . preg_replace('/[^A-Za-z0-9]+/', '-',
                 $letter->inspection?->entity?->name ?: 'letter')
-            . '-' . ($letter->reference_number ?: $letter->id)
+            . '-' . preg_replace('/[^A-Za-z0-9]+/', '-', (string) ($letter->reference_number ?: $letter->id))
             . '.' . $extension;
     }
 

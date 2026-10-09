@@ -103,6 +103,27 @@ class LetterFileTest extends TestCase
         );
     }
 
+    /**
+     * A reference carries slashes - "435/07.01.14/26" is the registry's
+     * own format - and a download's filename cannot: Symfony refuses any
+     * filename holding a "/" or a "\", so a letter once referenced could
+     * not be downloaded at all. See LetterFile::downloadName().
+     */
+    public function test_a_reference_with_slashes_does_not_break_the_download(): void
+    {
+        $letter = $this->letter('enforcement', 'petrol');
+        $letter->forceFill(['reference_number' => '435/07.01.14/26'])->save();
+
+        $name = LetterFile::downloadName($letter);
+
+        $this->assertStringNotContainsString('/', $name);
+        $this->assertStringNotContainsString('\\', $name);
+
+        $this->actingAs($this->officerFor($letter))
+            ->get(route('letter.docx', $letter))
+            ->assertOk();
+    }
+
     /** A letter with no approved form is held as the platform's own Word. */
     public function test_a_letter_with_no_approved_form_is_held_too(): void
     {
