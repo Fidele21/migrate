@@ -241,53 +241,61 @@ class ReportSigningPasswordTest extends TestCase
         ]);
     }
 
-    public function test_approving_a_letter_without_a_password_is_refused(): void
+    /**
+     * Approving a letter asks nothing of the kind a report's closing
+     * signature does - no password, no certificate. It is signed by
+     * hand once printed, not here.
+     */
+    public function test_approving_a_letter_needs_no_password(): void
     {
         $chief  = $this->chiefInspector();
         $letter = $this->letterAwaitingApproval($this->inspector());
 
         $this->actingAs($chief)
             ->post(route('letter.advance', $letter), ['comment' => 'Approved'])
-            ->assertSessionHasErrors('password');
+            ->assertSessionHasNoErrors();
 
-        $this->assertSame(Document::PENDING_CHIEF, $letter->fresh()->status);
-        $this->assertSame(0, $letter->signatures()->count());
+        $this->assertSame(Document::APPROVED, $letter->fresh()->status);
     }
 
-    public function test_approving_a_letter_with_a_wrong_password_is_refused(): void
+    /**
+     * A certificate registered for reports makes no difference here
+     * either - approving a letter never asks for one.
+     */
+    public function test_a_registered_certificate_is_not_asked_of_a_letter(): void
+    {
+        $chief = $this->chiefInspector();
+        [$bundle, $certPassword] = $this->certificateFor('KAYITESI Chief');
+        app(CertificateSigner::class)->register($chief, $bundle, $certPassword);
+
+        $letter = $this->letterAwaitingApproval($this->inspector());
+
+        $this->actingAs($chief)
+            ->post(route('letter.advance', $letter))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(Document::APPROVED, $letter->fresh()->status);
+    }
+
+    /**
+     * Nothing is signed - who approved it is recorded in the transition
+     * log every move already writes to, the same place a verification
+     * step records its own actor.
+     */
+    public function test_approving_a_letter_creates_no_signature(): void
     {
         $chief  = $this->chiefInspector();
         $letter = $this->letterAwaitingApproval($this->inspector());
 
-        $this->actingAs($chief)
-            ->post(route('letter.advance', $letter), ['password' => 'wrong'])
-            ->assertSessionHasErrors('password');
+        $this->actingAs($chief)->post(route('letter.advance', $letter));
 
-        $this->assertSame(Document::PENDING_CHIEF, $letter->fresh()->status);
-    }
+        $letter = $letter->fresh();
 
-    public function test_a_chief_inspector_with_a_certificate_signs_the_letter_cryptographically(): void
-    {
-        $chief = $this->chiefInspector();
-        [$bundle, $certPassword] = $this->certificateFor('KAYITESI Chief');
-
-        $signer      = app(CertificateSigner::class);
-        $certificate = $signer->register($chief, $bundle, $certPassword);
-
-        $letter = $this->letterAwaitingApproval($this->inspector());
-
-        $this->actingAs($chief)
-            ->post(route('letter.advance', $letter), ['password' => $certPassword])
-            ->assertSessionHasNoErrors();
-
-        $letter    = $letter->fresh();
-        $signature = $letter->signatures()->firstOrFail();
-
-        $this->assertSame(Document::APPROVED, $letter->status);
-        $this->assertSame('certificate', $signature->signature_method);
-        $this->assertTrue($signer->verify(
-            $certificate->fresh(), $signature->content_hash, $signature->signature_value
-        ));
+        $this->assertSame(0, $letter->signatures()->count());
+        $this->assertSame(
+            $chief->id,
+            $letter->transitionLog()->where('to_status', Document::APPROVED)->value('actor_id')
+        );
     }
 
     /** Altering the report afterwards must break the cryptographic proof. */

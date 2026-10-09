@@ -5,6 +5,29 @@
 
 @php
   $total = $myDrafts->count() + $awaiting->count() + $returned->count();
+
+  /* The inspection type's full name, for anyone reading this who does
+     not already carry the type codes in their head. Falls back to the
+     code itself rather than failing the whole page, in case a type is
+     ever retired from config while old inspections still name it. */
+  $typeName = function (?string $code) {
+      if (! $code) return null;
+      try {
+          return \App\Http\Controllers\InspectionTypeController::resolve($code)['name'];
+      } catch (\Throwable $e) {
+          return Str::headline($code);
+      }
+  };
+
+  /* "UPI · Inspection type", the one line every table below shows under
+     a premises' name so a document can be placed and identified without
+     opening it - the detail a Secretary or a Director asked for, read
+     off the inspection a document rests on. */
+  $context = function (?\App\Models\Inspection $inspection) use ($typeName) {
+      if (! $inspection) return null;
+      return collect([$inspection->entity?->upi, $typeName($inspection->type_code)])
+          ->filter()->implode(' · ');
+  };
 @endphp
 
 @if($toSign->count())
@@ -86,14 +109,6 @@
      page rather than one page having six different ones. --}}
 <form method="get" class="fbar" id="fpanel"
       data-sector="{{ $filters['sector'] }}" data-cell="{{ $filters['cell'] }}">
-  <div class="fb-id">
-    <span class="fb-crumb">My Box</span>
-    <span class="fb-name">Filter</span>
-    @if($active)
-      <span class="fb-scope">{{ $active }} {{ Str::plural('filter', $active) }} applied</span>
-    @endif
-  </div>
-
   <div class="fb-fields">
     <div class="fb-group">
       <label for="district">District</label>
@@ -156,22 +171,27 @@
 @endif
 
 {{-- ---------- Summary ----------
-     Assignments lead the row when there are any: work given to you by
-     someone else is the one thing here you did not choose to start, and
-     the one most easily forgotten. --}}
+     The figure and the detail it opens are one click apart: every tile
+     jumps straight to the section it counts, so the summary is a map of
+     the page rather than a number an officer has to go hunting for
+     underneath. Assignments lead the row when there are any: work given
+     to you by someone else is the one thing here you did not choose to
+     start, and the one most easily forgotten. --}}
+<div class="box-kicker kicker-lead">At a glance</div>
 <div class="stats">
   @if(($assignmentCount ?? 0) > 0)
     <a href="{{ route('assignment.index') }}" class="stat asg-stat">
       <b>{{ $assignmentCount }}</b><span>{{ Str::plural('Assignment', $assignmentCount) }} to work</span>
     </a>
   @endif
-  <div class="stat y"><b>{{ $myDrafts->count() }}</b><span>My drafts</span></div>
   @if($canReview)
-    <div class="stat r"><b>{{ $awaiting->count() }}</b><span>Awaiting my action</span></div>
+    <a href="#awaiting" class="stat r"><b>{{ $awaiting->count() }}</b><span>Awaiting my action</span></a>
   @endif
-  <div class="stat"><b>{{ $sentOn->count() }}</b><span>Sent onward</span></div>
-  <div class="stat r"><b>{{ $returned->count() }}</b><span>Returned to me</span></div>
-  <div class="stat g"><b>{{ $myCompleted->count() }}</b><span>Completed by me</span></div>
+  <a href="#returned" class="stat r"><b>{{ $returned->count() }}</b><span>Returned to me</span></a>
+  <a href="#drafts" class="stat y"><b>{{ $myDrafts->count() }}</b><span>Inspections in progress</span></a>
+  <a href="#document-drafts" class="stat y"><b>{{ $documentDrafts->count() }}</b><span>Letters &amp; reports in draft</span></a>
+  <a href="#sent-on" class="stat"><b>{{ $sentOn->count() }}</b><span>Sent onward</span></a>
+  <a href="#completed" class="stat g"><b>{{ $myCompleted->count() }}</b><span>Completed by me</span></a>
 </div>
 
 @if($total === 0 && $myCompleted->count() === 0)
@@ -208,11 +228,36 @@
   </section>
 @endif
 
+{{-- ══════════ Group: needs your attention ══════════ --}}
+@if(($canReview && $awaiting->count()) || $returned->count())
+<div class="box-kicker">Needs your attention</div>
+@endif
+
 {{-- ---------- Awaiting my action ---------- --}}
 @if($canReview && $awaiting->count())
-<section class="urgent">
-  <h3>Awaiting your action</h3>
+<section class="urgent" id="awaiting">
+  <h3>Awaiting your action <span class="count">{{ $awaiting->count() }}</span></h3>
   <div class="desc">These cannot move forward until you act on them</div>
+
+  {{-- By the kind of inspection behind each one, so an officer whose
+       work is really only one or two types can see at a glance how
+       much of the pile is actually theirs - each a link to the same
+       list narrowed to that type, see MyBoxController::$awaitingByType. --}}
+  @if($awaitingByType->count() > 1)
+  <div class="type-breakdown">
+    @foreach($awaitingByType as $t)
+      @if($t['code'] !== '')
+        <a href="{{ route('mybox', array_filter(array_merge($filters, ['type' => $t['code']]))) }}#awaiting"
+           class="type-chip {{ $filters['type'] === $t['code'] ? 'on' : '' }}">
+          <b>{{ $t['count'] }}</b><span>{{ $t['name'] }}</span>
+        </a>
+      @else
+        <span class="type-chip off"><b>{{ $t['count'] }}</b><span>{{ $t['name'] }}</span></span>
+      @endif
+    @endforeach
+  </div>
+  @endif
+
   <div class="tbl-wrap">
     <table>
       <thead><tr><th>Document</th><th>Premises</th><th>Stage</th><th>From</th><th>Waiting</th><th></th></tr></thead>
@@ -220,7 +265,9 @@
         @foreach($awaiting as $d)
           <tr>
             <td><strong>{{ ucfirst($d->type) }}</strong>@if($d->reference_number)<br><span class="ref">{{ $d->reference_number }}</span>@endif</td>
-            <td>{{ $d->title }}</td>
+            <td>{{ $d->title }}
+              @if($line = $context($d->inspection))<br><span class="mini">{{ $line }}</span>@endif
+            </td>
             <td><span class="pill weak">{{ Str::headline(str_replace('pending_', 'With ', $d->status)) }}</span></td>
             <td style="font-size:12.5px">{{ $d->creator?->name ?? '—' }}</td>
             <td style="font-size:12.5px;color:var(--body-text)">{{ $d->submitted_at?->diffForHumans() ?? '—' }}</td>
@@ -243,8 +290,8 @@
   back. Their own drafts have their own panel below.
 --}}
 @if($returned->count())
-<section>
-  <h3>Returned for revision</h3>
+<section id="returned">
+  <h3>Returned for revision <span class="count">{{ $returned->count() }}</span></h3>
   <div class="desc">Sent back by a reviewer &mdash; read the reason, correct it and resubmit</div>
   <div class="tbl-wrap">
     <table>
@@ -254,7 +301,9 @@
           @php $sentBack = $d->transitionLog->last(); @endphp
           <tr>
             <td><strong>{{ $d->type === 'letter' ? \App\Services\LetterTemplates::typeName($d->letter_type) : ucfirst($d->type) }}</strong></td>
-            <td>{{ $d->title }}</td>
+            <td>{{ $d->title }}
+              @if($line = $context($d->inspection))<br><span class="mini">{{ $line }}</span>@endif
+            </td>
             <td style="font-size:12.5px">
               {{ $sentBack?->actor?->name ?? '—' }}
               <br><span class="mini">{{ $d->updated_at->diffForHumans() }}</span>
@@ -274,10 +323,15 @@
 </section>
 @endif
 
+{{-- ══════════ Group: your own work ══════════ --}}
+@if($documentDrafts->count() || $myDrafts->count())
+<div class="box-kicker">Your own work</div>
+@endif
+
 {{-- ---------- My own drafts, not yet submitted ---------- --}}
 @if($documentDrafts->count())
-<section>
-  <h3>Letters and reports in draft</h3>
+<section id="document-drafts">
+  <h3>Letters and reports in draft <span class="count">{{ $documentDrafts->count() }}</span></h3>
   <div class="desc">Started but not yet submitted for review &mdash; nobody is waiting on these</div>
   <div class="tbl-wrap">
     <table>
@@ -286,7 +340,9 @@
         @foreach($documentDrafts as $d)
           <tr>
             <td><strong>{{ $d->type === 'letter' ? \App\Services\LetterTemplates::typeName($d->letter_type) : ucfirst($d->type) }}</strong></td>
-            <td>{{ $d->title }}</td>
+            <td>{{ $d->title }}
+              @if($line = $context($d->inspection))<br><span class="mini">{{ $line }}</span>@endif
+            </td>
             <td style="font-size:12.5px;color:var(--body-text)">{{ $d->updated_at->diffForHumans() }}</td>
             <td class="num">
               <a href="{{ $d->type === 'letter' ? route('letter.show', $d) : route('editor.edit', $d) }}"
@@ -302,12 +358,12 @@
 
 {{-- ---------- My drafts ---------- --}}
 @if($myDrafts->count())
-<section>
-  <h3>Inspections in progress</h3>
+<section id="drafts">
+  <h3>Inspections in progress <span class="count">{{ $myDrafts->count() }}</span></h3>
   <div class="desc">Drafts you started but have not yet completed</div>
   <div class="tbl-wrap">
     <table>
-      <thead><tr><th>Premises</th><th>Location</th><th>Date</th><th style="text-align:center">Progress</th><th>Last edited</th><th></th></tr></thead>
+      <thead><tr><th>Premises</th><th>Type &amp; location</th><th>Date</th><th style="text-align:center">Progress</th><th>Last edited</th><th></th></tr></thead>
       <tbody>
         @foreach($myDrafts as $d)
           @php
@@ -318,11 +374,14 @@
           <tr>
             <td><strong>{{ $d->entity->name }}</strong>
               @if($d->visit_type === 'followup')<br><span class="pill weak">Follow-up</span>@endif
+              @if($d->entity->upi)<br><span class="mini">{{ $d->entity->upi }}</span>@endif
             </td>
-            <td style="font-size:12.5px">{{ $d->entity->district }}@if($d->entity->sector)<br><span style="color:var(--body-text);font-size:11.5px">{{ $d->entity->sector }}</span>@endif</td>
+            <td style="font-size:12.5px">{{ $typeName($d->type_code) }}
+              <br><span class="mini">{{ collect([$d->entity->district, $d->entity->sector])->filter()->implode(' · ') }}</span>
+            </td>
             <td style="font-size:12.5px;white-space:nowrap">{{ $d->inspection_date->format('j M Y') }}</td>
             <td style="text-align:center;min-width:120px">
-              <div class="mini"><div class="mini-f" style="width:{{ $pct }}%"></div></div>
+              <div class="ins-progress"><div class="ins-progress-fill" style="width:{{ $pct }}%"></div></div>
               <span style="font-size:11.5px;color:var(--body-text)">{{ $answered }} / {{ $totalItems }}</span>
             </td>
             <td style="font-size:12px;color:var(--body-text);white-space:nowrap">{{ $d->updated_at->diffForHumans() }}</td>
@@ -335,10 +394,15 @@
 </section>
 @endif
 
+{{-- ══════════ Group: history ══════════ --}}
+@if($sentOn->count() || $myCompleted->count())
+<div class="box-kicker">History</div>
+@endif
+
 {{-- ---------- Sent onward ---------- --}}
 @if($sentOn->count())
-<section>
-  <h3>Sent onward</h3>
+<section id="sent-on">
+  <h3>Sent onward <span class="count">{{ $sentOn->count() }}</span></h3>
   <div class="desc">Submitted and now with someone else in the chain</div>
   <div class="tbl-wrap">
     <table>
@@ -347,7 +411,9 @@
         @foreach($sentOn as $d)
           <tr>
             <td><strong>{{ ucfirst($d->type) }}</strong></td>
-            <td>{{ $d->title }}</td>
+            <td>{{ $d->title }}
+              @if($line = $context($d->inspection))<br><span class="mini">{{ $line }}</span>@endif
+            </td>
             <td><span class="pill fair">{{ Str::headline(str_replace('pending_', '', $d->status)) }}</span></td>
             <td style="font-size:12.5px;color:var(--body-text)">{{ $d->submitted_at?->diffForHumans() ?? '—' }}</td>
           </tr>
@@ -360,19 +426,22 @@
 
 {{-- ---------- Completed ---------- --}}
 @if($myCompleted->count())
-<section>
-  <h3>Completed by me</h3>
+<section id="completed">
+  <h3>Completed by me <span class="count">{{ $myCompleted->count() }}</span></h3>
   <div class="desc">Your most recent {{ $myCompleted->count() }} inspections</div>
   <div class="tbl-wrap">
     <table>
-      <thead><tr><th>Premises</th><th>Location</th><th>Date</th><th style="text-align:right">Compliance</th><th></th></tr></thead>
+      <thead><tr><th>Premises</th><th>Type &amp; location</th><th>Date</th><th style="text-align:right">Compliance</th><th></th></tr></thead>
       <tbody>
         @foreach($myCompleted as $i)
           <tr>
             <td><strong>{{ $i->entity->name }}</strong>
               @if($i->visit_number > 1)<br><span style="color:var(--body-text);font-size:11.5px">Visit {{ $i->visit_number }}</span>@endif
+              @if($i->entity->upi)<br><span class="mini">{{ $i->entity->upi }}</span>@endif
             </td>
-            <td style="font-size:12.5px">{{ $i->entity->district }}</td>
+            <td style="font-size:12.5px">{{ $typeName($i->type_code) }}
+              <br><span class="mini">{{ collect([$i->entity->district, $i->entity->sector])->filter()->implode(' · ') }}</span>
+            </td>
             <td style="font-size:12.5px;white-space:nowrap">{{ $i->inspection_date->format('j M Y') }}</td>
             <td class="num">
               <span class="pill {{ \App\Services\InspectionStats::band((float) $i->compliance) }}">{{ round((float) $i->compliance, 1) }}%</span>
@@ -396,10 +465,53 @@
              border:1px solid var(--border);font-family:var(--f-body);font-size:13px;height:35px}
   .fb-group input:focus{outline:none;border-color:var(--primary)}
 
+  section{scroll-margin-top:calc(var(--topbar-h) + 16px)}
   section.urgent{border-left:4px solid var(--danger)}
   .ref{font-family:var(--f-head);font-size:11px;color:var(--tertiary);letter-spacing:.5px}
-  .mini{height:7px;background:var(--canvas);overflow:hidden;margin-bottom:4px}
-  .mini-f{height:100%;background:var(--warning)}
+
+  /* Awaiting action, split by inspection type - a box per type, each
+     the count and a click straight to that slice of the table below. */
+  .type-breakdown{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 18px}
+  .type-chip{display:flex;align-items:center;gap:8px;padding:7px 13px;
+             background:var(--canvas);border:1px solid var(--border);
+             text-decoration:none;transition:all .15s}
+  .type-chip b{font-family:var(--f-head);font-size:15px;font-weight:800;color:var(--ink)}
+  .type-chip span{font-size:11.5px;color:var(--body-text)}
+  a.type-chip:hover{border-color:var(--primary);background:var(--white)}
+  a.type-chip.on{background:var(--primary);border-color:var(--primary)}
+  a.type-chip.on b,a.type-chip.on span{color:#fff}
+  .type-chip.off{opacity:.65;cursor:default}
+
+  /* The muted second line under a name - a UPI, an inspection type, a
+     location, who sent something back and when - the same small, quiet
+     style wherever a row needs one more fact without competing with the
+     name above it. */
+  .mini{display:block;font-size:11.5px;color:var(--tertiary);margin-top:2px;line-height:1.4}
+
+  /* A checklist's own completion bar, renamed so it no longer shared the
+     name "mini" with the muted text line above it - the two meant two
+     different things under the one name, and a progress bar seven
+     pixels tall is what the muted text was silently rendered as. */
+  .ins-progress{height:7px;background:var(--canvas);overflow:hidden;margin-bottom:4px}
+  .ins-progress-fill{height:100%;background:var(--warning)}
+
+  /* A section's row count, read at the heading rather than counted down
+     a table - the detail a summary tile promises, confirmed the moment
+     the detail itself is in view. */
+  .count{display:inline-flex;align-items:center;justify-content:center;min-width:22px;
+         height:20px;padding:0 6px;margin-left:6px;background:var(--canvas);
+         color:var(--tertiary);border-radius:10px;font-family:var(--f-head);
+         font-size:11.5px;font-weight:700;vertical-align:middle}
+
+  /* A labelled rule between groups of sections - what is pressing, what
+     is this officer's own unfinished work, and what is already behind
+     them - so the page reads as three questions answered in order
+     rather than seven tables of equal weight. */
+  .box-kicker{display:flex;align-items:center;gap:10px;margin:32px 0 14px;
+              font-family:var(--f-head);font-size:10.5px;font-weight:700;
+              letter-spacing:1.3px;text-transform:uppercase;color:var(--tertiary)}
+  .box-kicker::after{content:'';flex:1;height:1px;background:var(--border)}
+  .box-kicker.kicker-lead{margin-top:0}
 
   /* Work given to you by someone else — the one figure here you did not
      choose to start, so it carries a mark of its own rather than sitting

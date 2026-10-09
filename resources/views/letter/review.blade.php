@@ -15,7 +15,7 @@
     \App\Models\Document::PENDING_DIRECTOR => 'With the Director of Inspection',
     \App\Models\Document::PENDING_SENIOR   => 'With the Senior Inspector',
     \App\Models\Document::PENDING_CHIEF    => 'Awaiting the Chief Inspector',
-    \App\Models\Document::APPROVED         => 'Approved and signed',
+    \App\Models\Document::APPROVED         => 'Approved',
     \App\Models\Document::ISSUED           => 'Issued',
   ][$letter->status] ?? $letter->status;
 
@@ -23,7 +23,7 @@
     \App\Models\Document::DRAFT, \App\Models\Document::RETURNED => 'Submit for Verification',
     \App\Models\Document::PENDING_DIRECTOR => 'Verify and Send to CoK Office',
     \App\Models\Document::PENDING_SENIOR   => 'Verify and Send to Chief Inspector',
-    \App\Models\Document::PENDING_CHIEF    => 'Approve and Sign',
+    \App\Models\Document::PENDING_CHIEF    => 'Approve',
     \App\Models\Document::APPROVED         => 'Record as Issued',
     default => null,
   };
@@ -107,10 +107,11 @@
           Verify centrally before it reaches the Chief Inspector for signature.
           @break
         @case(\App\Models\Document::PENDING_CHIEF)
-          Approving signs the letter. Once signed it is frozen and cannot be edited.
+          Approving freezes the letter and readies it for print. It is signed
+          by hand once printed, not here.
           @break
         @case(\App\Models\Document::APPROVED)
-          Signed. Assign the reference, print, stamp and dispatch to the owner.
+          Approved. Assign the reference, print, stamp and dispatch to the owner.
           @break
         @case(\App\Models\Document::ISSUED)
           This letter has been served on the owner. It cannot be returned or
@@ -126,36 +127,16 @@
       <button type="button" class="btn btn-ghost" id="return-btn">Return for Revision</button>
     @endif
     @if($canAct && $actionLabel)
-      @php
-        /* Approval is the Chief Inspector's signature, not merely a move
-           along the chain, so it is the one step that asks for a password. */
-        $isApproval  = $letter->status === \App\Models\Document::PENDING_CHIEF;
-        $signingCert = auth()->user()->activeCertificate();
-      @endphp
+      {{-- Approving a letter is a plain move to the next stage, the same
+           as verifying it - not a signature. The letter is signed by hand
+           once printed; nothing here asks for a password or a certificate. --}}
       <form method="post" action="{{ $letter->status === \App\Models\Document::APPROVED
             ? route('letter.issue', $letter)
             : ($letter->status === \App\Models\Document::DRAFT || $letter->status === \App\Models\Document::RETURNED
                 ? route('letter.submit', $letter)
                 : route('letter.advance', $letter)) }}"
-            style="display:{{ $isApproval ? 'block' : 'inline' }}">
+            style="display:inline">
         @csrf
-
-        @if($isApproval)
-          <div style="margin-bottom:10px">
-            <label class="fl" for="approve-password">
-              {{ $signingCert ? 'Your certificate password' : 'Your password' }}
-            </label>
-            <input class="fi" type="password" name="password" id="approve-password" required
-                   autocomplete="off" style="max-width:280px"
-                   placeholder="{{ $signingCert ? 'Opens your signing certificate' : 'Confirms it is you signing' }}">
-            @if($signingCert && $signingCert->isUsable())
-              <div class="hint">Signed with your certificate from {{ $signingCert->issuer_name }}.</div>
-            @elseif($signingCert)
-              <div class="hint" style="color:var(--red)">{{ $signingCert->unusableReason() }}</div>
-            @endif
-          </div>
-        @endif
-
         <button type="submit" class="btn btn-success">{{ $actionLabel }}</button>
       </form>
     @endif

@@ -149,7 +149,7 @@
     @switch($letter->status)
       @case($D::PENDING_DIRECTOR) with the Director of Inspection. @break
       @case($D::PENDING_SENIOR)   with the Senior Inspector at the CoK office. @break
-      @case($D::PENDING_CHIEF)    awaiting the Chief Inspector's signature. @break
+      @case($D::PENDING_CHIEF)    awaiting the Chief Inspector's approval. @break
     @endswitch
     @if($letter->mayBeEditedBy(auth()->user()))
       It is with you: correct it here if the change is small, or return it
@@ -161,9 +161,10 @@
 
 @elseif($letter->status === $D::APPROVED)
   <div class="note no-print" style="border-left-color:var(--success);background:#E8F5E9">
-    <strong style="color:#2E7D32">Signed</strong>
-    Approved and signed by the Chief Inspector on
-    {{ $letter->approved_at?->format('j F Y') }}. The content is frozen.
+    <strong style="color:#2E7D32">Approved</strong>
+    Approved by the Chief Inspector on
+    {{ $letter->approved_at?->format('j F Y') }}. The content is frozen,
+    and is signed by hand once printed.
     It is with the registry for a reference number, printing and dispatch.
   </div>
 

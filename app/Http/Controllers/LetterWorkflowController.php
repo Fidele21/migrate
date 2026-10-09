@@ -3,10 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Document;
-use App\Models\DocumentSignature;
 use App\Models\DocumentTransition;
 use App\Models\Inspection;
-use App\Services\CertificateSigner;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -16,7 +14,8 @@ use Illuminate\Validation\ValidationException;
  *
  * Inspector drafts and submits, the Director of the district verifies,
  * the Senior Inspector verifies centrally, the Chief Inspector approves
- * and signs. Any reviewer may return it, with a written reason.
+ * and freezes it for print - signed by hand once printed, not here. Any
+ * reviewer may return it, with a written reason.
  *
  * Every movement is written to document_transitions, which is insert
  * only. The letter always carries its inspection report, so a reviewer
@@ -90,51 +89,33 @@ class LetterWorkflowController extends Controller
             ->with('status', 'Letter verified and passed to the next stage.');
     }
 
-    /** Chief Inspector: approve, sign and freeze. */
+    /**
+     * Chief Inspector: approve and freeze.
+     *
+     * Approving is a plain move to the next stage, the same as the
+     * Director's or the Senior Inspector's verification - not a
+     * signature. A letter is signed by hand once it is printed, so
+     * nothing here asks for a password or a certificate the way a
+     * report's closing signature does; approving only records who
+     * approved it and when, in the transition log every move already
+     * writes to. See LetterBody::signatory(), which reads that log for
+     * the name a letter prints, now that no signature carries it.
+     */
     public function approve(Request $request, Document $letter)
     {
         $this->authorise($letter, Document::APPROVED);
 
-        $user = auth()->user();
-
-        /* This is the signature the premises will be shown, so it is held
-           to the same standard as a report signature: the signer proves it
-           is them at the keyboard, and signs with their certificate where
-           they have registered one. */
-        $request->validate([
-            'password' => ['required', 'string'],
-        ], [
-            'password.required' => 'Enter your password to approve and sign this letter.',
-        ]);
-
-        $hash = $letter->computeHash();
-        $seal = app(CertificateSigner::class)->seal($user, $request->input('password'), $hash);
-
-        DB::transaction(function () use ($letter, $user, $request, $hash, $seal) {
-
+        DB::transaction(function () use ($letter, $request) {
             $this->move($letter, Document::APPROVED, $request->input('comment'), false);
 
             $letter->forceFill([
                 'approved_at'  => now(),
-                'content_hash' => $hash,
+                'content_hash' => $letter->computeHash(),
             ])->save();
-
-            DocumentSignature::create([
-                'document_id'         => $letter->id,
-                'signer_id'           => $user->id,
-                'certificate_id'      => $seal['certificate_id'],
-                'signer_role'         => $user->roles->pluck('name')->first() ?? 'Chief Inspector',
-                'signer_name'         => $user->name,
-                'content_hash'        => $hash,
-                'signature_method'    => $seal['method'] === 'certificate' ? 'certificate' : 'drawn',
-                'signature_value'     => $seal['value'],
-                'signature_algorithm' => $seal['algorithm'],
-                'ip_address'          => $request->ip(),
-            ]);
         });
 
         return redirect()->route('letter.show', $letter)
-            ->with('status', 'Letter approved and signed. It is now frozen and ready for the registry.');
+            ->with('status', 'Letter approved. It is now frozen and ready for the registry.');
     }
 
     /** Send back to the drafting inspector with a reason. */

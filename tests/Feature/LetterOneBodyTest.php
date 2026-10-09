@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\District;
 use App\Models\Document;
+use App\Models\DocumentTransition;
 use App\Models\Entity;
 use App\Models\Inspection;
 use App\Models\User;
@@ -430,6 +431,39 @@ class LetterOneBodyTest extends TestCase
 
         $this->assertSame('', $body['signatory']['name']);
         $this->assertSame('Lord Mayor', $body['signatory']['title']);
+    }
+
+    /**
+     * Approving a letter no longer asks for a signature of any kind, so
+     * the name it prints has to come from somewhere else: the transition
+     * that moved it to APPROVED, which every move already writes to.
+     *
+     * Proven by removing the officer from the post after recording the
+     * approval - if the code fell back to whoever holds it today it
+     * would find nobody and print a blank line instead of their name.
+     */
+    public function test_the_file_names_whoever_approved_it_even_after_they_leave_the_post(): void
+    {
+        $chief = $this->officer('KAYITESI Chief', 'Chief Inspector');
+
+        $letter = $this->letter('enforcement');
+        $letter->forceFill(['status' => Document::APPROVED, 'approved_at' => now()])->save();
+
+        DocumentTransition::create([
+            'document_id' => $letter->id,
+            'from_status' => Document::PENDING_CHIEF,
+            'to_status'   => Document::APPROVED,
+            'actor_id'    => $chief->id,
+            'actor_role'  => 'Chief Inspector',
+        ]);
+
+        $chief->removeRole('Chief Inspector');
+
+        $body = LetterBody::for($letter->fresh());
+
+        $this->assertSame('KAYITESI Chief', $body['signatory']['name']);
+        $this->assertSame('Chief Inspector', $body['signatory']['title']);
+        $this->assertNull($body['signatory']['signature_path']);
     }
 
     /* ==============================================================

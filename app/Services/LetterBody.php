@@ -400,23 +400,32 @@ final class LetterBody
             ->where('is_active', true)
             ->first();
 
+        /* Who actually approved it, where no formal signature carries
+           that name - approving a letter no longer asks for one, it
+           being signed by hand once printed, so the transition that
+           moved it to APPROVED is what the name is read off instead.
+           Kept behind the signature for a letter approved before this,
+           which still carries one. */
+        $approver = $signature?->signer_name
+            ?? $letter->transitionLog->firstWhere('to_status', Document::APPROVED)?->actor?->name;
+
         return [
             'role'  => $role,
 
-            /* Whoever signed, or whoever holds the post - and nobody at
+            /* Whoever approved, or whoever holds the post - and nobody at
                all where neither is known, which leaves the line blank for
                a signature by hand. It used to fall back to the name of the
                post, so a permanent closure printed "Chief Inspector" where
                the person's name belongs and "Lord Mayor" underneath it. */
-            'name'  => $signature->signer_name ?? $holder?->name ?? '',
+            'name'  => $approver ?? $holder?->name ?? '',
             'title' => $role,
 
-            /* The image recorded with the signature, not the one on the
-               signer's profile today: a letter shows the mark that was
-               made on it, and a later change of profile must not alter a
-               document already signed. */
+            /* The image recorded with a signature, not the one on the
+               signer's profile today - kept for a letter approved before
+               this, which still carries one; a letter approved since has
+               none, and is signed by hand once printed instead. */
             'signature_path' => $signature?->signature_path,
-            'signed_at'      => $signature?->signed_at,
+            'signed_at'      => $signature?->signed_at ?? $letter->approved_at,
         ];
     }
 

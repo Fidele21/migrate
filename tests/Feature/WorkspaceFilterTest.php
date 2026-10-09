@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\District;
+use App\Models\Document;
 use App\Models\Entity;
 use App\Models\Inspection;
 use App\Models\User;
@@ -108,7 +109,8 @@ class WorkspaceFilterTest extends TestCase
             ->getContent();
 
         $this->assertStringContainsString($kept->entity->name, $html);
-        $this->assertStringContainsString('1 filter applied', $html);
+        $this->assertStringContainsString('fb-reset live', $html);
+        $this->assertStringContainsString('<i>1</i>', $html);
     }
 
     public function test_mybox_narrows_by_inspection_type(): void
@@ -122,6 +124,46 @@ class WorkspaceFilterTest extends TestCase
             ->getContent();
 
         $this->assertStringContainsString($petrol->entity->name, $html);
+    }
+
+    /**
+     * Awaiting your action is split into one clickable box per inspection
+     * type, so an officer whose work is really only one or two types can
+     * see at a glance how much of a mixed pile is actually theirs.
+     */
+    public function test_mybox_splits_awaiting_action_by_inspection_type(): void
+    {
+        $chief = User::factory()->create(['is_active' => true, 'district_id' => null]);
+        $chief->assignRole('Chief Inspector');
+        $chief = $chief->fresh();
+
+        $building = $this->inspection($this->officer(), ['type_code' => 'building']);
+        $petrol   = $this->inspection($this->officer(), ['type_code' => 'petrol']);
+
+        Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement', 'status' => Document::PENDING_CHIEF,
+            'district_id' => $building->district_id, 'title' => 'Notice', 'inspection_id' => $building->id,
+            'created_by' => $building->inspector_id, 'submitted_at' => now(),
+        ]);
+        Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement', 'status' => Document::PENDING_CHIEF,
+            'district_id' => $petrol->district_id, 'title' => 'Notice', 'inspection_id' => $petrol->id,
+            'created_by' => $petrol->inspector_id, 'submitted_at' => now(),
+        ]);
+
+        $html = $this->actingAs($chief)->get(route('mybox'))
+            ->assertOk()
+            ->assertSee('Occupied Building')
+            ->assertSee('Petrol Station')
+            ->getContent();
+
+        $this->assertStringContainsString('type-chip', $html);
+
+        $this->actingAs($chief)
+            ->get(route('mybox', ['type' => 'petrol']))
+            ->assertOk()
+            ->assertDontSee($building->entity->upi)
+            ->assertSee($petrol->entity->upi);
     }
 
     public function test_mybox_narrows_by_upi(): void
@@ -189,6 +231,6 @@ class WorkspaceFilterTest extends TestCase
             ->assertOk()
             ->getContent();
 
-        $this->assertStringNotContainsString('filter applied', $html);
+        $this->assertStringNotContainsString('fb-reset live', $html);
     }
 }

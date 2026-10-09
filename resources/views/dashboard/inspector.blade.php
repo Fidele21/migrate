@@ -38,14 +38,6 @@
      what is shown, not what has actually happened. --}}
 <form method="get" class="fbar" id="fpanel"
       data-sector="{{ $filters['sector'] }}" data-cell="{{ $filters['cell'] }}">
-  <div class="fb-id">
-    <span class="fb-crumb">Dashboard</span>
-    <span class="fb-name">Filter</span>
-    @if($active)
-      <span class="fb-scope">{{ $active }} {{ Str::plural('filter', $active) }} applied</span>
-    @endif
-  </div>
-
   <div class="fb-fields">
     <div class="fb-group">
       <label for="district">District</label>

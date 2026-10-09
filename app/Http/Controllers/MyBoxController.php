@@ -89,6 +89,7 @@ class MyBoxController extends Controller
 
         /* ---- Documents, where the table exists ---- */
         $awaiting         = collect();
+        $awaitingByType   = collect();
         $returned         = collect();
         $myDocumentDrafts = collect();
         $sentOn           = collect();
@@ -124,7 +125,7 @@ class MyBoxController extends Controller
             $closureOnly = ! $has('document.approve') && $closureTypes !== [];
 
             if ($statuses || $closureOnly) {
-                $awaiting = $scoped(Document::with('creator')->where(
+                $awaiting = $scoped(Document::with(['creator', 'inspection.entity'])->where(
                     function ($q) use ($statuses, $closureOnly, $closureTypes) {
                         if ($statuses) {
                             $q->whereIn('status', $statuses);
@@ -139,6 +140,24 @@ class MyBoxController extends Controller
                     }
                 ))->tap($onDocument)->orderBy('submitted_at')->get();
             }
+
+            /* How many of those await by the kind of inspection behind
+               them - so an officer who only handles, say, petrol
+               stations can see at a glance how much of the pile is
+               actually theirs to open, rather than counting a mixed
+               table by eye. A closure notice raised with no inspection
+               behind it has no type to report and is counted as
+               "Other", so the boxes still add up to the table's own
+               total. */
+            $awaitingByType = $awaiting
+                ->groupBy(fn ($d) => $d->inspection?->type_code ?? '')
+                ->map(fn ($group, $code) => [
+                    'code'  => $code,
+                    'name'  => $code !== '' ? $this->typeName($code) : 'Other',
+                    'count' => $group->count(),
+                ])
+                ->sortByDesc('count')
+                ->values();
 
             /* Returned means returned.
 
@@ -167,7 +186,8 @@ class MyBoxController extends Controller
                 ->tap($onDocument)
                 ->orderByDesc('updated_at')->get();
 
-            $sentOn = Document::where('created_by', $user->id)
+            $sentOn = Document::with('inspection.entity')
+                ->where('created_by', $user->id)
                 ->whereIn('status', [
                     Document::PENDING_DIRECTOR, Document::PENDING_SENIOR, Document::PENDING_CHIEF,
                 ])->tap($onDocument)->orderByDesc('submitted_at')->get();
@@ -217,6 +237,7 @@ class MyBoxController extends Controller
                checking only those four left $awaiting carrying their
                closure notice while canReview hid the section it sat in. */
             'canReview'       => $statuses !== [] || $closureOnly,
+            'awaitingByType'  => $awaitingByType,
             'filters'         => $filters,
             'active'          => $active,
             'types'           => $this->liveTypes(),
@@ -237,5 +258,15 @@ class MyBoxController extends Controller
         }
 
         return $out;
+    }
+
+    /** The inspection type's full name, falling back to the code itself. */
+    private function typeName(string $code): string
+    {
+        try {
+            return InspectionTypeController::resolve($code)['name'];
+        } catch (\Throwable $e) {
+            return \Illuminate\Support\Str::headline($code);
+        }
     }
 }
