@@ -480,4 +480,64 @@ class InspectionFormTest extends TestCase
                    $this->deskReviewPayload($officer, 'invented'))
             ->assertSessionHasErrors('stage');
     }
+
+    /* ==============================================================
+       Permit dates are recorded as found, not demanded
+       ============================================================== */
+
+    /**
+     * Ongoing Construction: the permit may not have been issued yet,
+     * or an officer on site may simply not have it to hand. Neither
+     * date is ever required to save the visit.
+     */
+    public function test_an_ongoing_construction_inspection_saves_with_no_permit_dates(): void
+    {
+        $this->checklist('construction', 'substructure');
+
+        $officer = $this->officer();
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'construction'), [
+                'action'           => 'draft',
+                'visit_type'       => 'routine',
+                'name'             => 'KIGALI HEIGHTS PHASE II',
+                'inspection_date'  => '2026-09-20',
+                'owner'            => 'MURERWA ANNET',
+                'telephone'        => '0788123456',
+                'zoning'           => 'R1',
+                'use_type'         => 'Commercial',
+                'district'         => 'Gasabo',
+                'sector'           => 'Remera',
+                'cell'             => 'Rukiri I',
+                'upis'             => ['1/02/13/02/762'],
+                'team'             => [['user_id' => $officer->id]],
+                'building_status'  => 'Substructure',
+                /* permit_issued_on and permit_expiry deliberately absent */
+            ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('inspections', [
+            'type_code'         => 'construction',
+            'permit_issued_on'  => null,
+            'permit_expiry'     => null,
+        ]);
+    }
+
+    /** A desk review examines an application that may have no permit yet either. */
+    public function test_a_desk_review_saves_with_no_permit_issued_date(): void
+    {
+        $this->allDeskReviewChecklists();
+
+        $officer = $this->officer();
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'desk_review'),
+                   $this->deskReviewPayload($officer, 'ncp'))
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('inspections', [
+            'type_code'        => 'desk_review',
+            'permit_issued_on' => null,
+        ]);
+    }
 }

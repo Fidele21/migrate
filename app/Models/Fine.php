@@ -135,11 +135,16 @@ class Fine extends Model
      * and then to the fine's own reference, so the link is never left
      * with nothing to say.
      *
-     * A Document is offered only to someone who may actually open it,
-     * through the same policy the letter page itself asks. A scan is
-     * offered to anyone who may view fines at all - which is the same
-     * permission already required to have reached this page - so the
-     * Recovery Officer sees it exactly as a Secretary does.
+     * Once a letter has been scanned back in, that is what a reference
+     * opens - the stamped proof itself, straight away, not the working
+     * page behind it. Before that, the letter's own page is offered
+     * instead, so there is still something to follow while it is in
+     * progress. Either way a Document is offered only to someone who
+     * may actually open it, through the same policy the letter page
+     * itself asks. A scan from the paper register (no Document at all)
+     * is offered to anyone who may view fines at all - which is the
+     * same permission already required to have reached this page - so
+     * the Recovery Officer sees it exactly as a Secretary does.
      *
      * 'kind' says which: 'document' is a page in the platform, opened the
      * normal way; 'scan' is a raw file, worth opening in a new tab so
@@ -154,9 +159,19 @@ class Fine extends Model
         }
 
         if (($letter = $this->letter()) && $viewer->can('view', $letter)) {
+            $reference = $this->case_reference ?: $letter->reference_number ?: $this->reference;
+
+            if ($letter->hasScan()) {
+                return [
+                    'url'       => route('letter.scan', $letter),
+                    'reference' => $reference,
+                    'kind'      => 'scan',
+                ];
+            }
+
             return [
                 'url'       => route('letter.show', $letter),
-                'reference' => $this->case_reference ?: $letter->reference_number ?: $this->reference,
+                'reference' => $reference,
                 'kind'      => 'document',
             ];
         }
