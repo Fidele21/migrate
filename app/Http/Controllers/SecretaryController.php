@@ -71,7 +71,8 @@ class SecretaryController extends Controller
         $entities = Entity::query()
             ->whereHas('inspections.documents', fn ($q) => $q
                 ->where('type', 'letter')->whereNotNull('scan_path'))
-            ->with(['fines' => fn ($q) => $q->latest()->limit(1)])
+            ->with(['inspections.documents' => fn ($q) => $q
+                ->where('type', 'letter')->whereNotNull('scan_path')->latest('id')])
             ->when($filters['district'], fn ($q, $v) => $q->where('district', $v))
             ->when($filters['sector'], fn ($q, $v) => $q->where('sector', 'like', "%{$v}%"))
             ->when($filters['cell'], fn ($q, $v) => $q->where('cell', 'like', "%{$v}%"))
@@ -82,6 +83,15 @@ class SecretaryController extends Controller
             ->orderByDesc('created_at')
             ->paginate(30)
             ->withQueryString();
+
+        /* The one letter this row is actually about - the reference
+           shown and the scan opened are this letter's, not some other
+           one the entity happens to carry. */
+        $entities->getCollection()->transform(function (Entity $e) {
+            $e->scanned_letter = $e->inspections->flatMap(fn ($i) => $i->documents)->first();
+
+            return $e;
+        });
 
         return view('secretary.entities', [
             'entities'  => $entities,

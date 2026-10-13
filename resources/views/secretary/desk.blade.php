@@ -55,16 +55,15 @@
     <form method="post" action="{{ route('secretary.reference', $l) }}" class="ref-row">
       @csrf
       <div class="rr-info">
-        <strong>{{ $l->title }}</strong><br>
+        <strong>{{ $entity?->owner ?: $l->title }}</strong><br>
+        <span class="mini">{{ $l->title }}
+          @if($entity) &middot; {{ $entity->upi ?: '—' }} &middot;
+            {{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—' }}
+          @endif
+        </span><br>
         <span class="mini">{{ Str::limit($l->subject, 60) }} &middot;
           signed {{ $l->approved_at?->format('j M Y') }}
           @if($l->signatures->first()) by {{ $l->signatures->first()->signer_name }}@endif</span>
-        @if($entity)
-          <br><span class="mini">
-            {{ $entity->owner ?: '—' }} &middot; {{ $entity->upi ?: '—' }} &middot;
-            {{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—' }}
-          </span>
-        @endif
       </div>
 
       @php
@@ -140,14 +139,13 @@
     @php $entity = $l->inspection?->entity; @endphp
     <form method="post" action="{{ route('secretary.scan', $l) }}" enctype="multipart/form-data" class="scan-row">
       @csrf
-      <div class="sr-info"><strong>{{ $l->reference_number }}</strong><br>
-        <span class="mini">{{ $l->title }}</span>
-        @if($entity)
-          <br><span class="mini">
-            {{ $entity->owner ?: '—' }} &middot; {{ $entity->upi ?: '—' }} &middot;
+      <div class="sr-info">
+        <strong>{{ $entity?->owner ?: $l->title }}</strong><br>
+        <span class="mini">{{ $l->reference_number }} &middot; {{ $l->title }}
+          @if($entity) &middot; {{ $entity->upi ?: '—' }} &middot;
             {{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—' }}
-          </span>
-        @endif
+          @endif
+        </span>
       </div>
       <a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">View</a>
       <input type="file" name="scan" accept=".pdf,image/*" required>
@@ -168,13 +166,12 @@
       @csrf
       <div class="d-head">
         <div>
-          <strong>{{ $l->reference_number }}</strong> &middot; {{ $l->title }}
-          @if($entity)
-            <br><span class="mini">
-              {{ $entity->owner ?: '—' }} &middot; {{ $entity->upi ?: '—' }} &middot;
+          <strong>{{ $entity?->owner ?: $l->title }}</strong> &middot; {{ $l->reference_number }}
+          <br><span class="mini">{{ $l->title }}
+            @if($entity) &middot; {{ $entity->upi ?: '—' }} &middot;
               {{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—' }}
-            </span>
-          @endif
+            @endif
+          </span>
         </div>
         <a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">View</a>
         <a href="{{ route('letter.scan', $l) }}"
@@ -213,14 +210,23 @@
       <thead>
         <tr>
           <th>Reference</th><th>Owner</th><th>UPI</th><th>Entity name</th><th>Location</th>
-          <th>Sent to</th><th>Dispatched</th><th></th>
+          <th>Sent to</th><th>Dispatched</th>
         </tr>
       </thead>
       <tbody>
         @foreach($issued as $l)
           @php $entity = $l->inspection?->entity; @endphp
           <tr>
-            <td><strong>{{ $l->reference_number }}</strong></td>
+            <td>
+              {{-- Straight to the stamped copy, and nothing else - once a
+                   letter is issued, what a reference opens is the proof
+                   it was actually sent, not the working page behind it. --}}
+              @if($l->scan_path)
+                <a href="{{ route('letter.scan', $l) }}" target="_blank"><strong>{{ $l->reference_number }}</strong></a>
+              @else
+                <strong>{{ $l->reference_number }}</strong>
+              @endif
+            </td>
             <td>{{ $entity?->owner ?: '—' }}</td>
             <td style="font-size:12.5px">{{ $entity?->upi ?: '—' }}</td>
             <td>{{ $l->title }}</td>
@@ -229,7 +235,6 @@
             </td>
             <td style="font-size:12.5px">{{ $l->dispatched_to }}</td>
             <td style="font-size:12.5px">{{ $l->dispatched_at?->format('j M Y, H:i') }}</td>
-            <td class="num"><a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">Open</a></td>
           </tr>
         @endforeach
       </tbody>

@@ -89,12 +89,11 @@
         <th>Entity name</th>
         <th>Location</th>
         <th>Reference</th>
-        <th></th>
       </tr>
     </thead>
     <tbody>
       @foreach($entities as $e)
-        @php $fine = $e->fines->first(); @endphp
+        @php $letter = $e->scanned_letter; @endphp
         <tr>
           <td>{{ $e->owner ?: '—' }}</td>
           <td style="font-size:12.5px">{{ $e->upi ?: '—' }}</td>
@@ -103,21 +102,17 @@
             {{ collect([$e->district, $e->sector, $e->cell])->filter()->implode(', ') ?: '—' }}
           </td>
           <td style="font-size:12.5px">
-            @if($fine)
-              @php $link = $fine->letterLink(auth()->user()); @endphp
-              @if($link)
-                <a href="{{ $link['url'] }}" @if($link['kind'] === 'scan') target="_blank" @endif>
-                  {{ $link['reference'] }}
-                </a>
-              @else
-                {{ $fine->case_reference ?: $fine->reference ?: '—' }}
-              @endif
+            @if($letter)
+              {{-- Straight to the stamped copy itself, not the letter's
+                   full page - this register points at proof already in
+                   hand, so opening a reference here should show exactly
+                   that and nothing else. --}}
+              <a href="{{ route('letter.scan', $letter) }}" target="_blank">
+                {{ $letter->case_reference ?: $letter->reference_number ?: '—' }}
+              </a>
             @else
               <span class="mini">&mdash;</span>
             @endif
-          </td>
-          <td style="text-align:right">
-            <a href="{{ route('entity.show', $e) }}" class="btn btn-ghost btn-sm">View</a>
           </td>
         </tr>
       @endforeach

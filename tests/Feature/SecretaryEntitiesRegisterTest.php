@@ -179,8 +179,13 @@ class SecretaryEntitiesRegisterTest extends TestCase
         $this->assertStringNotContainsString('IN GASABO', $html);
     }
 
-    /** An entity carrying a fine shows a reference link to its letter. */
-    public function test_an_entity_with_a_fine_shows_its_reference_as_a_link(): void
+    /**
+     * The reference shown opens the scanned copy directly - not the
+     * letter's own page - and there is no separate "View" button to
+     * anywhere else, since this register points at proof already in
+     * hand and nothing more.
+     */
+    public function test_an_entity_with_a_fine_shows_its_reference_opening_the_scan_directly(): void
     {
         $secretary = $this->secretary();
         $entity = $this->entity(['name' => 'FINED PREMISES']);
@@ -195,6 +200,7 @@ class SecretaryEntitiesRegisterTest extends TestCase
         $letter = Document::create([
             'type' => 'letter', 'letter_type' => 'enforcement', 'inspection_id' => $inspection->id,
             'status' => Document::APPROVED, 'title' => $entity->name, 'created_by' => $secretary->id,
+            'case_reference' => 'CASE-REF-001',
         ]);
         $letter->forceFill(['scan_path' => 'letters/fake/' . uniqid() . '.pdf'])->save();
 
@@ -208,7 +214,9 @@ class SecretaryEntitiesRegisterTest extends TestCase
         $html = $this->actingAs($secretary)->get(route('secretary.entities'))
             ->assertOk()->getContent();
 
-        $this->assertStringContainsString(route('letter.show', $letter), $html);
+        $this->assertStringContainsString(route('letter.scan', $letter), $html);
+        $this->assertStringNotContainsString('href="' . route('letter.show', $letter) . '"', $html);
+        $this->assertStringNotContainsString(route('entity.show', $entity), $html);
         $this->assertStringContainsString('CASE-REF-001', $html);
     }
 

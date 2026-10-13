@@ -134,7 +134,12 @@ class SecretaryLetterRegistryColumnsTest extends TestCase
             ->assertSee('Dispatch');
     }
 
-    public function test_issued_shows_the_premises_and_keeps_its_open_action(): void
+    /**
+     * Once issued, a reference opens the stamped copy directly - the
+     * proof the letter was actually sent - not the working page behind
+     * it, and there is no separate "Open" button to the latter either.
+     */
+    public function test_issued_opens_the_stamped_copy_directly_and_nothing_else(): void
     {
         $letter = $this->letterFor('ISSUED PLACE',
             ['status' => Document::ISSUED, 'reference_number' => '4/07.01.14/26'],
@@ -148,7 +153,29 @@ class SecretaryLetterRegistryColumnsTest extends TestCase
             ->assertOk()
             ->assertSee('OWNER OF ISSUED PLACE')
             ->assertSee($letter->inspection->entity->upi)
-            ->assertSee(route('letter.show', $letter), false)
-            ->assertSee('Open');
+            ->assertSee(route('letter.scan', $letter), false)
+            ->assertDontSee('href="' . route('letter.show', $letter) . '"', false)
+            ->assertDontSee('Open');
+    }
+
+    /** The dashboard's own "Recently issued" list follows the same rule. */
+    public function test_the_dashboards_recently_issued_list_opens_the_scan_directly(): void
+    {
+        $letter = $this->letterFor('DASHBOARD ISSUED PLACE',
+            ['status' => Document::ISSUED, 'reference_number' => '5/07.01.14/26'],
+            [
+                'printed_at' => now(), 'dispatched_at' => now(), 'dispatched_to' => 'owner@example.com',
+                'scan_path' => 'letters/fake/' . uniqid() . '.pdf',
+            ]
+        );
+
+        $this->actingAs($this->secretary())->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee(route('letter.scan', $letter), false)
+            ->assertDontSee('href="' . route('letter.show', $letter) . '"', false)
+            // "Open the Registry" is a different, legitimate button on this
+            // page - only the per-row "Open" link to the letter itself
+            // is gone.
+            ->assertDontSee('btn-ghost btn-sm">Open<', false);
     }
 }

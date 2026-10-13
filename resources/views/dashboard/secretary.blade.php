@@ -83,15 +83,22 @@
   <div class="desc">Letters served on owners</div>
   <div class="tbl-wrap">
     <table>
-      <thead><tr><th>Reference</th><th>Premises</th><th>Sent to</th><th>Dispatched</th><th></th></tr></thead>
+      <thead><tr><th>Reference</th><th>Premises</th><th>Sent to</th><th>Dispatched</th></tr></thead>
       <tbody>
         @foreach($recent as $l)
           <tr>
-            <td><strong>{{ $l->reference_number }}</strong></td>
+            <td>
+              {{-- Opens the stamped copy itself - the proof it was sent -
+                   not the letter's working page. --}}
+              @if($l->scan_path)
+                <a href="{{ route('letter.scan', $l) }}" target="_blank"><strong>{{ $l->reference_number }}</strong></a>
+              @else
+                <strong>{{ $l->reference_number }}</strong>
+              @endif
+            </td>
             <td>{{ $l->title }}</td>
             <td style="font-size:12.5px">{{ $l->dispatched_to }}</td>
             <td style="font-size:12.5px;white-space:nowrap">{{ $l->dispatched_at?->format('j M Y') }}</td>
-            <td class="num"><a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">Open</a></td>
           </tr>
         @endforeach
       </tbody>
