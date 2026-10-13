@@ -55,15 +55,25 @@ class Assignment extends Model
         'assigned_by',
         'assigned_at',
         'district_id',
+        'sectors',
         'status',
     ];
 
     protected function casts(): array
     {
         return [
-            'starts_on'   => 'date',
-            'due_on'      => 'date',
+            /* A plain 'date' cast does not truncate the time of day on
+               the way back to the database - only on the way out, as a
+               Carbon object - so a stored value kept its "00:00:00" and
+               a whereBetween bound on the bare date it was given came
+               out lexicographically smaller than it, on SQLite's text
+               comparison. A real DATE column hides this on MySQL; the
+               explicit format makes what is actually stored match what
+               a date boundary is compared against on either. */
+            'starts_on'   => 'date:Y-m-d',
+            'due_on'      => 'date:Y-m-d',
             'assigned_at' => 'datetime',
+            'sectors'     => 'array',
         ];
     }
 
@@ -87,6 +97,18 @@ class Assignment extends Model
         return $this->belongsTo(District::class);
     }
 
+    /**
+     * The districts this assignment was explicitly given more than
+     * one of. Empty for an assignment that only ever had the single
+     * district() above - almost every one given out before this
+     * existed, and any given to one district since.
+     */
+    public function districts(): BelongsToMany
+    {
+        return $this->belongsToMany(District::class, 'assignment_districts')
+                    ->withTimestamps();
+    }
+
     public function parent(): BelongsTo
     {
         return $this->belongsTo(self::class, 'parent_id');
@@ -96,6 +118,54 @@ class Assignment extends Model
     public function children(): HasMany
     {
         return $this->hasMany(self::class, 'parent_id');
+    }
+
+    /**
+     * Where this assignment actually names a place - every district it
+     * was given across, the single one on district_id, or nowhere at
+     * all if it was never given one. "Area" rather than "district"
+     * because this is read for display, where district() alone would
+     * silently drop every district beyond the first.
+     */
+    public function areaLabel(): string
+    {
+        $districts = $this->districts->pluck('name');
+
+        if ($districts->isEmpty() && $this->district) {
+            $districts = collect([$this->district->name]);
+        }
+
+        $sectors = collect($this->sectors ?? []);
+
+        if ($districts->isEmpty() && $sectors->isEmpty()) {
+            return '—';
+        }
+
+        return collect([$districts->implode(', '), $sectors->implode(', ')])
+            ->filter()->implode(' · ');
+    }
+
+    /**
+     * Narrow a query of inspections to the districts and sectors this
+     * assignment actually names, if it names any - asked wherever work
+     * is matched to this assignment, so area targeting cannot drift
+     * between progress, marks and the work plan. An assignment naming
+     * neither is left exactly as it has always been: matched by type,
+     * officer and date alone.
+     */
+    public function narrowToArea($query)
+    {
+        $districtNames = $this->districts->pluck('name')->all();
+
+        if ($districtNames) {
+            $query->whereHas('entity', fn ($e) => $e->whereIn('district', $districtNames));
+        }
+
+        if (! empty($this->sectors)) {
+            $query->whereHas('entity', fn ($e) => $e->whereIn('sector', $this->sectors));
+        }
+
+        return $query;
     }
 
     /* ==============================================================
@@ -153,11 +223,12 @@ class Assignment extends Model
      */
     public function doneBy(int $userId): int
     {
-        return Inspection::where('type_code', $this->type_code)
-            ->where('status', 'completed')
-            ->where('inspector_id', $userId)
-            ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
-            ->count();
+        return $this->narrowToArea(
+            Inspection::where('type_code', $this->type_code)
+                ->where('status', 'completed')
+                ->where('inspector_id', $userId)
+                ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
+        )->count();
     }
 
     /**
@@ -191,11 +262,12 @@ class Assignment extends Model
     public function done(): int
     {
         if ($this->sharing === self::TEAM) {
-            $own = Inspection::where('type_code', $this->type_code)
-                ->where('status', 'completed')
-                ->whereIn('inspector_id', $this->members->pluck('id'))
-                ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
-                ->count();
+            $own = $this->narrowToArea(
+                Inspection::where('type_code', $this->type_code)
+                    ->where('status', 'completed')
+                    ->whereIn('inspector_id', $this->members->pluck('id'))
+                    ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
+            )->count();
 
             $delegated = $this->children()
                 ->where('status', '!=', self::CANCELLED)
@@ -282,6 +354,93 @@ class Assignment extends Model
     }
 
     /* ==============================================================
+       Where this stands today - the Work Plan's own question
+       ============================================================== */
+
+    public const WORK_PENDING   = 'pending';
+    public const WORK_COMPLETED = 'completed';
+    public const WORK_SUBMITTED = 'submitted';
+    public const WORK_SEALED    = 'sealed';
+
+    /** How far along the stage furthest behind, 1 for pending, 4 for sealed. */
+    private const STAGE_ORDER = [
+        self::WORK_PENDING   => 1,
+        self::WORK_COMPLETED => 2,
+        self::WORK_SUBMITTED => 3,
+        self::WORK_SEALED    => 4,
+    ];
+
+    /**
+     * Every inspection that counts toward this assignment, whatever
+     * stage it has reached - the same officers, type, date window and
+     * area narrowToArea() already asks for progress, asked here
+     * without requiring "completed" so a visit still in draft is seen
+     * too, rather than looking like nothing has started at all.
+     */
+    public function matchedInspections()
+    {
+        return $this->narrowToArea(
+            Inspection::where('type_code', $this->type_code)
+                ->whereIn('inspector_id', $this->members->pluck('id'))
+                ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
+        )
+            ->with(['entity', 'documents' => fn ($q) => $q->where('type', 'report')])
+            ->get();
+    }
+
+    /**
+     * Where one matched inspection stands: a report sealed, a report
+     * every team member has signed and only the Director has not,
+     * an inspection finished with nothing signed yet, or nothing
+     * recorded at all.
+     */
+    public static function stageOf(Inspection $inspection): string
+    {
+        if ($inspection->status !== 'completed') {
+            return self::WORK_PENDING;
+        }
+
+        $report = $inspection->documents->firstWhere('type', 'report');
+
+        if (! $report) {
+            return self::WORK_COMPLETED;
+        }
+
+        if ($report->sealed_at) {
+            return self::WORK_SEALED;
+        }
+
+        if ($report->signatureProgress()['awaiting'] === 0) {
+            return self::WORK_SUBMITTED;
+        }
+
+        return self::WORK_COMPLETED;
+    }
+
+    /**
+     * The one status shown for the whole assignment: the earliest
+     * stage any of its matched work has reached, since the work plan
+     * is not finished until every piece of it is - the same way a
+     * report is not sealed until every signature is on it.
+     *
+     * Pending where nothing has been recorded yet, whether or not the
+     * due date has passed - that is what isOverdue() is for, asked
+     * alongside this rather than folded into it.
+     */
+    public function workStatus(): string
+    {
+        $inspections = $this->matchedInspections();
+
+        if ($inspections->isEmpty()) {
+            return self::WORK_PENDING;
+        }
+
+        $stages = $inspections->map(fn ($i) => self::stageOf($i));
+
+        return $stages->sortBy(fn ($s) => self::STAGE_ORDER[$s])->first();
+    }
+
+    /* ==============================================================
        Scopes and guards
        ============================================================== */
 
@@ -306,17 +465,40 @@ class Assignment extends Model
      */
     public static function clashesFor(int $userId, string $typeCode, $startsOn, $dueOn, ?int $ignoreId = null): bool
     {
-        return static::query()
+        return self::overlapping($startsOn, $dueOn)
             ->where('type_code', $typeCode)
-            ->where('status', self::ACTIVE)
             ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
             ->whereHas('members', fn ($q) => $q->where('users.id', $userId))
+            ->exists();
+    }
+
+    /**
+     * Whether this officer already holds an assignment of a different
+     * category over a period that overlaps the one proposed.
+     *
+     * A day is one activity, not two competing for it - an inspector
+     * sent to a petrol station cannot be sent to a building on the
+     * same day as well, whichever was given first.
+     */
+    public static function otherActivityClashFor(int $userId, string $typeCode, $startsOn, $dueOn, ?int $ignoreId = null): bool
+    {
+        return self::overlapping($startsOn, $dueOn)
+            ->where('type_code', '!=', $typeCode)
+            ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
+            ->whereHas('members', fn ($q) => $q->where('users.id', $userId))
+            ->exists();
+    }
+
+    /** Every active assignment whose own period overlaps the one given. */
+    private static function overlapping($startsOn, $dueOn)
+    {
+        return static::query()
+            ->where('status', self::ACTIVE)
             ->where(fn ($q) => $q
                 ->whereBetween('starts_on', [$startsOn, $dueOn])
                 ->orWhereBetween('due_on', [$startsOn, $dueOn])
                 ->orWhere(fn ($inner) => $inner
                     ->where('starts_on', '<=', $startsOn)
-                    ->where('due_on', '>=', $dueOn)))
-            ->exists();
+                    ->where('due_on', '>=', $dueOn)));
     }
 }

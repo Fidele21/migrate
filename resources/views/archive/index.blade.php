@@ -183,7 +183,7 @@
           <tr>
             <td>
               @if($l->scan_path)
-                <a href="{{ Storage::disk('public')->url($l->scan_path) }}" target="_blank" class="pill good">View scan</a>
+                <a href="{{ route('letter.scan', $l) }}" target="_blank" class="pill good">View scan</a>
               @else
                 <span class="pill weak">Not uploaded</span>
               @endif

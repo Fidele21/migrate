@@ -53,7 +53,7 @@
             <td><span class="pill {{ $l->status === 'issued' ? 'good' : 'fair' }}">{{ Str::headline($l->status) }}</span></td>
             <td style="font-size:12.5px">{{ $l->issued_at?->format('j M Y') ?: '—' }}</td>
             <td>@if($l->scan_path)
-                  <a href="{{ Storage::disk('public')->url($l->scan_path) }}" target="_blank" class="pill good">View</a>
+                  <a href="{{ route('letter.scan', $l) }}" target="_blank" class="pill good">View</a>
                 @else <span class="pill weak">—</span>@endif</td>
             <td class="num">
               <a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">Open</a>

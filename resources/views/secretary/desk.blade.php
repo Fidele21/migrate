@@ -144,7 +144,7 @@
       @csrf
       <div class="d-head">
         <strong>{{ $l->reference_number }}</strong> &middot; {{ $l->title }}
-        <a href="{{ \Illuminate\Support\Facades\Storage::disk('public')->url($l->scan_path) }}"
+        <a href="{{ route('letter.scan', $l) }}"
            target="_blank" class="btn btn-ghost btn-sm">View scan</a>
       </div>
       <div class="d-grid">

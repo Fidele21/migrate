@@ -131,15 +131,15 @@ return [
                     'name'      => 'Road Register',
                     'short'     => 'Corridor',
                     'legacy_id' => null,
-                    'live'      => true,
+                    'live'      => false,
                     'blurb'     => 'Roads condition, encroachment and drainage.',
                 ],
-                
+
                 'road_inspection' => [
                     'name'      => 'Road Inspection',
                     'short'     => 'Corridor',
                     'legacy_id' => null,
-                    'live'      => true,
+                    'live'      => false,
                     'blurb'     => 'Roads condition, encroachment and drainage.',
                 ],
                 'street_light' => [

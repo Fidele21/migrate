@@ -475,19 +475,17 @@
     </details>
   @endcanany
 
+  {{-- Roads & Utilities is not offered for now - neither its inspection
+       types nor the Road Register that used to sit alongside them. The
+       config keeps the group, so a road_inspection or road_register
+       record from before this still resolves its type name correctly
+       wherever one is shown; it is only the sidebar that skips it. --}}
   @foreach(config('inspection_types.groups') as $key => $group)
+    @continue($key === 'road')
     @php $open = array_key_exists($activeType ?? '', $group['types']); @endphp
     <details class="nav-group" {{ $open ? 'open' : '' }}>
       <summary>{{ $group['label'] }}</summary>
       <div class="nav-body">
-        {{-- The register sits with the road categories because that is
-             where an officer looks for it, even though it is a list the
-             unit maintains rather than an inspection with a score. --}}
-        @if($key === 'road')
-          <a class="nav-link {{ Str::startsWith($routeName, 'road.') ? 'active' : '' }}"
-             href="{{ route('road.index') }}">Road Register</a>
-        @endif
-
         @foreach($group['types'] as $code => $t)
           <a class="nav-link {{ $t['live'] ? '' : 'planned' }} {{ $activeType === $code ? 'active' : '' }}"
              href="{{ route('type.show', $code) }}">{{ $t['name'] }}</a>

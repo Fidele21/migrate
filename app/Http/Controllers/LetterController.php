@@ -329,6 +329,31 @@ class LetterController extends Controller
         ]);
     }
 
+    /**
+     * The scanned, signed copy, to whoever may view this letter.
+     *
+     * It used to be a public file, linked straight off the public disk:
+     * no sign-in, no district, no part in the case needed to open a
+     * signed letter naming a business and what it was told to do. Asked
+     * the same question every other route to a letter already asks.
+     */
+    public function scan(Document $letter)
+    {
+        abort_unless(auth()->user()->can('view', $letter), 403);
+        abort_unless($letter->hasScan(), 404, 'No scanned copy has been uploaded for this letter.');
+
+        return \Illuminate\Support\Facades\Storage::disk($letter->scanDisk())->response(
+            $letter->scan_path,
+            basename($letter->scan_path),
+            [
+                /* Cached by the officer's own browser and nothing in
+                   between - a shared cache holding a signed letter would
+                   undo the point of serving it privately. */
+                'Cache-Control' => 'private, max-age=3600, no-transform',
+            ]
+        );
+    }
+
     /* ==============================================================
        A letter the unit wrote in Word
        ============================================================== */

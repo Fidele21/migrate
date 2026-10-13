@@ -159,11 +159,13 @@ class SecretaryController extends Controller
             'scan.max'      => 'The file must be no larger than 15 MB.',
         ]);
 
-        if ($letter->scan_path) {
-            Storage::disk('public')->delete($letter->scan_path);
+        /* Wherever the previous scan actually is - the public disk, for a
+           letter scanned before this moved to the private one. */
+        if ($letter->scan_path && ($disk = $letter->scanDisk())) {
+            Storage::disk($disk)->delete($letter->scan_path);
         }
 
-        $path = $request->file('scan')->store('letters/' . $letter->id, 'public');
+        $path = $request->file('scan')->store('letters/' . $letter->id, 'local');
 
         $letter->forceFill(['scan_path' => $path])->save();
         $this->log($letter, 'letter.scanned', 'Signed and stamped copy uploaded.');
@@ -229,7 +231,7 @@ class SecretaryController extends Controller
             $cc = collect(explode(',', (string) ($data['cc'] ?? '')))
                 ->map(fn ($e) => trim($e))->filter()->all();
 
-            $path = Storage::disk('public')->path($letter->scan_path);
+            $path = Storage::disk($letter->scanDisk() ?? 'local')->path($letter->scan_path);
 
             Mail::raw($this->emailBody($letter), function ($m) use ($letter, $data, $cc, $path) {
                 $m->to($data['to'])

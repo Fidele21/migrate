@@ -43,6 +43,12 @@ class User extends Authenticatable
         return $this->hasMany(UserCertificate::class)->latest('registered_at');
     }
 
+    public function assignments(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(Assignment::class, 'assignment_members')
+                    ->withTimestamps();
+    }
+
     /**
      * The certificate this person signs with, if they have registered one.
      *
@@ -70,5 +76,21 @@ class User extends Authenticatable
             return false;
         }
         return $this->isCityWide() || $this->district_id === $districtId;
+    }
+
+    /**
+     * Oversees inspectors' own fieldwork, rather than being one of them
+     * or standing entirely outside the inspection chain.
+     *
+     * One definition, asked by the Assignments/Work Plan list, Staff
+     * Performance and the Overview dashboard alike - stated once so the
+     * three cannot drift apart on who counts as a supervisor.
+     */
+    public function supervisesInspectors(): bool
+    {
+        return $this->hasAnyRole([
+            'Director of Inspection', 'Senior Inspector', 'Chief Inspector',
+            'Lord Mayor', 'Vice Mayor', 'DEA',
+        ]);
     }
 }

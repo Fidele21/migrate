@@ -30,6 +30,7 @@ use App\Http\Controllers\ReportVerificationController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\SecretaryController;
 use App\Http\Controllers\ShowcaseController;
+use App\Http\Controllers\StaffPerformanceController;
 use App\Http\Controllers\UserController;
 use Illuminate\Support\Facades\Route;
 
@@ -91,6 +92,11 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     /* Every figure on an officer's own dashboard opens what it counted. */
     Route::get('/my-work/{set}', [MyWorkController::class, 'show'])->name('mywork');
     Route::get('/',       [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/staff',  [StaffPerformanceController::class, 'index'])->name('staff.index');
+    Route::get('/staff/{inspector}/{type}', [StaffPerformanceController::class, 'show'])->name('staff.show');
+    /* The Work Plan is the Assignments list itself, not a second page -
+       this keeps the old address working for anyone who had it saved. */
+    Route::redirect('/work-plan', '/assignments');
     Route::get('/access', [ShowcaseController::class, 'index'])->name('showcase');
     Route::get('/search', [SearchController::class, 'index'])->name('entity.search');
     Route::get('/drafts', [InspectionController::class, 'drafts'])->name('inspection.drafts');
@@ -157,6 +163,7 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::put('/letters/{letter}',                 [LetterController::class, 'update'])->name('letter.update');
     Route::get('/letters/{letter}/word',            [LetterController::class, 'word'])->name('letter.word');
     Route::get('/letters/{letter}/docx',            [LetterTemplateController::class, 'download'])->name('letter.docx');
+    Route::get('/letters/{letter}/scan',            [LetterController::class, 'scan'])->name('letter.scan');
 
     /* Discard a letter that never left draft, freeing its inspection to
        start a fresh one. See Inspection::activeLetter(). */
@@ -203,6 +210,8 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/assignments',                        [AssignmentController::class, 'index'])->name('assignment.index');
     Route::post('/assignments',                       [AssignmentController::class, 'store'])->name('assignment.store');
     Route::get('/assignments/{assignment}',           [AssignmentController::class, 'show'])->name('assignment.show');
+    Route::get('/assignments/{assignment}/edit',      [AssignmentController::class, 'edit'])->name('assignment.edit');
+    Route::put('/assignments/{assignment}',           [AssignmentController::class, 'update'])->name('assignment.update');
     Route::post('/assignments/{assignment}/cancel',   [AssignmentController::class, 'cancel'])->name('assignment.cancel');
 
     /* ---- Fines ----

@@ -35,7 +35,15 @@
   </div>
 @endif
 
-@if($candidates->isEmpty())
+{{--
+  A city-wide officer always has the district field to reach a Director
+  through, whether or not $candidates holds anyone - it deliberately
+  excludes Director of Inspection now, so it being empty is the normal
+  case for a Senior Inspector and says nothing about whether they can
+  assign at all. Only a Director with nobody in their own district is
+  genuinely stuck.
+--}}
+@if($candidates->isEmpty() && ! $cityWide)
   <div class="alert-bad">
     There is nobody for you to assign work to. A Director assigns to the
     inspectors of their own district; a Senior Inspector to Directors; a
@@ -74,35 +82,72 @@
           </div>
         @endif
 
-        <div>
-          <label class="fl">How many to inspect</label>
-          <input class="fi" type="number" name="quantity" min="1"
-                 max="{{ $parent ? $remaining : 500 }}" required
-                 value="{{ old('quantity', $parent ? $remaining : '') }}">
-          <div class="hint">
-            @if($parent)
-              At most {{ $remaining }} &mdash; what is left of your share.
-            @else
-              Where several officers of the same rank hold it, this divides evenly between them.
-            @endif
+        @if($parent)
+          <div>
+            <label class="fl">How many to pass on</label>
+            <input class="fi" type="number" name="quantity" min="1"
+                   max="{{ $remaining }}" required
+                   value="{{ old('quantity', $remaining) }}">
+            <div class="hint">At most {{ $remaining }} &mdash; what is left of your share.</div>
           </div>
-        </div>
+        @endif
 
         <div>
           <label class="fl">Starts on</label>
-          <input class="fi" type="date" name="starts_on" required
+          <input class="fi" type="date" name="starts_on" id="starts_on" required
                  value="{{ old('starts_on', $parent ? $parent->starts_on->format('Y-m-d') : date('Y-m-d')) }}"
                  @if($parent) min="{{ $parent->starts_on->format('Y-m-d') }}" max="{{ $parent->due_on->format('Y-m-d') }}" @endif>
         </div>
 
-        <div>
+        <div id="due-on-field">
           <label class="fl">Due on</label>
-          <input class="fi" type="date" name="due_on" required
+          <input class="fi" type="date" name="due_on" id="due_on" required
                  value="{{ old('due_on', $parent ? $parent->due_on->format('Y-m-d') : '') }}"
                  @if($parent) min="{{ $parent->starts_on->format('Y-m-d') }}" max="{{ $parent->due_on->format('Y-m-d') }}" @endif>
           @if($parent)<div class="hint">Must sit inside {{ $parent->starts_on->format('j M') }} &ndash; {{ $parent->due_on->format('j M Y') }}.</div>@endif
         </div>
 
+        <div>
+          <label class="fl">&nbsp;</label>
+          <label class="who-pick" style="padding:9px 14px">
+            <input type="checkbox" name="single_day" id="single_day" value="1"
+                   @checked(old('single_day'))>
+            <span><b>One day only</b><em>Due date is the same as the start date</em></span>
+          </label>
+        </div>
+
+      </div>
+
+      <div class="fgrid" style="margin-top:16px">
+        <div>
+          @if($cityWide)
+            <label class="fl">District <span style="text-transform:none;font-weight:400;letter-spacing:0">(several allowed)</span></label>
+            <select class="fi" name="districts[]" id="districts" multiple size="4">
+              @foreach($districts as $d)
+                <option value="{{ $d->id }}" data-name="{{ $d->name }}"
+                        @selected(in_array($d->id, old('districts', [])))>{{ $d->name }}</option>
+              @endforeach
+            </select>
+            <div class="hint">
+              Assigns straight to that district's Director of Inspection &mdash;
+              no need to pick them below as well.
+            </div>
+          @else
+            <label class="fl">District</label>
+            <input class="fi" type="text" value="{{ $ownDistrict?->name ?? '—' }}" disabled>
+            @if($ownDistrict)
+              <input type="hidden" name="districts[]" value="{{ $ownDistrict->id }}">
+            @endif
+          @endif
+        </div>
+
+        <div>
+          <label class="fl">Sector <span style="text-transform:none;font-weight:400;letter-spacing:0">(optional, several allowed)</span></label>
+          <select class="fi" name="sectors[]" id="sectors" multiple size="5">
+            <option value="" disabled>{{ $cityWide ? 'Choose a district first' : 'Choose a sector' }}</option>
+          </select>
+          <div class="hint">Points the work at a part of the district rather than all of it.</div>
+        </div>
       </div>
 
       <div style="margin-top:16px">
@@ -113,14 +158,21 @@
     </div>
   </div>
 
+  @if(! $cityWide || $candidates->isNotEmpty())
   <div class="step">
-    <div class="step-bar"><span class="step-no">2</span> Who does it
-      <span class="opt">Choose one, or several</span></div>
+    <div class="step-bar"><span class="step-no">2</span>
+      {{ $cityWide ? 'Or choose a Senior Inspector directly' : 'Who does it' }}
+      <span class="opt">{{ $cityWide ? 'Only needed if not reaching them through a district above' : 'Choose one, or several' }}</span>
+    </div>
     <div class="step-body">
       <div class="hint" style="margin-bottom:14px">
-        Inspectors chosen together work the target between them, and each is
-        credited with what they achieve together. Officers of senior rank each
-        take an equal share and answer for their own.
+        @if($cityWide)
+          A Senior Inspector is not tied to one district, so there is no
+          place to name for them &mdash; choose directly instead.
+        @else
+          Inspectors chosen together work the target between them, and each is
+          credited with what they achieve together.
+        @endif
       </div>
 
       <div class="who-grid">
@@ -137,6 +189,7 @@
       </div>
     </div>
   </div>
+  @endif
 
   <div class="save-bar">
     <div class="sb-note">An officer may hold only one assignment of a category over a given period.</div>
@@ -150,6 +203,82 @@
 @endif
 
 @endsection
+
+@push('scripts')
+<script>
+(function () {
+  /* ---- One day only: the due date follows the start date and the
+     field steps aside, rather than asking for the same date twice. ---- */
+  var single  = document.getElementById('single_day');
+  var dueOn   = document.getElementById('due_on');
+  var startOn = document.getElementById('starts_on');
+  var dueField = document.getElementById('due-on-field');
+
+  function applySingleDay() {
+    if (!single) return;
+    var on = single.checked;
+    if (dueField) dueField.style.display = on ? 'none' : '';
+    dueOn.required = !on;
+    if (on) dueOn.value = startOn.value;
+  }
+
+  if (single) {
+    single.addEventListener('change', applySingleDay);
+    startOn.addEventListener('change', function () { if (single.checked) dueOn.value = startOn.value; });
+    applySingleDay();
+  }
+
+  /* ---- Sector choices follow whichever district(s) are picked ---- */
+  var sectorsEl = document.getElementById('sectors');
+  if (!sectorsEl || !window.KIGALI) return;
+
+  var savedSectors = @json(old('sectors', []));
+
+  function districtNames() {
+    var select = document.getElementById('districts');
+    if (select) {
+      return Array.prototype.slice.call(select.selectedOptions)
+        .map(function (o) { return o.dataset.name; });
+    }
+    var fixed = @json($cityWide ? null : $ownDistrict?->name);
+    return fixed ? [fixed] : [];
+  }
+
+  function fillSectors() {
+    var names = districtNames();
+    var sectors = [];
+
+    names.forEach(function (d) {
+      if (window.KIGALI[d]) sectors = sectors.concat(Object.keys(window.KIGALI[d]));
+    });
+
+    sectorsEl.innerHTML = '';
+
+    if (!sectors.length) {
+      var placeholder = document.createElement('option');
+      placeholder.disabled = true;
+      placeholder.textContent = names.length ? 'No sectors found' : 'Choose a district first';
+      sectorsEl.appendChild(placeholder);
+      return;
+    }
+
+    sectors.forEach(function (s) {
+      var o = document.createElement('option');
+      o.value = s; o.textContent = s;
+      if (savedSectors.indexOf(s) !== -1) o.selected = true;
+      sectorsEl.appendChild(o);
+    });
+  }
+
+  var districtSelect = document.getElementById('districts');
+  if (districtSelect) {
+    districtSelect.addEventListener('change', fillSectors);
+  }
+
+  fillSectors();
+})();
+</script>
+@endpush
 
 @push('styles')
 <style>

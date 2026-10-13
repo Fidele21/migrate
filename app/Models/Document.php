@@ -299,6 +299,30 @@ class Document extends Model
             ? ['mime' => 'application/pdf', 'extension' => 'pdf']
             : ['mime' => 'application/msword; charset=UTF-8', 'extension' => 'doc'];
     }
+
+    /**
+     * The scanned, signed copy the Secretary uploaded - the signed-by-hand
+     * counterpart to approving on screen, see LetterWorkflowController.
+     *
+     * Written to the private disk now, served only through the policy
+     * every other route to a letter already asks. It used to sit on the
+     * public disk and be linked straight off it, so a scan - a signed
+     * letter naming a business and what it was told to do - was readable
+     * by anyone holding the address, signed in or not. A scan uploaded
+     * before that change is still on the public disk until
+     * `letters:privatise-scans` moves it; both are read so nothing stops
+     * opening because of where it happens to be.
+     */
+    public function scanDisk(): ?string
+    {
+        return \App\Services\StoredImage::diskNameFor($this->scan_path);
+    }
+
+    public function hasScan(): bool
+    {
+        return $this->scanDisk() !== null;
+    }
+
     public function district(): BelongsTo    { return $this->belongsTo(District::class); }
     public function creator(): BelongsTo     { return $this->belongsTo(User::class, 'created_by'); }
     public function holder(): BelongsTo      { return $this->belongsTo(User::class, 'current_holder_id'); }

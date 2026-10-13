@@ -18,10 +18,14 @@
     <div>
       <div class="fp-title">Overview</div>
     </div>
-    <button type="button" class="fp-toggle" id="fp-toggle" aria-expanded="true">
-      <span>Filters</span>
-      @if($active)<i class="fp-dot">{{ $active }}</i>@endif
-    </button>
+    <div class="fp-head-actions">
+      {{-- Monitor and the Work Plan live under Assign now - this page
+           reaches them the same way it always reached Assignments. --}}
+      <button type="button" class="fp-toggle" id="fp-toggle" aria-expanded="true">
+        <span>Filters</span>
+        @if($active)<i class="fp-dot">{{ $active }}</i>@endif
+      </button>
+    </div>
   </div>
 
   <div class="fp-body" id="fp-body">
@@ -533,6 +537,7 @@ const KIGALI = @json(config('kigali'));
            padding:18px 22px;flex-wrap:wrap}
   .fp-title{font-family:var(--f-head);font-size:19px;font-weight:700;color:var(--ink)}
   .fp-sub{font-size:13px;color:var(--body-text);margin-top:2px}
+  .fp-head-actions{display:flex;align-items:center;gap:10px}
   .fp-toggle{display:none;align-items:center;gap:9px;background:transparent;
              border:1px solid var(--primary);color:var(--primary);padding:9px 15px;cursor:pointer;
              font-family:var(--f-head);font-size:11.5px;font-weight:600;letter-spacing:.8px;

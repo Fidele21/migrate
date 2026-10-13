@@ -40,26 +40,71 @@ class AssignmentController extends Controller
      */
     private const HOLD_INDIVIDUALLY = ['Senior Inspector', 'Director of Inspection'];
 
+    /**
+     * Assignments and the Work Plan are the same list, read one way:
+     * what you gave out, what you hold yourself, and - if you supervise
+     * inspectors - what has been delegated down to them, each row
+     * showing the day, the activity, the team, the area, how far it has
+     * gone, and how many visits are actually done.
+     */
     public function index(Request $request)
     {
-        $user = auth()->user();
+        $user      = auth()->user();
+        $canAssign = $this->canAssign($user);
 
-        $given = $this->canAssign($user)
-            ? Assignment::with(['members', 'assigner', 'children'])
-                ->where('assigned_by', $user->id)
-                ->orderByDesc('due_on')
-                ->get()
+        $filters = [
+            'district'  => $request->query('district'),
+            'sector'    => $request->query('sector'),
+            'type'      => $request->query('type'),
+            'inspector' => trim((string) $request->query('inspector', '')),
+            'status'    => $request->query('status'),
+        ];
+
+        $inspectorIds = $user->supervisesInspectors()
+            ? User::role('Inspector')->where('is_active', true)
+                ->when(! $user->isCityWide(), fn ($q) => $q->where('district_id', $user->district_id))
+                ->pluck('id')
             : collect();
 
-        $held = Assignment::with(['members', 'assigner', 'children', 'parent'])
-            ->for($user->id)
-            ->orderByDesc('due_on')
+        $assignments = Assignment::with(['members', 'assigner', 'district', 'districts', 'parent'])
+            ->where('status', '!=', Assignment::CANCELLED)
+            ->where(function ($q) use ($user, $inspectorIds) {
+                $q->where('assigned_by', $user->id)
+                  ->orWhereHas('members', fn ($m) => $m->where('users.id', $user->id));
+
+                if ($inspectorIds->isNotEmpty()) {
+                    $q->orWhereHas('members', fn ($m) => $m->whereIn('users.id', $inspectorIds));
+                }
+            })
+            ->when($filters['type'], fn ($q, $v) => $q->where('type_code', $v))
+            ->when($filters['inspector'], fn ($q, $v) => $q->whereHas('members', fn ($m) => $m->where('name', 'like', "%{$v}%")))
+            ->when($filters['sector'], fn ($q, $v) => $q->whereJsonContains('sectors', $v))
+            ->when($filters['district'], fn ($q, $v) => $q->where(fn ($d) => $d
+                ->whereHas('district', fn ($dd) => $dd->where('name', $v))
+                ->orWhereHas('districts', fn ($dd) => $dd->where('name', $v))))
+            ->orderByDesc('starts_on')
             ->get();
 
+        $rows = $assignments->map(fn (Assignment $a) => [
+            'assignment'   => $a,
+            'status'       => $a->workStatus(),
+            'overdue'      => $a->isOverdue(),
+            'completed'    => $a->done(),
+            'isHolder'     => $a->members->contains('id', $user->id),
+            'canManage'    => $a->assigned_by === $user->id,
+        ]);
+
+        if ($filters['status']) {
+            $rows = $rows->filter(fn ($r) => $r['status'] === $filters['status'])->values();
+        }
+
         return view('assignment.index', [
-            'given'     => $given,
-            'held'      => $held,
-            'canAssign' => $this->canAssign($user),
+            'rows'      => $rows,
+            'canAssign' => $canAssign,
+            'filters'   => $filters,
+            'active'    => collect($filters)->filter()->count(),
+            'types'     => $this->assignableTypes(),
+            'districts' => \App\Models\District::orderBy('name')->get(['id', 'name']),
         ]);
     }
 
@@ -97,11 +142,31 @@ class AssignmentController extends Controller
                 'Your role does not assign work to others.');
         }
 
+        $cityWide = $user->isCityWide();
+
         return view('assignment.create', [
             'parent'     => $parent,
             'remaining'  => $parent?->undelegatedBy($user->id),
             'types'      => $this->assignableTypes(),
-            'candidates' => $this->candidatesFor($user),
+
+            /* A city-wide assigner reaches a Director by naming their
+               district instead - see store() - so a Director is not
+               offered here too, which would be the same recipient
+               reachable two different ways. What is left for a Chief
+               Inspector to pick directly is a Senior Inspector; a Senior
+               Inspector has nothing left here at all, since the only
+               rank below them is the Director the district field already
+               reaches. */
+            'candidates' => $cityWide
+                ? $this->candidatesFor($user)->reject(fn ($u) => $u->hasRole('Director of Inspection'))->values()
+                : $this->candidatesFor($user),
+
+            /* Where the work may be pointed at. A Director's own district
+               is fixed - they have only the one - so only a city-wide
+               assigner is offered a choice of which district(s) to name. */
+            'cityWide'    => $cityWide,
+            'districts'   => \App\Models\District::orderBy('name')->get(['id', 'name']),
+            'ownDistrict' => $user->district,
         ]);
     }
 
@@ -123,13 +188,32 @@ class AssignmentController extends Controller
         $data = $request->validate([
             'parent_id'    => ['nullable', 'integer', 'exists:assignments,id'],
             'type_code'    => ['required', 'string', 'max:40'],
-            'quantity'     => ['required', 'integer', 'min:1', 'max:500'],
+            'quantity'     => [$parent ? 'required' : 'nullable', 'integer', 'min:1', 'max:500'],
+            'single_day'   => ['nullable', 'boolean'],
             'starts_on'    => ['required', 'date'],
-            'due_on'       => ['required', 'date', 'after_or_equal:starts_on'],
+            'due_on'       => ['required_unless:single_day,1', 'nullable', 'date', 'after_or_equal:starts_on'],
             'instructions' => ['nullable', 'string', 'max:2000'],
-            'members'      => ['required', 'array', 'min:1', 'max:12'],
+            'members'      => ['nullable', 'array', 'max:12'],
             'members.*'    => ['integer', 'exists:users,id'],
+            'districts'    => ['nullable', 'array', 'max:3'],
+            'districts.*'  => ['integer', 'exists:districts,id'],
+            'sectors'      => ['nullable', 'array', 'max:50'],
+            'sectors.*'    => ['string', 'max:80'],
         ]);
+
+        /* A number to hit is what a share passed down still means - "my
+           ten" has to be split into real numbers. A first-given
+           assignment names a day and a place instead, so one visit is
+           what it is, not a count asked of nobody. */
+        $data['quantity'] = $parent ? $data['quantity'] : 1;
+
+        /* One day's work is the common case this is built for, so it is
+           a single choice rather than two matching dates to keep in
+           step - the end date is simply the same day, not a range of
+           one. */
+        if ($request->boolean('single_day')) {
+            $data['due_on'] = $data['starts_on'];
+        }
 
         /* A share passed down keeps the parent's category and cannot
            run past its dates — work counted toward a target must fall
@@ -153,36 +237,21 @@ class AssignmentController extends Controller
             }
         }
 
-        $allowed = $this->candidatesFor($user)->pluck('id')->all();
+        $data['members'] = $this->resolveMembers($user, $data);
 
-        foreach ($data['members'] as $id) {
-            if (! in_array((int) $id, $allowed, true)) {
-                throw ValidationException::withMessages([
-                    'members' => 'One of those officers is not yours to assign work to.',
-                ]);
-            }
-        }
-
-        $clashing = [];
-
-        foreach ($data['members'] as $id) {
-            if (Assignment::clashesFor((int) $id, $data['type_code'], $data['starts_on'], $data['due_on'])) {
-                $clashing[] = User::find($id)?->name ?? ('User ' . $id);
-            }
-        }
-
-        if ($clashing) {
-            throw ValidationException::withMessages([
-                'members' => count($clashing) === 1
-                    ? $clashing[0] . ' already holds an assignment of this kind over these dates.'
-                    : implode(', ', $clashing) . ' already hold assignments of this kind over these dates.',
-            ]);
-        }
+        $this->assertNoClashes($data['members'], $data['type_code'], $data['starts_on'], $data['due_on']);
 
         return DB::transaction(function () use ($data, $user, $parent) {
             $members = User::with('roles')->whereIn('id', $data['members'])->get();
 
-            $districtId = $user->district_id ?? $members->first()?->district_id;
+            /* The districts explicitly chosen, where any were - a
+               city-wide assigner's own choice. The single district_id
+               column still gets the first of them, kept for the
+               district-scoped checks that have only ever asked that one
+               column; the full set, where there is more than one, lives
+               in the pivot. Nothing chosen falls back exactly as before. */
+            $districtIds = collect($data['districts'] ?? [])->filter()->values();
+            $districtId  = $districtIds->first() ?? $user->district_id ?? $members->first()?->district_id;
 
             $assignment = Assignment::create([
                 'parent_id'    => $parent?->id,
@@ -195,10 +264,15 @@ class AssignmentController extends Controller
                 'assigned_by'  => $user->id,
                 'assigned_at'  => now(),
                 'district_id'  => $districtId,
+                'sectors'      => ! empty($data['sectors']) ? array_values($data['sectors']) : null,
                 'status'       => Assignment::ACTIVE,
             ]);
 
             $assignment->members()->sync($data['members']);
+
+            if ($districtIds->isNotEmpty()) {
+                $assignment->districts()->sync($districtIds);
+            }
 
             return redirect()->route('assignment.show', $assignment)
                 ->with('status', $parent ? 'Share passed on.' : 'Assignment given out.');
@@ -235,14 +309,23 @@ class AssignmentController extends Controller
             && $this->candidatesFor($user)->isNotEmpty()
             && $assignment->undelegatedBy($user->id) > 0;
 
+        $canManage = $assignment->assigned_by === $user->id;
+
         return view('assignment.show', [
             'assignment'  => $assignment->load(['members', 'assigner', 'district', 'children.members', 'parent']),
             'perMember'   => $perMember,
-            'canManage'   => $assignment->assigned_by === $user->id,
+            'canManage'   => $canManage,
+            'canEdit'     => $canManage && $assignment->status === Assignment::ACTIVE,
             'canDelegate' => $canDelegate,
             'myShare'     => $isHolder ? $assignment->shareEach() : null,
             'myDone'      => $isHolder ? $assignment->doneFor($user->id) : null,
             'myRemaining' => $isHolder ? $assignment->undelegatedBy($user->id) : null,
+
+            /* Every visit this assignment actually covers, with its own
+               stage - the detail behind the one status shown for the
+               whole thing on the list. See Assignment::workStatus(). */
+            'matched' => $assignment->matchedInspections()
+                ->map(fn ($i) => ['inspection' => $i, 'stage' => Assignment::stageOf($i)]),
         ]);
     }
 
@@ -255,6 +338,117 @@ class AssignmentController extends Controller
 
         return redirect()->route('assignment.index')
             ->with('status', 'Assignment cancelled.');
+    }
+
+    /**
+     * Only the officer who gave an assignment may change it, and only
+     * while it is still active - once something has been recorded
+     * against it, settled dates and a settled category are what the
+     * figures already read are counted against.
+     */
+    public function edit(Assignment $assignment)
+    {
+        $user = auth()->user();
+
+        $this->authoriseEdit($assignment, $user);
+
+        $cityWide = $user->isCityWide();
+
+        return view('assignment.edit', [
+            'assignment'  => $assignment->load(['members', 'districts']),
+            'type'        => InspectionTypeController::resolve($assignment->type_code),
+            'candidates'  => $cityWide
+                ? $this->candidatesFor($user)->reject(fn ($u) => $u->hasRole('Director of Inspection'))->values()
+                : $this->candidatesFor($user),
+            'cityWide'    => $cityWide,
+            'districts'   => \App\Models\District::orderBy('name')->get(['id', 'name']),
+            'ownDistrict' => $user->district,
+        ]);
+    }
+
+    public function update(Request $request, Assignment $assignment)
+    {
+        $user = auth()->user();
+
+        $this->authoriseEdit($assignment, $user);
+
+        $parent = $assignment->parent;
+
+        $data = $request->validate([
+            'quantity'     => [$parent ? 'required' : 'nullable', 'integer', 'min:1', 'max:500'],
+            'single_day'   => ['nullable', 'boolean'],
+            'starts_on'    => ['required', 'date'],
+            'due_on'       => ['required_unless:single_day,1', 'nullable', 'date', 'after_or_equal:starts_on'],
+            'instructions' => ['nullable', 'string', 'max:2000'],
+            'members'      => ['nullable', 'array', 'max:12'],
+            'members.*'    => ['integer', 'exists:users,id'],
+            'districts'    => ['nullable', 'array', 'max:3'],
+            'districts.*'  => ['integer', 'exists:districts,id'],
+            'sectors'      => ['nullable', 'array', 'max:50'],
+            'sectors.*'    => ['string', 'max:80'],
+        ]);
+
+        $data['quantity'] = $parent ? $data['quantity'] : 1;
+
+        if ($request->boolean('single_day')) {
+            $data['due_on'] = $data['starts_on'];
+        }
+
+        if ($parent) {
+            /* What this share may still grow to: what is otherwise left
+               of the parent share, plus what this one already accounts
+               for - changing it is not giving out more, only resizing
+               what was already carved out. */
+            $available = $parent->undelegatedBy($user->id) + $assignment->quantity;
+
+            if ($data['quantity'] > $available) {
+                throw ValidationException::withMessages([
+                    'quantity' => 'You have only ' . $available . ' available for this share.',
+                ]);
+            }
+
+            if ($data['starts_on'] < $parent->starts_on->toDateString()
+                || $data['due_on'] > $parent->due_on->toDateString()) {
+                throw ValidationException::withMessages([
+                    'due_on' => 'These dates must sit inside the assignment they come from — '
+                        . $parent->starts_on->format('j M Y') . ' to ' . $parent->due_on->format('j M Y') . '.',
+                ]);
+            }
+        }
+
+        $data['members'] = $this->resolveMembers($user, $data);
+
+        $this->assertNoClashes(
+            $data['members'], $assignment->type_code, $data['starts_on'], $data['due_on'], $assignment->id
+        );
+
+        DB::transaction(function () use ($data, $assignment) {
+            $districtIds = collect($data['districts'] ?? [])->filter()->values();
+
+            $assignment->update([
+                'quantity'     => $data['quantity'],
+                'starts_on'    => $data['starts_on'],
+                'due_on'       => $data['due_on'],
+                'instructions' => $data['instructions'] ?? null,
+                'district_id'  => $districtIds->first() ?? $assignment->district_id,
+                'sectors'      => ! empty($data['sectors']) ? array_values($data['sectors']) : null,
+            ]);
+
+            $assignment->members()->sync($data['members']);
+            $assignment->districts()->sync($districtIds);
+        });
+
+        return redirect()->route('assignment.show', $assignment)
+            ->with('status', 'Assignment updated.');
+    }
+
+    private function authoriseEdit(Assignment $assignment, User $user): void
+    {
+        abort_unless($assignment->assigned_by === $user->id, 403,
+            'Only the officer who gave this assignment may edit it.');
+
+        abort_unless($assignment->status === Assignment::ACTIVE, 422,
+            'This assignment is no longer active.');
     }
 
     /* ==============================================================
@@ -332,6 +526,100 @@ class AssignmentController extends Controller
         }
 
         return Assignment::TEAM;
+    }
+
+    /**
+     * Turn "these officers, plus these districts" into one list of
+     * member ids, resolving each district to its Director of Inspection
+     * along the way.
+     *
+     * Naming a district is how a city-wide officer reaches a Director
+     * now - there is exactly one per district, so picking the place
+     * picks the person. Only for a city-wide assigner: a Director's own
+     * district rides along as plain area metadata (read by
+     * narrowToArea()), never as a recipient to resolve - resolving it
+     * found the Director their own district belongs to, which is to
+     * say themselves, silently added as a member of their own
+     * assignment and then clashing with the very share they were
+     * passing on.
+     */
+    private function resolveMembers(User $user, array $data): array
+    {
+        $explicitMembers = collect($data['members'] ?? []);
+        $resolvedDirectors = collect();
+
+        if (! empty($data['districts']) && $user->isCityWide()) {
+            $resolvedDirectors = User::role('Director of Inspection')
+                ->where('is_active', true)
+                ->whereIn('district_id', $data['districts'])
+                ->get();
+
+            $unreached = collect($data['districts'])->diff($resolvedDirectors->pluck('district_id'));
+
+            if ($unreached->isNotEmpty()) {
+                throw ValidationException::withMessages([
+                    'districts' => 'There is no active Director of Inspection for '
+                        . \App\Models\District::whereIn('id', $unreached)->pluck('name')->implode(', ') . '.',
+                ]);
+            }
+        }
+
+        $resolvedMembers = $explicitMembers->merge($resolvedDirectors->pluck('id'))->unique()->values();
+
+        if ($resolvedMembers->isEmpty()) {
+            throw ValidationException::withMessages([
+                'members' => 'Choose at least one district, or at least one officer, to assign to.',
+            ]);
+        }
+
+        $allowed = $this->candidatesFor($user)->pluck('id')->all();
+
+        foreach ($explicitMembers as $id) {
+            if (! in_array((int) $id, $allowed, true)) {
+                throw ValidationException::withMessages([
+                    'members' => 'One of those officers is not yours to assign work to.',
+                ]);
+            }
+        }
+
+        return $resolvedMembers->all();
+    }
+
+    /**
+     * One inspection cannot honestly count toward two targets, and one
+     * day is one activity - checked against every other active
+     * assignment, ignoring the one being edited where there is one.
+     */
+    private function assertNoClashes(array $memberIds, string $typeCode, $startsOn, $dueOn, ?int $ignoreId = null): void
+    {
+        $clashing = [];
+        $busy     = [];
+
+        foreach ($memberIds as $id) {
+            if (Assignment::clashesFor((int) $id, $typeCode, $startsOn, $dueOn, $ignoreId)) {
+                $clashing[] = User::find($id)?->name ?? ('User ' . $id);
+            }
+
+            if (Assignment::otherActivityClashFor((int) $id, $typeCode, $startsOn, $dueOn, $ignoreId)) {
+                $busy[] = User::find($id)?->name ?? ('User ' . $id);
+            }
+        }
+
+        if ($clashing) {
+            throw ValidationException::withMessages([
+                'members' => count($clashing) === 1
+                    ? $clashing[0] . ' already holds an assignment of this kind over these dates.'
+                    : implode(', ', $clashing) . ' already hold assignments of this kind over these dates.',
+            ]);
+        }
+
+        if ($busy) {
+            throw ValidationException::withMessages([
+                'members' => count($busy) === 1
+                    ? $busy[0] . ' already has a different activity assigned over these dates.'
+                    : implode(', ', $busy) . ' already have a different activity assigned over these dates.',
+            ]);
+        }
     }
 
     private function assignableTypes(): array

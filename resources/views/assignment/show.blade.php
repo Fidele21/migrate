@@ -24,6 +24,9 @@
       <a href="{{ route('assignment.create', ['from' => $assignment->id]) }}" class="btn btn-primary">Pass on a share</a>
     @endif
     <a href="{{ route('inspection.create', $assignment->type_code) }}" class="btn btn-ghost">Record an inspection</a>
+    @if($canEdit)
+      <a href="{{ route('assignment.edit', $assignment) }}" class="btn btn-ghost">Edit</a>
+    @endif
     @if($canManage && $assignment->status === 'active')
       <form method="post" action="{{ route('assignment.cancel', $assignment) }}" style="display:inline">
         @csrf
@@ -121,6 +124,49 @@
   </div>
 </section>
 
+@if($matched->isNotEmpty())
+<section>
+  <h3>Visits recorded</h3>
+  <div class="desc">Every inspection counted toward this assignment, and how far its report has gone</div>
+
+  <div class="tbl-wrap">
+    <table class="asg">
+      <thead>
+        <tr>
+          <th>Premises</th>
+          <th>Officer</th>
+          <th>Date</th>
+          <th>Stage</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        @foreach($matched as $row)
+          @php
+            $i = $row['inspection'];
+            $stageTone = [
+              'pending'   => 'muted',
+              'completed' => 'weak',
+              'submitted' => 'fair',
+              'sealed'    => 'good',
+            ][$row['stage']];
+          @endphp
+          <tr>
+            <td><b>{{ $i->entity->name ?? '—' }}</b></td>
+            <td style="font-size:12.5px;color:var(--tertiary)">{{ $i->inspector_name }}</td>
+            <td style="font-size:12.5px;white-space:nowrap">{{ $i->inspection_date?->format('j M Y') }}</td>
+            <td><span class="pill {{ $stageTone }}">{{ Str::headline($row['stage']) }}</span></td>
+            <td style="text-align:right">
+              <a href="{{ route('inspection.show', $i) }}" class="btn btn-ghost btn-sm">View report</a>
+            </td>
+          </tr>
+        @endforeach
+      </tbody>
+    </table>
+  </div>
+</section>
+@endif
+
 @if($assignment->children->where('status', '!=', 'cancelled')->isNotEmpty())
 <section>
   <h3>Passed on</h3>
@@ -193,6 +239,7 @@
         font-size:12.5px;line-height:26px;white-space:nowrap}
   .pill.good{background:#e3f5e9;color:#1a7a3a}
   .pill.weak{background:#fff3d6;color:#8a6d00}
+  .pill.fair{background:#e5f0fb;color:#1a5a8a}
   .pill.poor{background:#fde8e8;color:#b71c1c}
   .pill.muted{background:var(--canvas);color:var(--tertiary)}
 

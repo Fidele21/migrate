@@ -370,7 +370,7 @@
           <td class="k">Stamped copy</td>
           <td>
             @if($letter->scan_path)
-              <a href="{{ Storage::disk('public')->url($letter->scan_path) }}" target="_blank" class="pill good">View</a>
+              <a href="{{ route('letter.scan', $letter) }}" target="_blank" class="pill good">View</a>
             @else Not yet uploaded @endif
           </td>
         </tr>
