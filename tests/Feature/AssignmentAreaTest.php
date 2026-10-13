@@ -270,6 +270,29 @@ class AssignmentAreaTest extends TestCase
         $this->assertSame(1, Assignment::first()->quantity);
     }
 
+    /** A first-given assignment may still name a real target now, split
+        between individually-held officers the same way a passed-down
+        share always has been. */
+    public function test_a_first_given_assignment_may_name_a_real_target(): void
+    {
+        $chief     = $this->chief();
+        $directorA = $this->director('GASABO');
+        $directorB = $this->director('KICUKIRO');
+
+        $this->actingAs($chief)->post(route('assignment.store'), [
+            'type_code' => 'building',
+            'quantity'  => 10,
+            'starts_on' => '2026-02-01',
+            'due_on'    => '2026-02-28',
+            'members'   => [$directorA->id, $directorB->id],
+        ])->assertRedirect();
+
+        $assignment = Assignment::first();
+
+        $this->assertSame(10, $assignment->quantity);
+        $this->assertSame(5, $assignment->shareEach());
+    }
+
     /** Naming a district is how a city-wide officer reaches its Director now. */
     public function test_choosing_only_a_district_assigns_to_its_director(): void
     {

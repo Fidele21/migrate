@@ -319,9 +319,16 @@
   .pill.weak{background:#FFF3E0;color:#E65100} .pill.poor{background:#FDECEA;color:#C62828}
   .pill.na{background:var(--canvas);color:var(--disabled)}
 
+  .tb-counts{display:inline-flex;align-items:center;gap:3px;margin-left:7px}
   .tb-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;
-            height:18px;margin-left:7px;background:var(--danger);color:#fff;
-            font-style:normal;font-size:10.5px;font-weight:700}
+            height:18px;padding:0 4px;background:var(--danger);color:#fff;
+            font-style:normal;font-size:10.5px;font-weight:700;border-radius:9px}
+  /* One colour per reason, so several at once read as several things
+     rather than one number repeated - assigned work still open, a
+     signature owed, a letter sent back. */
+  .tb-count-assign{background:#1565C0}
+  .tb-count-sign{background:#E65100}
+  .tb-count-revise{background:var(--danger)}
 
   /* ---------- Callouts ---------- */
   .callout{background:#FDECEA;border-left:4px solid var(--danger);padding:20px 22px;margin-bottom:22px}
@@ -414,7 +421,19 @@
       @endcan
       <a href="{{ route('mybox') }}" class="tb-btn tb-box {{ $routeName === 'mybox' ? 'on' : '' }}">
         My Box
-        @if(($signaturesDue ?? 0) > 0)<i class="tb-count">{{ $signaturesDue }}</i>@endif
+        @if((($assignmentsDue ?? 0) + ($signaturesDue ?? 0) + ($lettersToRevise ?? 0)) > 0)
+          <span class="tb-counts">
+            @if(($assignmentsDue ?? 0) > 0)
+              <i class="tb-count tb-count-assign" title="{{ $assignmentsDue }} {{ Str::plural('assignment', $assignmentsDue) }} not yet done">{{ $assignmentsDue }}</i>
+            @endif
+            @if(($signaturesDue ?? 0) > 0)
+              <i class="tb-count tb-count-sign" title="{{ $signaturesDue }} {{ Str::plural('report', $signaturesDue) }} awaiting your signature">{{ $signaturesDue }}</i>
+            @endif
+            @if(($lettersToRevise ?? 0) > 0)
+              <i class="tb-count tb-count-revise" title="{{ $lettersToRevise }} {{ Str::plural('letter', $lettersToRevise) }} returned for revision">{{ $lettersToRevise }}</i>
+            @endif
+          </span>
+        @endif
       </a>
       <form method="post" action="{{ route('logout') }}" style="display:inline">
         @csrf<button type="submit" class="tb-btn">Sign out</button>
@@ -434,7 +453,12 @@
       @can('letter.reference')
         <a class="nav-link {{ $routeName === 'secretary.desk' ? 'active' : '' }}" href="{{ route('secretary.desk') }}">Registry</a>
       @endcan
-       <a class="nav-link {{ str_starts_with($routeName, 'assignment.') ? 'active' : '' }}" href="{{ route('assignment.index') }}">Assign</a>
+      {{-- An Inspector never gives work out, only receives it - their own
+           work plan is reached from My Box instead, where what is
+           assigned to them already sits at the top of the page. --}}
+      @unless(auth()->user()->hasRole('Inspector'))
+        <a class="nav-link {{ str_starts_with($routeName, 'assignment.') ? 'active' : '' }}" href="{{ route('assignment.index') }}">Assign</a>
+      @endunless
       {{-- A report over many premises for a period. Open to any officer who
            inspects: the rule about who may draw one up is about whose work it
            covers, not about rank, so it is enforced when one is created

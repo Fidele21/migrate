@@ -19,9 +19,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-      /* The topbar shows how many signatures are owed. Kept cheap:
-           the filter only runs over reports actually open for signature,
-           which is a short list. */
+      /* The topbar's My Box button carries one badge per reason it might
+           need a visit - a report owed a signature, a letter sent back
+           for revision, work assigned that is not yet done - rather than
+           one number that says only "something" without saying what.
+           Each is kept cheap: every filter here runs over a list that is
+           already short by its own nature. */
         View::composer('layouts.app', function ($view) {
             $user = auth()->user();
 
@@ -33,6 +36,16 @@ class AppServiceProvider extends ServiceProvider
                     ->get()
                     ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
                     ->count()
+                : 0);
+
+            $view->with('lettersToRevise', $user && \Schema::hasTable('documents')
+                ? \App\Models\Document::where('created_by', $user->id)
+                    ->where('status', \App\Models\Document::RETURNED)
+                    ->count()
+                : 0);
+
+            $view->with('assignmentsDue', $user && \Schema::hasTable('assignments')
+                ? \App\Http\Controllers\AssignmentController::openCountFor($user)
                 : 0);
         });
     }

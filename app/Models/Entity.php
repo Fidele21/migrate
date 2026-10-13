@@ -22,6 +22,11 @@ class Entity extends Model
         return $this->hasMany(Inspection::class)->orderByDesc('inspection_date')->orderByDesc('id');
     }
 
+    public function fines(): HasMany
+    {
+        return $this->hasMany(Fine::class)->orderByDesc('created_at');
+    }
+
     public function districtRecord(): BelongsTo
     {
         return $this->belongsTo(District::class, 'district_id');

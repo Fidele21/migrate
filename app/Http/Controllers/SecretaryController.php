@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Entity;
 use App\Models\Fine;
 use App\Models\Document;
 use App\Models\DocumentTransition;
@@ -41,6 +42,49 @@ class SecretaryController extends Controller
             'toDispatch'=> $letters->filter(fn ($l) => $l->scan_path && ! $l->dispatched_at),
             'issued'    => $letters->whereNotNull('dispatched_at'),
             'lastSerial' => $this->previewReference(),
+        ]);
+    }
+
+    /**
+     * The register of entities - every premises entered into the
+     * platform, however it was entered, so the Secretary can find an
+     * owner by name, a premises by its UPI, or everything in a
+     * district or sector, without first knowing which inspection it
+     * came from.
+     */
+    public function entities(Request $request)
+    {
+        abort_unless(auth()->user()->can('letter.reference'), 403);
+
+        $filters = [
+            'district' => $request->query('district'),
+            'sector'   => trim((string) $request->query('sector', '')),
+            'cell'     => trim((string) $request->query('cell', '')),
+            'owner'    => trim((string) $request->query('owner', '')),
+            'upi'      => trim((string) $request->query('upi', '')),
+            'from'     => $request->query('from'),
+            'to'       => $request->query('to'),
+        ];
+
+        $entities = Entity::query()
+            ->with(['fines' => fn ($q) => $q->latest()->limit(1)])
+            ->when($filters['district'], fn ($q, $v) => $q->where('district', $v))
+            ->when($filters['sector'], fn ($q, $v) => $q->where('sector', 'like', "%{$v}%"))
+            ->when($filters['cell'], fn ($q, $v) => $q->where('cell', 'like', "%{$v}%"))
+            ->when($filters['owner'], fn ($q, $v) => $q->where('owner', 'like', "%{$v}%"))
+            ->when($filters['upi'], fn ($q, $v) => $q->where('upi', 'like', "%{$v}%"))
+            ->when($filters['from'], fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
+            ->when($filters['to'], fn ($q, $v) => $q->whereDate('created_at', '<=', $v))
+            ->orderByDesc('created_at')
+            ->paginate(30)
+            ->withQueryString();
+
+        return view('secretary.entities', [
+            'entities'  => $entities,
+            'filters'   => $filters,
+            'active'    => collect($filters)->filter()->count(),
+            'districts' => Entity::whereNotNull('district')
+                ->distinct()->orderBy('district')->pluck('district'),
         ]);
     }
 

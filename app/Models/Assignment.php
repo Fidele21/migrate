@@ -318,9 +318,23 @@ class Assignment extends Model
         return round(100 * min($this->doneFor($userId), $share) / $share, 1);
     }
 
+    /**
+     * How many of the matched visits have gone all the way to a sealed
+     * report - the only count a target is actually judged against.
+     * "Completed" alone is not finished: nothing is settled until the
+     * Director has signed it, the same rule workStatus() reads the
+     * work plan by.
+     */
+    public function sealedCount(): int
+    {
+        return $this->matchedInspections()
+            ->filter(fn ($i) => self::stageOf($i) === self::WORK_SEALED)
+            ->count();
+    }
+
     public function isMet(): bool
     {
-        return $this->done() >= $this->quantity;
+        return $this->sealedCount() >= $this->quantity;
     }
 
     public function isOverdue(): bool

@@ -349,8 +349,16 @@
 </section>
 @endif
 
-{{-- ══════════ Registry ══════════ --}}
-@can('letter.reference')
+{{-- ══════════ Registry ══════════
+     Read-only, so shown to anyone who may view this letter at all -
+     not only the Secretary. A fine's own reference link sends a
+     Director, a Chief Inspector, a Recovery Officer, anyone who may
+     view the letter, here: gating the whole section behind
+     letter.reference (held only by the Secretary) hid the stamped
+     copy from every one of them, which is what made the scan look
+     missing when the fine said one had been uploaded. Only opening
+     the Registry desk itself - an actual action, not a status - stays
+     behind that permission. --}}
 <section class="no-print">
   <h3>Registry and dispatch</h3>
   <div class="desc">Reference, printing, stamping and delivery to the owner</div>
@@ -382,13 +390,14 @@
       </tbody>
     </table>
   </div>
-  @if($letter->status === $D::APPROVED)
-    <div style="margin-top:16px">
-      <a href="{{ route('secretary.desk') }}" class="btn btn-primary">Open the Registry</a>
-    </div>
-  @endif
+  @can('letter.reference')
+    @if($letter->status === $D::APPROVED)
+      <div style="margin-top:16px">
+        <a href="{{ route('secretary.desk') }}" class="btn btn-primary">Open the Registry</a>
+      </div>
+    @endif
+  @endcan
 </section>
-@endcan
 
 {{-- ══════════ History ══════════ --}}
 @if($letter->transitionLog->count())

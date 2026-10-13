@@ -37,6 +37,8 @@
   </div>
 </div>
 
+@php $sealed = $assignment->sealedCount(); @endphp
+
 <div class="asg-headline">
   <div class="asg-big">
     <span class="asg-n">{{ $assignment->done() }}</span>
@@ -46,6 +48,13 @@
     <span class="pill {{ $tone }}">{{ $verdict }}</span>
     <span class="asg-pct">{{ $assignment->progress() }}%</span>
   </div>
+</div>
+
+<div class="asg-sealed">
+  <b>{{ $sealed }}</b> of {{ $assignment->quantity }} sealed
+  @if($sealed < $assignment->quantity)
+    <span class="mini">&mdash; this is what the target is judged against, not visits merely completed</span>
+  @endif
 </div>
 
 <div class="asg-track">
@@ -221,6 +230,10 @@
 
   .asg-track{height:12px;background:var(--canvas);border-radius:6px;overflow:hidden;margin-bottom:16px}
   .asg-fill{height:100%;background:var(--primary);border-radius:6px;transition:width .3s}
+
+  .asg-sealed{font-size:13px;color:var(--ink);margin:-4px 0 16px}
+  .asg-sealed b{font-family:var(--f-head);color:var(--blue)}
+  .asg-sealed .mini{margin-left:4px}
 
   .my-share{display:flex;align-items:center;justify-content:space-between;gap:14px;
             background:#f0f7ff;border-left:4px solid var(--primary);

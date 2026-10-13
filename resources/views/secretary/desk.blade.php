@@ -10,6 +10,7 @@
     <p>Signed letters pass through here to be referenced, printed, stamped, scanned and dispatched to the owner.</p>
   </div>
   <div class="head-actions">
+    <a href="{{ route('secretary.entities') }}" class="btn btn-ghost">Entities Register</a>
     <div class="next-ref">
       Last number used this year
       <strong>{{ $lastSerial ?: 'none yet' }}</strong>

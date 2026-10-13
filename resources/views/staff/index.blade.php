@@ -78,9 +78,10 @@
               @if(! $t || $t['pct'] === null)
                 <span class="mini">&mdash;</span>
               @else
-                <span class="pill {{ \App\Services\InspectionStats::band($t['pct']) }}">{{ $t['pct'] }}%</span>
-                <br><span class="mini">{{ $t['onTime'] }} of {{ $t['sealed'] }} on time</span>
-                <br><a href="{{ route('staff.show', [$row['inspector'], $code]) }}" class="mini-link">View</a>
+                <a href="{{ route('staff.show', [$row['inspector'], $code]) }}" class="mark-link"
+                   title="{{ $t['onTime'] }} of {{ $t['sealed'] }} on time">
+                  <span class="pill {{ \App\Services\InspectionStats::band($t['pct']) }}">{{ $t['pct'] }}%</span>
+                </a>
               @endif
             </td>
           @endforeach
@@ -100,8 +101,10 @@
   .fb-group input:focus{outline:none;border-color:var(--primary)}
 
   .mini{display:block;font-size:11px;color:var(--tertiary);margin-top:3px}
-  .mini-link{display:inline-block;font-family:var(--f-head);font-size:10px;font-weight:600;
-             letter-spacing:.5px;text-transform:uppercase;color:var(--primary);margin-top:4px}
-  .mini-link:hover{text-decoration:underline}
+
+  .mark-link{display:inline-block;text-decoration:none;border-radius:12px;
+             transition:transform .1s,box-shadow .1s}
+  .mark-link:hover{transform:translateY(-1px);box-shadow:0 2px 6px rgba(0,0,0,.12)}
+  .mark-link .pill{cursor:pointer}
 </style>
 @endpush

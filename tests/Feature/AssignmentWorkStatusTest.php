@@ -186,4 +186,77 @@ class AssignmentWorkStatusTest extends TestCase
         $this->assertSame(Assignment::WORK_COMPLETED, $assignment->workStatus());
     }
 
+    /**
+     * A target of several visits is judged against how many have gone
+     * all the way to a sealed report - a visit merely completed does
+     * not count toward it, however finished it looks otherwise.
+     */
+    public function test_a_target_of_several_is_only_met_once_that_many_are_sealed(): void
+    {
+        $director  = $this->director();
+        $inspector = $this->inspector();
+
+        $assignment = Assignment::create([
+            'type_code' => 'building', 'quantity' => 2, 'sharing' => Assignment::TEAM,
+            'starts_on' => '2026-02-10', 'due_on' => '2026-02-11',
+            'assigned_by' => $director->id, 'district_id' => $director->district_id,
+            'status' => Assignment::ACTIVE,
+        ]);
+        $assignment->members()->attach($inspector->id);
+
+        $sealed = $this->inspectionFor($inspector);
+        $sealed->documents()->create([
+            'type' => 'report', 'status' => 'approved', 'district_id' => $inspector->district_id,
+            'title' => 'Report', 'created_by' => $inspector->id, 'sealed_at' => now(),
+        ]);
+
+        $this->assertSame(1, $assignment->sealedCount());
+        $this->assertFalse($assignment->isMet());
+
+        $secondEntity = \App\Models\Entity::create([
+            'type_code' => 'BUILDING', 'name' => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
+            'district' => 'Kicukiro',
+        ]);
+        $second = Inspection::create([
+            'entity_id' => $secondEntity->id, 'type_code' => 'building',
+            'inspection_date' => '2026-02-11', 'inspector_id' => $inspector->id,
+            'inspector_name' => $inspector->name, 'district_id' => $inspector->district_id,
+            'status' => 'completed', 'compliance' => 70,
+        ]);
+        $second->documents()->create([
+            'type' => 'report', 'status' => 'approved', 'district_id' => $inspector->district_id,
+            'title' => 'Report', 'created_by' => $inspector->id, 'sealed_at' => now(),
+        ]);
+
+        $this->assertSame(2, $assignment->sealedCount());
+        $this->assertTrue($assignment->isMet());
+    }
+
+    /** A target not yet sealed stays overdue even once every visit is "done". */
+    public function test_a_target_past_due_with_nothing_sealed_is_overdue_even_if_completed(): void
+    {
+        $director  = $this->director();
+        $inspector = $this->inspector();
+
+        $assignment = Assignment::create([
+            'type_code' => 'building', 'quantity' => 1, 'sharing' => Assignment::TEAM,
+            'starts_on' => '2020-01-01', 'due_on' => '2020-01-01',
+            'assigned_by' => $director->id, 'district_id' => $director->district_id,
+            'status' => Assignment::ACTIVE,
+        ]);
+        $assignment->members()->attach($inspector->id);
+
+        $entity = \App\Models\Entity::create([
+            'type_code' => 'BUILDING', 'name' => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
+            'district' => 'Kicukiro',
+        ]);
+        Inspection::create([
+            'entity_id' => $entity->id, 'type_code' => 'building',
+            'inspection_date' => '2020-01-01', 'inspector_id' => $inspector->id,
+            'inspector_name' => $inspector->name, 'district_id' => $inspector->district_id,
+            'status' => 'completed', 'compliance' => 70,
+        ]);
+
+        $this->assertTrue($assignment->isOverdue());
+    }
 }

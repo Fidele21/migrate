@@ -73,6 +73,55 @@ class AssignmentEditTest extends TestCase
         $this->assertSame('Focus on fire exits', $assignment->instructions);
     }
 
+    public function test_omitting_the_target_on_edit_leaves_it_unchanged(): void
+    {
+        $director  = $this->director();
+        $inspector = $this->inspector();
+
+        $this->actingAs($director)->post(route('assignment.store'), [
+            'type_code' => 'building',
+            'quantity'  => 4,
+            'starts_on' => '2026-02-01',
+            'due_on'    => '2026-02-10',
+            'members'   => [$inspector->id],
+        ])->assertRedirect();
+
+        $assignment = Assignment::first();
+
+        $this->actingAs($director)->put(route('assignment.update', $assignment), [
+            'starts_on' => '2026-02-01',
+            'due_on'    => '2026-02-10',
+            'members'   => [$inspector->id],
+        ])->assertRedirect()->assertSessionDoesntHaveErrors();
+
+        $this->assertSame(4, $assignment->refresh()->quantity);
+    }
+
+    public function test_a_first_given_assignments_target_can_be_changed_on_edit(): void
+    {
+        $director  = $this->director();
+        $inspector = $this->inspector();
+
+        $this->actingAs($director)->post(route('assignment.store'), [
+            'type_code' => 'building',
+            'quantity'  => 1,
+            'starts_on' => '2026-02-01',
+            'due_on'    => '2026-02-10',
+            'members'   => [$inspector->id],
+        ])->assertRedirect();
+
+        $assignment = Assignment::first();
+
+        $this->actingAs($director)->put(route('assignment.update', $assignment), [
+            'quantity'  => 3,
+            'starts_on' => '2026-02-01',
+            'due_on'    => '2026-02-10',
+            'members'   => [$inspector->id],
+        ])->assertRedirect()->assertSessionDoesntHaveErrors();
+
+        $this->assertSame(3, $assignment->refresh()->quantity);
+    }
+
     public function test_someone_other_than_the_assigner_cannot_edit_it(): void
     {
         $director  = $this->director();

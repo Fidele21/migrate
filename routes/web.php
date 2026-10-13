@@ -198,6 +198,7 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
 
     /* ---- Registry ---- */
     Route::get('/registry',                     [SecretaryController::class, 'desk'])->name('secretary.desk');
+    Route::get('/registry/entities',            [SecretaryController::class, 'entities'])->name('secretary.entities');
     Route::post('/registry/{letter}/reference', [SecretaryController::class, 'assignReference'])->name('secretary.reference');
     Route::post('/registry/{letter}/printed',   [SecretaryController::class, 'markPrinted'])->name('secretary.printed');
     Route::post('/registry/{letter}/scan',      [SecretaryController::class, 'uploadScan'])->name('secretary.scan');

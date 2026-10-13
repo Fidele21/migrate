@@ -201,11 +201,14 @@ class AssignmentController extends Controller
             'sectors.*'    => ['string', 'max:80'],
         ]);
 
-        /* A number to hit is what a share passed down still means - "my
-           ten" has to be split into real numbers. A first-given
-           assignment names a day and a place instead, so one visit is
-           what it is, not a count asked of nobody. */
-        $data['quantity'] = $parent ? $data['quantity'] : 1;
+        /* A number to hit is what a share passed down always means -
+           "my ten" has to be split into real numbers, so it is required
+           there. A first-given assignment may still name a target of
+           its own now - several visits over the one period, evaluated
+           at the end by how many of them are sealed, see
+           Assignment::isMet() - but naming one is optional; leaving it
+           out is still the single visit it always was. */
+        $data['quantity'] = $parent ? $data['quantity'] : ($data['quantity'] ?? 1);
 
         /* One day's work is the common case this is built for, so it is
            a single choice rather than two matching dates to keep in
@@ -388,7 +391,7 @@ class AssignmentController extends Controller
             'sectors.*'    => ['string', 'max:80'],
         ]);
 
-        $data['quantity'] = $parent ? $data['quantity'] : 1;
+        $data['quantity'] = $parent ? $data['quantity'] : ($data['quantity'] ?? $assignment->quantity);
 
         if ($request->boolean('single_day')) {
             $data['due_on'] = $data['starts_on'];
