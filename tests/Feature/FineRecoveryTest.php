@@ -515,6 +515,52 @@ class FineRecoveryTest extends TestCase
        Recording a fine by typing one premises
        ============================================================== */
 
+    /* ==============================================================
+       The register's own figures and the fine page's own buttons
+       ============================================================== */
+
+    /**
+     * A proposal is not a debt, and the Recovery Officer only ever
+     * collects what is owed - a proposed fine is excluded from their
+     * view of the register entirely, see
+     * FineController::collectorOnly(), so the card above it would read
+     * zero on every visit. Dropped rather than shown permanently
+     * empty.
+     */
+    public function test_the_proposed_card_is_hidden_from_the_recovery_officer(): void
+    {
+        $this->fine($this->entity());
+
+        $this->actingAs($this->recoveryOfficer())
+            ->get(route('fine.index'))
+            ->assertOk()
+            ->assertDontSee('awaiting confirmation');
+    }
+
+    /** Whoever actually confirms fines still sees what is waiting on them. */
+    public function test_the_proposed_card_is_shown_to_whoever_confirms_fines(): void
+    {
+        $this->fine($this->entity());
+
+        $this->actingAs($this->secretary())
+            ->get(route('fine.index'))
+            ->assertOk()
+            ->assertSee('awaiting confirmation');
+    }
+
+    /** The fine page no longer offers a button to the inspection behind it. */
+    public function test_the_fine_page_has_no_inspection_button(): void
+    {
+        $entity     = $this->entity();
+        $inspection = $this->inspection($entity);
+        $fine       = $this->fine($entity, ['inspection_id' => $inspection->id]);
+
+        $this->actingAs($this->secretary())
+            ->get(route('fine.show', $fine))
+            ->assertOk()
+            ->assertDontSee('href="' . route('inspection.show', $inspection) . '"', false);
+    }
+
     private function manualPayload(array $overrides = []): array
     {
         return array_merge([

@@ -11,9 +11,6 @@
        @if($fine->inspection) &middot; from the inspection of {{ $fine->inspection->inspection_date->format('j F Y') }}@endif</p>
   </div>
   <div class="head-actions">
-    @if($fine->inspection)
-      <a href="{{ route('inspection.show', $fine->inspection) }}" class="btn btn-ghost">Inspection</a>
-    @endif
     {{--
       The letter that carries this fine, in whichever of its two shapes
       it actually has - Fine::letterLink() answers for both, so this and

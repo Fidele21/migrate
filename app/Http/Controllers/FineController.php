@@ -154,6 +154,12 @@ class FineController extends Controller
             'canConfirm' => $user->can('fine.confirm'),
             'canAdjust'  => $user->can('fine.adjust'),
             'canRecord'  => $user->can('fine.payment.update'),
+
+            /* A proposal is not a debt, and a Recovery Officer only ever
+               collects what is owed - the figure is already zero for
+               them, see the exclusion above, so the card itself is
+               dropped rather than shown permanently empty. */
+            'collectorOnly' => $this->collectorOnly($user),
         ]);
     }
 

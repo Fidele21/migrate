@@ -106,6 +106,12 @@
 
 {{-- ══════════ What is owed, at each stage ══════════ --}}
 <div class="fig-row">
+  {{-- A proposal is not a debt, and the Recovery Officer only ever
+       collects what is owed - a proposed fine never reaches them at
+       all, see FineController::collectorOnly(), so this card would
+       read "0" on every visit. Dropped rather than shown permanently
+       empty. --}}
+  @unless($collectorOnly)
   <a href="{{ $link(['status' => 'proposed']) }}" class="fig">
     <span class="f-label">Proposed</span>
     <b class="f-value">{{ $money($figures['proposed']) }}</b>
@@ -113,6 +119,7 @@
       {{ $counts['proposed'] }} {{ Str::plural('fine', $counts['proposed']) }} awaiting confirmation
     </span>
   </a>
+  @endunless
 
   <a href="{{ $link(['status' => 'confirmed']) }}" class="fig ok">
     <span class="f-label">Approved</span>
