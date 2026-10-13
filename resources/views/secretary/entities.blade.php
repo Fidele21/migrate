@@ -7,7 +7,7 @@
   <div>
     <div class="crumb">Registry</div>
     <h2>Entities Register</h2>
-    <p>Every premises entered into the platform &mdash; by owner, UPI, name or location.</p>
+    <p>Every premises with a signed, scanned letter on file &mdash; by owner, UPI, name or location.</p>
   </div>
   <div class="head-actions">
     <a href="{{ route('secretary.desk') }}" class="btn btn-ghost">Letter Registry</a>
@@ -74,7 +74,8 @@
       @if($active)
         Nothing matches this filter. <a href="{{ route('secretary.entities') }}">Reset it</a> to see everything again.
       @else
-        Nothing has been entered yet.
+        No premises has a scanned letter on file yet &mdash; see the
+        <a href="{{ route('secretary.desk') }}">Letter Registry</a> for what is still in progress.
       @endif
     </span>
   </div>

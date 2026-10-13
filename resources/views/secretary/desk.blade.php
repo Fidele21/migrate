@@ -51,6 +51,7 @@
   @endif
 
   @foreach($awaiting as $l)
+    @php $entity = $l->inspection?->entity; @endphp
     <form method="post" action="{{ route('secretary.reference', $l) }}" class="ref-row">
       @csrf
       <div class="rr-info">
@@ -58,8 +59,14 @@
         <span class="mini">{{ Str::limit($l->subject, 60) }} &middot;
           signed {{ $l->approved_at?->format('j M Y') }}
           @if($l->signatures->first()) by {{ $l->signatures->first()->signer_name }}@endif</span>
+        @if($entity)
+          <br><span class="mini">
+            {{ $entity->owner ?: '—' }} &middot; {{ $entity->upi ?: '—' }} &middot;
+            {{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—' }}
+          </span>
+        @endif
       </div>
-      
+
       @php
         $fine = \App\Models\Fine::where('inspection_id', $l->inspection_id)
             ->where('status', \App\Models\Fine::PROPOSED)->first();
@@ -97,13 +104,20 @@
   <div class="desc">Print, obtain the stamp, then record it here</div>
   <div class="tbl-wrap">
     <table>
-      <thead><tr><th>Reference</th><th>Premises</th><th></th></tr></thead>
+      <thead><tr><th>Reference</th><th>Owner</th><th>UPI</th><th>Entity name</th><th>Location</th><th></th></tr></thead>
       <tbody>
         @foreach($toPrint as $l)
+          @php $entity = $l->inspection?->entity; @endphp
           <tr>
             <td><strong>{{ $l->reference_number }}</strong></td>
+            <td>{{ $entity?->owner ?: '—' }}</td>
+            <td style="font-size:12.5px">{{ $entity?->upi ?: '—' }}</td>
             <td>{{ $l->title }}</td>
+            <td style="font-size:12.5px">
+              {{ $entity ? (collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—') : '—' }}
+            </td>
             <td class="num">
+              <a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">View</a>
               <a href="{{ route('letter.docx', $l) }}" class="btn btn-ghost btn-sm">Download</a>
               <form method="post" action="{{ route('secretary.printed', $l) }}" style="display:inline">
                 @csrf<button type="submit" class="btn btn-primary btn-sm">Mark Printed</button>
@@ -123,10 +137,19 @@
   <div class="sc-head"><span class="sc-n">3</span> Upload the stamped copy</div>
   <div class="desc">PDF or photograph of the signed and stamped letter</div>
   @foreach($toScan as $l)
+    @php $entity = $l->inspection?->entity; @endphp
     <form method="post" action="{{ route('secretary.scan', $l) }}" enctype="multipart/form-data" class="scan-row">
       @csrf
       <div class="sr-info"><strong>{{ $l->reference_number }}</strong><br>
-        <span class="mini">{{ $l->title }}</span></div>
+        <span class="mini">{{ $l->title }}</span>
+        @if($entity)
+          <br><span class="mini">
+            {{ $entity->owner ?: '—' }} &middot; {{ $entity->upi ?: '—' }} &middot;
+            {{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—' }}
+          </span>
+        @endif
+      </div>
+      <a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">View</a>
       <input type="file" name="scan" accept=".pdf,image/*" required>
       <button type="submit" class="btn btn-primary btn-sm">Upload</button>
     </form>
@@ -140,11 +163,20 @@
   <div class="sc-head"><span class="sc-n">4</span> Dispatch to the owner</div>
   <div class="desc">Send the stamped copy and record how it was delivered</div>
   @foreach($toDispatch as $l)
-    @php $entity = \App\Models\Inspection::find($l->inspection_id)?->entity; @endphp
+    @php $entity = $l->inspection?->entity; @endphp
     <form method="post" action="{{ route('secretary.dispatch', $l) }}" class="disp">
       @csrf
       <div class="d-head">
-        <strong>{{ $l->reference_number }}</strong> &middot; {{ $l->title }}
+        <div>
+          <strong>{{ $l->reference_number }}</strong> &middot; {{ $l->title }}
+          @if($entity)
+            <br><span class="mini">
+              {{ $entity->owner ?: '—' }} &middot; {{ $entity->upi ?: '—' }} &middot;
+              {{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—' }}
+            </span>
+          @endif
+        </div>
+        <a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">View</a>
         <a href="{{ route('letter.scan', $l) }}"
            target="_blank" class="btn btn-ghost btn-sm">View scan</a>
       </div>
@@ -178,12 +210,23 @@
   <div class="desc">Delivered to the owner</div>
   <div class="tbl-wrap">
     <table>
-      <thead><tr><th>Reference</th><th>Premises</th><th>Sent to</th><th>Dispatched</th><th></th></tr></thead>
+      <thead>
+        <tr>
+          <th>Reference</th><th>Owner</th><th>UPI</th><th>Entity name</th><th>Location</th>
+          <th>Sent to</th><th>Dispatched</th><th></th>
+        </tr>
+      </thead>
       <tbody>
         @foreach($issued as $l)
+          @php $entity = $l->inspection?->entity; @endphp
           <tr>
             <td><strong>{{ $l->reference_number }}</strong></td>
+            <td>{{ $entity?->owner ?: '—' }}</td>
+            <td style="font-size:12.5px">{{ $entity?->upi ?: '—' }}</td>
             <td>{{ $l->title }}</td>
+            <td style="font-size:12.5px">
+              {{ $entity ? (collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—') : '—' }}
+            </td>
             <td style="font-size:12.5px">{{ $l->dispatched_to }}</td>
             <td style="font-size:12.5px">{{ $l->dispatched_at?->format('j M Y, H:i') }}</td>
             <td class="num"><a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">Open</a></td>
@@ -224,6 +267,7 @@
   .sr-info{flex:1;min-width:200px}
   .disp{padding:18px 0;border-top:1px solid var(--border)}
   .d-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;font-size:14px}
+  .d-head>div:first-child{flex:1;min-width:220px}
   .d-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
   .ref-row{display:flex;gap:16px;align-items:center;flex-wrap:wrap;
            padding:16px 0;border-top:1px solid var(--border)}

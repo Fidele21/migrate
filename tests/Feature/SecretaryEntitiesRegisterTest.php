@@ -13,9 +13,11 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * The Secretary's own register of entities - every premises entered
- * into the platform, searchable by owner, UPI, name or location, not
- * only through the inspection type registers. See
+ * The Secretary's own register of entities - every premises with a
+ * signed, scanned letter actually on file, searchable by owner, UPI,
+ * name or location. A premises inspected but never issued such a
+ * letter has nothing to show here yet - it belongs on the Letter
+ * Registry's own steps until it does. See
  * SecretaryController::entities().
  */
 class SecretaryEntitiesRegisterTest extends TestCase
@@ -37,9 +39,10 @@ class SecretaryEntitiesRegisterTest extends TestCase
         return $user->fresh();
     }
 
-    private function entity(array $overrides = []): Entity
+    /** An entity with a letter on file, but nothing scanned in yet. */
+    private function entityAwaitingScan(array $overrides = []): Entity
     {
-        return Entity::create(array_merge([
+        $entity = Entity::create(array_merge([
             'type_code' => 'BUILDING',
             'name'      => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
             'owner'     => 'MURERWA ANNET',
@@ -48,6 +51,49 @@ class SecretaryEntitiesRegisterTest extends TestCase
             'sector'    => 'Gahanga',
             'cell'      => 'Karembure',
         ], $overrides));
+
+        $inspection = Inspection::create([
+            'entity_id' => $entity->id, 'type_code' => 'building',
+            'inspection_date' => now()->toDateString(), 'inspector_id' => $this->secretary()->id,
+            'inspector_name' => 'Someone', 'district_id' => null,
+            'status' => 'completed', 'compliance' => 60,
+        ]);
+
+        Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement', 'inspection_id' => $inspection->id,
+            'status' => Document::APPROVED, 'title' => $entity->name, 'created_by' => $inspection->inspector_id,
+        ]);
+
+        return $entity;
+    }
+
+    /** An entity whose letter has actually been scanned and uploaded. */
+    private function entityWithScannedLetter(array $overrides = []): Entity
+    {
+        $entity = Entity::create(array_merge([
+            'type_code' => 'BUILDING',
+            'name'      => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
+            'owner'     => 'MURERWA ANNET',
+            'upi'       => '1/03/03/03/' . fake()->unique()->numerify('######'),
+            'district'  => 'Kicukiro',
+            'sector'    => 'Gahanga',
+            'cell'      => 'Karembure',
+        ], $overrides));
+
+        $inspection = Inspection::create([
+            'entity_id' => $entity->id, 'type_code' => 'building',
+            'inspection_date' => now()->toDateString(), 'inspector_id' => $this->secretary()->id,
+            'inspector_name' => 'Someone', 'district_id' => null,
+            'status' => 'completed', 'compliance' => 60,
+        ]);
+
+        $letter = Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement', 'inspection_id' => $inspection->id,
+            'status' => Document::APPROVED, 'title' => $entity->name, 'created_by' => $inspection->inspector_id,
+        ]);
+        $letter->forceFill(['scan_path' => 'letters/fake/' . uniqid() . '.pdf'])->save();
+
+        return $entity;
     }
 
     public function test_an_inspector_may_not_view_the_entities_register(): void
@@ -58,10 +104,33 @@ class SecretaryEntitiesRegisterTest extends TestCase
         $this->actingAs($inspector)->get(route('secretary.entities'))->assertForbidden();
     }
 
-    public function test_the_secretary_sees_every_entered_entity(): void
+    public function test_an_entity_with_no_scanned_letter_is_not_listed(): void
     {
-        $this->entity(['name' => 'FIRST PLACE']);
-        $this->entity(['name' => 'SECOND PLACE']);
+        $this->entityAwaitingScan(['name' => 'STILL AWAITING SCAN']);
+
+        $html = $this->actingAs($this->secretary())->get(route('secretary.entities'))
+            ->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('STILL AWAITING SCAN', $html);
+    }
+
+    public function test_an_entity_with_no_letter_at_all_is_not_listed(): void
+    {
+        Entity::create([
+            'type_code' => 'BUILDING', 'name' => 'NEVER LETTERED',
+            'owner' => 'SOMEONE', 'district' => 'Kicukiro',
+        ]);
+
+        $html = $this->actingAs($this->secretary())->get(route('secretary.entities'))
+            ->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('NEVER LETTERED', $html);
+    }
+
+    public function test_the_secretary_sees_every_entity_with_a_scanned_letter(): void
+    {
+        $this->entityWithScannedLetter(['name' => 'FIRST PLACE']);
+        $this->entityWithScannedLetter(['name' => 'SECOND PLACE']);
 
         $html = $this->actingAs($this->secretary())->get(route('secretary.entities'))
             ->assertOk()->getContent();
@@ -72,8 +141,8 @@ class SecretaryEntitiesRegisterTest extends TestCase
 
     public function test_filtering_by_owner_and_upi(): void
     {
-        $this->entity(['name' => 'KEPT', 'owner' => 'MUKIZA JEAN', 'upi' => '1/01/01/01/000001']);
-        $this->entity(['name' => 'DROPPED', 'owner' => 'NIYONSENGA PAUL', 'upi' => '1/02/02/02/000002']);
+        $this->entityWithScannedLetter(['name' => 'KEPT', 'owner' => 'MUKIZA JEAN', 'upi' => '1/01/01/01/000001']);
+        $this->entityWithScannedLetter(['name' => 'DROPPED', 'owner' => 'NIYONSENGA PAUL', 'upi' => '1/02/02/02/000002']);
 
         $html = $this->actingAs($this->secretary())
             ->get(route('secretary.entities', ['owner' => 'Mukiza']))
@@ -92,8 +161,8 @@ class SecretaryEntitiesRegisterTest extends TestCase
 
     public function test_filtering_by_district_sector_and_cell(): void
     {
-        $this->entity(['name' => 'IN GASABO', 'district' => 'Gasabo', 'sector' => 'Kinyinya', 'cell' => 'Kinyinya I']);
-        $this->entity(['name' => 'IN KICUKIRO', 'district' => 'Kicukiro', 'sector' => 'Gahanga', 'cell' => 'Karembure']);
+        $this->entityWithScannedLetter(['name' => 'IN GASABO', 'district' => 'Gasabo', 'sector' => 'Kinyinya', 'cell' => 'Kinyinya I']);
+        $this->entityWithScannedLetter(['name' => 'IN KICUKIRO', 'district' => 'Kicukiro', 'sector' => 'Gahanga', 'cell' => 'Karembure']);
 
         $html = $this->actingAs($this->secretary())
             ->get(route('secretary.entities', ['district' => 'Gasabo']))
@@ -127,6 +196,7 @@ class SecretaryEntitiesRegisterTest extends TestCase
             'type' => 'letter', 'letter_type' => 'enforcement', 'inspection_id' => $inspection->id,
             'status' => Document::APPROVED, 'title' => $entity->name, 'created_by' => $secretary->id,
         ]);
+        $letter->forceFill(['scan_path' => 'letters/fake/' . uniqid() . '.pdf'])->save();
 
         $fine = Fine::create([
             'entity_id' => $entity->id, 'inspection_id' => $inspection->id, 'document_id' => $letter->id,
@@ -140,5 +210,18 @@ class SecretaryEntitiesRegisterTest extends TestCase
 
         $this->assertStringContainsString(route('letter.show', $letter), $html);
         $this->assertStringContainsString('CASE-REF-001', $html);
+    }
+
+    private function entity(array $overrides = []): Entity
+    {
+        return Entity::create(array_merge([
+            'type_code' => 'BUILDING',
+            'name'      => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
+            'owner'     => 'MURERWA ANNET',
+            'upi'       => '1/03/03/03/' . fake()->unique()->numerify('######'),
+            'district'  => 'Kicukiro',
+            'sector'    => 'Gahanga',
+            'cell'      => 'Karembure',
+        ], $overrides));
     }
 }

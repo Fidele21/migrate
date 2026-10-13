@@ -28,7 +28,7 @@ class SecretaryController extends Controller
     {
         abort_unless(auth()->user()->can('letter.reference'), 403);
 
-        $letters = Document::with(['creator', 'signatures.signer'])
+        $letters = Document::with(['creator', 'signatures.signer', 'inspection.entity'])
             ->where('type', 'letter')
             ->whereIn('status', [Document::APPROVED, Document::ISSUED])
             ->orderByDesc('approved_at')
@@ -46,11 +46,13 @@ class SecretaryController extends Controller
     }
 
     /**
-     * The register of entities - every premises entered into the
-     * platform, however it was entered, so the Secretary can find an
-     * owner by name, a premises by its UPI, or everything in a
-     * district or sector, without first knowing which inspection it
-     * came from.
+     * The register of entities - every premises with a letter actually
+     * on file, scanned and stamped, so the Secretary can find an owner
+     * by name, a premises by its UPI, or everything in a district or
+     * sector. A premises inspected but never issued a signed, scanned
+     * letter has nothing here to show for it yet; it belongs on the
+     * Letter Registry's own steps until it does, not in a register
+     * that is meant to point at proof already in hand.
      */
     public function entities(Request $request)
     {
@@ -67,6 +69,8 @@ class SecretaryController extends Controller
         ];
 
         $entities = Entity::query()
+            ->whereHas('inspections.documents', fn ($q) => $q
+                ->where('type', 'letter')->whereNotNull('scan_path'))
             ->with(['fines' => fn ($q) => $q->latest()->limit(1)])
             ->when($filters['district'], fn ($q, $v) => $q->where('district', $v))
             ->when($filters['sector'], fn ($q, $v) => $q->where('sector', 'like', "%{$v}%"))
