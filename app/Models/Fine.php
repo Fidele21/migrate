@@ -58,6 +58,11 @@ class Fine extends Model
         return $this->hasMany(FinePayment::class)->orderByDesc('paid_on');
     }
 
+    public function appeals(): HasMany
+    {
+        return $this->hasMany(FineAppeal::class)->orderByDesc('filed_on');
+    }
+
     public function outstanding(): float
     {
         return max(0, (float) $this->amount - (float) $this->amount_paid);
@@ -288,5 +293,27 @@ class Fine extends Model
     public function adjuster(): \Illuminate\Database\Eloquent\Relations\BelongsTo
     {
         return $this->belongsTo(User::class, 'adjusted_by');
+    }
+
+    /**
+     * An appeal's outcome becomes the fine's figure.
+     *
+     * Not a call into adjust()/isAdjustable() - that gate exists
+     * precisely to forbid this once the letter is signed, for every
+     * other route. An appeal is the one deliberate exception to it,
+     * reached only once FineAppeal::applyOutcome() is itself reached
+     * only at Document::APPROVED. The audit fields are the same ones
+     * adjust() writes, so a reduction looks the same in the record
+     * however it was reached.
+     */
+    public function applyAppealOutcome(FineAppeal $appeal, User $actor): void
+    {
+        $this->forceFill([
+            'original_amount' => $this->original_amount ?? $this->amount,
+            'amount'          => $appeal->proposed_amount,
+            'adjusted_by'     => $actor->id,
+            'adjusted_at'     => now(),
+            'adjust_reason'   => "Appeal #{$appeal->id}: {$appeal->proposal_reason}",
+        ])->save();
     }
 }

@@ -97,19 +97,21 @@ class ProposedFine
     private function payload(Inspection $inspection, float $total): array
     {
         return [
-            'entity_id'      => $inspection->entity_id,
-            'district_id'    => $inspection->district_id,
-            'status'         => Fine::PROPOSED,
-            'amount'         => $total,
-            'reason'         => 'Faults found at the inspection of '
+            'entity_id'         => $inspection->entity_id,
+            'district_id'       => $inspection->district_id,
+            'status'            => Fine::PROPOSED,
+            'amount'            => $total,
+            'building_category' => $inspection->building_category,
+            'removal_ordered'   => $inspection->hasDecision(Inspection::DECISION_REMOVAL),
+            'reason'            => 'Faults found at the inspection of '
                                 . ($inspection->entity->name ?? 'the premises')
                                 . ' on ' . $inspection->inspection_date->format('j F Y')
                                 . ":\n\n" . $this->reason($inspection),
-            'legal_basis'    => 'Administrative sanctions schedule, Urban Planning Code',
-            'due_date'       => $inspection->inspection_date->copy()->addDays(30),
-            'proposed_by'    => auth()->id() ?? $inspection->inspector_id,
-            'proposed_at'    => now(),
-            'case_reference' => $inspection->case_reference,
+            'legal_basis'       => 'Administrative sanctions schedule, Urban Planning Code',
+            'due_date'          => $inspection->inspection_date->copy()->addDays(30),
+            'proposed_by'       => auth()->id() ?? $inspection->inspector_id,
+            'proposed_at'       => now(),
+            'case_reference'    => $inspection->case_reference,
         ];
     }
 

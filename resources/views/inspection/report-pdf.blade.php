@@ -44,6 +44,7 @@
   $sFaults   = $faults->count() ? $num() : null;
   $sObs      = $inspection->observations ? $num() : null;
   $sRec      = $inspection->recommendations ? $num() : null;
+  $sDec      = $inspection->decisions() ? $num() : null;
   $sPhotos   = $inspection->photos->count() ? $num() : null;
   $sSign     = $num();
 
@@ -553,6 +554,13 @@
 @if($sRec)
   <h2>{{ $sRec }}. Recommendations</h2>
   <p>{!! nl2br(e($inspection->recommendations)) !!}</p>
+@endif
+
+@if($sDec)
+  <h2>{{ $sDec }}. Decision</h2>
+  <p>{{ collect($inspection->decisions())
+        ->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['label'])
+        ->implode(', ') }}</p>
 @endif
 
 @if($inspection->owner_recommendations)

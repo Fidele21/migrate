@@ -205,7 +205,7 @@ final class LetterText
         }
 
         try {
-            return Cache::remember(
+            $paragraphs = Cache::remember(
                 'letter-form:' . md5($path) . ':' . @filemtime($path),
                 now()->addDay(),
                 fn () => LetterDocx::bodyParagraphs($path)
@@ -216,6 +216,42 @@ final class LetterText
                with, and the export refuses separately and says why. */
             return self::fromClauses($letter);
         }
+
+        /* The cache above holds the form's own words, which do not vary
+           by letter - so this, which does, is asked of every letter
+           after the cache rather than baked into what is cached. */
+        return self::agreeFaultCount($paragraphs, $letter);
+    }
+
+    /**
+     * "Ikosa" is one fault; construction/letter_fine.docx is written for
+     * that ordinary case and says so twice. A visit that found more than
+     * one still has to read correctly, so where it did, "ikosa" becomes
+     * "amakosa" and the verb that agrees with it, "rihanishwa", becomes
+     * "ahanishwa" - the same two words the form used before this one
+     * fault at a time, and the same pair the general clauses still use
+     * for letters with no approved form at all.
+     *
+     * Scoped to this one form, not asked of every letter read from a
+     * file: building/letter_fine.docx happens to carry the same word
+     * and was not asked for.
+     */
+    private static function agreeFaultCount(array $paragraphs, Document $letter): array
+    {
+        $typeCode = LetterTemplates::typeCodeOf($letter);
+
+        if ($typeCode !== 'construction' || $letter->letter_type !== 'fine') {
+            return $paragraphs;
+        }
+
+        if (($letter->inspection?->faults?->count() ?? 0) <= 1) {
+            return $paragraphs;
+        }
+
+        return array_map(fn ($p) => strtr($p, [
+            'ikosa'      => 'amakosa',
+            'rihanishwa' => 'ahanishwa',
+        ]), $paragraphs);
     }
 
     /**

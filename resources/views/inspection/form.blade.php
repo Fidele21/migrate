@@ -368,6 +368,25 @@
           <label class="fl">Recommendations</label>
           <textarea class="fi" name="recommendations" rows="5" placeholder="Required corrective action and timeframe">{{ old('recommendations', optional($inspection)->recommendations) }}</textarea>
         </div>
+        <div>
+          <label class="fl">Decision</label>
+          @php $chosenDecisions = old('decision', optional($inspection)->decision ?? []); @endphp
+          <div class="decision-set">
+            @foreach (\App\Models\Inspection::DECISIONS as $code => $d)
+              <label class="dchk">
+                <input type="checkbox" name="decision[]" value="{{ $code }}" class="dchk-input"
+                       data-compliant="{{ $code === \App\Models\Inspection::DECISION_COMPLIANT ? '1' : '0' }}"
+                       @checked(in_array($code, $chosenDecisions, true))>
+                {{ $d['label'] }}
+              </label>
+            @endforeach
+          </div>
+          <div class="hint">
+            What the team decided, having seen the whole visit and the recommendations above -
+            not the checklist score. Left blank, the score decides instead, as it always has.
+            More than one may be chosen together &mdash; Compliant excepted, which stands alone.
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -996,6 +1015,24 @@ const KIGALI = @json(config('kigali'));
 })();
 </script>
 
+<script>
+  /* Compliant means nothing else applies, so it cannot sit alongside
+     another decision - checking it clears the rest, and checking any
+     other unchecks it. Mirrors the server-side rule in
+     InspectionController::validated(); this is only the convenience of
+     not having to submit the form to find out. */
+  document.querySelectorAll('.dchk-input').forEach(function (box) {
+    box.addEventListener('change', function () {
+      var boxes = document.querySelectorAll('.dchk-input');
+      if (this.dataset.compliant === '1') {
+        if (this.checked) boxes.forEach(function (b) { if (b !== box) b.checked = false; });
+      } else if (this.checked) {
+        boxes.forEach(function (b) { if (b.dataset.compliant === '1') b.checked = false; });
+      }
+    });
+  });
+</script>
+
 @endsection
 
 @push('styles')
@@ -1003,6 +1040,11 @@ const KIGALI = @json(config('kigali'));
     .team-row{display:grid;grid-template-columns:1.1fr 1.4fr 1fr auto;gap:9px 9px;margin-bottom:9px;align-items:center}
     @media(max-width:760px){.team-row{grid-template-columns:1fr}}
     .team-row:first-child .team-remove{visibility:hidden}
+
+    .decision-set{display:flex;flex-wrap:wrap;gap:8px 18px;padding:12px 14px;
+                  border:1px solid var(--border)}
+    .dchk{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;white-space:nowrap}
+    .dchk input{margin:0}
 
     /* The account note is a fifth element in a four-column grid — it
        spans the full row on its own line beneath the fields, rather

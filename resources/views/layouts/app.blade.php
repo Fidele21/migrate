@@ -453,12 +453,15 @@
       @can('letter.reference')
         <a class="nav-link {{ $routeName === 'secretary.desk' ? 'active' : '' }}" href="{{ route('secretary.desk') }}">Registry</a>
       @endcan
-      {{-- An Inspector never gives work out, only receives it - their own
-           work plan is reached from My Box instead, where what is
-           assigned to them already sits at the top of the page. --}}
-      @unless(auth()->user()->hasRole('Inspector'))
+      {{-- Shown only to a role that can actually assign work
+           (AssignmentController::MAY_ASSIGN_TO) - an Inspector never
+           gives work out, only receives it, reaching their own plan
+           from My Box instead; Secretary, Recovery Officer,
+           Administrator and the oversight roles have no part in the
+           assignment chain at all, and found only an empty list here. --}}
+      @if(auth()->user()->mayAssignWork())
         <a class="nav-link {{ str_starts_with($routeName, 'assignment.') ? 'active' : '' }}" href="{{ route('assignment.index') }}">Assign</a>
-      @endunless
+      @endif
       {{-- A report over many premises for a period. Open to any officer who
            inspects: the rule about who may draw one up is about whose work it
            covers, not about rank, so it is enforced when one is created

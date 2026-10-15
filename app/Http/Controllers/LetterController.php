@@ -443,7 +443,10 @@ class LetterController extends Controller
             'inspection'  => $inspection,
             'letter'      => $letter,
             'failed'      => $failed,
-            'types'       => config('letters.types'),
+            /* appeal_response may only be created from an open
+               FineAppeal (AppealResponseController), never hand-picked
+               here. */
+            'types'       => \Illuminate\Support\Arr::except(config('letters.types'), ['appeal_response']),
             'typeCode'    => $typeCode,
             'typeName'    => LetterTemplates::inspectionTypeName($typeCode),
             'available'   => LetterTemplates::availableFor($typeCode),

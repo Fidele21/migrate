@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Document;
+use App\Models\FineAppeal;
 use App\Models\Inspection;
 
 /**
@@ -209,6 +210,21 @@ class MyBoxController extends Controller
             ->get()
             ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
             ->values();
+
+        /* Appeals waiting on this person to draft a response - the
+           district's own Director of Inspection, and nobody else.
+           Filtered in PHP rather than SQL for the same reason $toSign
+           is: eligibility rests on a permission and a district check,
+           not a column. Guarded for an installation that has not
+           migrated fine_appeals yet. */
+        $appealsToRespond = \Schema::hasTable('fine_appeals')
+            ? FineAppeal::where('status', FineAppeal::OPEN)
+                ->whereNull('response_document_id')
+                ->with('fine.entity')
+                ->get()
+                ->filter(fn ($a) => $a->mayBeDraftedBy($user))
+                ->values()
+            : collect();
 
         /* Work given to this person by someone else, still wanting
            inspections. Guarded because the assignments table arrived

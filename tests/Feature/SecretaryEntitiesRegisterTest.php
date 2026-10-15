@@ -179,6 +179,88 @@ class SecretaryEntitiesRegisterTest extends TestCase
         $this->assertStringNotContainsString('IN GASABO', $html);
     }
 
+    public function test_filtering_by_premises_name(): void
+    {
+        $this->entityWithScannedLetter(['name' => 'HARRINGTON PLAZA']);
+        $this->entityWithScannedLetter(['name' => 'KIGALI HEIGHTS']);
+
+        $html = $this->actingAs($this->secretary())
+            ->get(route('secretary.entities', ['name' => 'Harrington']))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('HARRINGTON PLAZA', $html);
+        $this->assertStringNotContainsString('KIGALI HEIGHTS', $html);
+    }
+
+    public function test_filtering_by_inspection_type(): void
+    {
+        $building = $this->entityWithScannedLetter(['name' => 'A BUILDING CASE']);
+
+        $petrol = $this->entity(['name' => 'A PETROL CASE', 'type_code' => 'PETROL']);
+        $inspection = Inspection::create([
+            'entity_id' => $petrol->id, 'type_code' => 'petrol',
+            'inspection_date' => now()->toDateString(), 'inspector_id' => $this->secretary()->id,
+            'inspector_name' => 'Someone', 'district_id' => null,
+            'status' => 'completed', 'compliance' => 60,
+        ]);
+        $letter = Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement', 'inspection_id' => $inspection->id,
+            'status' => Document::APPROVED, 'title' => $petrol->name, 'created_by' => $inspection->inspector_id,
+        ]);
+        $letter->forceFill(['scan_path' => 'letters/fake/' . uniqid() . '.pdf'])->save();
+
+        $html = $this->actingAs($this->secretary())
+            ->get(route('secretary.entities', ['type' => 'petrol']))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('A PETROL CASE', $html);
+        $this->assertStringNotContainsString('A BUILDING CASE', $html);
+    }
+
+    public function test_filtering_by_fine_status(): void
+    {
+        $secretary = $this->secretary();
+
+        $withFine    = $this->entity(['name' => 'OWES A FINE']);
+        $withoutFine = $this->entity(['name' => 'OWES NOTHING']);
+
+        foreach ([$withFine, $withoutFine] as $entity) {
+            $inspection = Inspection::create([
+                'entity_id' => $entity->id, 'type_code' => 'building',
+                'inspection_date' => now()->toDateString(), 'inspector_id' => $secretary->id,
+                'inspector_name' => $secretary->name, 'district_id' => null,
+                'status' => 'completed', 'compliance' => 60,
+            ]);
+            $letter = Document::create([
+                'type' => 'letter', 'letter_type' => 'enforcement', 'inspection_id' => $inspection->id,
+                'status' => Document::APPROVED, 'title' => $entity->name, 'created_by' => $secretary->id,
+            ]);
+            $letter->forceFill(['scan_path' => 'letters/fake/' . uniqid() . '.pdf'])->save();
+
+            if ($entity->is($withFine)) {
+                Fine::create([
+                    'entity_id' => $entity->id, 'inspection_id' => $inspection->id, 'document_id' => $letter->id,
+                    'status' => Fine::CONFIRMED, 'amount' => 50000, 'currency' => 'RWF',
+                    'reason' => 'Non-compliance', 'proposed_by' => $secretary->id, 'proposed_at' => now(),
+                ]);
+            }
+        }
+
+        $html = $this->actingAs($secretary)
+            ->get(route('secretary.entities', ['fine' => 'with']))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('OWES A FINE', $html);
+        $this->assertStringNotContainsString('OWES NOTHING', $html);
+
+        $html = $this->actingAs($secretary)
+            ->get(route('secretary.entities', ['fine' => 'without']))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('OWES NOTHING', $html);
+        $this->assertStringNotContainsString('OWES A FINE', $html);
+    }
+
     /**
      * The reference shown opens the scanned copy directly - not the
      * letter's own page - and there is no separate "View" button to

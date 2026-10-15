@@ -14,7 +14,10 @@
   </div>
 </div>
 
-{{-- ══════════ Filter bar ══════════ --}}
+{{-- ══════════ Filter bar ══════════
+     Applies itself: a select or date filters the moment it changes, a
+     text field filters on Enter or on leaving it, so there is nothing
+     to click but Reset. See the script below. --}}
 <form method="get" class="fbar" id="fpanel">
   <div class="fb-fields">
     <div class="fb-group">
@@ -48,6 +51,36 @@
     </div>
 
     <div class="fb-group">
+      {{-- One column, two names: a construction visit calls this the
+           project name, every other type calls it the premises name -
+           both read the same Entity::name. --}}
+      <label for="name">Project / premises name</label>
+      <input type="text" name="name" id="name" value="{{ $filters['name'] }}" placeholder="Name">
+    </div>
+
+    <div class="fb-group">
+      <label for="type">Inspection type</label>
+      <select name="type" id="type">
+        <option value="">All types</option>
+        @foreach($types as $code => $t)
+          <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $t['name'] }}</option>
+        @endforeach
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="fine">Fine</label>
+      <select name="fine" id="fine">
+        <option value="">Any</option>
+        <option value="with" @selected($filters['fine'] === 'with')>Has a fine</option>
+        <option value="without" @selected($filters['fine'] === 'without')>No fine</option>
+        <option value="unpaid" @selected($filters['fine'] === 'unpaid')>Unpaid</option>
+        <option value="overdue" @selected($filters['fine'] === 'overdue')>Overdue</option>
+        <option value="paid" @selected($filters['fine'] === 'paid')>Paid</option>
+      </select>
+    </div>
+
+    <div class="fb-group">
       <label for="from">From</label>
       <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] }}">
     </div>
@@ -59,13 +92,41 @@
 
     <div class="fb-group fb-end">
       <label>&nbsp;</label>
-      <button type="submit" class="btn btn-secondary btn-sm">Apply</button>
       <a href="{{ route('secretary.entities') }}" class="fb-reset {{ $active ? 'live' : '' }}">
         Reset @if($active)<i>{{ $active }}</i>@endif
       </a>
     </div>
   </div>
 </form>
+
+@push('scripts')
+<script>
+(function () {
+  var form = document.getElementById('fpanel');
+  if (!form) return;
+
+  function apply() { form.submit(); }
+
+  form.querySelectorAll('select').forEach(function (el) {
+    el.addEventListener('change', apply);
+  });
+
+  form.querySelectorAll('input[type=date]').forEach(function (el) {
+    el.addEventListener('change', apply);
+  });
+
+  form.querySelectorAll('input[type=text]').forEach(function (el) {
+    var was = el.value;
+    el.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); apply(); }
+    });
+    el.addEventListener('blur', function () {
+      if (el.value.trim() !== was.trim()) apply();
+    });
+  });
+})();
+</script>
+@endpush
 
 @if($entities->isEmpty())
   <div class="empty">

@@ -29,7 +29,11 @@ class SecretaryController extends Controller
         abort_unless(auth()->user()->can('letter.reference'), 403);
 
         $letters = Document::with(['creator', 'signatures.signer', 'inspection.entity'])
-            ->where('type', 'letter')
+            /* appeal_response is kept a distinct type from 'letter' so
+               it never confuses Fine::letter()/Inspection::activeLetter()
+               (see FineAppeal), but it still goes through the same
+               reference/print/scan/dispatch registry as any other letter. */
+            ->whereIn('type', ['letter', 'appeal_response'])
             ->whereIn('status', [Document::APPROVED, Document::ISSUED])
             ->orderByDesc('approved_at')
             ->get();
@@ -64,6 +68,12 @@ class SecretaryController extends Controller
             'cell'     => trim((string) $request->query('cell', '')),
             'owner'    => trim((string) $request->query('owner', '')),
             'upi'      => trim((string) $request->query('upi', '')),
+            /* The premises' own name - a "project name" on a construction
+               visit, a "premises name" everywhere else, the same column
+               either way (Entity::name). */
+            'name'     => trim((string) $request->query('name', '')),
+            'type'     => $request->query('type'),
+            'fine'     => $request->query('fine'),
             'from'     => $request->query('from'),
             'to'       => $request->query('to'),
         ];
@@ -78,6 +88,10 @@ class SecretaryController extends Controller
             ->when($filters['cell'], fn ($q, $v) => $q->where('cell', 'like', "%{$v}%"))
             ->when($filters['owner'], fn ($q, $v) => $q->where('owner', 'like', "%{$v}%"))
             ->when($filters['upi'], fn ($q, $v) => $q->where('upi', 'like', "%{$v}%"))
+            ->when($filters['name'], fn ($q, $v) => $q->where('name', 'like', "%{$v}%"))
+            ->when($filters['type'], fn ($q, $v) => $q->whereHas('inspections',
+                fn ($i) => $i->where('type_code', $v)))
+            ->when($filters['fine'], fn ($q, $v) => $this->filterByFine($q, $v))
             ->when($filters['from'], fn ($q, $v) => $q->whereDate('created_at', '>=', $v))
             ->when($filters['to'], fn ($q, $v) => $q->whereDate('created_at', '<=', $v))
             ->orderByDesc('created_at')
@@ -99,7 +113,29 @@ class SecretaryController extends Controller
             'active'    => collect($filters)->filter()->count(),
             'districts' => Entity::whereNotNull('district')
                 ->distinct()->orderBy('district')->pluck('district'),
+            /* Live inspection types only - a planned one has never
+               actually been carried out, so it could never narrow this
+               register to anything. */
+            'types' => collect(config('inspection_types.groups'))
+                ->flatMap(fn ($group) => $group['types'])
+                ->filter(fn ($t) => $t['live'] ?? false),
         ]);
+    }
+
+    /** Narrow to entities whose fines are in the state the Secretary asked for. */
+    private function filterByFine($query, string $state)
+    {
+        return match ($state) {
+            'with'    => $query->whereHas('fines'),
+            'without' => $query->whereDoesntHave('fines'),
+            'unpaid'  => $query->whereHas('fines',
+                fn ($f) => $f->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID])),
+            'overdue' => $query->whereHas('fines',
+                fn ($f) => $f->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID])
+                    ->whereNotNull('due_date')->where('due_date', '<', now())),
+            'paid'    => $query->whereHas('fines', fn ($f) => $f->where('status', Fine::PAID)),
+            default   => $query,
+        };
     }
 
     /**

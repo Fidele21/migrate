@@ -284,6 +284,35 @@ class ProposedFineTest extends TestCase
         $this->assertStringContainsString('FRW ' . number_format(self::OTHER), $fine->reason);
     }
 
+    /**
+     * The fine carries the same building category as the inspection it
+     * was raised from, and a removal order chosen on the inspection
+     * carries onto it too - so the register shows both without a join
+     * back through the inspection for every fine on the list.
+     */
+    public function test_building_category_and_a_removal_decision_carry_onto_the_fine(): void
+    {
+        $officer  = $this->officer('UWIKUNDA Idesbald');
+        $director = $this->officer('IYAMUREMYE Jean', 'Director of Inspection');
+
+        $this->checklist();
+
+        $payload = $this->payload($officer, [$this->fault(1)], 'Category 5', 'complete');
+        $payload['decision'] = [Inspection::DECISION_FINE, Inspection::DECISION_REMOVAL];
+
+        $this->actingAs($officer)->post(route('inspection.store', 'petrol'), $payload)
+            ->assertSessionHasNoErrors();
+
+        $inspection = Inspection::where('type_code', 'petrol')->firstOrFail();
+
+        $this->seal($inspection, $officer, $director);
+
+        $fine = $inspection->fresh()->fines()->sole();
+
+        $this->assertSame('Category 5', $fine->building_category);
+        $this->assertTrue((bool) $fine->removal_ordered);
+    }
+
     /* ==============================================================
        Scaffolding
        ============================================================== */

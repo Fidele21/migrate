@@ -118,22 +118,24 @@ class LetterPresentationTest extends TestCase
     }
 
     /* ==============================================================
-       A fault is cited by the name the Code gives it
+       A fault is cited by the name the Code gives it, English first
        ============================================================== */
 
-    /** In English, not Kinyarwanda. */
-    public function test_a_fault_is_named_in_english(): void
+    /** English first - the Code's own term - with Kinyarwanda in brackets where the schedule has one. */
+    public function test_a_fault_is_named_in_english_with_kinyarwanda_in_brackets(): void
     {
         $letter = $this->letter('Shyira icyapa.', 'company', withFault: true);
 
         $fields = \App\Http\Controllers\LetterTemplateController::fields($letter);
         $fault  = Fault::query()->firstOrFail();
 
-        $this->assertSame($fault->title, $fields['fault_name']);
+        $this->assertStringStartsWith($fault->title, $fields['fault_name'],
+            'the unit cites a fault by the name the Building Code gives it first');
 
         if (filled($fault->title_rw) && $fault->title_rw !== $fault->title) {
-            $this->assertNotSame($fault->title_rw, $fields['fault_name'],
-                'the unit cites a fault by the name the Building Code gives it');
+            $this->assertSame($fault->title . ' (' . $fault->title_rw . ')', $fields['fault_name']);
+        } else {
+            $this->assertSame($fault->title, $fields['fault_name']);
         }
     }
 

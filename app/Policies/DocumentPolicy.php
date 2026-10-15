@@ -19,6 +19,20 @@ use App\Models\User;
  */
 class DocumentPolicy
 {
+    /**
+     * Who may read a document - not act on it, just open it.
+     *
+     * inspection.view.district (Director and above) already sees
+     * everything in its reach. Below that, inspection.view.own is
+     * read as the Archive list already reads it: any active officer
+     * covering the document's own district, not literally only its
+     * creator. A colleague who conducted the same inspection, or who
+     * simply works the same district desk, could already find this
+     * letter listed in the Archive - denying them the letter itself
+     * once they opened it was a second, stricter rule the Archive's
+     * own listing never applied, and the gap between the two was the
+     * only thing either of them had to show for it.
+     */
     public function view(User $user, Document $document): bool
     {
         if (! $user->is_active) {
@@ -30,10 +44,7 @@ class DocumentPolicy
         if (! $user->coversDistrict($document->district_id)) {
             return false;
         }
-        if ($user->can('inspection.view.district')) {
-            return true;
-        }
-        return $document->created_by === $user->id;
+        return $user->can('inspection.view.district') || $user->can('inspection.view.own');
     }
 
     /**

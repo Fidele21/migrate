@@ -523,6 +523,47 @@ class InspectionStats
             ->get()->all();
     }
 
+    /**
+     * Volume and mean compliance for each of the last so many months,
+     * oldest first, including a month with nothing recorded in it
+     * rather than skipping a gap.
+     *
+     * Grouped in PHP rather than with SQL's own date functions - MySQL's
+     * DATE_FORMAT() does not exist on the SQLite connection the test
+     * suite runs on, which is exactly how byMonth() above went untested
+     * this far. A trend read monthly is never a large result set, so
+     * grouping in PHP costs nothing a database could not spare anyway.
+     */
+    public function monthlyTrend(array $f = [], int $months = 6): array
+    {
+        $rows = (clone $this->base($f))
+            ->select('inspections.inspection_date', 'inspections.compliance')
+            ->get();
+
+        $buckets = [];
+        for ($i = $months - 1; $i >= 0; $i--) {
+            $at  = now()->subMonthsNoOverflow($i);
+            $key = $at->format('Y-m');
+            $buckets[$key] = ['label' => $at->format('M Y'), 'inspections' => 0, 'total' => 0.0, 'scored' => 0];
+        }
+
+        foreach ($rows as $r) {
+            $key = substr((string) $r->inspection_date, 0, 7);
+            if (! isset($buckets[$key])) {
+                continue;
+            }
+            $buckets[$key]['inspections']++;
+            $buckets[$key]['total']  += (float) $r->compliance;
+            $buckets[$key]['scored']++;
+        }
+
+        return collect($buckets)->map(fn ($b) => (object) [
+            'month'       => $b['label'],
+            'inspections' => $b['inspections'],
+            'compliance'  => $b['scored'] ? round($b['total'] / $b['scored'], 1) : null,
+        ])->values()->all();
+    }
+
     /** Distinct locations for the filter selectors. */
     public function locations(array $f = []): array
     {

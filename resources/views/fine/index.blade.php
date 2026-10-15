@@ -206,6 +206,9 @@
               @if($f->entity?->sector)
                 <br><span class="mini">{{ collect([$f->entity->sector, $f->entity->cell])->filter()->implode(' · ') }}</span>
               @endif
+              @if($f->building_category)
+                <br><span class="mini">{{ $f->building_category }}</span>
+              @endif
             </td>
             <td class="num">{{ $money($f->amount) }}</td>
             <td class="num">{{ $f->amount_paid ? $money($f->amount_paid) : '—' }}</td>
@@ -220,6 +223,9 @@
               <span class="pill {{ $tone }}">
                 {{ $f->status === 'confirmed' ? 'Approved' : Str::headline($f->status) }}
               </span>
+              @if($f->removal_ordered)
+                <br><span class="pill poor">Remove</span>
+              @endif
             </td>
             <td class="num">
               <a href="{{ route('fine.show', $f) }}" class="btn btn-ghost btn-sm">Open</a>

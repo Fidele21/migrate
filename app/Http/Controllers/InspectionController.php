@@ -415,7 +415,8 @@ class InspectionController extends Controller
                                             ?? auth()->user()->district_id,
                 'observations'           => $data['observations']    ?? null,
                 'recommendations'        => $data['recommendations'] ?? null,
-                
+                'decision'               => $data['decision']        ?? null,
+
                 'application_number' => $data['application_number'] ?? null,
                 'permit_issued_on'   => $data['permit_issued_on']   ?? null,
                 'reviewed_on'        => $data['reviewed_on']        ?? null,
@@ -565,6 +566,7 @@ class InspectionController extends Controller
                 'inspection_date' => $data['inspection_date'],
                 'observations'    => $data['observations']    ?? null,
                 'recommendations' => $data['recommendations'] ?? null,
+                'decision'        => $data['decision']        ?? null,
                 'status'          => $request->input('action') === 'complete' ? 'completed' : $inspection->status,
 
                 /* Named here as well as on creation, or editing would
@@ -887,6 +889,12 @@ class InspectionController extends Controller
 
             'observations'    => ['nullable', 'string'],
             'recommendations' => ['nullable', 'string'],
+            'decision'   => ['nullable', 'bail', 'array', function ($attribute, $value, $fail) {
+                if (in_array(\App\Models\Inspection::DECISION_COMPLIANT, $value, true) && count($value) > 1) {
+                    $fail('Compliant cannot be combined with any other decision.');
+                }
+            }],
+            'decision.*' => ['in:' . implode(',', array_keys(\App\Models\Inspection::DECISIONS))],
             'permit_number'     => ['nullable', 'string', 'max:60'],
             'permit_expiry'     => ['nullable', 'date'],
             'contractor'        => ['nullable', 'string', 'max:255'],

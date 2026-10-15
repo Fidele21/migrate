@@ -142,6 +142,7 @@
   $sFaults   = $faults->count() ? $num() : null;
   $sObs      = $inspection->observations ? $num() : null;
   $sRec      = $inspection->recommendations ? $num() : null;
+  $sDec      = $inspection->decisions() ? $num() : null;
   $sSign     = $num();
 
   $unitName = match ($inspection->type_code) {
@@ -603,6 +604,13 @@
 @if($sRec)
   <h2>{{ $sRec }}. Recommendations</h2>
   <div class="prose">{!! nl2br(e($inspection->recommendations)) !!}</div>
+@endif
+
+@if($sDec)
+  <h2>{{ $sDec }}. Decision</h2>
+  <div class="prose">{{ collect($inspection->decisions())
+        ->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['label'])
+        ->implode(', ') }}</div>
 @endif
 
 @if(count($history) > 1)

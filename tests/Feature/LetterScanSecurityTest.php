@@ -129,6 +129,29 @@ class LetterScanSecurityTest extends TestCase
             ->assertForbidden();
     }
 
+    /**
+     * A colleague at the same district desk, neither the creator nor on
+     * the inspection's own team, can still open it - the Archive list
+     * already shows them this same letter by district alone, and a 403
+     * on opening what the list just showed them is the gap this fixes.
+     * A stranger in another district, above, is still refused.
+     */
+    public function test_a_same_district_colleague_can_open_the_scan_too(): void
+    {
+        $letter = $this->letter();
+        $this->putScan($letter, 'local');
+
+        $colleague = User::factory()->create([
+            'is_active'   => true,
+            'district_id' => $letter->district_id,
+        ]);
+        $colleague->assignRole('Inspector');
+
+        $this->actingAs($colleague->fresh())
+            ->get(route('letter.scan', $letter))
+            ->assertOk();
+    }
+
     public function test_an_unauthenticated_request_cannot_open_the_scan(): void
     {
         $letter = $this->letter();

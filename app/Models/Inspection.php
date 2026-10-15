@@ -27,6 +27,69 @@ class Inspection extends Model
     public const DRAFT     = 'draft';
     public const COMPLETED = 'completed';
 
+    /**
+     * What the inspection team decided, set directly rather than read
+     * off the score - asked for after their own recommendations, on
+     * the same form.
+     *
+     * Five, not the four ComplianceBand reaches by percentage: a
+     * score-based "Improvement notice and fine" was always one band,
+     * because a mark alone cannot say whether a fine follows an
+     * improvement notice or not. The team now says which.
+     */
+    public const DECISION_COMPLIANT          = 'compliant';
+    public const DECISION_IMPROVEMENT_LETTER = 'improvement';
+    public const DECISION_FINE               = 'fine';
+    public const DECISION_REMOVAL            = 'removal';
+    public const DECISION_TEMPORARY_CLOSURE  = 'temporary_closure';
+    public const DECISION_PERMANENT_CLOSURE  = 'permanent_closure';
+
+    /** Label, short form and tone for each - the same shape ComplianceBand's own entries carry. */
+    public const DECISIONS = [
+        self::DECISION_COMPLIANT => [
+            'label' => 'Compliant', 'short' => 'Compliant', 'colour' => '#4CAF50', 'tone' => 'good',
+            'note'  => 'Decided by the inspection team: no action required.',
+        ],
+        self::DECISION_IMPROVEMENT_LETTER => [
+            'label' => 'Improvement letter', 'short' => 'Improvement', 'colour' => '#64B5F6', 'tone' => 'fair',
+            'note'  => 'Decided by the inspection team: corrective action required, no penalty.',
+        ],
+        self::DECISION_FINE => [
+            'label' => 'Fine', 'short' => 'Fine', 'colour' => '#F39C12', 'tone' => 'weak',
+            'note'  => 'Decided by the inspection team: corrective action required, penalty applies.',
+        ],
+        self::DECISION_REMOVAL => [
+            'label' => 'Removal', 'short' => 'Removal', 'colour' => '#D35400', 'tone' => 'poor',
+            'note'  => 'Decided by the inspection team: the structure or works must be removed.',
+        ],
+        self::DECISION_TEMPORARY_CLOSURE => [
+            'label' => 'Temporary closure', 'short' => 'T. Closure', 'colour' => '#E74C3C', 'tone' => 'poor',
+            'note'  => 'Decided by the inspection team: operations suspended until corrected.',
+        ],
+        self::DECISION_PERMANENT_CLOSURE => [
+            'label' => 'Permanent closure', 'short' => 'P. Closure', 'colour' => '#B71C1C', 'tone' => 'poor',
+            'note'  => 'Decided by the inspection team: the premises should not operate.',
+        ],
+    ];
+
+    /**
+     * Severity order, weakest first.
+     *
+     * More than one decision may now be chosen for the same inspection -
+     * a fine alongside a removal order, say. band() and deliberation()
+     * still owe the rest of the platform one answer, so where several
+     * apply the most severe of them is the one shown; this is what
+     * "most severe" means.
+     */
+    public const DECISION_SEVERITY = [
+        self::DECISION_COMPLIANT,
+        self::DECISION_IMPROVEMENT_LETTER,
+        self::DECISION_FINE,
+        self::DECISION_REMOVAL,
+        self::DECISION_TEMPORARY_CLOSURE,
+        self::DECISION_PERMANENT_CLOSURE,
+    ];
+
     protected $fillable = [
         'import_id',
         'case_reference',
@@ -43,6 +106,7 @@ class Inspection extends Model
         'district_id',
         'observations',
         'recommendations',
+        'decision',
         'owner_recommendations',
         'owner_rep_name',
         'earned_score',
@@ -121,6 +185,11 @@ class Inspection extends Model
             'earned_score'    => 'decimal:2',
             'possible_score'  => 'decimal:2',
             'compliance'      => 'decimal:2',
+            /* Several decisions may now apply to one inspection - a fine
+               alongside a removal order, say - so this is a set of codes,
+               not one. Stored as JSON; nothing downstream reads the
+               column directly, only through this cast. */
+            'decision'          => 'array',
             'permit_expiry'     => 'date',
             'has_physical_plan' => 'boolean',
             'on_main_corridor' => 'boolean',
@@ -282,8 +351,59 @@ class Inspection extends Model
     public const PETROL_SITING_ITEMS = [51, 55, 56];
     public const PETROL_WETLAND_ZONING_CODES = ['W2', 'W3', 'W4', 'W5', 'WB'];
 
+    /**
+     * The decisions actually recorded, valid codes only - never null,
+     * so every caller can iterate it without first checking.
+     *
+     * @return array<int, string>
+     */
+    public function decisions(): array
+    {
+        return collect((array) $this->decision)
+            ->filter(fn ($d) => isset(self::DECISIONS[$d]))
+            ->values()
+            ->all();
+    }
+
+    public function hasDecision(string $code): bool
+    {
+        return in_array($code, $this->decisions(), true);
+    }
+
+    /**
+     * An appeal's outcome becomes the recorded decision.
+     *
+     * Called only from FineAppeal::applyOutcome(), itself reached only
+     * at the response letter's approval - so decisions() never shows a
+     * revised decision before the City has actually signed off on it.
+     */
+    public function applyAppealDecision(FineAppeal $appeal): void
+    {
+        if (! empty($appeal->proposed_decision)) {
+            $this->decision = $appeal->proposed_decision;
+            $this->save();
+        }
+    }
+
     public function band(): array
     {
+        /* The team's own decision, where they made one, wins outright -
+           "instead of" the score, not alongside it. A siting violation
+           and a low mark are still worth knowing, but they no longer
+           get the last word once a decision is recorded.
+
+           More than one may be chosen now; the most severe carries the
+           band, but every one of them is still kept under 'decisions'
+           for callers - the report among them - that owe the reader
+           the whole picture, not just its headline. */
+        if ($chosen = $this->decisions()) {
+            $top = collect($chosen)
+                ->sortBy(fn ($d) => array_search($d, self::DECISION_SEVERITY, true))
+                ->last();
+
+            return self::DECISIONS[$top] + ['key' => $top, 'decisions' => $chosen];
+        }
+
         if ($this->hasSitingViolation()) {
             return ComplianceBand::BANDS['permanent'] + [
                 'key'  => 'permanent',
@@ -327,6 +447,16 @@ class Inspection extends Model
 
         public function isCompliant(): bool
     {
+        /* Asked through band() rather than decided separately, so this
+           can never disagree with what band() itself just said.
+
+           Compliant must stand alone: it means nothing else applies, so
+           it is never read as true merely because it happens to be one
+           of several codes chosen. */
+        if ($chosen = $this->decisions()) {
+            return $chosen === [self::DECISION_COMPLIANT];
+        }
+
         if ($this->hasSitingViolation()) {
             return false;
         }

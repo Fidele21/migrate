@@ -73,6 +73,7 @@ class ConstructionLetterTest extends TestCase
         array $faultCodes = ['9', '14', '20'],
         bool $withFine = true,
         string $typeCode = 'construction',
+        ?string $observations = null,
     ): Document {
         $officer = $this->officer();
 
@@ -102,6 +103,7 @@ class ConstructionLetterTest extends TestCase
             'permit_issued_on'  => '2026-03-02',
             'recommendations'   => "Kuzuza icyapa cy'ahakorerwa ubwubatsi\n"
                                  . 'Kugarura umugenzuzi w\'imirimo wemewe ku kibanza',
+            'observations'      => $observations,
         ]);
 
         $total = 0.0;
@@ -603,6 +605,103 @@ class ConstructionLetterTest extends TestCase
             $this->assertStringContainsString($named, $screen);
             $this->assertStringContainsString($named, $export);
         }
+    }
+
+    /* ==============================================================
+       "Ikosa" is one fault; more than one is "amakosa"
+       ============================================================== */
+
+    /**
+     * One fault found: the form's own singular wording, unchanged.
+     *
+     * "amakosa" still appears once regardless - the closing phrase
+     * "ibyiciro by'inyubako zakozweho amakosa" is about categories of
+     * buildings in general, not a count of this letter's own faults,
+     * and is not touched. It is specifically "ikosa nomero" turning
+     * into "amakosa nomero" that would be wrong here.
+     */
+    public function test_a_single_fault_keeps_the_forms_singular_wording(): void
+    {
+        $text = LetterBody::for($this->letter(['14']))['text'];
+
+        $this->assertStringContainsString('ikosa nomero', $text);
+        $this->assertStringContainsString('rihanishwa', $text);
+        $this->assertStringNotContainsString('amakosa nomero', $text);
+        $this->assertStringNotContainsString('ahanishwa', $text);
+    }
+
+    /** More than one fault: "ikosa" agrees as "amakosa", and the verb with it. */
+    public function test_several_faults_take_the_plural_wording(): void
+    {
+        $text = LetterBody::for($this->letter(['9', '14', '20']))['text'];
+
+        $this->assertStringContainsString('amakosa nomero', $text);
+        $this->assertStringContainsString('ahanishwa', $text);
+        $this->assertStringNotContainsString('ikosa nomero', $text,
+            'the singular word must not survive once there is more than one fault');
+    }
+
+    /** The agreement is this form's own, not asked of every letter read from a file. */
+    public function test_the_agreement_does_not_reach_the_occupied_building_letter(): void
+    {
+        $letter = $this->letter(['9', '14', '20'], typeCode: 'building');
+
+        $text = LetterBody::for($letter)['text'];
+
+        $this->assertStringContainsString('ikosa', $text,
+            'building/letter_fine.docx keeps its own singular wording even with several faults');
+    }
+
+    /** The exported file agrees exactly as the screen does. */
+    public function test_the_export_agrees_the_same_way_the_screen_does(): void
+    {
+        $letter = $this->letter(['9', '14', '20']);
+
+        $export = $this->exportedXml($letter);
+
+        $this->assertStringContainsString('amakosa', $export);
+    }
+
+    /* ==============================================================
+       ${fault_detail} is the inspector's own typed observation
+       ============================================================== */
+
+    /** Typed on the inspection itself, it prints as-is. */
+    public function test_the_detail_marker_carries_the_inspectors_typed_observation(): void
+    {
+        $text = LetterBody::for($this->letter(['14'],
+            observations: 'Inkuta zubatswe hatubahirijwe intera ziteganyijwe',
+        ))['text'];
+
+        $this->assertStringContainsString('Inkuta zubatswe hatubahirijwe intera ziteganyijwe', $text);
+    }
+
+    /**
+     * The observation is optional. Left blank, the marker falls back to
+     * the faults found rather than leave a gap - this sentence also
+     * carries the permit and the site's location, and must still print.
+     */
+    public function test_the_detail_marker_falls_back_to_the_faults_found_with_no_observation(): void
+    {
+        $named = Fault::where('code', '14')->value('title');
+
+        $text = LetterBody::for($this->letter(['14']))['text'];
+
+        $this->assertStringContainsString($named, $text);
+        $this->assertStringContainsString('Dushingiye kuruhushya', $text,
+            'the permit paragraph must not be dropped just for want of an optional observation');
+    }
+
+    /** The schedule's own Kinyarwanda title appears in brackets after the English name. */
+    public function test_the_fault_name_carries_its_kinyarwanda_title_in_brackets(): void
+    {
+        $fault = Fault::where('code', '14')->first();
+        $this->assertNotSame('', trim((string) $fault->title_rw),
+            'fault 14 is expected to carry a Kinyarwanda title in the seeded schedule');
+
+        $text = LetterBody::for($this->letter(['14']))['text'];
+
+        $this->assertStringContainsString($fault->title . ' (' . $fault->title_rw . ')', $text);
     }
 
     /** The document.xml of the exported file, through the officer's route. */

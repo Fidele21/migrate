@@ -93,4 +93,19 @@ class User extends Authenticatable
             'Lord Mayor', 'Vice Mayor', 'DEA',
         ]);
     }
+
+    /**
+     * Whether this role ever hands work down the chain - the three
+     * ranks AssignmentController::MAY_ASSIGN_TO actually lets assign.
+     *
+     * Asked by the sidebar so "Assign" is offered only to someone who
+     * could do something there. Every other role - Inspector included,
+     * who reaches their own work plan through My Box instead - sees an
+     * empty list and nothing to create, which is not a page, it is a
+     * dead end with a link.
+     */
+    public function mayAssignWork(): bool
+    {
+        return $this->hasAnyRole(['Chief Inspector', 'Senior Inspector', 'Director of Inspection']);
+    }
 }

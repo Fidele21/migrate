@@ -62,6 +62,12 @@
         <tr><td class="k">Premises</td><td><strong>{{ $fine->entity->name }}</strong><br>
           <span class="mini">{{ collect([$fine->entity->district, $fine->entity->sector])->filter()->implode(' · ') }}</span></td></tr>
         <tr><td class="k">Owner</td><td>{{ $fine->entity->owner ?: '—' }}</td></tr>
+        @if($fine->building_category)
+          <tr><td class="k">Building category</td><td>{{ $fine->building_category }}</td></tr>
+        @endif
+        @if($fine->removal_ordered)
+          <tr><td class="k">Removal</td><td><span class="pill poor">Ordered</span></td></tr>
+        @endif
         <tr><td class="k">Reason</td><td>{{ $fine->reason }}</td></tr>
         <tr><td class="k">Legal basis</td><td>{{ $fine->legal_basis ?: '—' }}</td></tr>
         <tr><td class="k">Due</td><td>{{ $fine->due_date?->format('j F Y') ?: 'Not set' }}</td></tr>

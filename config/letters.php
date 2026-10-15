@@ -153,6 +153,20 @@ return [
             'template' => null, // not yet provided
             'body'     => ['authority', 'inspection', 'clearance', 'thanks'],
         ],
+
+        /* The drafter writes this one directly - LetterText::sourceOf()
+           treats a filled letter_body as STORED and reads it ahead of
+           any clause assembly, so no 'body'/'requires' sequence is
+           needed here the way the clause-driven types above need one.
+           Kept out of the ordinary "Draft Letter" dropdown by
+           LetterController::formData() - it may only be created from
+           an open FineAppeal. */
+        'appeal_response' => [
+            'name'     => 'Response to Appeal',
+            'name_rw'  => 'Igisubizo ku bujurire',
+            'deadline' => 0,
+            'template' => null,
+        ],
     ],
 
     /* ----------------------------------------------------------
@@ -431,12 +445,18 @@ return [
            bracket and the reference line its stray "2" - so only the
            spellings below are still in use. The bracket is kept named
            because older copies of the form are still about, and an alias
-           for a marker nobody writes any more costs nothing. */
+           for a marker nobody writes any more costs nothing.
+
+           ${Building_category} is this form's own spelling, capitalised
+           and underscored - different from ${Buildingcategory} below,
+           which is building/letter_fine.docx's. Two forms, two spellings,
+           same fact. */
         'inspection date'   => 'insp_date',
         'permit_issue_date' => 'permit_date',
         'fault_number)'     => 'fault_number',
         'District'          => 'district',
         'Sector'            => 'sector',
+        'Building_category' => 'building_category',
 
         /* building/letter_fine.docx */
         'inspectiondate'    => 'insp_date',

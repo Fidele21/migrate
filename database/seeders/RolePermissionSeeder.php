@@ -76,6 +76,9 @@ class RolePermissionSeeder extends Seeder
             // ---- Fines ----
             'fine.suggest', 'fine.confirm', 'fine.payment.update', 'fine.view',
 
+            // ---- Fine appeals ----
+            'fine.appeal.record', 'fine.appeal.respond',
+
             // ---- Search, export, reference data ----
             'entity.search', 'export.excel', 'export.pdf',
             'checklist.view', 'checklist.publish',
@@ -99,6 +102,16 @@ class RolePermissionSeeder extends Seeder
             'fine.view', 'entity.search', 'checklist.view',
             'export.excel', 'export.pdf',
         ];
+
+        /* fine.appeal.respond is deliberately not in $field or $district:
+           the inspection team has no part in answering an appeal against
+           its own finding. It belongs to the Director of Inspection
+           alone - granted individually below, rather than through a
+           building block every senior role would then inherit too -
+           so the response is always drafted by the district's own
+           Director and never by whoever happens to outrank them. Real
+           scoping is still FineAppeal::mayBeDraftedBy(): that Director,
+           for this appeal's own district. */
 
         $district = array_merge($field, [
             'inspection.edit.district', 'inspection.view.district',
@@ -142,6 +155,10 @@ class RolePermissionSeeder extends Seeder
                    so keying the report's approval to it put every one of
                    them in the signing queue for work they had no part in. */
                 'report.approve',
+                /* Answering an appeal is the Director's alone too - not
+                   the inspection team that found the fault, and not a
+                   Senior or Chief Inspector who merely outranks them. */
+                'fine.appeal.respond',
             ]),
 
             'Senior Inspector' => array_merge($field, [
@@ -150,6 +167,7 @@ class RolePermissionSeeder extends Seeder
                 'document.return', 'document.issue',
                 'fine.confirm',
                 'audit.view.all',
+                'fine.appeal.record',
             ]),
 
             'Chief Inspector' => $chief,
@@ -177,6 +195,7 @@ class RolePermissionSeeder extends Seeder
                    definition of the role. */
                 'fine.confirm',
                 'export.excel', 'export.pdf',
+                'fine.appeal.record',
             ],
 
             'Recovery Officer' => [

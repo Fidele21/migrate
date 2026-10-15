@@ -8,6 +8,7 @@ use App\Models\Inspection;
 use App\Models\User;
 use App\Services\InspectionStats;
 use App\Services\MyWork;
+use App\Support\ComplianceBand;
 use App\Support\FiscalPeriod;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -42,10 +43,15 @@ class DashboardController extends Controller
             // own district like a Director.
             'Chief Inspector',
             'Senior Inspector',
-            'Director of Inspection',
+            'Director of Inspection'   => $this->supervisor($user, $role),
+
+            // The Mayors and the DEA answer for the city, or their own
+            // district, as a whole - what is owed, what is dangerous,
+            // and where it is - rather than the checklist detail a
+            // Director works from day to day.
             'Lord Mayor',
             'Vice Mayor',
-            'DEA'              => $this->supervisor($user, $role),
+            'DEA'              => $this->executive($user, $role),
             default            => $this->inspector($user, $role),
         };
     }
@@ -222,6 +228,256 @@ class DashboardController extends Controller
                             ->when(! $user->isCityWide(), fn ($q) => $q->where('district_id', $user->district_id))
                             ->count(),
         ]);
+    }
+
+    /* ==============================================================
+       The Mayors and the DEA — the city in view, not the checklist
+       ============================================================== */
+
+    /**
+     * What is owed, what is dangerous, and where it is.
+     *
+     * A Director works from the checklist a premises failed; a Mayor or
+     * the DEA answers for the district or the city as a whole.
+     *
+     * One figure is deliberately never shown: a mean compliance across
+     * every activity at once. Occupied buildings are scored against one
+     * checklist and petrol stations against another, so averaging the
+     * two produces a percentage that describes nothing and cannot be
+     * acted on. Compliance is reported per activity, and the whole page
+     * narrows to one activity when one is chosen.
+     */
+    private function executive(User $user, string $role)
+    {
+        $request = request();
+
+        $district = $user->isCityWide()
+            ? $request->query('district')
+            : $user->district?->name;
+
+        [$from, $to, $periodLabel] = FiscalPeriod::resolve($request->query('period'));
+
+        /* Only an activity that is actually offered can be chosen; a
+           stale link naming a retired one falls back to all of them
+           rather than reporting an empty city. */
+        $liveTypes = $this->liveTypes();
+        $type      = $request->query('type');
+        $type      = $type && isset($liveTypes[$type]) ? $type : null;
+
+        $filters = array_filter([
+            'type'     => $type,
+            'district' => $district,
+            'sector'   => $request->query('sector'),
+            'cell'     => $request->query('cell'),
+            'from'     => $from?->toDateString(),
+            'to'       => $to?->toDateString(),
+        ]);
+
+        /* Each activity on its own terms: its premises, its own mean,
+           and how many of them are below half. Asked per type rather
+           than once for everything, because a mean across types is not
+           a figure anybody can use. */
+        $byType = $this->typeBreakdown($filters, $liveTypes);
+
+        $mapped = collect($this->stats->latestPerPremises($filters));
+
+        /* A siting violation is only ever checked for petrol - see
+           InspectionStats::latestPerPremises() - so the petrol-only
+           pass is asked again here, for its own panel. Skipped where
+           the page has been narrowed to some other activity. */
+        $petrolInScope = $type === null || $type === 'petrol';
+
+        $petrol = $petrolInScope
+            ? collect($this->stats->latestPerPremises(array_merge($filters, ['type' => 'petrol'])))
+            : collect();
+
+        $dangerPetrol = $petrol->filter(fn ($r) => $r->has_siting_violation);
+
+        $danger = $mapped->filter(fn ($r) => (float) $r->compliance < 50)
+            ->concat($dangerPetrol)
+            ->unique('entity_id')
+            ->sortBy('compliance')
+            ->values();
+
+        /* Money, on one measure throughout: what is still owed. The
+           amount a fine was set at, what has been paid against it and
+           what remains are three different things, and a chart that
+           puts them side by side reads as though they should add up. */
+        $fines        = $this->finesInScope($filters);
+        $payableFines = $fines->filter(fn ($f) => $f->isPayable());
+        $overdueFines = $payableFines->filter(fn ($f) => $f->isOverdue());
+        $proposedFines = $fines->where('status', Fine::PROPOSED);
+
+        /* A fine still proposed carries no settled figure yet, and a
+           waived or cancelled one is no longer a debt at all - what
+           was actually confirmed, paid or part-paid is the only set
+           where "total" honestly equals "paid" plus "unsettled". */
+        $finalizedFines = $fines->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID, Fine::PAID]);
+        $finalizedTotal = (float) $finalizedFines->sum('amount');
+        $finalizedPaid  = (float) $finalizedFines->sum('amount_paid');
+
+        /* One count each, nothing averaged - a visit, a premises
+           holding above the compliant line, a fine issued, a station
+           closed for good are different kinds of thing, but a plain
+           count of each is comparable without pretending they share a
+           unit. */
+        $compliantCount = $mapped->filter(
+            fn ($r) => (float) $r->compliance >= ComplianceBand::COMPLIANT_AT
+        )->count();
+
+        $overview = $this->stats->overview($filters);
+
+        return view('dashboard.executive', [
+            'role'      => $role,
+            'district'  => $district,
+            'cityWide'  => $user->isCityWide(),
+            'scopeName' => $district ?: 'All districts',
+
+            'filters' => [
+                'type'     => $type,
+                'district' => $district,
+                'sector'   => $request->query('sector'),
+                'cell'     => $request->query('cell'),
+                'period'   => $request->query('period'),
+                'from'     => $request->query('from'),
+                'to'       => $request->query('to'),
+            ],
+            'periodLabel'   => $periodLabel,
+            'periodOptions' => FiscalPeriod::options($this->earliestYear()),
+            'liveTypes'     => $liveTypes,
+            'typeName'      => $type ? $liveTypes[$type] : null,
+
+            'overview'     => $overview,
+            'distribution' => $type ? $this->stats->distribution($filters) : [],
+            'districts'    => $user->isCityWide() ? $this->stats->byDistrict($filters) : [],
+            'byType'       => $byType,
+            'failures'     => $type ? $this->stats->topFailures($filters, 6) : [],
+            'records'      => $this->stats->lowestScoring($filters, 8),
+            'mapped'       => $mapped->values()->all(),
+            'monthly'      => $this->stats->monthlyTrend($filters, 6),
+
+            /* Sectors only read cleanly once the page is down to a
+               single district - entities give sectors as plain names
+               with no district attached, so "Remera" city-wide cannot
+               be told apart from a sector of the same name elsewhere. */
+            'sectors' => $district ? $this->stats->bySector($filters) : [],
+
+            'petrol' => $petrolInScope ? [
+                'count'      => $petrol->count(),
+                'compliance' => $petrol->count()
+                    ? round($petrol->avg(fn ($r) => (float) $r->compliance), 1)
+                    : null,
+                'violations' => $dangerPetrol->values(),
+            ] : null,
+
+            'danger' => [
+                'count' => $danger->count(),
+                'list'  => $danger->take(8)->values(),
+            ],
+
+            /* The one chart that puts different kinds of thing next to
+               each other on purpose, because each is a plain count:
+               visits made, premises holding compliant, fines issued,
+               stations closed for good. */
+            'outcomes' => [
+                'inspections' => $overview['inspections'],
+                'compliant'   => $compliantCount,
+                'fines'       => $fines->count(),
+                'closures'    => $dangerPetrol->count(),
+            ],
+
+            'fines' => [
+                'outstanding'      => (float) $payableFines->sum(fn ($f) => $f->outstanding()),
+                'overdue'          => (float) $overdueFines->sum(fn ($f) => $f->outstanding()),
+                'collected'        => (float) $fines->sum('amount_paid'),
+                'awaiting'         => (float) $proposedFines->sum('amount'),
+                'countPayable'     => $payableFines->count(),
+                'countOverdue'     => $overdueFines->count(),
+                'countAwaiting'    => $proposedFines->count(),
+
+                /* Total, paid and unsettled - the one composition that
+                   must add up, so it is drawn as the one chart where
+                   that is true: total equals paid plus unsettled. */
+                'composition' => [
+                    'total'     => $finalizedTotal,
+                    'paid'      => $finalizedPaid,
+                    'unsettled' => max(0.0, $finalizedTotal - $finalizedPaid),
+                ],
+
+                /* Outstanding by district, the same single measure, so
+                   the bars and the tile above them agree. */
+                'byDistrict' => $payableFines
+                    ->groupBy(fn ($f) => $f->entity?->district ?? 'Not recorded')
+                    ->map(fn ($g) => [
+                        'count' => $g->count(),
+                        'sum'   => (float) $g->sum(fn ($f) => $f->outstanding()),
+                    ])
+                    ->sortByDesc('sum'),
+
+                /* The rows behind the figures. A total nobody can open
+                   is a total nobody believes. */
+                'rows' => $payableFines
+                    ->sortByDesc(fn ($f) => $f->outstanding())
+                    ->take(10)->values(),
+            ],
+        ]);
+    }
+
+    /**
+     * Each live activity's own figures, within the chosen place and
+     * period: premises seen, its own mean compliance, and how many of
+     * those premises sit below half.
+     *
+     * Reads the same latestPerPremises() the rest of the page does, so
+     * a row here and the page narrowed to that row cannot disagree.
+     */
+    private function typeBreakdown(array $filters, array $liveTypes): array
+    {
+        $out = [];
+
+        foreach ($liveTypes as $code => $name) {
+            $rows   = collect($this->stats->latestPerPremises(array_merge($filters, ['type' => $code])));
+            $scores = $rows->map(fn ($r) => (float) $r->compliance);
+
+            $out[] = [
+                'code'       => $code,
+                'name'       => $name,
+                'premises'   => $rows->count(),
+                'compliance' => $scores->count() ? round($scores->avg(), 1) : null,
+                'danger'     => $rows->filter(fn ($r) => (float) $r->compliance < 50
+                                    || $r->has_siting_violation)->count(),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Fines within this dashboard's own district, sector and period.
+     *
+     * Scoped by the premises the fine stands against, not by activity:
+     * a fine is a debt owed on a plot, and the register holds some that
+     * came off paper with no inspection behind them at all. Narrowing
+     * these by the chosen activity would quietly drop those, and a
+     * figure that moves when an unrelated filter is touched is worse
+     * than one that stays still.
+     */
+    private function finesInScope(array $filters)
+    {
+        if (! Schema::hasTable('fines')) {
+            return collect();
+        }
+
+        return Fine::with('entity')
+            ->when($filters['district'] ?? null,
+                fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('district', $v)))
+            ->when($filters['sector'] ?? null,
+                fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('sector', $v)))
+            ->when($filters['cell'] ?? null,
+                fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('cell', $v)))
+            ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('proposed_at', '>=', $v))
+            ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('proposed_at', '<=', $v))
+            ->get();
     }
 
     /* ==============================================================

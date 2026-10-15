@@ -112,6 +112,15 @@ class LetterWorkflowController extends Controller
                 'approved_at'  => now(),
                 'content_hash' => $letter->computeHash(),
             ])->save();
+
+            /* The one point a FineAppeal's proposed amount/decision
+               becomes real - see FineAppeal::applyOutcome(). Everything
+               before this moment (drafting, submitting, verification)
+               leaves the fine and the inspection exactly as they stood. */
+            if ($letter->type === 'appeal_response') {
+                \App\Models\FineAppeal::where('response_document_id', $letter->id)
+                    ->first()?->applyOutcome(auth()->user());
+            }
         });
 
         return redirect()->route('letter.show', $letter)

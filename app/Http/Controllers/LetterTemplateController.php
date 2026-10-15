@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Document;
+use App\Models\Fault;
 use App\Models\Inspection;
 use App\Services\LetterBody;
 use App\Services\LetterFile;
@@ -223,7 +224,23 @@ class LetterTemplateController extends Controller
                several of each; the letter names what was found rather than
                the one the sentence was written for. */
             'fault_number' => static::faultsOf($inspection, 'code'),
-            'fault_name'   => static::faultsOf($inspection, 'name'),
+
+            /* English, at the unit's instruction - with the fault
+               schedule's own Kinyarwanda title alongside it in brackets
+               where the schedule has one, so a reader who works in
+               Kinyarwanda is not left with only the Code's English
+               term. */
+            'fault_name' => static::faultsOf($inspection, 'name'),
+
+            /* ${fault_detail} is the inspector's own typed observation
+               from the visit (Inspection::observations) - what was
+               actually seen on site, not a second mention of the
+               fault's name. Falling back to the faults found where
+               nothing was typed, since this sits in the same sentence
+               as the permit and the site's location and that sentence
+               must still print. */
+            'fault_detail' => trim((string) $inspection?->observations)
+                ?: static::faultsOf($inspection, 'name'),
 
             /* The category the building falls in, which decides the scale
                of the penalty the schedule sets. */
@@ -243,12 +260,15 @@ class LetterTemplateController extends Controller
      * list, because they are being put into the middle of a Kinyarwanda
      * sentence the unit wrote.
      *
-     * Named in English, at the unit's instruction. The schedule carries
-     * both a Kinyarwanda title and an English one, and the letters used
-     * the Kinyarwanda because the letter around it is in Kinyarwanda - but
-     * a fault is a legal classification out of the Building Code, and the
-     * unit cites it by the name the Code gives it. The ${fault_name} their
-     * forms ask for is that name.
+     * Named in English, at the unit's instruction, with the schedule's own
+     * Kinyarwanda title alongside it in brackets where one is recorded -
+     * "No building contractor (Kubaka nta rwiyemezamirimo)" - because a
+     * fault is a legal classification out of the Building Code and the
+     * unit cites it by the name the Code gives it first, but a reader
+     * working in Kinyarwanda should not be left with only the English
+     * term. Whatever this prints is still the officer's own text to
+     * correct on screen before the letter is sent, same as any other
+     * paragraph.
      */
     private static function faultsOf(?Inspection $inspection, string $part): string
     {
@@ -259,11 +279,25 @@ class LetterTemplateController extends Controller
         }
 
         return $faults
-            ->map(fn ($f) => $part === 'code'
-                ? trim((string) $f->fault?->code)
-                : trim((string) $f->fault?->title))
+            ->map(fn ($f) => match ($part) {
+                'code' => trim((string) $f->fault?->code),
+                default => static::faultName($f->fault),
+            })
             ->filter()
             ->join(', ', ' no ');
+    }
+
+    /** A fault's English name, with its Kinyarwanda title in brackets where the schedule has one. */
+    private static function faultName(?Fault $fault): string
+    {
+        $name = trim((string) $fault?->title);
+        $rw   = trim((string) $fault?->title_rw);
+
+        if ($name === '') {
+            return '';
+        }
+
+        return ($rw === '' || $rw === $name) ? $name : "{$name} ({$rw})";
     }
 
     private static function recommendationLines(?Inspection $inspection): array
