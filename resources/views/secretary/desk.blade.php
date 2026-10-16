@@ -58,8 +58,8 @@
      reads their own queue left to right rather than hunting for which
      number means what. --}}
 <div class="flow">
-  <a href="#step-print" class="flow-step {{ $toPrint->count() ? 'due' : '' }}">
-    <b>{{ $toPrint->count() }}</b><span>To print</span>
+  <a href="#step-print" class="flow-step {{ $toPrint->count() ? 'due' : '' }}" id="flow-print">
+    <b id="count-print">{{ $toPrint->count() }}</b><span>To print</span>
   </a>
   <span class="flow-arrow">&rsaquo;</span>
   <a href="#step-reference" class="flow-step {{ $awaiting->count() ? 'due' : '' }}">
@@ -67,7 +67,7 @@
   </a>
   <span class="flow-arrow">&rsaquo;</span>
   <a href="#step-scan" class="flow-step {{ $toScan->count() ? 'due' : '' }}">
-    <b>{{ $toScan->count() }}</b><span>Signed &amp; stamped, awaiting scan</span>
+    <b>{{ $toScan->count() }}</b><span>awaiting scan</span>
   </a>
   <span class="flow-arrow">&rsaquo;</span>
   <a href="#step-dispatch" class="flow-step {{ $toDispatch->count() ? 'due' : '' }}">
@@ -87,10 +87,10 @@
   <div class="tbl-wrap">
     <table>
       <thead><tr><th>Owner</th><th>UPI</th><th>Entity name</th><th>Location</th><th>Approved</th><th></th></tr></thead>
-      <tbody>
+      <tbody id="print-rows">
         @foreach($toPrint as $l)
           @php $entity = $l->inspection?->entity; @endphp
-          <tr>
+          <tr data-row-for="{{ $l->id }}">
             <td><strong>{{ $entity?->owner ?: '—' }}</strong></td>
             <td style="font-size:12.5px">{{ $entity?->upi ?: '—' }}</td>
             <td>{{ $l->title }}</td>
@@ -109,7 +109,17 @@
                    yet. letter.docx on its own 404s or 422s for exactly
                    that case, which is most of them. --}}
               <a href="{{ route('letter.word', $l) }}" class="btn btn-ghost btn-sm">Download</a>
-              <form method="post" action="{{ route('secretary.printed', $l) }}" style="display:inline">
+              {{-- Submitted by fetch (see the script below), not as a
+                   plain form: a full-page reload after every single
+                   "Mark Printed" click threw the Secretary back to the
+                   top of the page, losing their place in a list they
+                   are working down one row at a time. The row is
+                   removed in place instead, so marking several letters
+                   printed in a row never loses the scroll position. A
+                   plain form submission is still the fallback if the
+                   request fails for any reason. --}}
+              <form method="post" action="{{ route('secretary.printed', $l) }}"
+                    class="js-mark-printed" style="display:inline">
                 @csrf<button type="submit" class="btn btn-primary btn-sm">Mark Printed</button>
               </form>
             </td>
@@ -359,6 +369,16 @@
   .rr-fixed{font-family:var(--f-head);font-size:16px;font-weight:700;color:var(--tertiary)}
   .rr-acts{display:flex;gap:8px}
   #step-issued{margin-top:28px}
+
+  /* A brief confirmation that does not move the page - the point of
+     handling "Mark Printed" in place at all. */
+  #inline-toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,16px);
+                padding:11px 20px;font-family:var(--f-head);font-size:13px;font-weight:600;
+                color:#fff;box-shadow:0 4px 18px rgba(0,0,0,.18);z-index:200;
+                opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+  #inline-toast.on{opacity:1;transform:translate(-50%,0)}
+  #inline-toast.ok{background:var(--success)}
+  #inline-toast.err{background:var(--danger)}
   .fb-group input[type=text]{width:100%;padding:8px 11px;border:1px solid var(--border);
              font-family:var(--f-body);font-size:13px;height:35px}
   .fb-group input:focus{outline:none;border-color:var(--primary)}
@@ -384,6 +404,70 @@
     });
     el.addEventListener('blur', function () {
       if (el.value.trim() !== was.trim()) apply();
+    });
+  });
+})();
+
+/* "Mark Printed" stays on the page.
+   A full reload after every row threw the Secretary back to the top -
+   fine for one letter, not for working down a list of several. The
+   row is removed in place and the count above it updated; the row
+   still becomes "Awaiting reference" underneath, the Secretary just
+   sees that on the next visit to that step rather than this instant.
+   Any button whose form is not this one keeps submitting normally. */
+(function () {
+  var toast;
+
+  function flash(message, ok) {
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'inline-toast';
+      document.body.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.className = ok ? 'ok' : 'err';
+    toast.classList.add('on');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { toast.classList.remove('on'); }, 3200);
+  }
+
+  document.querySelectorAll('form.js-mark-printed').forEach(function (form) {
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+
+      var button = form.querySelector('button');
+      var row    = form.closest('tr');
+      button.disabled = true;
+
+      fetch(form.action, {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        body: new FormData(form),
+      }).then(function (res) {
+        if (!res.ok) { throw new Error('request failed'); }
+
+        if (row) {
+          row.style.transition = 'opacity .25s';
+          row.style.opacity = '0';
+          setTimeout(function () { row.remove(); }, 250);
+        }
+
+        var count = document.getElementById('count-print');
+        if (count) {
+          var left = Math.max(0, parseInt(count.textContent, 10) - 1);
+          count.textContent = left;
+          if (left === 0) {
+            document.getElementById('flow-print')?.classList.remove('due');
+          }
+        }
+
+        flash('Marked printed. Record its reference when ready.', true);
+      }).catch(function () {
+        /* Whatever went wrong, the plain form still works - resubmit
+           it the ordinary way rather than leave the button dead. */
+        button.disabled = false;
+        form.submit();
+      });
     });
   });
 })();
