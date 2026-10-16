@@ -257,6 +257,7 @@ class MyBoxController extends Controller
             'filters'         => $filters,
             'active'          => $active,
             'types'           => $this->liveTypes(),
+            'appealsToRespond' => $appealsToRespond,
         ]);
     }
 

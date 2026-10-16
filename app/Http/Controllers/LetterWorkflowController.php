@@ -5,6 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\Document;
 use App\Models\DocumentTransition;
 use App\Models\Inspection;
+use App\Services\LetterFile;
+use App\Services\LetterTemplates;
+use App\Services\LetterText;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -46,6 +49,7 @@ class LetterWorkflowController extends Controller
     public function submit(Request $request, Document $letter)
     {
         $this->authorise($letter, Document::PENDING_DIRECTOR);
+        $this->assertHasWording($letter);
 
         $this->move($letter, Document::PENDING_DIRECTOR, $request->input('comment'));
 
@@ -104,6 +108,7 @@ class LetterWorkflowController extends Controller
     public function approve(Request $request, Document $letter)
     {
         $this->authorise($letter, Document::APPROVED);
+        $this->assertHasWording($letter);
 
         DB::transaction(function () use ($letter, $request) {
             $this->move($letter, Document::APPROVED, $request->input('comment'), false);
@@ -160,6 +165,40 @@ class LetterWorkflowController extends Controller
     }
 
     /* ============================================================== */
+
+    /**
+     * Refuse to move a letter forward with nothing anyone actually
+     * wrote in it.
+     *
+     * A letter reaching Approved this way could never afterwards be
+     * printed or exported either - LetterTemplates::refusalFor() blocks
+     * exactly this case at download - except that once approved a
+     * letter is frozen (Document::isFrozen()), with no "return it"
+     * step back to the officer who could still have written it. Caught
+     * here instead, at the two points that matter: when it first
+     * leaves the officer's hands, and again at approval, since a
+     * reviewer's own edit can clear stored wording back to nothing via
+     * "Restore the approved wording" (LetterController::bodyFrom()).
+     */
+    private function assertHasWording(Document $letter): void
+    {
+        /* The exact pair LetterController::word() and
+           LetterTemplateController::download() already gate the export
+           itself on: an approved form or an allowed clause assembly
+           (refusalFor() answers both at once), an imported file, or
+           the officer's own stored wording. Reconstructing only the
+           first two from hasFor()/isImported() would miss the allowed
+           clause-rendered state (RENDERED, not READY) and refuse a
+           letter that could legitimately be sent and printed. */
+        $hasWording = LetterFile::isImported($letter)
+            || LetterTemplates::refusalFor($letter) === null
+            || LetterText::isEdited($letter);
+
+        abort_unless($hasWording, 422,
+            'This letter has no wording yet - nothing has been written and saved, and there is no '
+            . 'approved form to fill for this inspection type. Write the letter, or import a Word '
+            . 'file, before sending it on.');
+    }
 
     /** The stage this letter would move to next. */
     private function nextStage(Document $letter): ?string

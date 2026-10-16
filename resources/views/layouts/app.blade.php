@@ -329,6 +329,7 @@
   .tb-count-assign{background:#1565C0}
   .tb-count-sign{background:#E65100}
   .tb-count-revise{background:var(--danger)}
+  .tb-count-appeal{background:#6A1B9A}
 
   /* ---------- Callouts ---------- */
   .callout{background:#FDECEA;border-left:4px solid var(--danger);padding:20px 22px;margin-bottom:22px}
@@ -421,7 +422,7 @@
       @endcan
       <a href="{{ route('mybox') }}" class="tb-btn tb-box {{ $routeName === 'mybox' ? 'on' : '' }}">
         My Box
-        @if((($assignmentsDue ?? 0) + ($signaturesDue ?? 0) + ($lettersToRevise ?? 0)) > 0)
+        @if((($assignmentsDue ?? 0) + ($signaturesDue ?? 0) + ($lettersToRevise ?? 0) + ($appealsToRespond ?? 0)) > 0)
           <span class="tb-counts">
             @if(($assignmentsDue ?? 0) > 0)
               <i class="tb-count tb-count-assign" title="{{ $assignmentsDue }} {{ Str::plural('assignment', $assignmentsDue) }} not yet done">{{ $assignmentsDue }}</i>
@@ -431,6 +432,9 @@
             @endif
             @if(($lettersToRevise ?? 0) > 0)
               <i class="tb-count tb-count-revise" title="{{ $lettersToRevise }} {{ Str::plural('letter', $lettersToRevise) }} returned for revision">{{ $lettersToRevise }}</i>
+            @endif
+            @if(($appealsToRespond ?? 0) > 0)
+              <i class="tb-count tb-count-appeal" title="{{ $appealsToRespond }} {{ Str::plural('appeal', $appealsToRespond) }} awaiting your response">{{ $appealsToRespond }}</i>
             @endif
           </span>
         @endif
@@ -444,7 +448,8 @@
 
 <nav class="sidebar" id="sidebar">
 
-  <details class="nav-group" {{ in_array($routeName, ['dashboard','mybox','showcase','entity.search','inspection.drafts','archive.index','archive.case','profile.edit','secretary.desk']) ? 'open' : '' }}>
+  <details class="nav-group" {{ (in_array($routeName, ['dashboard','mybox','showcase','entity.search','inspection.drafts','archive.index','archive.case','profile.edit','secretary.desk'])
+      || Str::startsWith($routeName, ['assignment.', 'appeal.'])) ? 'open' : '' }}>
     <summary>Overview</summary>
     <div class="nav-body">
       <a class="nav-link {{ $routeName === 'dashboard' ? 'active' : '' }}" href="{{ route('dashboard') }}">Dashboard</a>
@@ -462,6 +467,9 @@
       @if(auth()->user()->mayAssignWork())
         <a class="nav-link {{ str_starts_with($routeName, 'assignment.') ? 'active' : '' }}" href="{{ route('assignment.index') }}">Assign</a>
       @endif
+      @can('fine.view')
+        <a class="nav-link {{ str_starts_with($routeName, 'appeal.') ? 'active' : '' }}" href="{{ route('appeal.index') }}">Appeals</a>
+      @endcan
       {{-- A report over many premises for a period. Open to any officer who
            inspects: the rule about who may draw one up is about whose work it
            covers, not about rank, so it is enforced when one is created

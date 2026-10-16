@@ -144,10 +144,6 @@
   </div>
 </div>
 
-@if(session('status'))
-  <div class="note ok"><strong>Saved</strong>{{ session('status') }}</div>
-@endif
-
 @if(session('warning'))
   <div class="note warn"><strong>Note</strong>{{ session('warning') }}</div>
 @endif

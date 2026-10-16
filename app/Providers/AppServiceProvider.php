@@ -47,6 +47,14 @@ class AppServiceProvider extends ServiceProvider
             $view->with('assignmentsDue', $user && \Schema::hasTable('assignments')
                 ? \App\Http\Controllers\AssignmentController::openCountFor($user)
                 : 0);
+
+            $view->with('appealsToRespond', $user && \Schema::hasTable('fine_appeals')
+                ? \App\Models\FineAppeal::where('status', \App\Models\FineAppeal::OPEN)
+                    ->whereNull('response_document_id')
+                    ->get()
+                    ->filter(fn ($a) => $a->mayBeDraftedBy($user))
+                    ->count()
+                : 0);
         });
     }
 }

@@ -21,6 +21,27 @@ use Illuminate\Support\Facades\Storage;
  */
 class FineAppealController extends Controller
 {
+    /** Every appeal the signed-in officer may see, newest first. */
+    public function index(Request $request)
+    {
+        $user = auth()->user();
+        abort_unless($user->can('fine.view'), 403);
+
+        $status = $request->query('status');
+
+        $appeals = FineAppeal::with(['fine.entity', 'recorder', 'responseDocument'])
+            ->when(! $user->can('inspection.view.all'), fn ($q) => $q->where('district_id', $user->district_id))
+            ->when($status, fn ($q, $v) => $q->where('status', $v))
+            ->orderByDesc('filed_on')
+            ->paginate(30)
+            ->withQueryString();
+
+        return view('appeal.index', [
+            'appeals' => $appeals,
+            'status'  => $status,
+        ]);
+    }
+
     public function create(Fine $fine)
     {
         abort_unless(auth()->user()->can('fine.appeal.record'), 403);

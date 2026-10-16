@@ -86,6 +86,41 @@
 </section>
 @endif
 
+@if(($appealsToRespond ?? collect())->count())
+<section class="sign-due">
+  <div class="sd-head">
+    <div>
+      <h3>
+        {{ $appealsToRespond->count() }} {{ Str::plural('appeal', $appealsToRespond->count()) }}
+        awaiting your response
+      </h3>
+      <div class="sd-desc">
+        An owner has disputed a fine already served. Nothing further happens on these
+        until a response is drafted.
+      </div>
+    </div>
+  </div>
+
+  <div class="sd-list">
+    @foreach($appealsToRespond as $a)
+      <a href="{{ route('appeal.show', $a) }}" class="sd-item">
+        <div class="sd-main">
+          <b>{{ $a->fine->entity->name ?? 'Premises' }}</b>
+          <span>
+            Filed {{ $a->filed_on->format('j M Y') }} ·
+            FRW {{ number_format((float) $a->fine->amount) }}
+          </span>
+        </div>
+        <div class="sd-state">
+          <span class="sd-tag director">Your response</span>
+        </div>
+        <span class="sd-go">Respond &rsaquo;</span>
+      </a>
+    @endforeach
+  </div>
+</section>
+@endif
+
 <div class="page-head">
   <div>
     <div class="crumb">{{ $role }}</div>
@@ -163,12 +198,6 @@
     </div>
   </div>
 </form>
-
-@if(session('status'))
-  <div class="note" style="border-left-color:var(--success);background:#E8F5E9">
-    <strong style="color:#2E7D32">Done</strong>{{ session('status') }}
-  </div>
-@endif
 
 {{-- ---------- Summary ----------
      The figure and the detail it opens are one click apart: every tile

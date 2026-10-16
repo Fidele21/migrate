@@ -94,6 +94,28 @@ return [
        ---------------------------------------------------------- */
     'types' => [
 
+        /* Never offered on the type picker (see LetterController::formData,
+           which excludes it) and never assembled from clauses - there is no
+           fixed legal wording for an appeal response, only the Director's
+           own case-specific reply. Reaching here through the same
+           draft/edit/review/export/import screens as every other letter is
+           the whole point of AppealResponseController; this entry is what
+           makes that legal - 'appeal_response' would otherwise fail
+           LetterController::validated()'s own 'in:' check on letter_type. */
+        'appeal_response' => [
+            'name'     => 'Appeal Response',
+            'name_rw'  => 'Igisubizo ku bujurire',
+            'subject'  => 'Igisubizo ku bujurire bwanyu',
+            'deadline' => 0,
+            'template' => null,
+            /* A key nothing in 'clauses' defines, so fromClauses() resolves
+               it to nothing rather than falling through to the enforcement
+               notice's own wording - the one fallback that must never
+               reach an appeal response, which the officer always writes
+               themselves. See LetterText::fromClauses(). */
+            'body'     => ['appeal_response_has_no_standard_clauses'],
+        ],
+
         'enforcement' => [
             'name'     => 'Enforcement Notice',
             'requires' => ['requirements'],

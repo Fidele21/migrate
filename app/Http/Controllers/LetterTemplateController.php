@@ -8,6 +8,7 @@ use App\Models\Inspection;
 use App\Services\LetterBody;
 use App\Services\LetterFile;
 use App\Services\LetterTemplates;
+use App\Services\LetterText;
 
 /**
  * Filling the City's own letter templates.
@@ -24,7 +25,14 @@ class LetterTemplateController extends Controller
 {
     public function download(Document $letter)
     {
-        abort_unless($letter->type === 'letter', 404);
+        /* appeal_response is kept a distinct type from 'letter' so it
+           never confuses Fine::letter()/Inspection::activeLetter() - a
+           query concern, not a reason to refuse it a Word export. Every
+           check below already reads type-agnostically through
+           LetterText/LetterBody/LetterTemplates, so widening this guard
+           is the whole fix: without it, LetterController::word()'s own
+           redirect here for an imported appeal response 404'd outright. */
+        abort_unless(in_array($letter->type, ['letter', 'appeal_response'], true), 404);
 
         /* This route had no check of its own, so any signed-in user could
            download any letter - another district's, another officer's -
@@ -51,7 +59,7 @@ class LetterTemplateController extends Controller
            would have to happen for it to work - an officer halfway through
            an enforcement action needs to know who to ask, not that
            something is missing. */
-        if ($refusal = LetterTemplates::refusalFor($letter)) {
+        if (! LetterText::isEdited($letter) && ($refusal = LetterTemplates::refusalFor($letter))) {
             abort(422, $refusal);
         }
 

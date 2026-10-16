@@ -28,10 +28,6 @@
   </div>
 </div>
 
-@if(session('status'))
-  <div class="flash ok"><strong>Done</strong>{{ session('status') }}</div>
-@endif
-
 @if($errors->any())
   <div class="callout">
     <b>Please correct the following</b>

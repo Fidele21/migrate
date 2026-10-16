@@ -7,7 +7,8 @@
   <div>
     <div class="crumb">Registry</div>
     <h2>Letter Registry</h2>
-    <p>Signed letters pass through here to be referenced, printed, stamped, scanned and dispatched to the owner.</p>
+    <p>Approved letters pass through here, in order: printed, given a reference number, signed
+       by hand and stamped, scanned back in, then dispatched to the owner.</p>
   </div>
   <div class="head-actions">
     <a href="{{ route('secretary.entities') }}" class="btn btn-ghost">Entities Register</a>
@@ -18,29 +19,113 @@
   </div>
 </div>
 
-@if(session('status'))
-  <div class="note" style="border-left-color:var(--success);background:#E8F5E9">
-    <strong style="color:#2E7D32">Done</strong>{{ session('status') }}
-  </div>
-@endif
 @if($errors->any())
-  <div class="callout"><b>Cannot record that number</b>
+  <div class="callout"><b>Cannot proceed</b>
     <p style="font-size:14px;font-weight:400">{{ $errors->first() }}</p></div>
 @endif
 
-<div class="stats">
-  <div class="stat r"><b>{{ $awaiting->count() }}</b><span>Awaiting reference</span></div>
-  <div class="stat y"><b>{{ $toPrint->count() }}</b><span>To print</span></div>
-  <div class="stat y"><b>{{ $toScan->count() }}</b><span>Awaiting scan</span></div>
-  <div class="stat t"><b>{{ $toDispatch->count() }}</b><span>Ready to dispatch</span></div>
-  <div class="stat g"><b>{{ $issued->count() }}</b><span>Issued</span></div>
+{{-- Filters itself: a district change applies the moment it is chosen,
+     and the search box applies on Enter or on leaving it, so there is
+     nothing to click but Reset. The whole registry is city-wide, and a
+     Secretary working one district's queue should not have to scan
+     past every other district's to find it. --}}
+<form method="get" class="fbar" id="fpanel">
+  <div class="fb-fields">
+    <div class="fb-group">
+      <label for="district">District</label>
+      <select name="district" id="district">
+        <option value="">All districts</option>
+        @foreach($districts as $d)
+          <option value="{{ $d }}" @selected($filters['district'] === $d)>{{ $d }}</option>
+        @endforeach
+      </select>
+    </div>
+    <div class="fb-group" style="flex:1 1 260px">
+      <label for="q">Search</label>
+      <input type="text" name="q" id="q" value="{{ $filters['q'] }}"
+             placeholder="Owner, UPI, entity name or reference">
+    </div>
+    <div class="fb-group fb-end">
+      <label>&nbsp;</label>
+      <a href="{{ route('secretary.desk') }}" class="fb-reset {{ $active ? 'live' : '' }}">
+        Reset @if($active)<i>{{ $active }}</i>@endif
+      </a>
+    </div>
+  </div>
+</form>
+
+{{-- One strip, in the order the work actually happens, so the Secretary
+     reads their own queue left to right rather than hunting for which
+     number means what. --}}
+<div class="flow">
+  <a href="#step-print" class="flow-step {{ $toPrint->count() ? 'due' : '' }}">
+    <b>{{ $toPrint->count() }}</b><span>To print</span>
+  </a>
+  <span class="flow-arrow">&rsaquo;</span>
+  <a href="#step-reference" class="flow-step {{ $awaiting->count() ? 'due' : '' }}">
+    <b>{{ $awaiting->count() }}</b><span>Awaiting reference</span>
+  </a>
+  <span class="flow-arrow">&rsaquo;</span>
+  <a href="#step-scan" class="flow-step {{ $toScan->count() ? 'due' : '' }}">
+    <b>{{ $toScan->count() }}</b><span>Signed &amp; stamped, awaiting scan</span>
+  </a>
+  <span class="flow-arrow">&rsaquo;</span>
+  <a href="#step-dispatch" class="flow-step {{ $toDispatch->count() ? 'due' : '' }}">
+    <b>{{ $toDispatch->count() }}</b><span>Ready to dispatch</span>
+  </a>
+  <span class="flow-arrow">&rsaquo;</span>
+  <a href="#step-issued" class="flow-step done">
+    <b>{{ $issued->count() }}</b><span>Issued</span>
+  </a>
 </div>
 
-{{-- ---------- 1. Reference ---------- --}}
+{{-- ---------- 1. Print ---------- --}}
+@if($toPrint->count())
+<section class="step-card" id="step-print">
+  <div class="sc-head"><span class="sc-n">1</span> Print</div>
+  <div class="desc">Approved by the Chief Inspector. Print it, then record that here &mdash; its reference comes next.</div>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>Owner</th><th>UPI</th><th>Entity name</th><th>Location</th><th>Approved</th><th></th></tr></thead>
+      <tbody>
+        @foreach($toPrint as $l)
+          @php $entity = $l->inspection?->entity; @endphp
+          <tr>
+            <td><strong>{{ $entity?->owner ?: '—' }}</strong></td>
+            <td style="font-size:12.5px">{{ $entity?->upi ?: '—' }}</td>
+            <td>{{ $l->title }}</td>
+            <td style="font-size:12.5px">
+              {{ $entity ? (collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—') : '—' }}
+            </td>
+            <td style="font-size:12.5px">{{ $l->approved_at?->format('j M Y') }}</td>
+            <td class="num">
+              <a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">View</a>
+              {{-- letter.word, not letter.docx directly: it is the one
+                   route that knows whether this letter has an approved
+                   form to fill, an imported file to serve, or neither -
+                   and refuses with a reason only when there is truly
+                   nothing to download, rather than whenever this one
+                   inspection type happens to have no City stationery
+                   yet. letter.docx on its own 404s or 422s for exactly
+                   that case, which is most of them. --}}
+              <a href="{{ route('letter.word', $l) }}" class="btn btn-ghost btn-sm">Download</a>
+              <form method="post" action="{{ route('secretary.printed', $l) }}" style="display:inline">
+                @csrf<button type="submit" class="btn btn-primary btn-sm">Mark Printed</button>
+              </form>
+            </td>
+          </tr>
+        @endforeach
+      </tbody>
+    </table>
+  </div>
+</section>
+@endif
+
+{{-- ---------- 2. Reference ---------- --}}
 @if($awaiting->count())
-<section class="step-card">
-  <div class="sc-head"><span class="sc-n">1</span> Record the reference</div>
-  <div class="desc">Signed by the Chief Inspector. Enter the number taken from the registry book.</div>
+<section class="step-card" id="step-reference">
+  <div class="sc-head"><span class="sc-n">2</span> Record the reference</div>
+  <div class="desc">Printed. Enter the number taken from the registry book.</div>
 
   @if($lastSerial)
     <div class="mini" style="margin-bottom:14px">
@@ -62,8 +147,7 @@
           @endif
         </span><br>
         <span class="mini">{{ Str::limit($l->subject, 60) }} &middot;
-          signed {{ $l->approved_at?->format('j M Y') }}
-          @if($l->signatures->first()) by {{ $l->signatures->first()->signer_name }}@endif</span>
+          printed {{ $l->printed_at?->format('j M Y') }}</span>
       </div>
 
       @php
@@ -78,7 +162,6 @@
           <em>confirmed on recording</em>
         </div>
       @endif
-      
 
       <div class="rr-ref">
         <input type="number" name="serial" required min="1" max="999999"
@@ -96,45 +179,11 @@
 </section>
 @endif
 
-{{-- ---------- 2. Print ---------- --}}
-@if($toPrint->count())
-<section class="step-card">
-  <div class="sc-head"><span class="sc-n">2</span> Print and stamp</div>
-  <div class="desc">Print, obtain the stamp, then record it here</div>
-  <div class="tbl-wrap">
-    <table>
-      <thead><tr><th>Reference</th><th>Owner</th><th>UPI</th><th>Entity name</th><th>Location</th><th></th></tr></thead>
-      <tbody>
-        @foreach($toPrint as $l)
-          @php $entity = $l->inspection?->entity; @endphp
-          <tr>
-            <td><strong>{{ $l->reference_number }}</strong></td>
-            <td>{{ $entity?->owner ?: '—' }}</td>
-            <td style="font-size:12.5px">{{ $entity?->upi ?: '—' }}</td>
-            <td>{{ $l->title }}</td>
-            <td style="font-size:12.5px">
-              {{ $entity ? (collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—') : '—' }}
-            </td>
-            <td class="num">
-              <a href="{{ route('letter.show', $l) }}" class="btn btn-ghost btn-sm">View</a>
-              <a href="{{ route('letter.docx', $l) }}" class="btn btn-ghost btn-sm">Download</a>
-              <form method="post" action="{{ route('secretary.printed', $l) }}" style="display:inline">
-                @csrf<button type="submit" class="btn btn-primary btn-sm">Mark Printed</button>
-              </form>
-            </td>
-          </tr>
-        @endforeach
-      </tbody>
-    </table>
-  </div>
-</section>
-@endif
-
 {{-- ---------- 3. Scan ---------- --}}
 @if($toScan->count())
-<section class="step-card">
-  <div class="sc-head"><span class="sc-n">3</span> Upload the stamped copy</div>
-  <div class="desc">PDF or photograph of the signed and stamped letter</div>
+<section class="step-card" id="step-scan">
+  <div class="sc-head"><span class="sc-n">3</span> Sign, stamp, then upload the copy</div>
+  <div class="desc">Referenced. Once signed by hand and stamped, upload the PDF or photograph here.</div>
   @foreach($toScan as $l)
     @php $entity = $l->inspection?->entity; @endphp
     <form method="post" action="{{ route('secretary.scan', $l) }}" enctype="multipart/form-data" class="scan-row">
@@ -157,9 +206,9 @@
 
 {{-- ---------- 4. Dispatch ---------- --}}
 @if($toDispatch->count())
-<section class="step-card">
+<section class="step-card" id="step-dispatch">
   <div class="sc-head"><span class="sc-n">4</span> Dispatch to the owner</div>
-  <div class="desc">Send the stamped copy and record how it was delivered</div>
+  <div class="desc">Signed, stamped and scanned. Send it and record how it was delivered.</div>
   @foreach($toDispatch as $l)
     @php $entity = $l->inspection?->entity; @endphp
     <form method="post" action="{{ route('secretary.dispatch', $l) }}" class="disp">
@@ -201,10 +250,10 @@
 @endif
 
 {{-- ---------- Issued ---------- --}}
-@if($issued->count())
-<section>
+<section id="step-issued">
   <h3>Issued</h3>
   <div class="desc">Delivered to the owner</div>
+  @if($issued->count())
   <div class="tbl-wrap">
     <table>
       <thead>
@@ -240,17 +289,17 @@
       </tbody>
     </table>
   </div>
+  @else
+    <div class="empty"><b>None yet</b><span>Dispatched letters appear here.</span></div>
+  @endif
 </section>
-@endif
 
-@if(! $awaiting->count() && ! $toPrint->count() && ! $toScan->count() && ! $toDispatch->count())
+@if(! $toPrint->count() && ! $awaiting->count() && ! $toScan->count() && ! $toDispatch->count())
   <section>
     <div class="empty"><b>Nothing awaiting handling</b>
-      <span>Letters appear here once the Chief Inspector has signed them.</span></div>
+      <span>Letters appear here once the Chief Inspector has approved them.</span></div>
   </section>
 @endif
-
-
 
 @endsection
 
@@ -261,11 +310,31 @@
             font-weight:600;letter-spacing:.7px;text-transform:uppercase;color:var(--tertiary)}
   .next-ref strong{display:block;font-size:17px;color:var(--primary);letter-spacing:0;
                    text-transform:none;margin-top:3px}
-  .step-card{border-left:4px solid var(--primary)}
+
+  /* The queue, in order, as one strip instead of five loose stat tiles -
+     an arrow between each reads as "then", so the order the work
+     actually happens in is the thing on the page, not something the
+     Secretary has to already know. */
+  .flow{display:flex;align-items:stretch;gap:0;margin-bottom:24px;background:var(--white);
+        box-shadow:var(--shadow-sm);overflow-x:auto}
+  .flow-step{flex:1;min-width:118px;padding:16px 14px;text-align:center;text-decoration:none;
+             color:var(--tertiary);border-bottom:3px solid transparent;transition:background .15s}
+  .flow-step:hover{background:var(--canvas)}
+  .flow-step b{display:block;font-family:var(--f-head);font-size:26px;font-weight:800;color:var(--ink)}
+  .flow-step span{display:block;font-size:11px;font-weight:600;letter-spacing:.3px;
+                   text-transform:uppercase;margin-top:4px;line-height:1.3}
+  .flow-step.due{border-bottom-color:var(--warning)}
+  .flow-step.due b{color:var(--warning)}
+  .flow-step.done{border-bottom-color:var(--success)}
+  .flow-step.done b{color:var(--success)}
+  .flow-arrow{display:flex;align-items:center;color:var(--border);font-size:20px;flex-shrink:0;padding:0 2px}
+  @media(max-width:760px){.flow{flex-wrap:wrap}.flow-arrow{display:none}.flow-step{flex:1 1 45%}}
+
+  .step-card{border-left:4px solid var(--primary);scroll-margin-top:16px}
   .sc-head{font-family:var(--f-head);font-size:16px;font-weight:600;color:var(--ink);
            display:flex;align-items:center;gap:11px;margin-bottom:4px}
   .sc-n{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;
-        background:var(--primary);color:#fff;font-size:13px;font-weight:700}
+        background:var(--primary);color:#fff;font-size:13px;font-weight:700;border-radius:50%;flex-shrink:0}
   .mini{font-size:11.5px;color:var(--tertiary)}
   .scan-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:14px 0;
             border-top:1px solid var(--border)}
@@ -277,11 +346,46 @@
   .ref-row{display:flex;gap:16px;align-items:center;flex-wrap:wrap;
            padding:16px 0;border-top:1px solid var(--border)}
   .rr-info{flex:1;min-width:220px}
+  .rr-fine{background:#FFF8E1;border-left:3px solid var(--warning);padding:7px 12px;
+           font-size:11px;color:#8D6E63;text-align:center;flex-shrink:0}
+  .rr-fine span{display:block;font-family:var(--f-head);font-weight:600;letter-spacing:.5px;
+                text-transform:uppercase;font-size:9.5px}
+  .rr-fine b{display:block;font-family:var(--f-head);font-size:14px;color:var(--ink);margin-top:2px}
+  .rr-fine em{display:block;font-style:normal;font-size:10px;margin-top:1px}
   .rr-ref{display:flex;align-items:center;gap:2px}
   .rr-ref input{width:110px;padding:10px 12px;border:2px solid var(--primary);
                 font-family:var(--f-head);font-size:16px;font-weight:700;
                 text-align:right;color:var(--primary)}
   .rr-fixed{font-family:var(--f-head);font-size:16px;font-weight:700;color:var(--tertiary)}
   .rr-acts{display:flex;gap:8px}
+  #step-issued{margin-top:28px}
+  .fb-group input[type=text]{width:100%;padding:8px 11px;border:1px solid var(--border);
+             font-family:var(--f-body);font-size:13px;height:35px}
+  .fb-group input:focus{outline:none;border-color:var(--primary)}
 </style>
+@endpush
+
+@push('scripts')
+<script>
+(function () {
+  var form = document.getElementById('fpanel');
+  if (!form) return;
+
+  function apply() { form.submit(); }
+
+  form.querySelectorAll('select').forEach(function (el) {
+    el.addEventListener('change', apply);
+  });
+
+  form.querySelectorAll('input[type=text]').forEach(function (el) {
+    var was = el.value;
+    el.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); apply(); }
+    });
+    el.addEventListener('blur', function () {
+      if (el.value.trim() !== was.trim()) apply();
+    });
+  });
+})();
+</script>
 @endpush

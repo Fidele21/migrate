@@ -266,18 +266,26 @@ class Fine extends Model
      *
      * A letter that has been signed states the figure. Whether it has
      * physically been served is a separate question the platform cannot
-     * answer, so the signature is taken as the point of no return.
+     * answer, so the signature is taken as the point of no return - the
+     * same point Document::isFrozen() already marks for every other
+     * reader of a letter (status APPROVED or ISSUED).
+     *
+     * This read sealed_at before, a column only a report's own
+     * signing (ReportSealer, ReportSignatureController) ever sets -
+     * never a letter's, so this was never actually true for one and
+     * this check never fired: a fine stayed "adjustable" and
+     * unappealable forever, letter or no letter.
      */
     public function letterSigned(): bool
     {
-        if ($this->document && $this->document->sealed_at) {
+        if ($this->document && $this->document->isFrozen()) {
             return true;
         }
 
         return $this->inspection
             ? $this->inspection->documents()
                 ->where('type', 'letter')
-                ->whereNotNull('sealed_at')
+                ->whereIn('status', [Document::APPROVED, Document::ISSUED])
                 ->exists()
             : false;
     }

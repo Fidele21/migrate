@@ -65,11 +65,6 @@
   </script>
 @endif
 
-@if(session('status'))
-  <div class="note" style="border-left-color:var(--green);background:#E9F5EE">
-    <strong style="color:#00612B">Done</strong>{{ session('status') }}
-  </div>
-@endif
 
 @if($errors->any())
   <div class="callout"><b>Not permitted</b><p>{{ $errors->first() }}</p></div>

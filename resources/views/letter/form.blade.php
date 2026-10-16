@@ -32,6 +32,20 @@
 
   <section>
     <h3>Letter type</h3>
+
+    @if($letter?->type === 'appeal_response')
+      {{--
+        Fixed, not chosen: an appeal response is not one of the six
+        letters an inspection can produce, and the type picker below
+        only ever lists those - offering it here would let the type
+        be switched away to one of them, which letter_type's own
+        'in:' validation would then refuse outright, as it should.
+        See config/letters.php's own 'appeal_response' entry and
+        AppealResponseController, the only place one is created.
+      --}}
+      <div class="desc">The response to the owner's appeal against this fine. Fixed once started.</div>
+      <input type="hidden" name="letter_type" value="appeal_response">
+    @else
     <div class="desc">Determines which paragraphs appear and what the letter requires</div>
 
     {{--
@@ -83,6 +97,7 @@
         </label>
       @endforeach
     </div>
+    @endif
   </section>
 
   <section>

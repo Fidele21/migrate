@@ -24,11 +24,6 @@
   </div>
 </div>
 
-@if(session('status'))
-  <div class="note" style="border-left-color:var(--success);background:#E8F5E9">
-    <strong style="color:#2E7D32">Done</strong>{{ session('status') }}
-  </div>
-@endif
 @if($errors->any())
   <div class="callout"><b>Cannot proceed</b><p style="font-size:14px;font-weight:400">{{ $errors->first() }}</p></div>
 @endif
@@ -231,7 +226,47 @@
 </section>
 @endif
 
+<section>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">
+    <div>
+      <h3>Appeals</h3>
+      <div class="desc">Disputes an owner has raised against this fine</div>
+    </div>
+    @if($canAppeal)
+      <a href="{{ route('fine.appeal.create', $fine) }}" class="btn btn-ghost btn-sm">File an appeal</a>
+    @endif
+  </div>
 
+  @if($fine->appeals->isEmpty())
+    <div class="empty" style="padding:30px">
+      <b>None filed</b>
+      <span>
+        @if($canAppeal)
+          Nothing has been raised against this fine yet.
+        @else
+          Either nothing has been raised, or the letter has not yet been signed and served.
+        @endif
+      </span>
+    </div>
+  @else
+    <div class="tbl-wrap">
+      <table>
+        <thead><tr><th>Filed</th><th>Appellant</th><th>Status</th><th>Recorded by</th><th></th></tr></thead>
+        <tbody>
+          @foreach($fine->appeals as $a)
+            <tr>
+              <td style="white-space:nowrap">{{ $a->filed_on->format('j M Y') }}</td>
+              <td>{{ $a->appellant_name ?: '—' }}</td>
+              <td><span class="pill {{ $a->status === 'responded' ? 'good' : 'weak' }}">{{ Str::headline($a->status) }}</span></td>
+              <td style="font-size:12.5px">{{ $a->recorder?->name ?: '—' }}</td>
+              <td><a href="{{ route('appeal.show', $a) }}">Open</a></td>
+            </tr>
+          @endforeach
+        </tbody>
+      </table>
+    </div>
+  @endif
+</section>
 
 @endsection
 

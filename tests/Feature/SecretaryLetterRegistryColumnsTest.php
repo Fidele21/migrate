@@ -79,29 +79,81 @@ class SecretaryLetterRegistryColumnsTest extends TestCase
         return $letter->fresh();
     }
 
-    public function test_awaiting_reference_shows_the_premises_and_keeps_its_actions(): void
-    {
-        $letter = $this->letterFor('AWAITING REFERENCE PLACE', [], ['approved_at' => now()]);
-
-        $this->actingAs($this->secretary())->get(route('secretary.desk'))
-            ->assertOk()
-            ->assertSee('OWNER OF AWAITING REFERENCE PLACE')
-            ->assertSee($letter->inspection->entity->upi)
-            ->assertSee('Gahanga')
-            ->assertSee('Record') // the reference-recording button
-            ->assertSee(route('letter.show', $letter), false);
-    }
-
     public function test_to_print_shows_the_premises_and_keeps_its_actions(): void
     {
-        $letter = $this->letterFor('TO PRINT PLACE', ['reference_number' => '1/07.01.14/26']);
+        $letter = $this->letterFor('TO PRINT PLACE', [], ['approved_at' => now()]);
 
         $this->actingAs($this->secretary())->get(route('secretary.desk'))
             ->assertOk()
             ->assertSee('OWNER OF TO PRINT PLACE')
             ->assertSee($letter->inspection->entity->upi)
+            ->assertSee('Gahanga')
             ->assertSee(route('letter.show', $letter), false)
             ->assertSee('Mark Printed');
+    }
+
+    /**
+     * Desk Review has no approved Enforcement Notice form. The "To
+     * print" row's own Download link used to go straight to
+     * letter.docx - the approved-template-only route - which refused
+     * every such letter with a 422 before the Secretary ever reached
+     * the ordinary Word export that actually works for one. See
+     * LetterTemplateController::download() and LetterController::word().
+     */
+    public function test_the_download_link_works_for_a_type_with_no_approved_form(): void
+    {
+        $inspector = User::factory()->create([
+            'is_active' => true, 'district_id' => District::where('code', 'KICUKIRO')->value('id'),
+        ]);
+        $inspector->assignRole('Inspector');
+
+        $entity = Entity::create([
+            'type_code' => 'DESK_REVIEW', 'name' => 'A FILE REVIEWED', 'owner' => 'SOME OWNER',
+            'district' => 'Kicukiro', 'sector' => 'Gahanga',
+        ]);
+
+        $inspection = Inspection::create([
+            'entity_id' => $entity->id, 'type_code' => 'desk_review',
+            'inspection_date' => now()->toDateString(), 'inspector_id' => $inspector->id,
+            'inspector_name' => $inspector->name, 'district_id' => $inspector->district_id,
+            'status' => 'completed', 'compliance' => 60,
+        ]);
+
+        $letter = Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement', 'inspection_id' => $inspection->id,
+            'status' => Document::APPROVED, 'district_id' => $inspection->district_id,
+            'title' => $entity->name, 'created_by' => $inspector->id, 'approved_at' => now(),
+            'subject' => 'Ibisabwa', 'salutation' => 'company',
+            /* Desk Review's Enforcement Notice is not in config('letters.
+               rendered'), so the platform refuses to serve its own
+               machine-assembled clauses as if they were approved wording
+               for this combination - the officer has to have actually
+               written and saved something first, which is the realistic
+               case by the time a letter reaches the Secretary at all. */
+            'letter_body' => "Bwana/Madamu,\n\nTwasuzumye dosiye yanyu.",
+        ]);
+
+        $html = $this->actingAs($this->secretary())->get(route('secretary.desk'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString(route('letter.word', $letter), $html);
+        $this->assertStringNotContainsString(route('letter.docx', $letter), $html);
+
+        $this->actingAs($this->secretary())
+            ->get(route('letter.word', $letter))
+            ->assertOk();
+    }
+
+    public function test_awaiting_reference_shows_the_premises_and_keeps_its_actions(): void
+    {
+        $letter = $this->letterFor('AWAITING REFERENCE PLACE', [], ['approved_at' => now(), 'printed_at' => now()]);
+
+        $this->actingAs($this->secretary())->get(route('secretary.desk'))
+            ->assertOk()
+            ->assertSee('OWNER OF AWAITING REFERENCE PLACE')
+            ->assertSee($letter->inspection->entity->upi)
+            ->assertSee('Record') // the reference-recording button
+            ->assertSee(route('letter.show', $letter), false);
     }
 
     public function test_to_scan_shows_the_premises_and_keeps_its_actions(): void
@@ -119,6 +171,55 @@ class SecretaryLetterRegistryColumnsTest extends TestCase
             ->assertSee('Upload');
     }
 
+    /* ==============================================================
+       Print, then reference, then sign & stamp, then scan, then dispatch
+       ============================================================== */
+
+    public function test_printing_is_offered_before_any_reference_exists(): void
+    {
+        $letter = $this->letterFor('UNPRINTED PLACE', [], ['approved_at' => now()]);
+
+        $this->actingAs($this->secretary())
+            ->post(route('secretary.printed', $letter))
+            ->assertRedirect();
+
+        $this->assertNotNull($letter->fresh()->printed_at);
+        $this->assertNull($letter->fresh()->reference_number);
+    }
+
+    public function test_a_reference_cannot_be_recorded_before_the_letter_is_printed(): void
+    {
+        $letter = $this->letterFor('NOT YET PRINTED', [], ['approved_at' => now()]);
+
+        $this->actingAs($this->secretary())
+            ->post(route('secretary.reference', $letter), ['serial' => 1])
+            ->assertStatus(422);
+
+        $this->assertNull($letter->fresh()->reference_number);
+    }
+
+    public function test_a_reference_can_be_recorded_once_printed(): void
+    {
+        $letter = $this->letterFor('PRINTED AND READY', [], ['approved_at' => now(), 'printed_at' => now()]);
+
+        $this->actingAs($this->secretary())
+            ->post(route('secretary.reference', $letter), ['serial' => 777])
+            ->assertRedirect();
+
+        $this->assertNotNull($letter->fresh()->reference_number);
+    }
+
+    public function test_a_scan_cannot_be_uploaded_before_a_reference_is_recorded(): void
+    {
+        $letter = $this->letterFor('PRINTED NO REFERENCE', [], ['approved_at' => now(), 'printed_at' => now()]);
+
+        $this->actingAs($this->secretary())
+            ->post(route('secretary.scan', $letter), [
+                'scan' => \Illuminate\Http\UploadedFile::fake()->create('signed.pdf', 100, 'application/pdf'),
+            ])
+            ->assertStatus(422);
+    }
+
     public function test_to_dispatch_shows_the_premises_and_keeps_its_actions(): void
     {
         $letter = $this->letterFor('TO DISPATCH PLACE',
@@ -132,6 +233,28 @@ class SecretaryLetterRegistryColumnsTest extends TestCase
             ->assertSee($letter->inspection->entity->upi)
             ->assertSee(route('letter.show', $letter), false)
             ->assertSee('Dispatch');
+    }
+
+    public function test_the_registry_can_be_filtered_by_owner_and_district(): void
+    {
+        $this->letterFor('KEPT PLACE', [], ['approved_at' => now()])
+            ->inspection->entity->update(['owner' => 'MUKIZA JEAN', 'district' => 'Gasabo']);
+        $this->letterFor('DROPPED PLACE', [], ['approved_at' => now()])
+            ->inspection->entity->update(['owner' => 'NIYONSENGA PAUL', 'district' => 'Kicukiro']);
+
+        $html = $this->actingAs($this->secretary())
+            ->get(route('secretary.desk', ['q' => 'Mukiza']))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('KEPT PLACE', $html);
+        $this->assertStringNotContainsString('DROPPED PLACE', $html);
+
+        $html = $this->actingAs($this->secretary())
+            ->get(route('secretary.desk', ['district' => 'Gasabo']))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('KEPT PLACE', $html);
+        $this->assertStringNotContainsString('DROPPED PLACE', $html);
     }
 
     /**

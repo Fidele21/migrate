@@ -14,12 +14,16 @@ use Illuminate\Support\Facades\Storage;
 /**
  * The registry — the Secretary's stage.
  *
- * Once the Chief Inspector has signed, the letter comes here to be
- * given its reference number, printed, stamped, scanned back in and
- * dispatched to the premises owner.
+ * Once the Chief Inspector has approved it, the letter comes here to be
+ * printed, given its reference number, signed by hand and stamped,
+ * scanned back in, and dispatched to the premises owner - each step
+ * gating the next, in that order: assignReference() refuses a letter
+ * that is not yet printed, and uploadScan() is offered only once it
+ * carries a reference.
  *
- * The reference is assigned at this point rather than at drafting, so a
- * letter that is abandoned never consumes a number from the registry.
+ * The reference is assigned after printing rather than at drafting, so
+ * a letter that is abandoned never consumes a number from the registry,
+ * and the number recorded is the one that actually went on the page.
  */
 class SecretaryController extends Controller
 {
@@ -28,6 +32,11 @@ class SecretaryController extends Controller
     {
         abort_unless(auth()->user()->can('letter.reference'), 403);
 
+        $filters = [
+            'q'        => trim((string) $request->query('q', '')),
+            'district' => $request->query('district'),
+        ];
+
         $letters = Document::with(['creator', 'signatures.signer', 'inspection.entity'])
             /* appeal_response is kept a distinct type from 'letter' so
                it never confuses Fine::letter()/Inspection::activeLetter()
@@ -35,16 +44,33 @@ class SecretaryController extends Controller
                reference/print/scan/dispatch registry as any other letter. */
             ->whereIn('type', ['letter', 'appeal_response'])
             ->whereIn('status', [Document::APPROVED, Document::ISSUED])
+            ->when($filters['district'], fn ($q, $v) => $q->whereHas(
+                'inspection.entity', fn ($e) => $e->where('district', $v)
+            ))
+            ->when($filters['q'], fn ($q, $v) => $q->where(fn ($w) => $w
+                ->where('reference_number', 'like', "%{$v}%")
+                ->orWhere('title', 'like', "%{$v}%")
+                ->orWhereHas('inspection.entity', fn ($e) => $e
+                    ->where('owner', 'like', "%{$v}%")
+                    ->orWhere('upi', 'like', "%{$v}%"))))
             ->orderByDesc('approved_at')
             ->get();
 
         return view('secretary.desk', [
-            /**'awaiting'  => $letters->whereNull('reference_number'),*/
-            'awaiting' => $letters->filter(fn ($l) => blank($l->reference_number)),
-            'toPrint'   => $letters->filter(fn ($l) => $l->reference_number && ! $l->printed_at),
-            'toScan'    => $letters->filter(fn ($l) => $l->printed_at && ! $l->scan_path),
-            'toDispatch'=> $letters->filter(fn ($l) => $l->scan_path && ! $l->dispatched_at),
-            'issued'    => $letters->whereNotNull('dispatched_at'),
+            'filters' => $filters,
+            'active'  => collect($filters)->filter()->count(),
+            'districts' => Entity::whereNotNull('district')
+                ->distinct()->orderBy('district')->pluck('district'),
+            /* Print, then reference, then sign and stamp off-system, then
+               scan the proof of both back in, then dispatch. Each step
+               gates the next: a letter cannot be referenced before it is
+               printed, and cannot be scanned in before it carries a
+               reference - see assignReference() and markPrinted(). */
+            'toPrint'    => $letters->filter(fn ($l) => blank($l->printed_at)),
+            'awaiting'   => $letters->filter(fn ($l) => $l->printed_at && blank($l->reference_number)),
+            'toScan'     => $letters->filter(fn ($l) => $l->reference_number && ! $l->scan_path),
+            'toDispatch' => $letters->filter(fn ($l) => $l->scan_path && ! $l->dispatched_at),
+            'issued'     => $letters->whereNotNull('dispatched_at'),
             'lastSerial' => $this->previewReference(),
         ]);
     }
@@ -153,6 +179,8 @@ class SecretaryController extends Controller
         abort_unless(in_array($letter->status, [Document::APPROVED, Document::ISSUED], true), 422,
             'A reference is recorded only after the Chief Inspector has signed.');
 
+        abort_unless($letter->printed_at, 422, 'Print the letter before recording its reference.');
+
         abort_if($letter->reference_number, 422, 'This letter already carries a reference.');
 
         $year = now()->format('y');
@@ -228,22 +256,29 @@ class SecretaryController extends Controller
                 : ''));
         
     }
-    /** Record that the letter has been printed for signature and stamping. */
+    /**
+     * Record that the approved letter has been printed.
+     *
+     * The first physical step, now that nothing further happens to it
+     * on screen until a reference is recorded - the registry number
+     * goes on the printed page itself, not before it exists.
+     */
     public function markPrinted(Document $letter)
     {
         abort_unless(auth()->user()->can('letter.print'), 403);
-        abort_unless($letter->reference_number, 422, 'Assign a reference before printing.');
+        abort_if($letter->printed_at, 422, 'This letter is already recorded as printed.');
 
         $letter->forceFill(['printed_at' => now()])->save();
-        $this->log($letter, 'letter.printed', 'Printed for signature and stamping.');
+        $this->log($letter, 'letter.printed', 'Printed.');
 
-        return back()->with('status', 'Recorded as printed.');
+        return back()->with('status', 'Recorded as printed. Record its reference next.');
     }
 
     /** Upload the signed and stamped copy. */
     public function uploadScan(Request $request, Document $letter)
     {
         abort_unless(auth()->user()->can('letter.upload_scan'), 403);
+        abort_unless($letter->reference_number, 422, 'Record the reference before uploading the signed copy.');
 
         $request->validate([
             'scan' => ['required', 'file', 'mimes:pdf,jpeg,jpg,png', 'max:15360'],

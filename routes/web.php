@@ -1,12 +1,14 @@
 <?php
 
 use App\Http\Controllers\AnalysisController;
+use App\Http\Controllers\AppealResponseController;
 use App\Http\Controllers\ArchiveController;
 use App\Http\Controllers\AssignmentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EditorController;
 use App\Http\Controllers\EntityController;
+use App\Http\Controllers\FineAppealController;
 use App\Http\Controllers\FineController;
 use App\Http\Controllers\FineImportController;
 use App\Http\Controllers\FineExportController;
@@ -223,6 +225,20 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::post('/fines/{fine}/confirm', [FineController::class, 'confirm'])->name('fine.confirm');
     Route::post('/fines/{fine}/adjust',  [FineController::class, 'adjust'])->name('fine.adjust');
     Route::post('/fines/{fine}/pay',     [FineController::class, 'pay'])->name('fine.pay');
+
+    /* ---- An owner's appeal against a fine ----
+       Filing is FineAppealController's; answering it is a separate
+       controller once the appeal exists, since that part is scoped to
+       the district's own Director of Inspection, not to whoever may
+       record the appeal in the first place. See both classes' own
+       doc comments and FineAppeal::mayBeDraftedBy(). */
+    Route::get('/fines/{fine}/appeal',   [FineAppealController::class, 'create'])->name('fine.appeal.create');
+    Route::post('/fines/{fine}/appeal',  [FineAppealController::class, 'store'])->name('fine.appeal.store');
+    Route::get('/appeals',                   [FineAppealController::class, 'index'])->name('appeal.index');
+    Route::get('/appeals/{appeal}',          [FineAppealController::class, 'show'])->name('appeal.show');
+    Route::get('/appeals/{appeal}/evidence', [FineAppealController::class, 'evidence'])->name('appeal.evidence');
+    Route::get('/appeals/{appeal}/response',  [AppealResponseController::class, 'create'])->name('appeal.response.create');
+    Route::post('/appeals/{appeal}/response', [AppealResponseController::class, 'store'])->name('appeal.response.store');
 
     /* ---- Loading the paper register ----
        Governed by fine.confirm, which the Secretary and Senior Inspector

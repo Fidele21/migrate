@@ -16,10 +16,6 @@
   </div>
 </div>
 
-@if(session('status'))
-  <div class="flash ok"><strong>Done</strong>{{ session('status') }}</div>
-@endif
-
 <section>
   @if($reports->isEmpty())
     <div class="empty" style="padding:36px">

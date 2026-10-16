@@ -197,9 +197,16 @@ class LetterController extends Controller
         }
 
         abort_unless($letter->isEditable(), 422, 'This letter can no longer be edited.');
-        abort_unless($user->can('update', $letter), 403);
 
-        abort_unless($letter->inspection?->conductedBy($user), 403,
+        /* can('update', $letter) is DocumentPolicy::update()'s own answer
+           to exactly this question, for every kind of letter - the
+           officers who conducted the inspection for an ordinary one, and
+           the district's Director of Inspection alone for an appeal's
+           response, who holds this by being the document's own creator
+           rather than by having conducted an inspection at all. A second,
+           narrower conductedBy()-only check used to stand here as well,
+           and refused the Director a letter they had every right to edit. */
+        abort_unless($user->can('update', $letter), 403,
             'This letter may be changed by an officer who conducted the inspection, '
             . 'or by the reviewer it is currently with.');
     }
@@ -311,8 +318,14 @@ class LetterController extends Controller
            enforcement notice, and serving them as a road closure order
            would put wording on City stationery, over the Chief Inspector's
            name, that nobody at the unit has approved. The refusal names
-           both the letter and the inspection type. */
-        if ($refusal = LetterTemplates::refusalFor($letter)) {
+           both the letter and the inspection type.
+           Unless the officer's own wording already stands on the letter:
+           refusalFor() answers "is there system-assembled content to
+           serve", which is simply the wrong question once a human has
+           written the letter themselves - the case every appeal response
+           is in from the moment it is started, since it has no approved
+           form or standard clauses to fall back on at all. */
+        if (! LetterText::isEdited($letter) && ($refusal = LetterTemplates::refusalFor($letter))) {
             abort(422, $refusal);
         }
 
@@ -375,18 +388,19 @@ class LetterController extends Controller
      * approved form. That is what the reason is for, and why it is asked
      * for rather than offered.
      *
-     * Open to the officers who conducted the inspection, which is the same
-     * authority that lets them draft and edit the letter at all.
-     */
+     * Open to whoever may edit this letter at all - DocumentPolicy::update()
+     * is the one answer to that, for every kind of letter: the officers who
+     * conducted the inspection for an ordinary one, and the district's
+     * Director of Inspection alone for an appeal's response, who conducted
+     * no inspection and holds this by being the document's own creator
+     * instead. A second, narrower check used to ask for conductedBy()
+     * specifically, read as "the same authority that lets them draft and
+     * edit the letter at all" - true until an appeal response's own
+     * authority stopped running through the inspection team at all. */
     public function import(Request $request, Document $letter)
     {
         abort_unless($letter->isEditable(), 422, 'This letter can no longer be changed.');
         abort_unless(auth()->user()->can('update', $letter), 403);
-
-        $inspection = Inspection::find($letter->inspection_id);
-
-        abort_unless($inspection && $inspection->conductedBy(auth()->user()), 403,
-            'A letter may only be imported by an officer who conducted the inspection.');
 
         $data = $request->validate([
             'letter_file'   => ['required', 'file', 'mimes:' . implode(',', LetterFile::ACCEPTS), 'max:20480'],
@@ -413,11 +427,6 @@ class LetterController extends Controller
     {
         abort_unless($letter->isEditable(), 422, 'This letter can no longer be changed.');
         abort_unless(auth()->user()->can('update', $letter), 403);
-
-        $inspection = Inspection::find($letter->inspection_id);
-
-        abort_unless($inspection && $inspection->conductedBy(auth()->user()), 403,
-            'This letter may only be changed by an officer who conducted the inspection.');
 
         LetterFile::discard($letter);
 

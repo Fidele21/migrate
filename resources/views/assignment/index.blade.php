@@ -76,12 +76,6 @@
   </div>
 </form>
 
-@if(session('status'))
-  <div class="note" style="border-left-color:var(--success);background:#E8F5E9">
-    <strong style="color:#2E7D32">Done</strong>{{ session('status') }}
-  </div>
-@endif
-
 @if($rows->isEmpty())
   <div class="empty">
     <b>Nothing here yet</b>

@@ -135,12 +135,6 @@
   </div>
 </div>
 
-@if(session('status'))
-  <div class="note no-print" style="border-left-color:var(--success);background:#E8F5E9">
-    <strong style="color:#2E7D32">Done</strong>{{ session('status') }}
-  </div>
-@endif
-
 {{-- ══════════ Where it stands ══════════ --}}
 @if($letter->isAwaitingReview())
   <div class="note no-print" style="border-left-color:var(--warning);background:#FFF8E5">
