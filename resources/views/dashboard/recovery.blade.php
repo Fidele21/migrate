@@ -217,25 +217,23 @@
       </div>
     </section>
 
-    <section class="card" id="card-time">
-      <div class="card-head">
+    <section class="card card-collapsible" id="card-time">
+      <button type="button" class="chart-hide" id="hide-time" aria-expanded="true" title="Hide this chart">
+        Hide chart
+      </button>
+      <div class="card-head" id="time-head">
         <div>
-          <h3>Collection over time</h3>
+          <h3>Fine over time</h3>
           <div class="desc">Every period on record &mdash; paid vs still owed, not limited by the Time filter above</div>
         </div>
-        <div class="card-head-actions">
-          <div class="seg" id="seg-time">
-            <button type="button" class="seg-item on" data-value="month">Monthly</button>
-            <button type="button" class="seg-item" data-value="year">Yearly</button>
-          </div>
-          <button type="button" class="chart-hide" id="hide-time" aria-expanded="true" title="Hide this chart">
-            Hide chart
-          </button>
+        <div class="seg" id="seg-time">
+          <button type="button" class="seg-item on" data-value="month">Monthly</button>
+          <button type="button" class="seg-item" data-value="year">Yearly</button>
         </div>
       </div>
       <div class="chart-box" id="timeBox">
         <button type="button" class="chart-expand" data-chart="cTime"
-                data-title="Collection over time" aria-label="Full view">&#10530;</button>
+                data-title="Fine over time" aria-label="Full view">&#10530;</button>
         <canvas id="cTime"></canvas>
       </div>
     </section>
@@ -435,16 +433,16 @@
   var card = document.getElementById('card-time');
   var btn  = document.getElementById('hide-time');
   var box  = document.getElementById('timeBox');
-  var seg  = document.getElementById('seg-time');
-  if (!card || !btn || !box) return;
+  var head = document.getElementById('time-head');
+  if (!card || !btn || !box || !head) return;
 
   var KEY = 'recovery.timeChart.hidden';
 
   function apply(hidden) {
     box.hidden = hidden;
-    seg.hidden = hidden;
+    head.hidden = hidden;
     btn.setAttribute('aria-expanded', String(! hidden));
-    btn.textContent = hidden ? 'Show chart' : 'Hide chart';
+    btn.textContent = hidden ? 'Show Fine over time' : 'Hide chart';
     btn.title = hidden ? 'Show this chart' : 'Hide this chart';
     card.classList.toggle('collapsed', hidden);
   }
@@ -607,20 +605,22 @@
   .seg-item:hover{color:var(--primary)}
   .seg-item.on{background:var(--white);color:var(--primary);box-shadow:0 1px 3px rgb(0 0 0 / 12%)}
 
-  /* .seg's own display:flex has the same specificity as the browser's
-     default [hidden] rule and would otherwise win on source order -
-     made explicit here so hiding the time chart actually hides its
-     segmented toggle too, not just the canvas beneath it. */
-  #seg-time[hidden], #timeBox[hidden]{display:none!important}
+  /* #time-head's own display:flex has the same specificity as the
+     browser's default [hidden] rule and would otherwise win on source
+     order - made explicit here so hiding the chart hides its title,
+     description and segmented toggle together with the canvas, down
+     to just the one button. */
+  #time-head[hidden], #timeBox[hidden]{display:none!important}
 
-  .card-head-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}
-  .chart-hide{background:transparent;border:1px solid var(--border);border-radius:5px;
-              padding:7px 12px;font-family:var(--f-head);font-size:10.5px;font-weight:700;
-              letter-spacing:.6px;text-transform:uppercase;color:var(--tertiary);cursor:pointer;
-              transition:all .15s}
+  /* The hide/show button sits above everything else in the card, so
+     it is the one thing still there once the rest is collapsed away. */
+  .card-collapsible{padding-top:46px}
+  .chart-hide{position:absolute;top:14px;right:16px;z-index:5;background:transparent;
+              border:1px solid var(--border);border-radius:5px;padding:7px 12px;
+              font-family:var(--f-head);font-size:10.5px;font-weight:700;letter-spacing:.6px;
+              text-transform:uppercase;color:var(--tertiary);cursor:pointer;transition:all .15s}
   .chart-hide:hover{border-color:var(--primary);color:var(--primary)}
-  #card-time.collapsed{padding-bottom:22px}
-  #card-time.collapsed .card-head{margin-bottom:0}
+  #card-time.collapsed{padding:46px 24px 16px}
 
   .mini{font-size:11.5px;color:var(--tertiary)}
 </style>
