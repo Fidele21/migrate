@@ -139,12 +139,16 @@
        amber is early and still fine, red is the one that needs a visit.
        Each opens the Fine Register already scoped to exactly the rows
        it totals - see DashboardController::recovery()'s $cardLink. --}}
+  @php
+    $pct = fn ($n) => number_format((float) $n, 2) . '%';
+  @endphp
+
   <div class="recovery-stats">
     <a href="{{ $links['recoverable'] }}" class="stat-card base">
       <div class="stat-ic">&#8721;</div>
       <div class="stat-body">
         <span>Total Fine</span>
-        <b>{{ $money($stats['total']) }}</b>
+        <div class="stat-figure"><b>{{ $money($stats['total']) }}</b></div>
         <em>RWF &middot; {{ $stats['count'] }} confirmed {{ Str::plural('fine', $stats['count']) }}</em>
       </div>
     </a>
@@ -153,8 +157,8 @@
       <div class="stat-ic">&#10003;</div>
       <div class="stat-body">
         <span>Total paid fine</span>
-        <b>{{ $money($stats['paid']) }}</b>
-        <em>RWF &middot; {{ $stats['paidPct'] }}% of total &middot; {{ $stats['paidCount'] }} settled in full</em>
+        <div class="stat-figure"><b>{{ $money($stats['paid']) }}</b><i class="stat-pct">{{ $pct($stats['paidPct']) }}</i></div>
+        <em>RWF &middot; {{ $stats['paidCount'] }} settled in full</em>
       </div>
     </a>
 
@@ -162,8 +166,8 @@
       <div class="stat-ic">&#8776;</div>
       <div class="stat-body">
         <span>Total unpaid fine</span>
-        <b>{{ $money($stats['unpaid']) }}</b>
-        <em>RWF &middot; {{ $stats['unpaidPct'] }}% of total &middot; pending + overdue</em>
+        <div class="stat-figure"><b>{{ $money($stats['unpaid']) }}</b><i class="stat-pct">{{ $pct($stats['unpaidPct']) }}</i></div>
+        <em>RWF still owed &middot; pending + overdue</em>
       </div>
     </a>
 
@@ -171,8 +175,8 @@
       <div class="stat-ic">&#9201;</div>
       <div class="stat-body">
         <span>Pending &mdash; not overdue</span>
-        <b>{{ $money($stats['pending']) }}</b>
-        <em>RWF &middot; {{ $stats['pendingPct'] }}% of total &middot; {{ $stats['pendingCount'] }} {{ Str::plural('fine', $stats['pendingCount']) }}</em>
+        <div class="stat-figure"><b>{{ $money($stats['pending']) }}</b><i class="stat-pct">{{ $pct($stats['pendingPct']) }}</i></div>
+        <em>RWF &middot; {{ $stats['pendingCount'] }} {{ Str::plural('fine', $stats['pendingCount']) }}</em>
       </div>
     </a>
 
@@ -180,8 +184,8 @@
       <div class="stat-ic">&#9888;</div>
       <div class="stat-body">
         <span>Overdue</span>
-        <b>{{ $money($stats['overdue']) }}</b>
-        <em>RWF &middot; {{ $stats['overduePct'] }}% of total &middot; {{ $stats['overdueCount'] }} {{ Str::plural('fine', $stats['overdueCount']) }}</em>
+        <div class="stat-figure"><b>{{ $money($stats['overdue']) }}</b><i class="stat-pct">{{ $pct($stats['overduePct']) }}</i></div>
+        <em>RWF &middot; {{ $stats['overdueCount'] }} {{ Str::plural('fine', $stats['overdueCount']) }}</em>
       </div>
     </a>
 
@@ -189,8 +193,8 @@
       <div class="stat-ic">&#9680;</div>
       <div class="stat-body">
         <span>Part paid</span>
-        <b>{{ $money($stats['partPaid']) }}</b>
-        <em>RWF still owed &middot; {{ $stats['partPaidPct'] }}% of total &middot; {{ $stats['partPaidCount'] }} {{ Str::plural('fine', $stats['partPaidCount']) }}</em>
+        <div class="stat-figure"><b>{{ $money($stats['partPaid']) }}</b><i class="stat-pct">{{ $pct($stats['partPaidPct']) }}</i></div>
+        <em>RWF still owed &middot; {{ $stats['partPaidCount'] }} {{ Str::plural('fine', $stats['partPaidCount']) }}</em>
       </div>
     </a>
   </div>
@@ -523,6 +527,22 @@
     homeNext   = canvas.nextSibling;
 
     title.textContent = btn.dataset.title || '';
+
+    /* The modal body is always given an explicit size (Chart.js has
+       nothing to size a maintainAspectRatio:false canvas against
+       otherwise) - tall enough for every row a location chart holds,
+       or wide enough for every bar a many-year time chart holds, so
+       nothing is thinned out or quietly clipped. The card around it
+       scrolls once that exceeds the window. */
+    var n = (chart.data.labels || []).length;
+    if (key === 'cLocation') {
+      body.style.height   = Math.max(420, n * 30 + 80) + 'px';
+      body.style.minWidth = '';
+    } else {
+      body.style.height   = '480px';
+      body.style.minWidth = Math.max(640, n * 46) + 'px';
+    }
+
     body.appendChild(canvas);
     modal.classList.add('on');
     document.documentElement.style.overflow = 'hidden';
@@ -544,6 +564,8 @@
     else homeParent.appendChild(openCanvas);
     modal.classList.remove('on');
     document.documentElement.style.overflow = '';
+    body.style.height = '';
+    body.style.minWidth = '';
     resizeOpenChart();
     openCanvas = null;
     openKey = null;
@@ -592,15 +614,21 @@
   .chart-modal{display:none;position:fixed;inset:0;z-index:600;background:rgba(20,24,28,.6);
                padding:5vh 4vw}
   .chart-modal.on{display:flex;align-items:center;justify-content:center}
-  .chart-modal-card{background:var(--white);width:100%;max-width:1040px;height:80vh;
-                     display:flex;flex-direction:column;box-shadow:var(--shadow)}
-  .chart-modal-head{display:flex;align-items:center;justify-content:space-between;gap:14px;
-                     padding:16px 22px;border-bottom:1px solid var(--border)}
+  /* max-height + its own scroll, not a fixed height - a chart with
+     many categories (35 sectors, several years of months) is let to
+     be its full, legible size and the FRAME scrolls around it, rather
+     than every chart being squeezed to fit one fixed box regardless
+     of how much it actually holds. */
+  .chart-modal-card{background:var(--white);width:100%;max-width:1200px;max-height:88vh;
+                     display:flex;flex-direction:column;overflow:auto;box-shadow:var(--shadow)}
+  .chart-modal-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;
+                     justify-content:space-between;gap:14px;padding:16px 22px;
+                     background:var(--white);border-bottom:1px solid var(--border)}
   .chart-modal-head span{font-family:var(--f-head);font-size:16px;font-weight:700;color:var(--ink)}
   .chart-modal-head button{border:0;background:none;font-size:26px;line-height:1;
                             color:var(--tertiary);cursor:pointer;padding:0 4px}
   .chart-modal-head button:hover{color:var(--danger)}
-  .chart-modal-body{flex:1;position:relative;padding:22px;min-height:0}
+  .chart-modal-body{position:relative;padding:22px;flex-shrink:0}
   .chart-modal-body canvas{max-height:100%}
 
   @media print{.fbar,.chart-expand,.chart-modal{display:none!important}}
@@ -612,34 +640,42 @@
      total nobody disputes, what is resolved, a subtotal, what is
      early, what needs a visit. Each colour appears exactly once, so
      a colour never has to be read against a second card wearing it. ═══════ */
-  .recovery-stats{display:flex;flex-direction:column;gap:12px}
-  .stat-card{position:relative;display:flex;align-items:flex-start;gap:14px;
-             background:var(--white);box-shadow:var(--shadow-sm);padding:17px 20px;
+  .recovery-stats{display:flex;flex-direction:column;gap:9px}
+  .stat-card{position:relative;display:flex;align-items:flex-start;gap:12px;
+             background:var(--white);box-shadow:var(--shadow-sm);padding:12px 16px;
              border-top:3px solid var(--border);transition:all .2s;
              text-decoration:none;color:inherit;cursor:pointer}
   .stat-card:hover{box-shadow:var(--shadow);transform:translateY(-1px)}
   .stat-card:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
-  .stat-ic{flex-shrink:0;width:34px;height:34px;display:flex;align-items:center;justify-content:center;
-           border-radius:50%;font-size:15px;line-height:1;background:var(--canvas);color:var(--tertiary)}
+  .stat-ic{flex-shrink:0;width:28px;height:28px;display:flex;align-items:center;justify-content:center;
+           border-radius:50%;font-size:13px;line-height:1;background:var(--canvas);color:var(--tertiary)}
   .stat-body{flex:1;min-width:0}
   .stat-card.base{border-top-color:var(--primary)}
   .stat-card.base .stat-ic{background:rgba(52,168,219,.12);color:var(--primary)}
   .stat-card.good{border-top-color:var(--success)}
   .stat-card.good .stat-ic{background:rgba(76,175,80,.12);color:var(--success)}
+  .stat-card.good .stat-pct{color:var(--success)}
   .stat-card.neutral{border-top-color:var(--tertiary)}
   .stat-card.neutral .stat-ic{background:rgba(205,184,150,.22);color:#8a7a5c}
+  .stat-card.neutral .stat-pct{color:#8a7a5c}
   .stat-card.warn{border-top-color:var(--warning)}
   .stat-card.warn .stat-ic{background:rgba(243,156,18,.14);color:var(--warning)}
+  .stat-card.warn .stat-pct{color:var(--warning)}
   .stat-card.poor{border-top-color:var(--danger)}
   .stat-card.poor .stat-ic{background:rgba(231,76,60,.12);color:var(--danger)}
+  .stat-card.poor .stat-pct{color:var(--danger)}
   .stat-card.info{border-top-color:var(--secondary)}
   .stat-card.info .stat-ic{background:rgba(255,235,59,.25);color:#8a7a1f}
+  .stat-card.info .stat-pct{color:#8a7a1f}
 
-  .stat-card span{display:block;font-family:var(--f-head);font-size:10.5px;letter-spacing:.8px;
+  .stat-card span{display:block;font-family:var(--f-head);font-size:10px;letter-spacing:.8px;
                   text-transform:uppercase;color:var(--tertiary);font-weight:600}
-  .stat-card b{display:block;font-family:var(--f-head);font-size:25px;font-weight:800;color:var(--ink);
-               margin-top:4px;line-height:1.15;font-variant-numeric:tabular-nums}
-  .stat-card em{font-style:normal;font-size:11.5px;color:var(--body-text);display:block;margin-top:2px}
+  .stat-figure{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;margin-top:3px}
+  .stat-card b{font-family:var(--f-head);font-size:22px;font-weight:800;color:var(--ink);
+               line-height:1.15;font-variant-numeric:tabular-nums}
+  .stat-pct{font-style:normal;font-family:var(--f-head);font-size:17px;font-weight:800;
+            font-variant-numeric:tabular-nums}
+  .stat-card em{font-style:normal;font-size:11px;color:var(--body-text);display:block;margin-top:1px}
 
   .recovery-charts{display:flex;flex-direction:column;gap:18px}
 

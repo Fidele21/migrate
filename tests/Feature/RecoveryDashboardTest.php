@@ -177,6 +177,37 @@ class RecoveryDashboardTest extends TestCase
             'a month with nothing confirmed is zero, not absent');
     }
 
+    /**
+     * The yearly chart is zero-filled the same way the monthly one is
+     * - every year from 2022 to the current one gets a bar, whether or
+     * not it has a confirmed fine yet, so the current year is never
+     * simply missing from the trend for having nothing confirmed so far.
+     */
+    public function test_the_yearly_trend_includes_every_year_even_with_nothing_confirmed_yet(): void
+    {
+        $fine = $this->fine(Fine::CONFIRMED, 'Kicukiro', 1500000);
+        $fine->forceFill(['confirmed_at' => '2022-06-01'])->save();
+
+        $html = $this->actingAs($this->recoveryOfficer())
+            ->get(route('dashboard'))->assertOk()->getContent();
+
+        preg_match('/var yearly\s*=\s*(\[.*?\]);/s', $html, $m);
+        $this->assertNotEmpty($m, 'yearly data was not found in the page');
+        $yearly = json_decode($m[1], true);
+
+        $labels = array_column($yearly, 'label');
+        $this->assertContains('2022', $labels);
+        $this->assertContains((string) now()->year, $labels,
+            'the current year must appear even with nothing confirmed in it yet');
+
+        $currentYearRow = $yearly[array_search((string) now()->year, $labels, true)];
+        $this->assertEquals(0, $currentYearRow['collected']);
+        $this->assertEquals(0, $currentYearRow['unpaid']);
+
+        $this->assertSame($labels, array_values(array_unique($labels)),
+            'each year appears exactly once');
+    }
+
     /** Each stat card opens the Fine Register already scoped to the rows it totals. */
     public function test_each_stat_card_links_to_its_own_scope_in_the_register(): void
     {

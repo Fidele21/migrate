@@ -564,7 +564,7 @@ class DashboardController extends Controller
         $partPaidFines = $base->where('status', Fine::PART_PAID);
         $partPaidSum   = (float) $partPaidFines->sum(fn ($f) => $f->outstanding());
 
-        $pct = fn ($n) => $totalFine > 0 ? round(100 * $n / $totalFine) : 0;
+        $pct = fn ($n) => $totalFine > 0 ? round(100 * $n / $totalFine, 2) : 0;
 
         /* Both charts carry collected AND unpaid side by side, not
            collected alone - a district that has collected a lot can
@@ -648,19 +648,27 @@ class DashboardController extends Controller
             ))
             ->sortKeys()->values();
 
-        $yearly = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y'))
-            ->map(fn ($g, $k) => [
-                'label'     => $k,
+        $yearlyTotals = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y'))
+            ->map(fn ($g) => [
                 'collected' => (float) $g->sum('amount_paid'),
                 'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
-            ])
-            ->sortKeys()->values();
+            ]);
 
         /* 2022 is as far back as this register's own records are
            expected to reach - the picker offers every year since,
            newest first, whether or not that year happens to hold a
-           confirmed fine yet. */
+           confirmed fine yet. The yearly chart itself reads the same
+           range in the other direction, oldest first, and zero-filled
+           the same way the monthly one is - a year that has nothing
+           confirmed yet is a bar reading zero, not a year silently
+           missing from the trend. */
         $yearOptions = range((int) now()->format('Y'), 2022);
+
+        $yearly = collect($yearOptions)->sort()->values()
+            ->map(fn ($y) => array_merge(
+                ['label' => (string) $y],
+                $yearlyTotals->get($y, ['collected' => 0.0, 'unpaid' => 0.0])
+            ));
 
         $monthlyByYear = collect($yearOptions)->mapWithKeys(function ($year) use ($monthlyRaw) {
             $months = [];
