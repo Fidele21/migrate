@@ -191,7 +191,7 @@
       <div class="card-head">
         <div>
           <h3>Collection by location</h3>
-          <div class="desc">Ranked highest to lowest &middot; darker bar means more RWF collected</div>
+          <div class="desc">Paid vs still owed, ranked highest total first</div>
         </div>
         <div class="seg" id="seg-location">
           <button type="button" class="seg-item on" data-value="district">District</button>
@@ -209,7 +209,7 @@
       <div class="card-head">
         <div>
           <h3>Collection over time</h3>
-          <div class="desc">RWF received, trended by month or by year</div>
+          <div class="desc">Fines confirmed each period &mdash; paid vs still owed</div>
         </div>
         <div class="seg" id="seg-time">
           <button type="button" class="seg-item on" data-value="month">Monthly</button>
@@ -284,7 +284,9 @@
 
   /* Clicking a bar opens the Fine Register already scoped to it - the
      link is built server-side so the rest of the dashboard's own scope
-     (district/sector/time/status) rides along unchanged. */
+     (district/sector/time/status) rides along unchanged. Both series
+     share one category axis, so either segment of a stack resolves to
+     the same location/period. */
   function clickThrough(chart, urls) {
     return function (evt) {
       var hit = chart.getElementsAtEventForMode(evt, 'nearest', { intersect: true }, true);
@@ -292,28 +294,14 @@
     };
   }
 
-  /* ---- A one-hue sequential ramp: magnitude is the job here, not
-     identity, so every bar stays the same blue family and only its
-     depth changes - the darkest bar is simply the one that collected
-     the most, read at a glance without a legend. ---- */
-  function hexToRgb(h) {
-    var n = parseInt(h.replace('#', ''), 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  }
-  function mix(a, b, t) {
-    return a.map(function (v, i) { return Math.round(v + (b[i] - v) * t); });
-  }
-  function rgbToHex(rgb) {
-    return '#' + rgb.map(function (v) { return v.toString(16).padStart(2, '0'); }).join('');
-  }
-  var SEQ_LIGHT = hexToRgb('#CDE8F7');
-  var SEQ_DARK  = hexToRgb('#145A86');
-  function seqColor(t) { return rgbToHex(mix(SEQ_LIGHT, SEQ_DARK, Math.max(0, Math.min(1, t)))); }
-
-  function seqColors(rows) {
-    var max = Math.max.apply(null, rows.map(function (r) { return r.collected; }).concat([0])) || 1;
-    return rows.map(function (r) { return seqColor(r.collected / max); });
-  }
+  /* Two series, one job each: Collected is resolved, Unpaid is still
+     owed - the same pairing the stat cards use, so a colour never
+     means something different from one part of the dashboard to
+     another. A stacked bar's two segments sum to the period or
+     location's own confirmed total, so the part-to-whole reads
+     directly off the bar. */
+  var PAID_COLOR   = C.success;
+  var UNPAID_COLOR = C.warning;
 
   /* ---- Collection by location: one canvas, the active segment swapped in ---- */
   var locEl = document.getElementById('cLocation');
@@ -325,29 +313,32 @@
       type: 'bar',
       data: {
         labels: locSets.district.map(function (r) { return r.label; }),
-        datasets: [{ label: 'RWF collected', data: locSets.district.map(function (r) { return r.collected; }),
-                     backgroundColor: seqColors(locSets.district), borderRadius: 3,
-                     maxBarThickness: 30, barPercentage: 0.78 }]
+        datasets: [
+          { label: 'Collected', data: locSets.district.map(function (r) { return r.collected; }),
+            backgroundColor: PAID_COLOR, stack: 'total', maxBarThickness: 26, barPercentage: 0.78 },
+          { label: 'Unpaid', data: locSets.district.map(function (r) { return r.unpaid; }),
+            backgroundColor: UNPAID_COLOR, stack: 'total', maxBarThickness: 26, barPercentage: 0.78 }
+        ]
       },
       options: {
         indexAxis: 'y', maintainAspectRatio: false,
         animation: { duration: 600, easing: 'easeOutQuart' },
         plugins: {
-          legend: { display: false },
+          legend: { position: 'bottom' },
           tooltip: { callbacks: {
-            label: function (ctx) { return ' RWF ' + Math.round(ctx.parsed.x).toLocaleString('en-US') + ' collected'; },
+            label: function (ctx) { return ' ' + ctx.dataset.label + ': RWF ' + Math.round(ctx.parsed.x).toLocaleString('en-US'); },
             afterLabel: function (ctx) {
               var rows = locSets[document.querySelector('#seg-location .seg-item.on').dataset.value];
               var r = rows[ctx.dataIndex];
-              return r.count + ' ' + (r.count === 1 ? 'fine' : 'fines');
+              return r.count + ' ' + (r.count === 1 ? 'fine' : 'fines') + ' in total';
             },
             footer: function () { return 'Click to open in the Fine Register'; }
           } }
         },
         scales: {
-          x: { beginAtZero: true, grid: { color: C.grid },
+          x: { stacked: true, beginAtZero: true, grid: { color: C.grid },
                ticks: { callback: function (v) { return (v / 1000) + 'k'; } } },
-          y: { grid: { display: false } }
+          y: { stacked: true, grid: { display: false } }
         }
       }
     });
@@ -362,47 +353,44 @@
         var rows = locSets[btn.dataset.value];
         locChart.data.labels = rows.map(function (r) { return r.label; });
         locChart.data.datasets[0].data = rows.map(function (r) { return r.collected; });
-        locChart.data.datasets[0].backgroundColor = seqColors(rows);
+        locChart.data.datasets[1].data = rows.map(function (r) { return r.unpaid; });
         locChart.update();
         locEl.onclick = clickThrough(locChart, locUrls[btn.dataset.value]);
       });
     });
   }
 
-  /* ---- Collection over time: a trend is a line, not discrete bars -
-     the shape of the climb matters more than any one bucket. ---- */
+  /* ---- Collection over time: the same stacked story, one bar per
+     month or year rather than per location - each bar is everything
+     confirmed that period, split by what has since been paid. ---- */
   var timeEl = document.getElementById('cTime');
   if (timeEl) {
     var timeSets = { month: monthly, year: yearly };
 
-    var grad = timeEl.getContext('2d').createLinearGradient(0, 0, 0, timeEl.parentElement.clientHeight || 240);
-    grad.addColorStop(0, 'rgba(52,168,219,.32)');
-    grad.addColorStop(1, 'rgba(52,168,219,.02)');
-
     var timeChart = new Chart(timeEl, {
-      type: 'line',
+      type: 'bar',
       data: {
         labels: timeSets.month.map(function (r) { return r.label; }),
-        datasets: [{
-          label: 'RWF collected', data: timeSets.month.map(function (r) { return r.total; }),
-          borderColor: C.primary, backgroundColor: grad, fill: true,
-          tension: .35, borderWidth: 2.5, pointRadius: 4, pointBackgroundColor: '#fff',
-          pointBorderColor: C.primary, pointBorderWidth: 2, pointHoverRadius: 6
-        }]
+        datasets: [
+          { label: 'Collected', data: timeSets.month.map(function (r) { return r.collected; }),
+            backgroundColor: PAID_COLOR, stack: 'total', maxBarThickness: 40, borderRadius: 2 },
+          { label: 'Unpaid', data: timeSets.month.map(function (r) { return r.unpaid; }),
+            backgroundColor: UNPAID_COLOR, stack: 'total', maxBarThickness: 40, borderRadius: 2 }
+        ]
       },
       options: {
         maintainAspectRatio: false,
         animation: { duration: 600, easing: 'easeOutQuart' },
         plugins: {
-          legend: { display: false },
+          legend: { position: 'bottom' },
           tooltip: { callbacks: {
-            label: function (ctx) { return ' RWF ' + Math.round(ctx.parsed.y).toLocaleString('en-US') + ' collected'; }
+            label: function (ctx) { return ' ' + ctx.dataset.label + ': RWF ' + Math.round(ctx.parsed.y).toLocaleString('en-US'); }
           } }
         },
         scales: {
-          y: { beginAtZero: true, grid: { color: C.grid },
+          y: { stacked: true, beginAtZero: true, grid: { color: C.grid },
                ticks: { callback: function (v) { return (v / 1000) + 'k'; } } },
-          x: { grid: { display: false } }
+          x: { stacked: true, grid: { display: false } }
         }
       }
     });
@@ -414,7 +402,8 @@
         btn.classList.add('on');
         var rows = timeSets[btn.dataset.value];
         timeChart.data.labels = rows.map(function (r) { return r.label; });
-        timeChart.data.datasets[0].data = rows.map(function (r) { return r.total; });
+        timeChart.data.datasets[0].data = rows.map(function (r) { return r.collected; });
+        timeChart.data.datasets[1].data = rows.map(function (r) { return r.unpaid; });
         timeChart.update();
       });
     });

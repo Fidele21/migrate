@@ -118,11 +118,15 @@ class RecoveryDashboardTest extends TestCase
             ->assertSee('IDMS Fine recovery');
     }
 
-    /** A payment against a confirmed fine shows up in the collection trend. */
-    public function test_a_payment_appears_in_the_collection_trend(): void
+    /**
+     * The collection trend buckets by when a fine was confirmed, not
+     * when it happened to be paid - paid and unpaid are two outcomes
+     * of the same cohort, not two series pulled from different dates.
+     */
+    public function test_a_confirmed_fine_splits_into_collected_and_unpaid_in_the_trend(): void
     {
         $fine = $this->fine(Fine::PART_PAID, 'Kicukiro', 5000000);
-        $fine->forceFill(['amount_paid' => 2000000])->save();
+        $fine->forceFill(['amount_paid' => 2000000, 'confirmed_at' => now()])->save();
 
         DB::table('fine_payments')->insert([
             'fine_id'     => $fine->id,
@@ -132,9 +136,15 @@ class RecoveryDashboardTest extends TestCase
             'created_at'  => now(),
         ]);
 
-        $this->actingAs($this->recoveryOfficer())
-            ->get(route('dashboard'))
-            ->assertOk();
+        $html = $this->actingAs($this->recoveryOfficer())
+            ->get(route('dashboard'))->assertOk()->getContent();
+
+        preg_match('/var monthly\s*=\s*(\[.*?\]);/s', $html, $m);
+        $this->assertNotEmpty($m, 'monthly data was not found in the page');
+        $monthly = json_decode($m[1], true);
+
+        $this->assertEquals(2000000, $monthly[0]['collected']);
+        $this->assertEquals(3000000, $monthly[0]['unpaid']);
     }
 
     /** Each stat card opens the Fine Register already scoped to the rows it totals. */

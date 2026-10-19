@@ -563,38 +563,55 @@ class DashboardController extends Controller
 
         $pct = fn ($n) => $totalFine > 0 ? round(100 * $n / $totalFine) : 0;
 
-        /* Ranked highest first, not alphabetically - a magnitude chart
-           reads as a ranking, and the bar colour (see recovery.blade.php)
-           deepens with the rank, so the order the rows arrive in is the
-           order the colour ramp assumes. */
+        /* Both charts carry collected AND unpaid side by side, not
+           collected alone - a district that has collected a lot can
+           still be owed more than one that has collected little, and a
+           bar showing only one half of that invites the wrong read.
+           Ranked by the total a location is confirmed for (collected
+           plus unpaid), highest first, so the stack reads as a ranking. */
         $byDistrict = $base->groupBy(fn ($f) => $f->entity->district ?? '—')
-            ->map(fn ($g, $k) => ['label' => $k, 'collected' => (float) $g->sum('amount_paid'), 'count' => $g->count()])
-            ->sortByDesc('collected')->values();
+            ->map(fn ($g, $k) => [
+                'label'     => $k,
+                'collected' => (float) $g->sum('amount_paid'),
+                'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
+                'count'     => $g->count(),
+            ])
+            ->sortByDesc(fn ($r) => $r['collected'] + $r['unpaid'])->values();
 
         $bySector = $base->filter(fn ($f) => $f->entity?->sector)
             ->groupBy(fn ($f) => $f->entity->sector)
-            ->map(fn ($g, $k) => ['label' => $k, 'collected' => (float) $g->sum('amount_paid'), 'count' => $g->count()])
-            ->sortByDesc('collected')->values();
+            ->map(fn ($g, $k) => [
+                'label'     => $k,
+                'collected' => (float) $g->sum('amount_paid'),
+                'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
+                'count'     => $g->count(),
+            ])
+            ->sortByDesc(fn ($r) => $r['collected'] + $r['unpaid'])->values();
 
-        /* Pure PHP bucketing - DATE_FORMAT() is MySQL-only and breaks
-           the SQLite-backed test suite, see InspectionStats::monthlyTrend(). */
-        $fineIds = $base->pluck('id')->all();
+        /* The time axis is when a fine was confirmed - when it became a
+           debt - not when it happened to be paid, so "collected" and
+           "unpaid" read as the two outcomes of the SAME cohort rather
+           than two unrelated series pulled from different date fields.
+           Pure PHP bucketing throughout - DATE_FORMAT() is MySQL-only
+           and breaks the SQLite-backed test suite, see
+           InspectionStats::monthlyTrend(). */
+        $confirmed = $base->filter(fn ($f) => $f->confirmed_at);
 
-        $payments = Schema::hasTable('fine_payments') && count($fineIds)
-            ? DB::table('fine_payments')->whereIn('fine_id', $fineIds)->get(['amount', 'paid_on'])
-            : collect();
+        $monthly = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y-m'))
+            ->map(fn ($g, $k) => [
+                'label'     => Carbon::createFromFormat('Y-m', $k)->format('M Y'),
+                'collected' => (float) $g->sum('amount_paid'),
+                'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
+            ])
+            ->sortKeys()->values();
 
-        $monthly = $payments->groupBy(fn ($p) => substr((string) $p->paid_on, 0, 7))
-            ->map(fn ($g) => (float) $g->sum('amount'))
-            ->sortKeys()
-            ->map(fn ($total, $key) => ['label' => Carbon::createFromFormat('Y-m', $key)->format('M Y'), 'total' => $total])
-            ->values();
-
-        $yearly = $payments->groupBy(fn ($p) => substr((string) $p->paid_on, 0, 4))
-            ->map(fn ($g) => (float) $g->sum('amount'))
-            ->sortKeys()
-            ->map(fn ($total, $key) => ['label' => $key, 'total' => $total])
-            ->values();
+        $yearly = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y'))
+            ->map(fn ($g, $k) => [
+                'label'     => $k,
+                'collected' => (float) $g->sum('amount_paid'),
+                'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
+            ])
+            ->sortKeys()->values();
 
         /* A figure nobody can open is a figure nobody can act on - each
            card names the Fine Register's own scope/status for exactly
