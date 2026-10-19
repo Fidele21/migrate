@@ -14,7 +14,7 @@ class User extends Authenticatable
     use HasFactory, Notifiable, HasRoles;
 
     protected $fillable = [
-        'name', 'email', 'password', 'district_id',
+        'name', 'email', 'password', 'district_id', 'sector',
         'employee_number', 'phone', 'is_active', 'must_change_password', 'position',
     ];
 
@@ -76,6 +76,18 @@ class User extends Authenticatable
             return false;
         }
         return $this->isCityWide() || $this->district_id === $districtId;
+    }
+
+    /**
+     * A sector-bound account - a Sector Revenue Officer or a Hygiene
+     * and Sanitation Officer - narrower still than a district-bound
+     * one. district_id is still set for these roles (a sector lives
+     * within a district), so this is an extra narrowing on top of
+     * coversDistrict(), not an alternative to it.
+     */
+    public function isSectorBound(): bool
+    {
+        return ! $this->isCityWide() && filled($this->sector);
     }
 
     /**

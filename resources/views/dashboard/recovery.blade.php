@@ -33,9 +33,11 @@
 <form method="get" class="fbar" id="fpanel"
       data-sector="{{ $filters['sector'] ?? '' }}" data-cell="{{ $filters['cell'] ?? '' }}">
   <div class="fb-id">
-    
+    <span class="fb-crumb">{{ $role }}</span>
     <span class="fb-name">IDMS Fine recovery</span>
-    
+    <span class="fb-scope">
+      {{ $district ?: 'All districts' }}@if($sector) &middot; {{ $sector }}@endif
+    </span>
   </div>
 
   <div class="fb-fields">
@@ -56,7 +58,18 @@
 
     <div class="fb-group">
       <label for="sector">Sector</label>
-      <select name="sector" id="sector"><option value="">All sectors</option></select>
+      {{-- A Sector Revenue Officer's own sector, same lock the
+           District field already uses for a district-bound account -
+           the cascading script still rebuilds this list on load, but
+           data-sector (see the form tag above) keeps this one option
+           selected, and disabled keeps it the only one that can be. --}}
+      <select name="sector" id="sector" {{ $sectorLocked ? 'disabled' : '' }}>
+        @if($sectorLocked)
+          <option>{{ $sector }}</option>
+        @else
+          <option value="">All sectors</option>
+        @endif
+      </select>
     </div>
 
     <div class="fb-group">

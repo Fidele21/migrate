@@ -35,7 +35,12 @@ class DashboardController extends Controller
 
         return match ($role) {
             'Secretary'        => $this->secretary($user),
-            'Recovery Officer' => $this->recovery($user),
+            // The same desk, narrowed by what the account itself is
+            // bound to - city-wide, one district, or one sector. See
+            // recovery()'s own $district/$sector resolution.
+            'Recovery Officer',
+            'District Revenue Officer',
+            'Sector Revenue Officer'  => $this->recovery($user, $role),
             'Administrator'    => $this->administrator($user),
             // The Mayors and the DEA oversee rather than inspect, so they
             // read the same dashboard as the officers they oversee: the
@@ -52,6 +57,13 @@ class DashboardController extends Controller
             'Lord Mayor',
             'Vice Mayor',
             'DEA'              => $this->executive($user, $role),
+
+            // Field work, the same as an Inspector - bound to one
+            // sector instead of one district. Named explicitly rather
+            // than left to fall through default, so a role meant for
+            // one sector is never silently treated as a plain Inspector.
+            'Hygiene and Sanitation Officer' => $this->inspector($user, $role),
+
             default            => $this->inspector($user, $role),
         };
     }
@@ -506,15 +518,21 @@ class DashboardController extends Controller
     /* ==============================================================
        Recovery Officer — money, nothing else
        ============================================================== */
-    private function recovery(User $user)
+    private function recovery(User $user, string $role)
     {
         if (! Schema::hasTable('fines')) {
-            return view('dashboard.recovery', ['role' => 'Recovery Officer', 'empty' => true]);
+            return view('dashboard.recovery', ['role' => $role, 'empty' => true]);
         }
 
         $request = request();
 
         $district = $user->isCityWide() ? $request->query('district') : $user->district?->name;
+
+        /* A Sector Revenue Officer is locked to their own sector the
+           same way a district-bound account is locked to its district
+           - whatever the URL says. Everyone else still chooses one
+           through the filter bar, within whichever district applies. */
+        $sector = $user->isSectorBound() ? $user->sector : $request->query('sector');
 
         /* FiscalPeriod::resolve() only knows its own named presets - a
            custom range is carried as its own from/to query pair rather
@@ -532,7 +550,7 @@ class DashboardController extends Controller
 
         $filters = array_filter([
             'district' => $district,
-            'sector'   => $request->query('sector'),
+            'sector'   => $sector,
             'cell'     => $request->query('cell'),
             'from'     => $from?->toDateString(),
             'to'       => $to?->toDateString(),
@@ -702,14 +720,16 @@ class DashboardController extends Controller
         ));
 
         return view('dashboard.recovery', [
-            'role'     => 'Recovery Officer',
-            'empty'    => false,
-            'cityWide' => $user->isCityWide(),
-            'district' => $district,
+            'role'         => $role,
+            'empty'        => false,
+            'cityWide'     => $user->isCityWide(),
+            'sectorLocked' => $user->isSectorBound(),
+            'district'     => $district,
+            'sector'       => $sector,
 
             'filters' => [
                 'district' => $district,
-                'sector'   => $request->query('sector'),
+                'sector'   => $sector,
                 'cell'     => $request->query('cell'),
                 'status'   => $status,
                 'period'   => $request->query('period'),

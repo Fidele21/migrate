@@ -30,7 +30,11 @@ use Spatie\Permission\PermissionRegistrar;
  * SUPPORTING ROLES (outside the approval chain):
  *   Secretary                letter reference, printing, stamping, scan
  *                            upload and dispatch to the premises owner
- *   Recovery Officer         records settlement of fines
+ *   Recovery Officer         records settlement of fines, city-wide
+ *   District Revenue Officer the same, bound to one district
+ *   Sector Revenue Officer   the same, bound to one sector
+ *   Hygiene and Sanitation   field inspection work, the same as an
+ *     Officer                  Inspector, bound to one sector
  *   Administrator            accounts and system configuration only,
  *                            and can never sign or verify a document
  *
@@ -141,6 +145,16 @@ class RolePermissionSeeder extends Seeder
            step with no single owner. */
         $oversight = array_values(array_diff($chief, ['document.approve']));
 
+        /* What a Recovery Officer, and its district- and sector-bound
+           counterparts, may do - collect what is owed and nothing else.
+           The three share this one list; only their geographic reach
+           differs, held on the account rather than the permission. */
+        $revenue = [
+            'inspection.view.all', 'entity.search',
+            'fine.view', 'fine.payment.update',
+            'export.excel', 'export.pdf',
+        ];
+
         $roles = [
 
             'Inspector' => $field,
@@ -198,11 +212,18 @@ class RolePermissionSeeder extends Seeder
                 'fine.appeal.record',
             ],
 
-            'Recovery Officer' => [
-                'inspection.view.all', 'entity.search',
-                'fine.view', 'fine.payment.update',
-                'export.excel', 'export.pdf',
-            ],
+            /* Collects what is owed, nothing more - the only difference
+               between the three is how much of the city they collect
+               it across, decided by district_id/sector on the account
+               itself (see User::isSectorBound()), not by a permission. */
+            'Recovery Officer'         => $revenue,
+            'District Revenue Officer' => $revenue,
+            'Sector Revenue Officer'   => $revenue,
+
+            /* Field inspection work, the same as an Inspector - bound to
+               one sector instead of one district, the same way a Sector
+               Revenue Officer narrows a Recovery Officer's reach. */
+            'Hygiene and Sanitation Officer' => $field,
 
             'Administrator' => [
                 'user.manage', 'district.manage',

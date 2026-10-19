@@ -25,13 +25,19 @@ use Spatie\Permission\Models\Role;
 class UserController extends Controller
 {
     /** Roles that must be bound to exactly one district. */
-    private const DISTRICT_BOUND = ['Inspector', 'Director of Inspection', 'DEA'];
+    private const DISTRICT_BOUND = [
+        'Inspector', 'Director of Inspection', 'DEA',
+        'District Revenue Officer', 'Sector Revenue Officer', 'Hygiene and Sanitation Officer',
+    ];
 
     /** Roles that operate across all districts. */
     private const CITY_WIDE = [
         'Senior Inspector', 'Chief Inspector', 'Administrator',
         'Lord Mayor', 'Vice Mayor',
     ];
+
+    /** Roles narrower still - bound to one sector within their district. */
+    private const SECTOR_BOUND = ['Sector Revenue Officer', 'Hygiene and Sanitation Officer'];
 
     public function index()
     {
@@ -49,6 +55,7 @@ class UserController extends Controller
             'districts'      => District::orderBy('name')->get(),
             'districtBound'  => self::DISTRICT_BOUND,
             'cityWide'       => self::CITY_WIDE,
+            'sectorBound'    => self::SECTOR_BOUND,
         ]);
     }
 
@@ -59,6 +66,7 @@ class UserController extends Controller
             'email'           => ['required', 'email', 'max:180', 'unique:users,email'],
             'role'            => ['required', Rule::in(Role::pluck('name')->all())],
             'district_id'     => ['nullable', 'exists:districts,id'],
+            'sector'          => ['nullable', 'string', 'max:100'],
             'employee_number' => ['nullable', 'string', 'max:40'],
             'phone'           => ['nullable', 'string', 'max:30'],
         ]);
@@ -74,6 +82,7 @@ class UserController extends Controller
             'email'                => $data['email'],
             'password'             => Hash::make($temporary),
             'district_id'          => $data['district_id'] ?? null,
+            'sector'               => $data['sector'] ?? null,
             'employee_number'      => $data['employee_number'] ?? null,
             'phone'                => $data['phone'] ?? null,
             'is_active'            => true,
@@ -100,6 +109,7 @@ class UserController extends Controller
             'districts'     => District::orderBy('name')->get(),
             'districtBound' => self::DISTRICT_BOUND,
             'cityWide'      => self::CITY_WIDE,
+            'sectorBound'   => self::SECTOR_BOUND,
         ]);
     }
 
@@ -117,6 +127,7 @@ class UserController extends Controller
             'email'           => ['required', 'email', 'max:180', Rule::unique('users', 'email')->ignore($user->id)],
             'role'            => ['required', Rule::in(Role::pluck('name')->all())],
             'district_id'     => ['nullable', 'exists:districts,id'],
+            'sector'          => ['nullable', 'string', 'max:100'],
             'employee_number' => ['nullable', 'string', 'max:40'],
             'phone'           => ['nullable', 'string', 'max:30'],
         ]);
@@ -137,6 +148,7 @@ class UserController extends Controller
             'name'            => $data['name'],
             'email'           => $data['email'],
             'district_id'     => $data['district_id'] ?? null,
+            'sector'          => $data['sector'] ?? null,
             'employee_number' => $data['employee_number'] ?? null,
             'phone'           => $data['phone'] ?? null,
         ]);
@@ -164,6 +176,25 @@ class UserController extends Controller
 
         if (in_array($data['role'], self::CITY_WIDE, true)) {
             $data['district_id'] = null;   // city-wide roles are never district-bound
+        }
+
+        if (in_array($data['role'], self::SECTOR_BOUND, true)) {
+            if (empty($data['sector'])) {
+                throw ValidationException::withMessages([
+                    'sector' => "A {$data['role']} must be assigned to exactly one sector.",
+                ]);
+            }
+
+            $districtName = District::find($data['district_id'])?->name;
+            $validSectors = array_keys(config('kigali')[$districtName] ?? []);
+
+            if (! in_array($data['sector'], $validSectors, true)) {
+                throw ValidationException::withMessages([
+                    'sector' => 'Choose a sector that belongs to the selected district.',
+                ]);
+            }
+        } else {
+            $data['sector'] = null;   // a sector only means something for a sector-bound role
         }
 
         return $data;
