@@ -7,7 +7,6 @@
 
 <div class="page-head">
   <div>
-    <div class="crumb">Recovery Officer</div>
     <h2>IDMS Fine recovery</h2>
   </div>
   <div class="head-actions">
@@ -34,9 +33,9 @@
 <form method="get" class="fbar" id="fpanel"
       data-sector="{{ $filters['sector'] ?? '' }}" data-cell="{{ $filters['cell'] ?? '' }}">
   <div class="fb-id">
-    <span class="fb-crumb">Recovery Officer</span>
+    
     <span class="fb-name">IDMS Fine recovery</span>
-    <span class="fb-scope">{{ $district ?: 'All districts' }} &middot; {{ $periodLabel }}</span>
+    
   </div>
 
   <div class="fb-fields">
@@ -205,8 +204,7 @@
         <div>
           <h3>Fine rate</h3>
           <div class="desc">
-            Paid vs still owed, ranked highest total first
-            @if($district)&middot; every sector of {{ $district }}, even one with nothing recovered yet @endif
+             @if($district)&middot; every sector of {{ $district }}, even one with nothing recovered yet @endif
           </div>
         </div>
         <div class="seg" id="seg-location">
