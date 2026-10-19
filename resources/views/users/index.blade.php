@@ -70,6 +70,68 @@
   <div class="callout"><b>Not permitted</b><p>{{ $errors->first() }}</p></div>
 @endif
 
+{{-- ══════════ Filter bar ══════════ --}}
+<form method="get" class="fbar" id="fpanel">
+  <div class="fb-id">
+    <span class="fb-crumb">Administration</span>
+    <span class="fb-name">Accounts</span>
+    <span class="fb-scope">{{ $users->count() }} {{ Str::plural('account', $users->count()) }} in this selection</span>
+  </div>
+
+  <div class="fb-fields">
+    <div class="fb-group">
+      <label for="role">Role</label>
+      <select name="role" id="role">
+        <option value="">Any role</option>
+        @foreach($roles as $r)
+          <option value="{{ $r }}" @selected(($filters['role'] ?? '') === $r)>{{ $r }}</option>
+        @endforeach
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="district_id">District</label>
+      <select name="district_id" id="district_id">
+        <option value="">Any district</option>
+        <option value="none" @selected(($filters['district_id'] ?? '') === 'none')>City-wide</option>
+        @foreach($districts as $d)
+          <option value="{{ $d->id }}" @selected((string) ($filters['district_id'] ?? '') === (string) $d->id)>{{ $d->name }}</option>
+        @endforeach
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="status">Status</label>
+      <select name="status" id="status">
+        <option value="">Any status</option>
+        <option value="active" @selected(($filters['status'] ?? '') === 'active')>Active</option>
+        <option value="inactive" @selected(($filters['status'] ?? '') === 'inactive')>Deactivated</option>
+        <option value="pending" @selected(($filters['status'] ?? '') === 'pending')>Awaiting first sign-in</option>
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="q">Search</label>
+      <input type="text" name="q" id="q" value="{{ $filters['q'] ?? '' }}"
+             placeholder="Name, email or employee number">
+    </div>
+
+    <div class="fb-group fb-end">
+      <label>&nbsp;</label>
+      <a href="{{ route('users.index') }}" class="fb-reset {{ ($active ?? 0) ? 'live' : '' }}">
+        Reset @if($active ?? 0)<i>{{ $active }}</i>@endif
+      </a>
+    </div>
+
+    <noscript>
+      <div class="fb-group fb-end">
+        <label>&nbsp;</label>
+        <button type="submit" class="btn btn-secondary btn-sm">Apply</button>
+      </div>
+    </noscript>
+  </div>
+</form>
+
 <div class="stats">
   <div class="stat"><b>{{ $users->count() }}</b><span>Accounts</span></div>
   <div class="stat g"><b>{{ $users->where('is_active', true)->count() }}</b><span>Active</span></div>

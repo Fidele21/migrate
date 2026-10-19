@@ -39,10 +39,49 @@ class UserController extends Controller
     /** Roles narrower still - bound to one sector within their district. */
     private const SECTOR_BOUND = ['Sector Revenue Officer', 'Hygiene and Sanitation Officer'];
 
-    public function index()
+    public function index(Request $request)
     {
+        $filters = [
+            'role'        => $request->query('role'),
+            /* 'none' names the city-wide accounts specifically - plain
+               absence (no param at all) means "every district". */
+            'district_id' => $request->query('district_id'),
+            'status'      => $request->query('status'),
+            'q'           => trim((string) $request->query('q', '')),
+        ];
+
+        $query = User::with(['district', 'roles'])->orderBy('name');
+
+        if ($filters['role']) {
+            $query->whereHas('roles', fn ($r) => $r->where('name', $filters['role']));
+        }
+
+        if ($filters['district_id'] === 'none') {
+            $query->whereNull('district_id');
+        } elseif ($filters['district_id']) {
+            $query->where('district_id', $filters['district_id']);
+        }
+
+        if ($filters['status'] === 'active') {
+            $query->where('is_active', true)->where('must_change_password', false);
+        } elseif ($filters['status'] === 'inactive') {
+            $query->where('is_active', false);
+        } elseif ($filters['status'] === 'pending') {
+            $query->where('must_change_password', true);
+        }
+
+        if ($filters['q']) {
+            $term = $filters['q'];
+            $query->where(fn ($w) => $w
+                ->where('name', 'like', "%{$term}%")
+                ->orWhere('email', 'like', "%{$term}%")
+                ->orWhere('employee_number', 'like', "%{$term}%"));
+        }
+
         return view('users.index', [
-            'users'     => User::with(['district', 'roles'])->orderBy('name')->get(),
+            'users'     => $query->get(),
+            'filters'   => $filters,
+            'active'    => collect($filters)->filter()->count(),
             'roles'     => Role::orderBy('name')->pluck('name'),
             'districts' => District::orderBy('name')->get(),
         ]);

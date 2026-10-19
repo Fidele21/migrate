@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\District;
 use App\Models\Document;
 use App\Models\Fine;
 use App\Models\Inspection;
@@ -792,6 +793,11 @@ class DashboardController extends Controller
     {
         $users = User::with('roles', 'district')->get();
 
+        /* Every figure and row on this page opens the account list
+           already narrowed to it, so "14 Inspectors" is something an
+           administrator can act on, not just read. */
+        $link = fn (array $extra) => route('users.index', $extra);
+
         return view('dashboard.admin', [
             'role'  => 'Administrator',
             'users' => $users,
@@ -803,9 +809,30 @@ class DashboardController extends Controller
                 'nosig'    => $users->whereNull('signature_path')->count(),
                 'never'    => $users->whereNull('last_login_at')->count(),
             ],
+            'links' => [
+                'all'      => $link([]),
+                'active'   => $link(['status' => 'active']),
+                'inactive' => $link(['status' => 'inactive']),
+                'unset'    => $link(['status' => 'pending']),
+            ],
             'byRole' => $users->groupBy(fn ($u) => $u->roles->pluck('name')->first() ?? '— none —')
-                            ->map->count()->sortDesc(),
-            'byDistrict' => $users->groupBy(fn ($u) => $u->district?->name ?? 'All districts')->map->count(),
+                            ->map->count()->sortDesc()
+                            ->map(fn ($n, $role) => [
+                                'count' => $n,
+                                /* No role at all is not something the list's own
+                                   role filter can select - nothing to open. */
+                                'url'   => $role === '— none —' ? null : $link(['role' => $role]),
+                            ]),
+            'byDistrict' => (function () use ($users, $link) {
+                $districtIds = District::pluck('id', 'name');
+
+                return $users->groupBy(fn ($u) => $u->district?->name ?? 'All districts')
+                    ->map->count()
+                    ->map(fn ($n, $name) => [
+                        'count' => $n,
+                        'url'   => $link(['district_id' => $name === 'All districts' ? 'none' : $districtIds[$name]]),
+                    ]);
+            })(),
             'recent' => $users->sortByDesc('last_login_at')->take(8),
             'stale'  => $users->filter(fn ($u) => $u->is_active
                             && ($u->must_change_password || ! $u->last_login_at))->take(10),
