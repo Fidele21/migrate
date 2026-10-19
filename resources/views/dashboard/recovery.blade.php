@@ -184,14 +184,26 @@
         <em>RWF &middot; {{ $stats['overduePct'] }}% of total &middot; {{ $stats['overdueCount'] }} {{ Str::plural('fine', $stats['overdueCount']) }}</em>
       </div>
     </a>
+
+    <a href="{{ $links['partPaid'] }}" class="stat-card info">
+      <div class="stat-ic">&#9680;</div>
+      <div class="stat-body">
+        <span>Part paid</span>
+        <b>{{ $money($stats['partPaid']) }}</b>
+        <em>RWF still owed &middot; {{ $stats['partPaidPct'] }}% of total &middot; {{ $stats['partPaidCount'] }} {{ Str::plural('fine', $stats['partPaidCount']) }}</em>
+      </div>
+    </a>
   </div>
 
   <div class="recovery-charts">
     <section class="card">
       <div class="card-head">
         <div>
-          <h3>Collection by location</h3>
-          <div class="desc">Paid vs still owed, ranked highest total first</div>
+          <h3>Fine rate</h3>
+          <div class="desc">
+            Paid vs still owed, ranked highest total first
+            @if($district)&middot; every sector of {{ $district }}, even one with nothing recovered yet @endif
+          </div>
         </div>
         <div class="seg" id="seg-location">
           <button type="button" class="seg-item on" data-value="district">District</button>
@@ -200,20 +212,25 @@
       </div>
       <div class="chart-box" id="locationBox">
         <button type="button" class="chart-expand" data-chart="cLocation"
-                data-title="Collection by location" aria-label="Full view">&#10530;</button>
+                data-title="Fine rate" aria-label="Full view">&#10530;</button>
         <canvas id="cLocation"></canvas>
       </div>
     </section>
 
-    <section class="card">
+    <section class="card" id="card-time">
       <div class="card-head">
         <div>
           <h3>Collection over time</h3>
-          <div class="desc">Fines confirmed each period &mdash; paid vs still owed</div>
+          <div class="desc">Every period on record &mdash; paid vs still owed, not limited by the Time filter above</div>
         </div>
-        <div class="seg" id="seg-time">
-          <button type="button" class="seg-item on" data-value="month">Monthly</button>
-          <button type="button" class="seg-item" data-value="year">Yearly</button>
+        <div class="card-head-actions">
+          <div class="seg" id="seg-time">
+            <button type="button" class="seg-item on" data-value="month">Monthly</button>
+            <button type="button" class="seg-item" data-value="year">Yearly</button>
+          </div>
+          <button type="button" class="chart-hide" id="hide-time" aria-expanded="true" title="Hide this chart">
+            Hide chart
+          </button>
         </div>
       </div>
       <div class="chart-box" id="timeBox">
@@ -410,6 +427,39 @@
   }
 })();
 
+/* ═══════ Hide/show the time chart ═══════
+   A per-browser convenience, not application state - it is only ever
+   read back on this same machine, so a plain localStorage flag is
+   enough and nothing needs to round-trip through the server. */
+(function () {
+  var card = document.getElementById('card-time');
+  var btn  = document.getElementById('hide-time');
+  var box  = document.getElementById('timeBox');
+  var seg  = document.getElementById('seg-time');
+  if (!card || !btn || !box) return;
+
+  var KEY = 'recovery.timeChart.hidden';
+
+  function apply(hidden) {
+    box.hidden = hidden;
+    seg.hidden = hidden;
+    btn.setAttribute('aria-expanded', String(! hidden));
+    btn.textContent = hidden ? 'Show chart' : 'Hide chart';
+    btn.title = hidden ? 'Show this chart' : 'Hide this chart';
+    card.classList.toggle('collapsed', hidden);
+  }
+
+  var stored = false;
+  try { stored = window.localStorage.getItem(KEY) === '1'; } catch (e) {}
+  apply(stored);
+
+  btn.addEventListener('click', function () {
+    var hidden = ! box.hidden;
+    apply(hidden);
+    try { window.localStorage.setItem(KEY, hidden ? '1' : '0'); } catch (e) {}
+  });
+})();
+
 /* ═══════ Full view ═══════ */
 (function () {
   var modal = document.getElementById('chart-modal');
@@ -538,6 +588,8 @@
   .stat-card.warn .stat-ic{background:rgba(243,156,18,.14);color:var(--warning)}
   .stat-card.poor{border-top-color:var(--danger)}
   .stat-card.poor .stat-ic{background:rgba(231,76,60,.12);color:var(--danger)}
+  .stat-card.info{border-top-color:var(--secondary)}
+  .stat-card.info .stat-ic{background:rgba(255,235,59,.25);color:#8a7a1f}
 
   .stat-card span{display:block;font-family:var(--f-head);font-size:10.5px;letter-spacing:.8px;
                   text-transform:uppercase;color:var(--tertiary);font-weight:600}
@@ -554,6 +606,21 @@
             color:var(--body-text);cursor:pointer;transition:all .15s}
   .seg-item:hover{color:var(--primary)}
   .seg-item.on{background:var(--white);color:var(--primary);box-shadow:0 1px 3px rgb(0 0 0 / 12%)}
+
+  /* .seg's own display:flex has the same specificity as the browser's
+     default [hidden] rule and would otherwise win on source order -
+     made explicit here so hiding the time chart actually hides its
+     segmented toggle too, not just the canvas beneath it. */
+  #seg-time[hidden], #timeBox[hidden]{display:none!important}
+
+  .card-head-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}
+  .chart-hide{background:transparent;border:1px solid var(--border);border-radius:5px;
+              padding:7px 12px;font-family:var(--f-head);font-size:10.5px;font-weight:700;
+              letter-spacing:.6px;text-transform:uppercase;color:var(--tertiary);cursor:pointer;
+              transition:all .15s}
+  .chart-hide:hover{border-color:var(--primary);color:var(--primary)}
+  #card-time.collapsed{padding-bottom:22px}
+  #card-time.collapsed .card-head{margin-bottom:0}
 
   .mini{font-size:11.5px;color:var(--tertiary)}
 </style>

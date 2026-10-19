@@ -561,6 +561,9 @@ class DashboardController extends Controller
         $overdueSum = (float) $overdueFines->sum(fn ($f) => $f->outstanding());
         $pendingSum = (float) $pendingFines->sum(fn ($f) => $f->outstanding());
 
+        $partPaidFines = $base->where('status', Fine::PART_PAID);
+        $partPaidSum   = (float) $partPaidFines->sum(fn ($f) => $f->outstanding());
+
         $pct = fn ($n) => $totalFine > 0 ? round(100 * $n / $totalFine) : 0;
 
         /* Both charts carry collected AND unpaid side by side, not
@@ -578,15 +581,47 @@ class DashboardController extends Controller
             ])
             ->sortByDesc(fn ($r) => $r['collected'] + $r['unpaid'])->values();
 
-        $bySector = $base->filter(fn ($f) => $f->entity?->sector)
+        $sectorTotals = $base->filter(fn ($f) => $f->entity?->sector)
             ->groupBy(fn ($f) => $f->entity->sector)
-            ->map(fn ($g, $k) => [
-                'label'     => $k,
+            ->map(fn ($g) => [
                 'collected' => (float) $g->sum('amount_paid'),
                 'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
                 'count'     => $g->count(),
-            ])
-            ->sortByDesc(fn ($r) => $r['collected'] + $r['unpaid'])->values();
+            ]);
+
+        /* Within one district, every one of its sectors is listed, not
+           only the ones that happen to already have a fine - a sector
+           with nothing recovered is exactly the kind of gap this chart
+           exists to show, and it cannot show up by being left out. */
+        $districtSectors = $district ? array_keys(config('kigali')[$district] ?? []) : [];
+
+        $bySector = $districtSectors
+            ? collect($districtSectors)->map(fn ($name) => array_merge(
+                ['label' => $name, 'collected' => 0.0, 'unpaid' => 0.0, 'count' => 0],
+                $sectorTotals->get($name, [])
+            ))
+            : $sectorTotals->map(fn ($row, $name) => array_merge(['label' => $name], $row))->values();
+
+        $bySector = $bySector->sortByDesc(fn ($r) => $r['collected'] + $r['unpaid'])->values();
+
+        /* The trend chart tells its own story across time, so it is not
+           narrowed by the page's own time filter the way everything
+           else is - choosing "This month" above should not collapse
+           the one chart meant to show the months around it down to a
+           single bar. District/sector/cell/status still apply; only
+           the date range does not. */
+        $trendFilters = array_filter([
+            'district' => $filters['district'] ?? null,
+            'sector'   => $filters['sector'] ?? null,
+            'cell'     => $filters['cell'] ?? null,
+        ]);
+
+        $trendBase = $this->finesInScope($trendFilters)
+            ->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID, Fine::PAID]);
+
+        if ($status) {
+            $trendBase = $trendBase->where('status', $status);
+        }
 
         /* The time axis is when a fine was confirmed - when it became a
            debt - not when it happened to be paid, so "collected" and
@@ -595,7 +630,7 @@ class DashboardController extends Controller
            Pure PHP bucketing throughout - DATE_FORMAT() is MySQL-only
            and breaks the SQLite-backed test suite, see
            InspectionStats::monthlyTrend(). */
-        $confirmed = $base->filter(fn ($f) => $f->confirmed_at);
+        $confirmed = $trendBase->filter(fn ($f) => $f->confirmed_at);
 
         $monthly = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y-m'))
             ->map(fn ($g, $k) => [
@@ -663,6 +698,9 @@ class DashboardController extends Controller
                 'overdue'      => $overdueSum,
                 'overduePct'   => $pct($overdueSum),
                 'overdueCount' => $overdueFines->count(),
+                'partPaid'      => $partPaidSum,
+                'partPaidPct'   => $pct($partPaidSum),
+                'partPaidCount' => $partPaidFines->count(),
             ],
 
             'links' => [
@@ -671,6 +709,7 @@ class DashboardController extends Controller
                 'unpaid'      => $cardLink(['scope' => 'unpaid']),
                 'pending'     => $cardLink(['scope' => 'pending']),
                 'overdue'     => $cardLink(['scope' => 'overdue']),
+                'partPaid'    => $cardLink(['status' => Fine::PART_PAID]),
             ],
 
             'byDistrict'     => $byDistrict,
