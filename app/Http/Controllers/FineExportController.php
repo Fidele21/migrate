@@ -31,6 +31,15 @@ class FineExportController extends Controller
             $query->where('district_id', $user->district_id);
         }
 
+        /* A proposal is not a debt. The Recovery Officer collects what is
+           owed, and a fine not yet confirmed against a served letter is
+           owed by nobody - so it has no place in a sheet they are using
+           to work a collection list. Same rule the register listing
+           already applies, see FineController::collectorOnly(). */
+        if ($this->collectorOnly($user)) {
+            $query->whereNotIn('status', [Fine::PROPOSED]);
+        }
+
         if ($s = $request->query('status'))   $query->where('status', $s);
         if ($f = $request->query('from'))     $query->whereDate('proposed_at', '>=', $f);
         if ($t = $request->query('to'))       $query->whereDate('proposed_at', '<=', $t);
@@ -105,5 +114,11 @@ class FineExportController extends Controller
         }, $name, [
             'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
+    }
+
+    /** Holds fine.payment.update but not fine.confirm - collects what is owed, decides nothing. */
+    private function collectorOnly($user): bool
+    {
+        return $user->can('fine.payment.update') && ! $user->can('fine.confirm');
     }
 }

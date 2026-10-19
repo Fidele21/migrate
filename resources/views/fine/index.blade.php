@@ -12,7 +12,7 @@
      pending are both confirmed fines, distinguished by whether the due
      date has passed, so they share a status and differ by a flag. */
   $link = fn (array $extra = []) => route('fine.index',
-      array_merge(collect($filters)->except('status')->filter()->all(), $extra));
+      array_merge(collect($filters)->except(['status', 'scope'])->filter()->all(), $extra));
 @endphp
 
 {{-- ══════════ Filter bar ══════════ --}}
@@ -22,6 +22,13 @@
      a page reload selected rather than silently falling back to "All". --}}
 <form method="get" class="fbar" id="fpanel"
       data-sector="{{ $filters['sector'] }}" data-cell="{{ $filters['cell'] }}">
+  {{-- Carries a Recovery-dashboard drill-through (see FineController::index())
+       forward across any later filter change - there is no visible control
+       for it here, so without this hidden field the next auto-submit would
+       silently drop back to the unscoped register. --}}
+  @if($filters['scope'] ?? null)
+    <input type="hidden" name="scope" value="{{ $filters['scope'] }}">
+  @endif
   <div class="fb-id">
     <span class="fb-crumb">Enforcement</span>
     <span class="fb-name">Fines</span>
@@ -121,7 +128,12 @@
   </a>
   @endunless
 
-  <a href="{{ $link(['status' => 'confirmed']) }}" class="fig ok">
+  {{-- "Approved" is confirmed-or-part-paid - a part-paid fine is still
+       confirmed against the letter, just not yet settled - so its link
+       uses the same "unpaid" scope the figure above it is summed from,
+       not the bare confirmed status alone, which would silently drop
+       every part-paid row from the list the figure claims to total. --}}
+  <a href="{{ $link(['scope' => 'unpaid']) }}" class="fig ok">
     <span class="f-label">Approved</span>
     <b class="f-value">{{ $money($figures['approved']) }}</b>
     <span class="f-note">
@@ -135,13 +147,13 @@
     <span class="f-note">{{ $counts['paid'] }} with a payment recorded</span>
   </a>
 
-  <a href="{{ $link(['status' => 'confirmed']) }}" class="fig warn">
+  <a href="{{ $link(['scope' => 'pending']) }}" class="fig warn">
     <span class="f-label">Pending</span>
     <b class="f-value">{{ $money($figures['pending']) }}</b>
     <span class="f-note">{{ $counts['pending'] }} owed, not yet due</span>
   </a>
 
-  <a href="{{ $link(['status' => 'confirmed', 'overdue' => 1]) }}" class="fig bad">
+  <a href="{{ $link(['scope' => 'overdue']) }}" class="fig bad">
     <span class="f-label">Overdue</span>
     <b class="f-value">{{ $money($figures['overdue']) }}</b>
     <span class="f-note">{{ $counts['overdue'] }} past the due date</span>

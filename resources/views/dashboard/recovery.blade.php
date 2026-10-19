@@ -1,92 +1,229 @@
 @extends('layouts.app')
-@section('title', 'Recovery')
+@section('title', 'Fine Recovery')
 
 @section('content')
+
+@if($empty)
 
 <div class="page-head">
   <div>
     <div class="crumb">Recovery Officer</div>
-    <h2>Good day, {{ Str::before(auth()->user()->name, ' ') }}</h2>
-    <p>
-      @if(! $empty && $summary['overdue'])
-        <strong>{{ $summary['overdue'] }}</strong> {{ Str::plural('fine', $summary['overdue']) }}
-        overdue, {{ number_format($summary['overdue_sum']) }} RWF outstanding.
-      @else
-        Fines confirmed by the Chief or Senior Inspector appear here for collection.
-      @endif
-    </p>
+    <h2>IDMS Fine recovery</h2>
   </div>
   <div class="head-actions">
-    <a href="{{ route('fine.index') }}" class="btn btn-success">Fines Register</a>
-    <a href="{{ route('entity.search') }}" class="btn btn-ghost">Search</a>
+    <a href="{{ route('fine.index') }}" class="btn btn-success">Fine Register</a>
   </div>
 </div>
+<section><div class="empty"><b>No fines recorded yet</b>
+  <span>They will appear here once inspectors propose them and a Senior or Chief Inspector confirms.</span></div></section>
 
-@if($empty)
-  <section><div class="empty"><b>No fines recorded yet</b>
-    <span>They will appear here once inspectors propose them and a Senior or Chief Inspector confirms.</span></div></section>
 @else
 
-<div class="money-band">
-  <div class="mb-main">
-    <span>Outstanding</span>
-    <strong>{{ number_format($summary['outstanding']) }}</strong>
-    <em>RWF across {{ $summary['payable'] }} {{ Str::plural('fine', $summary['payable']) }}</em>
+@php
+  $money  = fn ($n) => number_format((float) $n, 0);
+  $active = collect($filters)->filter()->count();
+
+  $statusLabels = [
+    \App\Models\Fine::CONFIRMED => 'Unpaid',
+    \App\Models\Fine::PART_PAID => 'Part paid',
+    \App\Models\Fine::PAID      => 'Paid',
+  ];
+@endphp
+
+{{-- ══════════ Filter bar ══════════ --}}
+<form method="get" class="fbar" id="fpanel"
+      data-sector="{{ $filters['sector'] ?? '' }}" data-cell="{{ $filters['cell'] ?? '' }}">
+  <div class="fb-id">
+    <span class="fb-crumb">Recovery Officer</span>
+    <span class="fb-name">IDMS Fine recovery</span>
+    <span class="fb-scope">{{ $district ?: 'All districts' }} &middot; {{ $periodLabel }}</span>
   </div>
-  <div class="mb-side">
-    <div><span>Collected this month</span><strong>{{ number_format($summary['this_month']) }}</strong></div>
-    <div><span>Collected in total</span><strong>{{ number_format($summary['collected']) }}</strong></div>
-    <div><span>Settled in full</span><strong>{{ $summary['settled'] }}</strong></div>
-  </div>
-</div>
 
-<div class="grid2">
-  <section>
-    <h3>Collection over time</h3>
-    <div class="desc">Payments received by month</div>
-    <div class="chart-box"><canvas id="cMonths"></canvas></div>
-  </section>
+  <div class="fb-fields">
 
-  <section>
-    <h3>Outstanding by district</h3>
-    <div class="desc">Where the money is owed</div>
-    @forelse($byDistrict as $name => $d)
-      @php $max = $byDistrict->max('sum') ?: 1; @endphp
-      <div class="row">
-        <div class="nm">{{ $name }}<small>{{ $d['count'] }} {{ Str::plural('fine', $d['count']) }}</small></div>
-        <div class="track"><div class="fill poor" style="width:{{ round(100 * $d['sum'] / $max) }}%"></div></div>
-        <div class="v">{{ number_format($d['sum'] / 1000, 0) }}k</div>
-      </div>
-    @empty
-      <div class="empty" style="padding:26px"><b>Nothing outstanding</b></div>
-    @endforelse
-  </section>
-</div>
+    <div class="fb-group">
+      <label for="district">District</label>
+      <select name="district" id="district" {{ $cityWide ? '' : 'disabled' }}>
+        @if($cityWide)
+          <option value="">All districts</option>
+          @foreach(array_keys(config('kigali')) as $d)
+            <option value="{{ $d }}" @selected(($filters['district'] ?? '') === $d)>{{ $d }}</option>
+          @endforeach
+        @else
+          <option>{{ $district }}</option>
+        @endif
+      </select>
+    </div>
 
-@if($overdue->count())
-<section class="urgent">
-  <h3>Overdue</h3>
-  <div class="desc">Past the due date and still unpaid</div>
-  <div class="tbl-wrap">
-    <table>
-      <thead><tr><th>Reference</th><th>Premises</th><th>Due</th><th>Days late</th>
-                 <th style="text-align:right">Outstanding</th><th></th></tr></thead>
-      <tbody>
-        @foreach($overdue as $f)
-          <tr class="late">
-            <td><strong>{{ $f->reference }}</strong></td>
-            <td>{{ $f->entity->name }}<br><span class="mini">{{ $f->entity->district }}</span></td>
-            <td style="font-size:12.5px;white-space:nowrap">{{ $f->due_date->format('j M Y') }}</td>
-            <td><span class="pill poor">{{ $f->due_date->diffInDays(now()) }}</span></td>
-            <td class="num">{{ number_format($f->outstanding()) }}</td>
-            <td class="num"><a href="{{ route('fine.show', $f) }}" class="btn btn-primary btn-sm">Record Payment</a></td>
-          </tr>
+    <div class="fb-group">
+      <label for="sector">Sector</label>
+      <select name="sector" id="sector"><option value="">All sectors</option></select>
+    </div>
+
+    <div class="fb-group">
+      <label for="cell">Cell</label>
+      <select name="cell" id="cell"><option value="">All cells</option></select>
+    </div>
+
+    <div class="fb-group">
+      <label for="status">Status</label>
+      <select name="status" id="status">
+        <option value="">All statuses</option>
+        @foreach($statusLabels as $value => $label)
+          <option value="{{ $value }}" @selected(($filters['status'] ?? '') === $value)>{{ $label }}</option>
         @endforeach
-      </tbody>
-    </table>
+      </select>
+    </div>
+
+    <div class="fb-group date-field">
+      <label for="date-btn">Time</label>
+      <button type="button" class="date-btn" id="date-btn" aria-expanded="false">
+        <span>{{ $periodLabel }}</span><i>&#9662;</i>
+      </button>
+
+      <div class="date-pop" id="date-pop">
+        <div class="dp-list">
+          <button type="button" class="dp-item {{ blank($filters['period'] ?? null) ? 'on' : '' }}"
+                  data-period="">All time</button>
+          @foreach($periodOptions as $group => $opts)
+            <div class="dp-group">{{ $group }}</div>
+            @foreach($opts as $k => $label)
+              <button type="button" class="dp-item {{ ($filters['period'] ?? '') === $k ? 'on' : '' }}"
+                      data-period="{{ $k }}">{{ $label }}</button>
+            @endforeach
+          @endforeach
+        </div>
+        <div class="dp-custom">
+          <div class="dp-group">Custom range</div>
+          <div class="dp-row">
+            <label for="from">From</label>
+            <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] ?? '' }}">
+          </div>
+          <div class="dp-row">
+            <label for="to">To</label>
+            <input type="date" name="to" id="to" max="{{ date('Y-m-d') }}" value="{{ $filters['to'] ?? '' }}">
+          </div>
+          <button type="button" class="btn btn-primary btn-sm dp-apply" id="date-apply">Apply range</button>
+        </div>
+      </div>
+      <input type="hidden" name="period" id="period" value="{{ $filters['period'] ?? '' }}">
+    </div>
+
+    <div class="fb-group fb-end">
+      <label>&nbsp;</label>
+      <a href="{{ route('dashboard') }}" class="fb-reset {{ $active ? 'live' : '' }}">
+        Reset @if($active)<i>{{ $active }}</i>@endif
+      </a>
+    </div>
+
+    <div class="fb-group fb-end">
+      <label>&nbsp;</label>
+      <a href="{{ route('fine.index') }}" class="btn btn-success btn-sm">Fine Register</a>
+    </div>
+
+    <noscript>
+      <div class="fb-group fb-end">
+        <label>&nbsp;</label>
+        <button type="submit" class="btn btn-secondary btn-sm">Apply</button>
+      </div>
+    </noscript>
   </div>
-</section>
-@endif
+</form>
+
+{{-- ══════════ Stat cards + charts ══════════ --}}
+<div class="recovery-grid">
+
+  {{-- Five figures, one escalation: blue is the baseline nobody disputes,
+       green is resolved, grey is a subtotal (not a state of its own -
+       it is pending plus overdue, so it never competes with either),
+       amber is early and still fine, red is the one that needs a visit.
+       Each opens the Fine Register already scoped to exactly the rows
+       it totals - see DashboardController::recovery()'s $cardLink. --}}
+  <div class="recovery-stats">
+    <a href="{{ $links['recoverable'] }}" class="stat-card base">
+      <div class="stat-ic">&#8721;</div>
+      <div class="stat-body">
+        <span>Total Fine</span>
+        <b>{{ $money($stats['total']) }}</b>
+        <em>RWF &middot; {{ $stats['count'] }} confirmed {{ Str::plural('fine', $stats['count']) }}</em>
+      </div>
+    </a>
+
+    <a href="{{ $links['paid'] }}" class="stat-card good">
+      <div class="stat-ic">&#10003;</div>
+      <div class="stat-body">
+        <span>Total paid fine</span>
+        <b>{{ $money($stats['paid']) }}</b>
+        <em>RWF &middot; {{ $stats['paidPct'] }}% of total &middot; {{ $stats['paidCount'] }} settled in full</em>
+      </div>
+    </a>
+
+    <a href="{{ $links['unpaid'] }}" class="stat-card neutral">
+      <div class="stat-ic">&#8776;</div>
+      <div class="stat-body">
+        <span>Total unpaid fine</span>
+        <b>{{ $money($stats['unpaid']) }}</b>
+        <em>RWF &middot; {{ $stats['unpaidPct'] }}% of total &middot; pending + overdue</em>
+      </div>
+    </a>
+
+    <a href="{{ $links['pending'] }}" class="stat-card warn">
+      <div class="stat-ic">&#9201;</div>
+      <div class="stat-body">
+        <span>Pending &mdash; not overdue</span>
+        <b>{{ $money($stats['pending']) }}</b>
+        <em>RWF &middot; {{ $stats['pendingPct'] }}% of total &middot; {{ $stats['pendingCount'] }} {{ Str::plural('fine', $stats['pendingCount']) }}</em>
+      </div>
+    </a>
+
+    <a href="{{ $links['overdue'] }}" class="stat-card poor">
+      <div class="stat-ic">&#9888;</div>
+      <div class="stat-body">
+        <span>Overdue</span>
+        <b>{{ $money($stats['overdue']) }}</b>
+        <em>RWF &middot; {{ $stats['overduePct'] }}% of total &middot; {{ $stats['overdueCount'] }} {{ Str::plural('fine', $stats['overdueCount']) }}</em>
+      </div>
+    </a>
+  </div>
+
+  <div class="recovery-charts">
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h3>Collection by location</h3>
+          <div class="desc">Ranked highest to lowest &middot; darker bar means more RWF collected</div>
+        </div>
+        <div class="seg" id="seg-location">
+          <button type="button" class="seg-item on" data-value="district">District</button>
+          <button type="button" class="seg-item" data-value="sector">Sector</button>
+        </div>
+      </div>
+      <div class="chart-box" id="locationBox">
+        <button type="button" class="chart-expand" data-chart="cLocation"
+                data-title="Collection by location" aria-label="Full view">&#10530;</button>
+        <canvas id="cLocation"></canvas>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h3>Collection over time</h3>
+          <div class="desc">RWF received, trended by month or by year</div>
+        </div>
+        <div class="seg" id="seg-time">
+          <button type="button" class="seg-item on" data-value="month">Monthly</button>
+          <button type="button" class="seg-item" data-value="year">Yearly</button>
+        </div>
+      </div>
+      <div class="chart-box" id="timeBox">
+        <button type="button" class="chart-expand" data-chart="cTime"
+                data-title="Collection over time" aria-label="Full view">&#10530;</button>
+        <canvas id="cTime"></canvas>
+      </div>
+    </section>
+  </div>
+</div>
 
 @if($dueSoon->count())
 <section>
@@ -113,57 +250,322 @@
 </section>
 @endif
 
-@endif
+{{-- One shared frame. A chart's own canvas is moved into it rather than
+     redrawn, so the full view can never disagree with the small one. --}}
+<div class="chart-modal" id="chart-modal">
+  <div class="chart-modal-card">
+    <div class="chart-modal-head">
+      <span id="chart-modal-title"></span>
+      <button type="button" id="chart-modal-close" aria-label="Close full view">&times;</button>
+    </div>
+    <div class="chart-modal-body" id="chart-modal-body"></div>
+  </div>
+</div>
 
+@endif
 
 @endsection
 
-@section('scripts')
 @if(! $empty)
+@push('scripts')
 <script>
 (function () {
   if (!window.Chart) return;
   var C = window.CoK;
-  new Chart(document.getElementById('cMonths'), {
-    type: 'bar',
-    data: {
-      labels: @json($months->pluck('month')),
-      datasets: [{ label: 'RWF received', data: @json($months->pluck('total')),
-                   backgroundColor: C.success, maxBarThickness: 40 }]
-    },
-    options: {
-      maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
-      scales: {
-        y: { beginAtZero: true, grid: { color: C.grid },
-             ticks: { callback: function (v) { return (v / 1000) + 'k'; } } },
-        x: { grid: { display: false } }
+
+  var byDistrict     = @json($byDistrict);
+  var bySector       = @json($bySector);
+  var byDistrictUrls = @json($byDistrictUrls);
+  var bySectorUrls   = @json($bySectorUrls);
+  var monthly        = @json($monthly);
+  var yearly         = @json($yearly);
+
+  window.__charts = window.__charts || {};
+
+  /* Clicking a bar opens the Fine Register already scoped to it - the
+     link is built server-side so the rest of the dashboard's own scope
+     (district/sector/time/status) rides along unchanged. */
+  function clickThrough(chart, urls) {
+    return function (evt) {
+      var hit = chart.getElementsAtEventForMode(evt, 'nearest', { intersect: true }, true);
+      if (hit.length && urls[hit[0].index]) window.location = urls[hit[0].index];
+    };
+  }
+
+  /* ---- A one-hue sequential ramp: magnitude is the job here, not
+     identity, so every bar stays the same blue family and only its
+     depth changes - the darkest bar is simply the one that collected
+     the most, read at a glance without a legend. ---- */
+  function hexToRgb(h) {
+    var n = parseInt(h.replace('#', ''), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function mix(a, b, t) {
+    return a.map(function (v, i) { return Math.round(v + (b[i] - v) * t); });
+  }
+  function rgbToHex(rgb) {
+    return '#' + rgb.map(function (v) { return v.toString(16).padStart(2, '0'); }).join('');
+  }
+  var SEQ_LIGHT = hexToRgb('#CDE8F7');
+  var SEQ_DARK  = hexToRgb('#145A86');
+  function seqColor(t) { return rgbToHex(mix(SEQ_LIGHT, SEQ_DARK, Math.max(0, Math.min(1, t)))); }
+
+  function seqColors(rows) {
+    var max = Math.max.apply(null, rows.map(function (r) { return r.collected; }).concat([0])) || 1;
+    return rows.map(function (r) { return seqColor(r.collected / max); });
+  }
+
+  /* ---- Collection by location: one canvas, the active segment swapped in ---- */
+  var locEl = document.getElementById('cLocation');
+  if (locEl) {
+    var locSets = { district: byDistrict, sector: bySector };
+    var locUrls = { district: byDistrictUrls, sector: bySectorUrls };
+
+    var locChart = new Chart(locEl, {
+      type: 'bar',
+      data: {
+        labels: locSets.district.map(function (r) { return r.label; }),
+        datasets: [{ label: 'RWF collected', data: locSets.district.map(function (r) { return r.collected; }),
+                     backgroundColor: seqColors(locSets.district), borderRadius: 3,
+                     maxBarThickness: 30, barPercentage: 0.78 }]
+      },
+      options: {
+        indexAxis: 'y', maintainAspectRatio: false,
+        animation: { duration: 600, easing: 'easeOutQuart' },
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: {
+            label: function (ctx) { return ' RWF ' + Math.round(ctx.parsed.x).toLocaleString('en-US') + ' collected'; },
+            afterLabel: function (ctx) {
+              var rows = locSets[document.querySelector('#seg-location .seg-item.on').dataset.value];
+              var r = rows[ctx.dataIndex];
+              return r.count + ' ' + (r.count === 1 ? 'fine' : 'fines');
+            },
+            footer: function () { return 'Click to open in the Fine Register'; }
+          } }
+        },
+        scales: {
+          x: { beginAtZero: true, grid: { color: C.grid },
+               ticks: { callback: function (v) { return (v / 1000) + 'k'; } } },
+          y: { grid: { display: false } }
+        }
       }
-    }
+    });
+    window.__charts.cLocation = locChart;
+    locEl.style.cursor = 'pointer';
+    locEl.onclick = clickThrough(locChart, locUrls.district);
+
+    document.querySelectorAll('#seg-location .seg-item').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('#seg-location .seg-item').forEach(function (b) { b.classList.remove('on'); });
+        btn.classList.add('on');
+        var rows = locSets[btn.dataset.value];
+        locChart.data.labels = rows.map(function (r) { return r.label; });
+        locChart.data.datasets[0].data = rows.map(function (r) { return r.collected; });
+        locChart.data.datasets[0].backgroundColor = seqColors(rows);
+        locChart.update();
+        locEl.onclick = clickThrough(locChart, locUrls[btn.dataset.value]);
+      });
+    });
+  }
+
+  /* ---- Collection over time: a trend is a line, not discrete bars -
+     the shape of the climb matters more than any one bucket. ---- */
+  var timeEl = document.getElementById('cTime');
+  if (timeEl) {
+    var timeSets = { month: monthly, year: yearly };
+
+    var grad = timeEl.getContext('2d').createLinearGradient(0, 0, 0, timeEl.parentElement.clientHeight || 240);
+    grad.addColorStop(0, 'rgba(52,168,219,.32)');
+    grad.addColorStop(1, 'rgba(52,168,219,.02)');
+
+    var timeChart = new Chart(timeEl, {
+      type: 'line',
+      data: {
+        labels: timeSets.month.map(function (r) { return r.label; }),
+        datasets: [{
+          label: 'RWF collected', data: timeSets.month.map(function (r) { return r.total; }),
+          borderColor: C.primary, backgroundColor: grad, fill: true,
+          tension: .35, borderWidth: 2.5, pointRadius: 4, pointBackgroundColor: '#fff',
+          pointBorderColor: C.primary, pointBorderWidth: 2, pointHoverRadius: 6
+        }]
+      },
+      options: {
+        maintainAspectRatio: false,
+        animation: { duration: 600, easing: 'easeOutQuart' },
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: {
+            label: function (ctx) { return ' RWF ' + Math.round(ctx.parsed.y).toLocaleString('en-US') + ' collected'; }
+          } }
+        },
+        scales: {
+          y: { beginAtZero: true, grid: { color: C.grid },
+               ticks: { callback: function (v) { return (v / 1000) + 'k'; } } },
+          x: { grid: { display: false } }
+        }
+      }
+    });
+    window.__charts.cTime = timeChart;
+
+    document.querySelectorAll('#seg-time .seg-item').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('#seg-time .seg-item').forEach(function (b) { b.classList.remove('on'); });
+        btn.classList.add('on');
+        var rows = timeSets[btn.dataset.value];
+        timeChart.data.labels = rows.map(function (r) { return r.label; });
+        timeChart.data.datasets[0].data = rows.map(function (r) { return r.total; });
+        timeChart.update();
+      });
+    });
+  }
+})();
+
+/* ═══════ Full view ═══════ */
+(function () {
+  var modal = document.getElementById('chart-modal');
+  if (!modal) return;
+
+  var body     = document.getElementById('chart-modal-body');
+  var title    = document.getElementById('chart-modal-title');
+  var closeBtn = document.getElementById('chart-modal-close');
+
+  var homeParent = null, homeNext = null, openCanvas = null, openKey = null;
+
+  function resizeOpenChart() {
+    var chart = openKey && window.__charts ? window.__charts[openKey] : null;
+    if (chart) chart.resize();
+  }
+
+  function open(btn) {
+    var key    = btn.dataset.chart;
+    var canvas = document.getElementById(key);
+    var chart  = window.__charts && window.__charts[key];
+    if (!canvas || !chart) return;
+
+    openCanvas = canvas;
+    openKey    = key;
+    homeParent = canvas.parentElement;
+    homeNext   = canvas.nextSibling;
+
+    title.textContent = btn.dataset.title || '';
+    body.appendChild(canvas);
+    modal.classList.add('on');
+    document.documentElement.style.overflow = 'hidden';
+    resizeOpenChart();
+  }
+
+  function dismiss() {
+    if (!openCanvas) return;
+    if (homeNext) homeParent.insertBefore(openCanvas, homeNext);
+    else homeParent.appendChild(openCanvas);
+    modal.classList.remove('on');
+    document.documentElement.style.overflow = '';
+    resizeOpenChart();
+    openCanvas = null;
+    openKey = null;
+  }
+
+  document.querySelectorAll('.chart-expand').forEach(function (btn) {
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      open(btn);
+    });
+  });
+
+  closeBtn.addEventListener('click', dismiss);
+  modal.addEventListener('click', function (e) { if (e.target === modal) dismiss(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && modal.classList.contains('on')) dismiss();
+  });
+
+  window.addEventListener('resize', function () {
+    if (modal.classList.contains('on')) resizeOpenChart();
   });
 })();
 </script>
+@endpush
 @endif
-@endsection
 
 @push('styles')
 <style>
-  .money-band{display:grid;grid-template-columns:1.2fr 2fr;gap:1px;background:var(--border);
-              margin-bottom:22px;box-shadow:var(--shadow-sm)}
-  @media(max-width:760px){.money-band{grid-template-columns:1fr}}
-  .mb-main{background:var(--danger);color:#fff;padding:26px 28px}
-  .mb-main span{font-family:var(--f-head);font-size:11px;letter-spacing:1.2px;
-                text-transform:uppercase;opacity:.9;font-weight:600}
-  .mb-main strong{display:block;font-family:var(--f-head);font-size:40px;font-weight:800;line-height:1.1}
-  .mb-main em{font-style:normal;font-size:12.5px;opacity:.92}
-  .mb-side{background:var(--white);display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));
-           gap:1px;background:var(--border)}
-  .mb-side > div{background:var(--white);padding:20px 22px}
-  .mb-side span{display:block;font-family:var(--f-head);font-size:10.5px;letter-spacing:.8px;
-                text-transform:uppercase;color:var(--tertiary);font-weight:600}
-  .mb-side strong{display:block;font-family:var(--f-head);font-size:23px;color:var(--ink);margin-top:4px}
-  section.urgent{border-left:4px solid var(--danger)}
-  tr.late td{background:#FDECEA}
+  /* ═══════ Cards and charts — not part of the global layout styles,
+     so a page that uses them (as the executive dashboard does) must
+     carry its own copy. ═══════ */
+  .card{position:relative;background:var(--white);padding:22px 24px;margin:0 0 18px;
+        box-shadow:var(--shadow-sm)}
+  .card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;
+             flex-wrap:wrap;margin-bottom:16px}
+  .card-head h3{margin-bottom:2px}
+  .card-head .desc{margin-bottom:0;max-width:62ch}
+  .chart-box{position:relative;height:260px}
+
+  .chart-expand{position:absolute;top:0;right:0;z-index:5;width:28px;height:28px;
+                display:flex;align-items:center;justify-content:center;
+                border:1px solid var(--border);background:var(--white);color:var(--tertiary);
+                cursor:pointer;font-size:14px;line-height:1;transition:all .15s}
+  .chart-expand:hover{border-color:var(--primary);color:var(--primary);background:var(--canvas)}
+
+  .chart-modal{display:none;position:fixed;inset:0;z-index:600;background:rgba(20,24,28,.6);
+               padding:5vh 4vw}
+  .chart-modal.on{display:flex;align-items:center;justify-content:center}
+  .chart-modal-card{background:var(--white);width:100%;max-width:1040px;height:80vh;
+                     display:flex;flex-direction:column;box-shadow:var(--shadow)}
+  .chart-modal-head{display:flex;align-items:center;justify-content:space-between;gap:14px;
+                     padding:16px 22px;border-bottom:1px solid var(--border)}
+  .chart-modal-head span{font-family:var(--f-head);font-size:16px;font-weight:700;color:var(--ink)}
+  .chart-modal-head button{border:0;background:none;font-size:26px;line-height:1;
+                            color:var(--tertiary);cursor:pointer;padding:0 4px}
+  .chart-modal-head button:hover{color:var(--danger)}
+  .chart-modal-body{flex:1;position:relative;padding:22px;min-height:0}
+  .chart-modal-body canvas{max-height:100%}
+
+  @media print{.fbar,.chart-expand,.chart-modal{display:none!important}}
+
+  .recovery-grid{display:grid;grid-template-columns:1fr 1.6fr;gap:18px;margin-bottom:18px;align-items:start}
+  @media(max-width:900px){.recovery-grid{grid-template-columns:1fr}}
+
+  /* ═══════ Stat cards — one escalation, read left to right: the
+     total nobody disputes, what is resolved, a subtotal, what is
+     early, what needs a visit. Each colour appears exactly once, so
+     a colour never has to be read against a second card wearing it. ═══════ */
+  .recovery-stats{display:flex;flex-direction:column;gap:12px}
+  .stat-card{position:relative;display:flex;align-items:flex-start;gap:14px;
+             background:var(--white);box-shadow:var(--shadow-sm);padding:17px 20px;
+             border-top:3px solid var(--border);transition:all .2s;
+             text-decoration:none;color:inherit;cursor:pointer}
+  .stat-card:hover{box-shadow:var(--shadow);transform:translateY(-1px)}
+  .stat-card:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  .stat-ic{flex-shrink:0;width:34px;height:34px;display:flex;align-items:center;justify-content:center;
+           border-radius:50%;font-size:15px;line-height:1;background:var(--canvas);color:var(--tertiary)}
+  .stat-body{flex:1;min-width:0}
+  .stat-card.base{border-top-color:var(--primary)}
+  .stat-card.base .stat-ic{background:rgba(52,168,219,.12);color:var(--primary)}
+  .stat-card.good{border-top-color:var(--success)}
+  .stat-card.good .stat-ic{background:rgba(76,175,80,.12);color:var(--success)}
+  .stat-card.neutral{border-top-color:var(--tertiary)}
+  .stat-card.neutral .stat-ic{background:rgba(205,184,150,.22);color:#8a7a5c}
+  .stat-card.warn{border-top-color:var(--warning)}
+  .stat-card.warn .stat-ic{background:rgba(243,156,18,.14);color:var(--warning)}
+  .stat-card.poor{border-top-color:var(--danger)}
+  .stat-card.poor .stat-ic{background:rgba(231,76,60,.12);color:var(--danger)}
+
+  .stat-card span{display:block;font-family:var(--f-head);font-size:10.5px;letter-spacing:.8px;
+                  text-transform:uppercase;color:var(--tertiary);font-weight:600}
+  .stat-card b{display:block;font-family:var(--f-head);font-size:25px;font-weight:800;color:var(--ink);
+               margin-top:4px;line-height:1.15;font-variant-numeric:tabular-nums}
+  .stat-card em{font-style:normal;font-size:11.5px;color:var(--body-text);display:block;margin-top:2px}
+
+  .recovery-charts{display:flex;flex-direction:column;gap:18px}
+
+  /* ═══════ Segmented toggle — a pill, not a row of flat buttons ═══════ */
+  .seg{display:flex;flex-shrink:0;background:var(--canvas);padding:3px;border-radius:7px;gap:2px}
+  .seg-item{background:transparent;border:0;border-radius:5px;padding:6px 13px;font-family:var(--f-head);
+            font-size:10.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;
+            color:var(--body-text);cursor:pointer;transition:all .15s}
+  .seg-item:hover{color:var(--primary)}
+  .seg-item.on{background:var(--white);color:var(--primary);box-shadow:0 1px 3px rgb(0 0 0 / 12%)}
+
   .mini{font-size:11.5px;color:var(--tertiary)}
 </style>
 @endpush

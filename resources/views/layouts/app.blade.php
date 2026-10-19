@@ -415,7 +415,14 @@
     @auth
       <a href="{{ route('profile.edit') }}" class="who">
         <b>{{ auth()->user()->name }}</b>
-        <span>{{ auth()->user()->roles->pluck('name')->first() ?? 'User' }}</span>
+        {{-- The job post an officer actually holds, not the system role
+             that governs what they may do - the two often differ (an
+             Inspector's own post might read "Environmental Officer"),
+             and a name is introduced by who someone is at work, not by
+             the permission tier the platform happens to file them
+             under. Falls back to the role only where no position has
+             been set yet, so the line is never left blank. --}}
+        <span>{{ auth()->user()->position ?: (auth()->user()->roles->pluck('name')->first() ?? 'User') }}</span>
       </a>
       @can('user.manage')
         <a href="{{ route('users.index') }}" class="tb-btn">Accounts</a>

@@ -512,35 +512,163 @@ class DashboardController extends Controller
             return view('dashboard.recovery', ['role' => 'Recovery Officer', 'empty' => true]);
         }
 
-        $all     = Fine::with('entity')->get();
-        $payable = $all->filter(fn ($f) => $f->isPayable());
+        $request = request();
 
-        $months = DB::table('fine_payments')
-            ->selectRaw("DATE_FORMAT(paid_on, '%Y-%m') AS month, SUM(amount) AS total")
-            ->where('paid_on', '>=', now()->subMonths(11)->startOfMonth())
-            ->groupBy('month')->orderBy('month')->get();
+        $district = $user->isCityWide() ? $request->query('district') : $user->district?->name;
+
+        /* FiscalPeriod::resolve() only knows its own named presets - a
+           custom range is carried as its own from/to query pair rather
+           than something the preset table could hold. */
+        if ($request->query('period') === 'custom') {
+            $from = $request->query('from') ? Carbon::parse($request->query('from'))->startOfDay() : null;
+            $to   = $request->query('to') ? Carbon::parse($request->query('to'))->endOfDay() : null;
+            $periodLabel = 'Custom range';
+        } else {
+            [$from, $to, $periodLabel] = FiscalPeriod::resolve($request->query('period'));
+        }
+
+        $status = $request->query('status');
+        $status = in_array($status, [Fine::CONFIRMED, Fine::PART_PAID, Fine::PAID], true) ? $status : null;
+
+        $filters = array_filter([
+            'district' => $district,
+            'sector'   => $request->query('sector'),
+            'cell'     => $request->query('cell'),
+            'from'     => $from?->toDateString(),
+            'to'       => $to?->toDateString(),
+        ]);
+
+        /* A proposal is not a debt, and a waived or cancelled fine is no
+           longer one either - this dashboard works the set that was
+           actually confirmed, in part or in full, same rule already
+           applied to this role's register and export. The status
+           filter, when set, narrows further to one sub-status within
+           that same confirmed set. See FineController::collectorOnly(). */
+        $base = $this->finesInScope($filters)
+            ->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID, Fine::PAID]);
+
+        if ($status) {
+            $base = $base->where('status', $status);
+        }
+
+        $totalFine   = (float) $base->sum('amount');
+        $totalPaid   = (float) $base->sum('amount_paid');
+        $totalUnpaid = max(0.0, $totalFine - $totalPaid);
+
+        $overdueFines = $base->filter(fn ($f) => $f->isOverdue());
+        $pendingFines = $base->filter(fn ($f) => $f->isPayable() && ! $f->isOverdue());
+
+        $overdueSum = (float) $overdueFines->sum(fn ($f) => $f->outstanding());
+        $pendingSum = (float) $pendingFines->sum(fn ($f) => $f->outstanding());
+
+        $pct = fn ($n) => $totalFine > 0 ? round(100 * $n / $totalFine) : 0;
+
+        /* Ranked highest first, not alphabetically - a magnitude chart
+           reads as a ranking, and the bar colour (see recovery.blade.php)
+           deepens with the rank, so the order the rows arrive in is the
+           order the colour ramp assumes. */
+        $byDistrict = $base->groupBy(fn ($f) => $f->entity->district ?? '—')
+            ->map(fn ($g, $k) => ['label' => $k, 'collected' => (float) $g->sum('amount_paid'), 'count' => $g->count()])
+            ->sortByDesc('collected')->values();
+
+        $bySector = $base->filter(fn ($f) => $f->entity?->sector)
+            ->groupBy(fn ($f) => $f->entity->sector)
+            ->map(fn ($g, $k) => ['label' => $k, 'collected' => (float) $g->sum('amount_paid'), 'count' => $g->count()])
+            ->sortByDesc('collected')->values();
+
+        /* Pure PHP bucketing - DATE_FORMAT() is MySQL-only and breaks
+           the SQLite-backed test suite, see InspectionStats::monthlyTrend(). */
+        $fineIds = $base->pluck('id')->all();
+
+        $payments = Schema::hasTable('fine_payments') && count($fineIds)
+            ? DB::table('fine_payments')->whereIn('fine_id', $fineIds)->get(['amount', 'paid_on'])
+            : collect();
+
+        $monthly = $payments->groupBy(fn ($p) => substr((string) $p->paid_on, 0, 7))
+            ->map(fn ($g) => (float) $g->sum('amount'))
+            ->sortKeys()
+            ->map(fn ($total, $key) => ['label' => Carbon::createFromFormat('Y-m', $key)->format('M Y'), 'total' => $total])
+            ->values();
+
+        $yearly = $payments->groupBy(fn ($p) => substr((string) $p->paid_on, 0, 4))
+            ->map(fn ($g) => (float) $g->sum('amount'))
+            ->sortKeys()
+            ->map(fn ($total, $key) => ['label' => $key, 'total' => $total])
+            ->values();
+
+        /* A figure nobody can open is a figure nobody can act on - each
+           card names the Fine Register's own scope/status for exactly
+           the set it totals, so the officer lands on the same rows the
+           number was built from, not an approximation of them. */
+        $location = array_filter([
+            'district' => $filters['district'] ?? null,
+            'sector'   => $filters['sector'] ?? null,
+            'cell'     => $filters['cell'] ?? null,
+            'from'     => $filters['from'] ?? null,
+            'to'       => $filters['to'] ?? null,
+        ]);
+
+        $cardLink = fn (array $extra) => route('fine.index', array_merge($location, $extra));
+
+        $locationLink = fn (array $extra) => route('fine.index', array_filter(
+            array_merge($location, $status ? ['status' => $status] : [], $extra)
+        ));
 
         return view('dashboard.recovery', [
-            'role'  => 'Recovery Officer',
-            'empty' => false,
-            'summary' => [
-                'outstanding' => $payable->sum(fn ($f) => $f->outstanding()),
-                'collected'   => (float) $all->sum('amount_paid'),
-                'overdue'     => $payable->filter(fn ($f) => $f->isOverdue())->count(),
-                'overdue_sum' => $payable->filter(fn ($f) => $f->isOverdue())->sum(fn ($f) => $f->outstanding()),
-                'payable'     => $payable->count(),
-                'settled'     => $all->where('status', Fine::PAID)->count(),
-                'this_month'  => (float) DB::table('fine_payments')
-                                    ->whereMonth('paid_on', now()->month)
-                                    ->whereYear('paid_on', now()->year)->sum('amount'),
+            'role'     => 'Recovery Officer',
+            'empty'    => false,
+            'cityWide' => $user->isCityWide(),
+            'district' => $district,
+
+            'filters' => [
+                'district' => $district,
+                'sector'   => $request->query('sector'),
+                'cell'     => $request->query('cell'),
+                'status'   => $status,
+                'period'   => $request->query('period'),
+                'from'     => $request->query('from'),
+                'to'       => $request->query('to'),
             ],
-            'overdue' => $payable->filter(fn ($f) => $f->isOverdue())
-                            ->sortBy('due_date')->take(10),
-            'dueSoon' => $payable->filter(fn ($f) => ! $f->isOverdue() && $f->due_date
-                            && $f->due_date->lte(now()->addDays(14)))->sortBy('due_date')->take(8),
-            'months'     => $months,
-            'byDistrict' => $payable->groupBy(fn ($f) => $f->entity->district ?? '—')
-                            ->map(fn ($g) => ['count' => $g->count(), 'sum' => $g->sum(fn ($f) => $f->outstanding())]),
+            'periodLabel'   => $periodLabel,
+            'periodOptions' => FiscalPeriod::options($this->earliestYear()),
+
+            'stats' => [
+                'total'        => $totalFine,
+                'count'        => $base->count(),
+                'paid'         => $totalPaid,
+                'paidPct'      => $pct($totalPaid),
+                'paidCount'    => $base->where('status', Fine::PAID)->count(),
+                'unpaid'       => $totalUnpaid,
+                'unpaidPct'    => $pct($totalUnpaid),
+                'pending'      => $pendingSum,
+                'pendingPct'   => $pct($pendingSum),
+                'pendingCount' => $pendingFines->count(),
+                'overdue'      => $overdueSum,
+                'overduePct'   => $pct($overdueSum),
+                'overdueCount' => $overdueFines->count(),
+            ],
+
+            'links' => [
+                'recoverable' => $cardLink(['scope' => 'recoverable']),
+                'paid'        => $cardLink(['status' => Fine::PAID]),
+                'unpaid'      => $cardLink(['scope' => 'unpaid']),
+                'pending'     => $cardLink(['scope' => 'pending']),
+                'overdue'     => $cardLink(['scope' => 'overdue']),
+            ],
+
+            'byDistrict'     => $byDistrict,
+            'bySector'       => $bySector,
+            /* The "—" bucket names entities with no district on record at
+               all - there is no register filter for "unset", so it is
+               left unclickable rather than linking to a search for the
+               literal dash. */
+            'byDistrictUrls' => $byDistrict->map(fn ($r) => $r['label'] === '—' ? null : $locationLink(['district' => $r['label']]))->values(),
+            'bySectorUrls'   => $bySector->map(fn ($r) => $locationLink(['sector' => $r['label']]))->values(),
+            'monthly'        => $monthly,
+            'yearly'         => $yearly,
+
+            'dueSoon' => $pendingFines->filter(fn ($f) => $f->due_date && $f->due_date->lte(now()->addDays(14)))
+                            ->sortBy('due_date')->take(8)->values(),
         ]);
     }
 

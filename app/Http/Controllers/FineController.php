@@ -52,6 +52,16 @@ class FineController extends Controller
             'from'     => $request->query('from'),
             'to'       => $request->query('to'),
             'q'        => trim((string) $request->query('q', '')),
+            /* A drill-through from the Recovery dashboard's own stat
+               cards - "recoverable" is confirmed, part-paid or paid
+               (what that dashboard calls its total); "unpaid" drops
+               paid from that; "pending"/"overdue" split "unpaid" by
+               whether the due date has passed. None of these are a
+               single Fine::STATUS value, so "status" alone cannot
+               express them. */
+            'scope'    => in_array($request->query('scope'),
+                            ['recoverable', 'unpaid', 'pending', 'overdue'], true)
+                            ? $request->query('scope') : null,
         ];
 
         $query = Fine::with([
@@ -119,6 +129,26 @@ class FineController extends Controller
 
         if ($filters['status']) {
             $query->where('status', $filters['status']);
+        }
+
+        if ($filters['scope']) {
+            /* "unpaid" is Fine::isPayable()'s own set, "recoverable"
+               adds paid to it (the dashboard's own total); "pending"
+               and "overdue" split "unpaid" exactly as Fine::isOverdue()
+               does - whether the due date has passed. Mirrored here
+               rather than called, since that method runs per-row in
+               PHP and this has to run as SQL. */
+            $statuses = [Fine::CONFIRMED, Fine::PART_PAID];
+            if ($filters['scope'] === 'recoverable') {
+                $statuses[] = Fine::PAID;
+            }
+            $query->whereIn('status', $statuses);
+
+            if ($filters['scope'] === 'pending') {
+                $query->where(fn ($q) => $q->whereNull('due_date')->orWhere('due_date', '>=', now()));
+            } elseif ($filters['scope'] === 'overdue') {
+                $query->whereNotNull('due_date')->where('due_date', '<', now());
+            }
         }
 
         $fines     = $query->get();
