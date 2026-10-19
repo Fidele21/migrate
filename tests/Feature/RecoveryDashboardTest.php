@@ -147,6 +147,36 @@ class RecoveryDashboardTest extends TestCase
         $this->assertEquals(3000000, $monthly[0]['unpaid']);
     }
 
+    /**
+     * The year picker offers every year back to 2022, and each one
+     * holds all twelve months - zero-filled where nothing was
+     * confirmed - so a fine from one month never lands anywhere but
+     * its own slot in its own year.
+     */
+    public function test_the_year_picker_offers_every_year_back_to_2022_zero_filled(): void
+    {
+        $fine = $this->fine(Fine::CONFIRMED, 'Kicukiro', 4000000);
+        $fine->forceFill(['confirmed_at' => '2023-03-15'])->save();
+
+        $html = $this->actingAs($this->recoveryOfficer())
+            ->get(route('dashboard'))->assertOk()->getContent();
+
+        preg_match('/var monthlyByYear\s*=\s*(\{.*?\});/s', $html, $m);
+        $this->assertNotEmpty($m, 'monthlyByYear data was not found in the page');
+        $byYear = json_decode($m[1], true);
+
+        $this->assertArrayHasKey('2022', $byYear);
+        $this->assertArrayHasKey((string) now()->year, $byYear);
+
+        $this->assertCount(12, $byYear['2023']);
+        $this->assertSame('Mar', $byYear['2023'][2]['label']);
+        $this->assertEquals(4000000, $byYear['2023'][2]['unpaid']);
+        $this->assertEquals(0, $byYear['2023'][2]['collected']);
+
+        $this->assertEquals(0, $byYear['2023'][0]['unpaid'],
+            'a month with nothing confirmed is zero, not absent');
+    }
+
     /** Each stat card opens the Fine Register already scoped to the rows it totals. */
     public function test_each_stat_card_links_to_its_own_scope_in_the_register(): void
     {

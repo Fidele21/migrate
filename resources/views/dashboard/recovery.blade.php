@@ -218,17 +218,25 @@
     </section>
 
     <section class="card card-collapsible" id="card-time">
-      <button type="button" class="chart-hide" id="hide-time" aria-expanded="true" title="Hide this chart">
-        Hide chart
+      <button type="button" class="chart-hide" id="hide-time" aria-expanded="true" aria-label="Hide this chart" title="Hide this chart">
+        <span aria-hidden="true">&minus;</span>
       </button>
       <div class="card-head" id="time-head">
         <div>
           <h3>Fine over time</h3>
-          <div class="desc">Every period on record &mdash; paid vs still owed, not limited by the Time filter above</div>
+          <div class="desc">Every period on record, back to 2022 &mdash; paid vs still owed, not limited by the Time filter above</div>
         </div>
-        <div class="seg" id="seg-time">
-          <button type="button" class="seg-item on" data-value="month">Monthly</button>
-          <button type="button" class="seg-item" data-value="year">Yearly</button>
+        <div class="card-head-actions">
+          <select id="time-year" class="time-year" aria-label="Year">
+            <option value="">All years</option>
+            @foreach($yearOptions as $y)
+              <option value="{{ $y }}">{{ $y }}</option>
+            @endforeach
+          </select>
+          <div class="seg" id="seg-time">
+            <button type="button" class="seg-item on" data-value="month">Monthly</button>
+            <button type="button" class="seg-item" data-value="year">Yearly</button>
+          </div>
         </div>
       </div>
       <div class="chart-box" id="timeBox">
@@ -294,6 +302,7 @@
   var bySectorUrls   = @json($bySectorUrls);
   var monthly        = @json($monthly);
   var yearly         = @json($yearly);
+  var monthlyByYear  = @json($monthlyByYear);
 
   window.__charts = window.__charts || {};
 
@@ -319,10 +328,20 @@
   var UNPAID_COLOR = C.warning;
 
   /* ---- Collection by location: one canvas, the active segment swapped in ---- */
-  var locEl = document.getElementById('cLocation');
+  var locEl  = document.getElementById('cLocation');
+  var locBox = document.getElementById('locationBox');
   if (locEl) {
     var locSets = { district: byDistrict, sector: bySector };
     var locUrls = { district: byDistrictUrls, sector: bySectorUrls };
+
+    /* A sector list can run to 30+ rows - a fixed-height box would
+       either crush every bar down to a sliver or quietly clip the
+       rest. The box grows with the row count instead, here and again
+       on every toggle, so all of them stay a readable thickness. */
+    function sizeLocBox(rows) {
+      locBox.style.height = Math.max(240, rows.length * 32 + 70) + 'px';
+    }
+    sizeLocBox(locSets.district);
 
     var locChart = new Chart(locEl, {
       type: 'bar',
@@ -366,9 +385,11 @@
         document.querySelectorAll('#seg-location .seg-item').forEach(function (b) { b.classList.remove('on'); });
         btn.classList.add('on');
         var rows = locSets[btn.dataset.value];
+        sizeLocBox(rows);
         locChart.data.labels = rows.map(function (r) { return r.label; });
         locChart.data.datasets[0].data = rows.map(function (r) { return r.collected; });
         locChart.data.datasets[1].data = rows.map(function (r) { return r.unpaid; });
+        locChart.resize();
         locChart.update();
         locEl.onclick = clickThrough(locChart, locUrls[btn.dataset.value]);
       });
@@ -377,19 +398,27 @@
 
   /* ---- Collection over time: the same stacked story, one bar per
      month or year rather than per location - each bar is everything
-     confirmed that period, split by what has since been paid. ---- */
-  var timeEl = document.getElementById('cTime');
+     confirmed that period, split by what has since been paid. The
+     year picker only has a say over the monthly view - the yearly
+     view already is every year, and narrowing it to one defeats it. ---- */
+  var timeEl   = document.getElementById('cTime');
+  var yearSel  = document.getElementById('time-year');
   if (timeEl) {
-    var timeSets = { month: monthly, year: yearly };
+    function timeRows() {
+      var unit = document.querySelector('#seg-time .seg-item.on').dataset.value;
+      if (unit === 'year') return yearly;
+      var y = yearSel.value;
+      return y ? (monthlyByYear[y] || []) : monthly;
+    }
 
     var timeChart = new Chart(timeEl, {
       type: 'bar',
       data: {
-        labels: timeSets.month.map(function (r) { return r.label; }),
+        labels: timeRows().map(function (r) { return r.label; }),
         datasets: [
-          { label: 'Collected', data: timeSets.month.map(function (r) { return r.collected; }),
+          { label: 'Collected', data: timeRows().map(function (r) { return r.collected; }),
             backgroundColor: PAID_COLOR, stack: 'total', maxBarThickness: 40, borderRadius: 2 },
-          { label: 'Unpaid', data: timeSets.month.map(function (r) { return r.unpaid; }),
+          { label: 'Unpaid', data: timeRows().map(function (r) { return r.unpaid; }),
             backgroundColor: UNPAID_COLOR, stack: 'total', maxBarThickness: 40, borderRadius: 2 }
         ]
       },
@@ -411,17 +440,24 @@
     });
     window.__charts.cTime = timeChart;
 
+    function renderTime() {
+      var rows = timeRows();
+      timeChart.data.labels = rows.map(function (r) { return r.label; });
+      timeChart.data.datasets[0].data = rows.map(function (r) { return r.collected; });
+      timeChart.data.datasets[1].data = rows.map(function (r) { return r.unpaid; });
+      timeChart.update();
+    }
+
     document.querySelectorAll('#seg-time .seg-item').forEach(function (btn) {
       btn.addEventListener('click', function () {
         document.querySelectorAll('#seg-time .seg-item').forEach(function (b) { b.classList.remove('on'); });
         btn.classList.add('on');
-        var rows = timeSets[btn.dataset.value];
-        timeChart.data.labels = rows.map(function (r) { return r.label; });
-        timeChart.data.datasets[0].data = rows.map(function (r) { return r.collected; });
-        timeChart.data.datasets[1].data = rows.map(function (r) { return r.unpaid; });
-        timeChart.update();
+        yearSel.disabled = btn.dataset.value === 'year';
+        renderTime();
       });
     });
+
+    yearSel.addEventListener('change', renderTime);
   }
 })();
 
@@ -442,8 +478,9 @@
     box.hidden = hidden;
     head.hidden = hidden;
     btn.setAttribute('aria-expanded', String(! hidden));
-    btn.textContent = hidden ? 'Show Fine over time' : 'Hide chart';
-    btn.title = hidden ? 'Show this chart' : 'Hide this chart';
+    btn.firstElementChild.textContent = hidden ? '+' : '−';
+    btn.setAttribute('aria-label', hidden ? 'Show the Fine over time chart' : 'Hide this chart');
+    btn.title = hidden ? 'Show chart' : 'Hide chart';
     card.classList.toggle('collapsed', hidden);
   }
 
@@ -489,7 +526,16 @@
     body.appendChild(canvas);
     modal.classList.add('on');
     document.documentElement.style.overflow = 'hidden';
-    resizeOpenChart();
+
+    /* Resizing in the same tick as the display change measures the
+       modal before the browser has actually laid it out, so Chart.js
+       redraws at the old (small) size and the result looks soft once
+       the frame stretches to fill the real one. Two animation frames
+       - one for the display change to take effect, one for the resize
+       itself - is the reliable way to wait for that layout. */
+    requestAnimationFrame(function () {
+      requestAnimationFrame(resizeOpenChart);
+    });
   }
 
   function dismiss() {
@@ -613,14 +659,22 @@
   #time-head[hidden], #timeBox[hidden]{display:none!important}
 
   /* The hide/show button sits above everything else in the card, so
-     it is the one thing still there once the rest is collapsed away. */
-  .card-collapsible{padding-top:46px}
-  .chart-hide{position:absolute;top:14px;right:16px;z-index:5;background:transparent;
-              border:1px solid var(--border);border-radius:5px;padding:7px 12px;
-              font-family:var(--f-head);font-size:10.5px;font-weight:700;letter-spacing:.6px;
-              text-transform:uppercase;color:var(--tertiary);cursor:pointer;transition:all .15s}
+     it is the one thing still there once the rest is collapsed away.
+     Icon-only - the glyph plus its title/aria-label carry the meaning,
+     not a label competing with the chart's own title underneath it. */
+  .card-collapsible{padding-top:50px}
+  .chart-hide{position:absolute;top:14px;right:16px;z-index:5;width:26px;height:26px;
+              display:flex;align-items:center;justify-content:center;
+              background:transparent;border:1px solid var(--border);border-radius:50%;
+              padding:0;font-size:16px;line-height:1;color:var(--tertiary);
+              cursor:pointer;transition:all .15s}
   .chart-hide:hover{border-color:var(--primary);color:var(--primary)}
-  #card-time.collapsed{padding:46px 24px 16px}
+  #card-time.collapsed{padding:50px 24px 18px}
+
+  .time-year{background:var(--white);border:1px solid var(--border);border-radius:6px;
+             padding:7px 10px;font-family:var(--f-head);font-size:11px;font-weight:600;
+             color:var(--ink);cursor:pointer}
+  .time-year:disabled{opacity:.45;cursor:default}
 
   .mini{font-size:11.5px;color:var(--tertiary)}
 </style>

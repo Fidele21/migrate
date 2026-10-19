@@ -632,12 +632,20 @@ class DashboardController extends Controller
            InspectionStats::monthlyTrend(). */
         $confirmed = $trendBase->filter(fn ($f) => $f->confirmed_at);
 
-        $monthly = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y-m'))
-            ->map(fn ($g, $k) => [
-                'label'     => Carbon::createFromFormat('Y-m', $k)->format('M Y'),
+        /* Keyed by the raw "Y-m" first, so the same figures can be read
+           back two ways - the flat multi-year list, and one year's
+           twelve months, zero-filled, for the year picker - without
+           summing anything twice. */
+        $monthlyRaw = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y-m'))
+            ->map(fn ($g) => [
                 'collected' => (float) $g->sum('amount_paid'),
                 'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
-            ])
+            ]);
+
+        $monthly = $monthlyRaw
+            ->map(fn ($row, $key) => array_merge(
+                ['label' => Carbon::createFromFormat('Y-m', $key)->format('M Y')], $row
+            ))
             ->sortKeys()->values();
 
         $yearly = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y'))
@@ -647,6 +655,25 @@ class DashboardController extends Controller
                 'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
             ])
             ->sortKeys()->values();
+
+        /* 2022 is as far back as this register's own records are
+           expected to reach - the picker offers every year since,
+           newest first, whether or not that year happens to hold a
+           confirmed fine yet. */
+        $yearOptions = range((int) now()->format('Y'), 2022);
+
+        $monthlyByYear = collect($yearOptions)->mapWithKeys(function ($year) use ($monthlyRaw) {
+            $months = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $key = sprintf('%04d-%02d', $year, $m);
+                $months[] = array_merge(
+                    ['label' => Carbon::create($year, $m, 1)->format('M')],
+                    $monthlyRaw->get($key, ['collected' => 0.0, 'unpaid' => 0.0])
+                );
+            }
+
+            return [$year => $months];
+        });
 
         /* A figure nobody can open is a figure nobody can act on - each
            card names the Fine Register's own scope/status for exactly
@@ -722,6 +749,8 @@ class DashboardController extends Controller
             'bySectorUrls'   => $bySector->map(fn ($r) => $locationLink(['sector' => $r['label']]))->values(),
             'monthly'        => $monthly,
             'yearly'         => $yearly,
+            'monthlyByYear'  => $monthlyByYear,
+            'yearOptions'    => $yearOptions,
 
             'dueSoon' => $pendingFines->filter(fn ($f) => $f->due_date && $f->due_date->lte(now()->addDays(14)))
                             ->sortBy('due_date')->take(8)->values(),
