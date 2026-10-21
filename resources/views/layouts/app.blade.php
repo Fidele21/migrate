@@ -24,7 +24,13 @@
     --success-hover:#388E3C;
     --warning:#F39C12;
     --danger:#E74C3C;
-    --tertiary:#CDB896;
+    /* Deepened from the original #CDB896 (same ~37° gold hue, same
+       family the "tan labels" brand note above describes) - the old
+       value read as 1.9:1 against white, well under the 4.5:1 WCAG
+       floor for normal text, so every label/caption that used it as
+       colour (not just a border or a tint) was close to unreadable.
+       This shade clears 6:1 against both white and canvas. */
+    --tertiary:#7A5C2E;
 
     --ink:#333333;
     --body-text:#555555;

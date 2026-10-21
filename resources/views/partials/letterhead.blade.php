@@ -41,7 +41,7 @@
       </td>
       <td style="vertical-align:middle;padding-left:12pt">
         <div style="font-family:Montserrat,Arial,sans-serif;font-size:8.5pt;
-                    letter-spacing:2pt;color:#CDB896;font-weight:bold">REPUBLIC OF RWANDA</div>
+                    letter-spacing:2pt;color:#7A5C2E;font-weight:bold">REPUBLIC OF RWANDA</div>
         <div style="font-family:Montserrat,Arial,sans-serif;font-size:19pt;font-weight:bold;
                     color:#34A8DB;line-height:1.15">CITY OF KIGALI</div>
         <div style="font-family:Montserrat,Arial,sans-serif;font-size:9.5pt;color:#555">

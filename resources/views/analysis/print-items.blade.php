@@ -12,7 +12,7 @@
       border-bottom:3px solid #34A8DB;margin-bottom:16px}
   .mark{width:44px;height:44px;background:#34A8DB;display:flex;align-items:center;
         justify-content:center;font-weight:800;font-size:14px;color:#fff}
-  .rep{font-size:8.5px;letter-spacing:1.6px;color:#CDB896;font-weight:700}
+  .rep{font-size:8.5px;letter-spacing:1.6px;color:#7A5C2E;font-weight:700}
   .city{font-size:17px;font-weight:800;color:#34A8DB;line-height:1.15}
   .unit{font-size:10px;color:#666}
   h1{font-size:15px;color:#34A8DB;text-align:center;margin-bottom:3px}

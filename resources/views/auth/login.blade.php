@@ -22,7 +22,7 @@
     --success:#4CAF50;
     --warning:#F39C12;
     --danger:#E74C3C;
-    --tertiary:#CDB896;
+    --tertiary:#7A5C2E;
     --ink:#333333;
     --body-text:#555555;
     --canvas:#F7F9FB;
@@ -88,7 +88,7 @@
   .form-box .lead{font-size:14.5px;margin-bottom:34px}
 
   label{display:block;font-family:var(--f-head);font-size:12px;font-weight:600;
-        letter-spacing:.5px;text-transform:uppercase;color:var(--tertiary);margin-bottom:8px}
+        letter-spacing:.5px;text-transform:uppercase;color:var(--body-text);margin-bottom:8px}
 
   input[type=email],input[type=password],input[type=text]{
     width:100%;font-family:var(--f-body);font-size:15px;padding:13px 15px;

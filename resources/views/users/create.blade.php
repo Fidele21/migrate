@@ -33,11 +33,11 @@
 
     <div style="display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
       <div>
-        <label class="fl">Full name <span style="color:var(--red)">*</span></label>
+        <label class="fl">Full name <span style="color:var(--danger)">*</span></label>
         <input class="fi" type="text" name="name" value="{{ old('name') }}" required>
       </div>
       <div>
-        <label class="fl">Email address <span style="color:var(--red)">*</span></label>
+        <label class="fl">Email address <span style="color:var(--danger)">*</span></label>
         <input class="fi" type="email" name="email" value="{{ old('email') }}" required>
       </div>
       <div>
@@ -59,7 +59,7 @@
 
     <div style="display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
       <div>
-        <label class="fl">Role <span style="color:var(--red)">*</span></label>
+        <label class="fl">Role <span style="color:var(--danger)">*</span></label>
         <select class="fi" name="role" id="role" required>
           <option value="">Select a role</option>
           @foreach($roles as $r)
@@ -68,7 +68,7 @@
         </select>
       </div>
       <div>
-        <label class="fl">District <span id="dreq" style="color:var(--red);display:none">*</span></label>
+        <label class="fl">District <span id="dreq" style="color:var(--danger);display:none">*</span></label>
         <select class="fi" name="district_id" id="district">
           <option value="">All districts</option>
           @foreach($districts as $d)
@@ -78,7 +78,7 @@
         <div class="hint" id="dhint">City-wide roles are not bound to a district.</div>
       </div>
       <div>
-        <label class="fl">Sector <span id="sreq" style="color:var(--red);display:none">*</span></label>
+        <label class="fl">Sector <span id="sreq" style="color:var(--danger);display:none">*</span></label>
         <select class="fi" name="sector" id="sector">
           <option value="">All sectors</option>
         </select>
@@ -158,10 +158,10 @@ sync(true);
 @push('styles')
 <style>
   .fl{display:block;font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;
-      color:var(--muted);margin-bottom:6px}
+      color:var(--body-text);margin-bottom:6px}
   .fi{width:100%;padding:10px 12px;border:1px solid #D3D8E0;border-radius:7px;
       font-size:14px;font-family:inherit;background:#fff;color:var(--ink)}
-  .fi:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,51,160,.11)}
-  .hint{font-size:11.5px;color:var(--muted);margin-top:5px}
+  .fi:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(0,51,160,.11)}
+  .hint{font-size:11.5px;color:var(--body-text);margin-top:5px}
 </style>
 @endpush

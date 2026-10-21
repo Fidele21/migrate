@@ -12,7 +12,7 @@
   :root{
     --primary:#34A8DB; --primary-dark:#2980B9; --primary-hover:#248FC2;
     --secondary:#FFEB3B; --success:#4CAF50; --warning:#F39C12; --danger:#E74C3C;
-    --tertiary:#CDB896; --ink:#333333; --body-text:#555555; --canvas:#F7F9FB;
+    --tertiary:#7A5C2E; --ink:#333333; --body-text:#555555; --canvas:#F7F9FB;
     --white:#FFFFFF; --border:#E0E0E0; --f-head:'Montserrat',sans-serif;
     --f-body:'Merriweather',serif; --shadow:0.5084rem 1.1419rem 2.5rem 0 rgb(0 0 0 / 8%);
   }
@@ -49,7 +49,7 @@
   .form-box h2{font-family:var(--f-head);font-size:27px;font-weight:700;margin-bottom:6px}
   .form-box .lead{font-size:14.5px;margin-bottom:34px}
   label{display:block;font-family:var(--f-head);font-size:12px;font-weight:600;
-        letter-spacing:.5px;text-transform:uppercase;color:var(--tertiary);margin-bottom:8px}
+        letter-spacing:.5px;text-transform:uppercase;color:var(--body-text);margin-bottom:8px}
   input[type=email]{width:100%;font-family:var(--f-body);font-size:15px;padding:13px 15px;
     border:1px solid var(--border);background:var(--white);color:var(--ink);
     transition:border-color .2s,box-shadow .2s}
