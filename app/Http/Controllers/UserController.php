@@ -274,6 +274,9 @@ class UserController extends Controller
             'password_changed_at'  => null,
         ])->save();
 
+        // A fresh password is also an unlock - see User::isLocked().
+        $user->clearLoginLockout();
+
         // Any active sessions for this account are no longer valid.
         DB::table('sessions')->where('user_id', $user->id)->delete();
 

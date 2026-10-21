@@ -2,21 +2,34 @@
 
 namespace App\Models;
 
+use App\Mail\PasswordResetLink;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Mail;
 use Spatie\Permission\Traits\HasRoles;
 
 class User extends Authenticatable
 {
     use HasFactory, Notifiable, HasRoles;
 
+    /** Wrong passwords tolerated before the account locks itself for a while. */
+    public const MAX_LOGIN_ATTEMPTS = 3;
+
+    /** How long a lockout lasts, once triggered. */
+    public const LOCKOUT_MINUTES = 15;
+
     protected $fillable = [
         'name', 'email', 'password', 'district_id', 'sector',
         'employee_number', 'phone', 'is_active', 'must_change_password', 'position',
     ];
+
+    /* failed_login_attempts and locked_until are deliberately not
+       fillable - nothing a form ever sends should be able to set
+       them. They move only through recordFailedLogin()/
+       recordSuccessfulLogin() below. */
 
     protected $hidden = ['password', 'remember_token'];
 
@@ -30,6 +43,7 @@ class User extends Authenticatable
             'is_active'               => 'boolean',
             'must_change_password' => 'boolean',
             'password_changed_at'  => 'datetime',
+            'locked_until'          => 'datetime',
         ];
     }
 
@@ -119,5 +133,61 @@ class User extends Authenticatable
     public function mayAssignWork(): bool
     {
         return $this->hasAnyRole(['Chief Inspector', 'Senior Inspector', 'Director of Inspection']);
+    }
+
+    /**
+     * Still waiting out a lockout from three wrong passwords in a row.
+     * Checked before the password is even looked at - see
+     * AuthController::login() - so a correct password typed into a
+     * locked account still has to wait rather than slipping through.
+     */
+    public function isLocked(): bool
+    {
+        return $this->locked_until && $this->locked_until->isFuture();
+    }
+
+    /** How much longer the lockout has to run, in minutes, rounded up. */
+    public function lockedForMinutes(): int
+    {
+        return $this->locked_until ? max(1, (int) ceil(now()->diffInSeconds($this->locked_until) / 60)) : 0;
+    }
+
+    /**
+     * One more wrong password. The count only ever grows towards a
+     * lock - it is reset only by a success, never by the passage of
+     * time - and once it reaches MAX_LOGIN_ATTEMPTS a fresh lockout
+     * window starts, overwriting any that was already running out.
+     */
+    public function recordFailedLogin(): void
+    {
+        $attempts = $this->failed_login_attempts + 1;
+
+        $this->forceFill([
+            'failed_login_attempts' => $attempts,
+            'locked_until' => $attempts >= self::MAX_LOGIN_ATTEMPTS
+                ? now()->addMinutes(self::LOCKOUT_MINUTES)
+                : $this->locked_until,
+        ])->save();
+    }
+
+    /**
+     * A clean sign-in, or a password set by any route (self-service
+     * reset, the forced change screen, or an administrator's reset) -
+     * all three are "this is the account holder, trust them again".
+     */
+    public function clearLoginLockout(): void
+    {
+        $this->forceFill(['failed_login_attempts' => 0, 'locked_until' => null])->save();
+    }
+
+    /**
+     * Sent in place of Laravel's own ResetPasswordNotification, so a
+     * reset link arrives in the same City of Kigali branded template
+     * every other account email already uses (see AccountCredentials)
+     * rather than the framework's generic one.
+     */
+    public function sendPasswordResetNotification($token): void
+    {
+        Mail::to($this)->send(new PasswordResetLink($this, $token));
     }
 }

@@ -139,24 +139,28 @@ class ArchiveController extends Controller
                 case 'draft':
                     $q->where('status', 'draft')
                       ->whereNull('signature_stage')
-                      ->whereNull('scan_path')
-                      ->whereNull('issued_at');
+                      ->whereNull('scan_path');
                     break;
                 case 'revision':
                     $q->where('status', 'draft')
                       ->where('signature_stage', 'pending_director')
-                      ->whereNull('scan_path')
-                      ->whereNull('issued_at');
+                      ->whereNull('scan_path');
                     break;
                 case 'signed':
                     $q->where('status', 'approved')
-                      ->whereNull('scan_path')
-                      ->whereNull('issued_at');
+                      ->whereNull('scan_path');
                     break;
                 case 'stamped':
+                    /* Scanned and stamped, but not yet dispatched - status
+                       only moves to Document::ISSUED on dispatch (see
+                       SecretaryController::dispatch()), so that alone
+                       already separates this from the issued bucket below.
+                       issued_at used to gate this too, but it is set as
+                       soon as a registry reference is assigned - well
+                       before the scan is even uploaded - so a letter sat
+                       here dropped out of every bucket at once. */
                     $q->where('status', 'approved')
-                      ->whereNotNull('scan_path')
-                      ->whereNull('issued_at');
+                      ->whereNotNull('scan_path');
                     break;
                 case 'issued':
                     $q->where('status', Document::ISSUED);
@@ -202,24 +206,23 @@ class ArchiveController extends Controller
                 case 'draft':
                     $lettersQuery->where('status', 'draft')
                         ->whereNull('signature_stage')
-                        ->whereNull('scan_path')
-                        ->whereNull('issued_at');
+                        ->whereNull('scan_path');
                     break;
                 case 'revision':
                     $lettersQuery->where('status', 'draft')
                         ->where('signature_stage', 'pending_director')
-                        ->whereNull('scan_path')
-                        ->whereNull('issued_at');
+                        ->whereNull('scan_path');
                     break;
                 case 'signed':
                     $lettersQuery->where('status', 'approved')
-                        ->whereNull('scan_path')
-                        ->whereNull('issued_at');
+                        ->whereNull('scan_path');
                     break;
                 case 'stamped':
+                    // See the matching case above - issued_at is set at
+                    // reference-assignment, well before a scan is
+                    // uploaded, so it cannot gate this bucket.
                     $lettersQuery->where('status', 'approved')
-                        ->whereNotNull('scan_path')
-                        ->whereNull('issued_at');
+                        ->whereNotNull('scan_path');
                     break;
                 case 'issued':
                     $lettersQuery->where('status', Document::ISSUED);

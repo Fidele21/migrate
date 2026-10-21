@@ -36,6 +36,8 @@ class PasswordController extends Controller
             'password_changed_at'  => now(),
         ])->save();
 
+        $user->clearLoginLockout();
+
         return redirect()->route('dashboard')->with('status', 'Your password has been changed.');
     }
 }

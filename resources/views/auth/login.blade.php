@@ -105,6 +105,10 @@
              letter-spacing:.6px;text-transform:uppercase;color:var(--tertiary)}
   .pw-toggle:hover{color:var(--primary)}
 
+  .forgot-link{font-family:var(--f-head);font-size:11.5px;font-weight:600;letter-spacing:.3px;
+               color:var(--primary);text-decoration:none}
+  .forgot-link:hover{text-decoration:underline}
+
   .remember{display:flex;align-items:center;gap:10px;margin-bottom:28px;cursor:pointer}
   .remember input{width:17px;height:17px;accent-color:var(--primary);cursor:pointer}
   .remember span{font-size:14px;color:var(--body-text);text-transform:none;
@@ -201,7 +205,10 @@
         </div>
 
         <div class="field">
-          <label for="password">Password</label>
+          <div style="display:flex;justify-content:space-between;align-items:baseline">
+            <label for="password" style="margin-bottom:8px">Password</label>
+            <a href="{{ route('password.request') }}" class="forgot-link">Forgot password?</a>
+          </div>
           <div class="pw-wrap">
             <input type="password" name="password" id="password" required
                    autocomplete="current-password">
@@ -219,9 +226,9 @@
       </form>
 
       <div class="help">
-        <strong>No account, or forgotten password</strong>
-        Accounts are created by the platform administrator, who will also reset a
-        password. There is no self-registration.
+        <strong>No account?</strong>
+        Accounts are created by the platform administrator. There is no self-registration -
+        contact the administrator to be issued one.
       </div>
 
     </div>

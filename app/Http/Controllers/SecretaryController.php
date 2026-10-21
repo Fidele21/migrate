@@ -362,7 +362,7 @@ class SecretaryController extends Controller
 
             $path = Storage::disk($letter->scanDisk() ?? 'local')->path($letter->scan_path);
 
-            Mail::raw($this->emailBody($letter), function ($m) use ($letter, $data, $cc, $path) {
+            Mail::raw($this->emailBody(), function ($m) use ($letter, $data, $cc, $path) {
                 $m->to($data['to'])
                   ->subject('City of Kigali — Ref ' . $letter->reference_number . ' — ' . $letter->subject);
                 if ($cc) {
@@ -427,18 +427,17 @@ class SecretaryController extends Controller
         return $n > 1 ? $base . '-F' . $n : $base;
     }
 
-    private function emailBody(Document $letter): string
+    private function emailBody(): string
     {
         return implode("\n\n", [
             'Bwana/Madamu,',
-            'Mwakiriye ibaruwa ya Umujyi wa Kigali ifite Ref N° ' . $letter->reference_number . '.',
-            'Impamvu: ' . $letter->subject,
-            $letter->deadline_date
-                ? 'Igihe ntarengwa: ' . $letter->deadline_date->format('d/m/Y') . '.'
-                : '',
-            'Ibaruwa yuzuye iri ku mugereka.',
+            'Umujyi wa Kigali urabamenyesha ko ku mu mugereka w\'iyi imeri hariho ibaruwa '
+                . 'bitewe n\'ubugenzuzi bwakorewe inyubako yanyu.',
+            'Turabasaba gusoma neza ibikubiye muri iyi baruwa no kubahiriza ibyo mwasabwe '
+                . 'byose biyikubiyemo mu gihe cyagenwe.',
+            'Ku bindi bisobanuro, mwakoresha amakuru y\'itumanaho agaragara muri iyi baruwa.',
             'Mugire amahoro.',
-            "Umujyi wa Kigali\nUbugenzuzi",
+            "Umujyi wa Kigali\nUbugenzuzi (Inspection Unit)",
         ]);
     }
 

@@ -12,6 +12,7 @@ use App\Http\Controllers\FineAppealController;
 use App\Http\Controllers\FineController;
 use App\Http\Controllers\FineImportController;
 use App\Http\Controllers\FineExportController;
+use App\Http\Controllers\ForgotPasswordController;
 use App\Http\Controllers\InspectionController;
 use App\Http\Controllers\InspectionPhotoController;
 use App\Http\Controllers\InspectionTypeController;
@@ -57,6 +58,12 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('guest')->group(function () {
     Route::get('/login',  [AuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [AuthController::class, 'login']);
+
+    // Self-service password reset - see ForgotPasswordController.
+    Route::get('/forgot-password',  [ForgotPasswordController::class, 'request'])->name('password.request');
+    Route::post('/forgot-password', [ForgotPasswordController::class, 'email'])->name('password.email');
+    Route::get('/reset-password/{token}', [ForgotPasswordController::class, 'reset'])->name('password.reset');
+    Route::post('/reset-password', [ForgotPasswordController::class, 'store'])->name('password.store');
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])
