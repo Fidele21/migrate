@@ -23,12 +23,57 @@
     </p>
   </div>
   <div class="head-actions">
+    {{-- The one button on this page - My Box is already in the
+         topbar on every page, and Assign is in the sidebar, so
+         neither needs a second door here too. --}}
     @can('inspection.create')
       @include('partials.inspect-button')
     @endcan
-    <a href="{{ route('mybox') }}" class="btn btn-ghost">My Box</a>
   </div>
 </div>
+
+{{-- ══════════ Today's task ══════════
+     What a Director dispatched to this officer, covering today - the
+     one thing meant to answer "what do I do now" without having to go
+     looking for it. See DashboardController::inspector(). --}}
+@if($todaysTasks->isNotEmpty())
+  @foreach($todaysTasks as $t)
+    @php $a = $t['assignment']; @endphp
+    <section class="task-card">
+      <div class="task-top">
+        <div>
+          <span class="task-eyebrow">Today's task</span>
+          <h3>{{ $t['typeName'] }}</h3>
+          <div class="task-meta">
+            Assigned by {{ $a->assigner->name ?? 'the office' }}
+            @if($a->areaLabel() !== '—') &middot; {{ $a->areaLabel() }} @endif
+            &middot; due {{ $a->due_on->isToday() ? 'today' : $a->due_on->format('j M Y') }}
+          </div>
+        </div>
+        <div class="task-actions">
+          <a href="{{ route('entity.add', $a->type_code) }}" class="btn btn-success">Start inspection</a>
+          <a href="{{ route('assignment.show', $a) }}" class="btn btn-ghost btn-sm">Details</a>
+        </div>
+      </div>
+
+      @if($a->instructions)
+        <p class="task-instructions">{{ $a->instructions }}</p>
+      @endif
+
+      @if($t['share'] > 1)
+        <div class="task-progress">
+          <div class="track"><div class="fill good" style="width:{{ $t['progress'] }}%"></div></div>
+          <span>{{ $t['done'] }} of {{ $t['share'] }} done</span>
+        </div>
+      @endif
+    </section>
+  @endforeach
+@else
+  <section class="task-card none">
+    <h3>No task assigned for today</h3>
+    <p>Nothing has been dispatched to you for today. You can still start an inspection whenever one is needed.</p>
+  </section>
+@endif
 
 {{-- ══════════ Filter bar ══════════
      Narrows "Continue where you left off", "My recent inspections" and
@@ -78,14 +123,36 @@
       <input type="text" name="upi" id="upi" value="{{ $filters['upi'] }}" placeholder="Parcel number">
     </div>
 
-    <div class="fb-group">
-      <label for="from">From</label>
-      <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] }}">
-    </div>
-
-    <div class="fb-group">
-      <label for="to">To</label>
-      <input type="date" name="to" id="to" max="{{ date('Y-m-d') }}" value="{{ $filters['to'] }}">
+    {{-- One compact field rather than two - From and To behind a
+         single button, the same date-popover every other filter bar
+         in the app already uses, so the row stays one line. --}}
+    <div class="fb-group date-field">
+      <label for="date-btn">Dates</label>
+      <button type="button" class="date-btn" id="date-btn" aria-expanded="false">
+        <span>
+          @if($filters['from'] || $filters['to'])
+            {{ $filters['from'] ? \Carbon\Carbon::parse($filters['from'])->format('j M') : 'Any' }}
+            &ndash;
+            {{ $filters['to'] ? \Carbon\Carbon::parse($filters['to'])->format('j M') : 'now' }}
+          @else
+            Any date
+          @endif
+        </span>
+        <i>&#9662;</i>
+      </button>
+      <div class="date-pop" id="date-pop">
+        <div class="dp-custom" style="border-top:none">
+          <div class="dp-row">
+            <label for="from">From</label>
+            <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] }}">
+          </div>
+          <div class="dp-row">
+            <label for="to">To</label>
+            <input type="date" name="to" id="to" max="{{ date('Y-m-d') }}" value="{{ $filters['to'] }}">
+          </div>
+          <button type="button" class="btn btn-primary btn-sm dp-apply" id="date-apply">Apply</button>
+        </div>
+      </div>
     </div>
 
     <div class="fb-group fb-end">
@@ -97,17 +164,16 @@
   </div>
 </form>
 
-{{-- Each count opens what it counted. A figure on its own tells an officer
-     that something is waiting without telling them what, and they should not
-     have to go looking for it. Mean compliance is not a list of anything, so
-     it stays a plain tile rather than pretending to be a link. --}}
+{{-- Each count opens what it counted. Mean compliance is not dropped,
+     it moves to "By inspection type" below, broken down the way it is
+     actually useful - one figure per activity, not one figure
+     covering activities that score on completely different things. --}}
 <div class="stats">
   <a class="stat y" href="{{ route('mywork', 'drafts') }}"><b>{{ $mine['drafts'] }}</b><span>My drafts</span></a>
   <a class="stat r" href="{{ route('mywork', 'returned') }}"><b>{{ $returned }}</b><span>Returned to me</span></a>
   <a class="stat t" href="{{ route('mywork', 'reviewers') }}"><b>{{ $inReview }}</b><span>With reviewers</span></a>
   <a class="stat" href="{{ route('mywork', 'month') }}"><b>{{ $mine['this_month'] }}</b><span>Completed this month</span></a>
   <a class="stat g" href="{{ route('mywork', 'completed') }}"><b>{{ $mine['completed'] }}</b><span>Completed in total</span></a>
-  <div class="stat g"><b>{{ $mine['mean'] }}%</b><span>Mean compliance found</span></div>
 </div>
 
 @if($drafts->count())
@@ -160,66 +226,129 @@
     @endforelse
   </section>
 
+  {{-- ---------- By inspection type: what you have actually done,
+       split the way your work is actually split - choosing a row
+       narrows every other list on the page to that one activity. ---------- --}}
   <section>
-    <h3>Compliance in {{ $district ?? 'the city' }}</h3>
-    <div class="desc">All inspections in your area</div>
-    <div class="chart-box"><canvas id="cDist"></canvas></div>
+    <h3>By inspection type</h3>
+    <div class="desc">Completed, with your own mean compliance</div>
+    @forelse($byType as $t)
+      <a href="{{ route('dashboard', ['type' => $t['code']]) }}" class="row" style="text-decoration:none;color:inherit">
+        <div class="nm">{{ $t['name'] }}<small>{{ $t['count'] }} {{ Str::plural('visit', $t['count']) }}</small></div>
+        <div class="track"><div class="fill {{ \App\Services\InspectionStats::band($t['compliance']) }}"
+             style="width:{{ $t['compliance'] }}%"></div></div>
+        <div class="v">{{ $t['compliance'] }}%</div>
+      </a>
+    @empty
+      <div class="empty" style="padding:30px">
+        <b>No completed inspections yet</b>
+        <span>Your work will appear here, split by activity.</span>
+      </div>
+    @endforelse
   </section>
 </div>
 
-@if(count($failures))
-<section>
-  <h3>Most frequently failed requirements</h3>
-  <div class="desc">Worth checking closely on your next visit</div>
-  <div class="tbl-wrap">
-    <table>
-      <thead><tr><th>Requirement</th><th style="text-align:right">Failed</th><th style="text-align:right">Rate</th></tr></thead>
-      <tbody>
-        @foreach($failures as $f)
-          <tr>
-            <td>{{ rtrim($f->label, '. ') }}</td>
-            <td class="num">{{ $f->failures }} / {{ $f->assessed }}</td>
-            <td class="num"><span class="pill {{ $f->fail_pct >= 50 ? 'poor' : 'weak' }}">{{ $f->fail_pct }}%</span></td>
-          </tr>
-        @endforeach
-      </tbody>
-    </table>
+{{-- ---------- Documents: the letter and the report an inspection
+     turns into, from visits you were actually on - one compact card,
+     not two, since both read the same four stages. ---------- --}}
+<section class="docs-card">
+  <h3>Letters &amp; reports</h3>
+  <div class="desc">From inspections you were on</div>
+  <div class="docs-grid">
+    <div class="docs-col">
+      <div class="docs-col-label">Letters</div>
+      <div class="docs-figs">
+        <a href="{{ route('mywork', 'drafts') }}"><b>{{ $letters['draft'] }}</b><span>Draft</span></a>
+        <a href="{{ route('mywork', 'reviewers') }}"><b>{{ $letters['review'] }}</b><span>Review</span></a>
+        <a class="{{ $letters['returned'] ? 'r' : '' }}" href="{{ route('mywork', 'returned') }}"><b>{{ $letters['returned'] }}</b><span>Returned</span></a>
+        <a class="g" href="{{ route('mybox') }}"><b>{{ $letters['issued'] }}</b><span>Issued</span></a>
+      </div>
+    </div>
+    <div class="docs-col">
+      <div class="docs-col-label">Reports</div>
+      <div class="docs-figs">
+        <a href="{{ route('mywork', 'drafts') }}"><b>{{ $reports['draft'] }}</b><span>Draft</span></a>
+        <a href="{{ route('mywork', 'reviewers') }}"><b>{{ $reports['review'] }}</b><span>Review</span></a>
+        <a class="{{ $reports['returned'] ? 'r' : '' }}" href="{{ route('mywork', 'returned') }}"><b>{{ $reports['returned'] }}</b><span>Returned</span></a>
+        <a class="g" href="{{ route('mybox') }}"><b>{{ $reports['issued'] }}</b><span>Sealed</span></a>
+      </div>
+    </div>
   </div>
 </section>
-@endif
 
-
-@endsection
-
-@section('scripts')
-<script>
-(function () {
-  if (!window.Chart) return;
-  var C = window.CoK;
-  var dist = @json($distribution ?? []);
-  if (!Object.keys(dist).length) return;
-
-  new Chart(document.getElementById('cDist'), {
-    type: 'doughnut',
-    data: {
-      labels: Object.keys(dist),
-      datasets: [{ data: Object.values(dist),
-        backgroundColor: [C.danger, C.warning, '#8BC34A', C.success],
-        borderWidth: 4, borderColor: '#fff', hoverOffset: 12 }]
-    },
-    options: { maintainAspectRatio: false, cutout: '62%',
-      plugins: { legend: { position: 'bottom' } } }
-  });
-})();
-</script>
 @endsection
 
 @push('styles')
 <style>
+  /* ═══════ Minimize space - a working dashboard, not a report ═══════
+     Every rule below only tightens what the shared layout already
+     defines (less padding, smaller gaps) - nothing here changes any
+     other page, since a pushed stylesheet only loads where it is
+     pushed from. */
+  .page-head{margin-bottom:12px}
+  .page-head h2{font-size:22px}
+  .stats{gap:8px;margin-bottom:12px}
+  .stat{padding:10px 12px}
+  .stat b{font-size:19px}
+  .stat span{font-size:9.5px}
+  section{padding:14px 16px;margin-bottom:12px}
+  h3{font-size:13.5px;margin-bottom:2px}
+  .desc{font-size:11.5px;margin-bottom:8px}
+  .grid2{gap:12px}
+  .row{padding:5px 0}
+  .track{height:14px}
+  .tbl-wrap{margin:0 -16px;padding:0 16px}
+  th,td{padding:7px 10px!important}
+
   section.urgent{border-left:4px solid var(--warning)}
 
+  /* The whole bar fits one row at a normal desktop width now that
+     From/To share one field - these just trim the floor a little
+     further so it stays one row sooner rather than later. */
+  .fbar{padding:10px 16px;gap:14px}
+  .fb-fields{gap:10px}
+  .fb-group{min-width:112px}
   .fb-group input[type=text],.fb-group input[type=date]{width:100%;padding:8px 11px;
              border:1px solid var(--border);font-family:var(--f-body);font-size:13px;height:35px}
   .fb-group input:focus{outline:none;border-color:var(--primary)}
+
+  /* ═══════ Today's task ═════ */
+  .task-card{background:var(--white);box-shadow:var(--shadow-sm);border-left:4px solid var(--success);
+             padding:12px 16px;margin-bottom:12px}
+  .task-card.none{border-left-color:var(--border)}
+  .task-card.none h3{margin-bottom:3px}
+  .task-card.none p{font-size:12.5px;color:var(--body-text);margin:0}
+  .task-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
+  .task-eyebrow{display:block;font-family:var(--f-head);font-size:9.5px;font-weight:700;letter-spacing:1px;
+               text-transform:uppercase;color:var(--success);margin-bottom:2px}
+  .task-top h3{margin-bottom:3px}
+  .task-meta{font-size:12px;color:var(--body-text)}
+  .task-actions{display:flex;gap:8px;flex-shrink:0}
+  .task-instructions{font-size:12.5px;color:var(--ink);background:var(--canvas);padding:8px 12px;
+                     margin:10px 0 0;border-left:3px solid var(--border)}
+  .task-progress{display:flex;align-items:center;gap:12px;margin-top:10px}
+  .task-progress .track{flex:1;height:7px;background:var(--canvas);overflow:hidden}
+  .task-progress .fill{height:100%}
+  .task-progress span{font-size:11px;color:var(--tertiary);font-family:var(--f-head);
+                      font-weight:600;white-space:nowrap}
+
+  /* ═══════ Documents: one card, two columns, eight figures ═══════ */
+  .docs-card{margin-bottom:0}
+  .docs-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:4px}
+  .docs-col{border-left:3px solid var(--border);padding-left:12px}
+  .docs-col-label{font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.8px;
+                  text-transform:uppercase;color:var(--tertiary);margin-bottom:7px}
+  .docs-figs{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+  .docs-figs a{display:block;text-align:center;text-decoration:none;color:inherit;
+              background:var(--canvas);padding:7px 2px;transition:background .15s}
+  .docs-figs a:hover{background:var(--border)}
+  .docs-figs a.r{background:rgba(231,76,60,.08)}
+  .docs-figs a.g{background:rgba(76,175,80,.08)}
+  .docs-figs a b{display:block;font-family:var(--f-head);font-size:16px;font-weight:800;color:var(--ink)}
+  .docs-figs a.r b{color:var(--danger)}
+  .docs-figs a.g b{color:var(--success)}
+  .docs-figs a span{display:block;font-size:9px;font-family:var(--f-head);font-weight:600;
+                    letter-spacing:.3px;text-transform:uppercase;color:var(--tertiary);margin-top:1px}
+  @media(max-width:620px){.docs-grid{grid-template-columns:1fr}}
 </style>
 @endpush

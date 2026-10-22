@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Assignment;
 use App\Models\District;
 use App\Models\Document;
 use App\Models\Fine;
@@ -90,11 +91,6 @@ class DashboardController extends Controller
             'to'       => $request->query('to'),
         ]);
 
-        /* The lists and the charts below read the same filters, so a chart
-           reading one picture cannot disagree with the list sitting next
-           to it. See InspectionStats::base(). */
-        $scope = $filters;
-
         /* The work this officer was on, not the work their account typed
            in - the same rule the tiles and My Box use. See
            Inspection::scopeConductedBy. */
@@ -116,9 +112,77 @@ class DashboardController extends Controller
            themselves have always counted. */
         $work = app(MyWork::class);
 
+        /* What a Director dispatched to this officer, covering today -
+           normally at most one, since an Inspector may not hold two
+           different activities over the same dates (see
+           AssignmentController::assertNoClashes()). Read here so the
+           dashboard can say plainly what today's work is, rather than
+           leaving an officer to go find their own assignment. */
+        $liveTypes = $this->liveTypes();
+        $today     = now()->toDateString();
+
+        $todaysTasks = Assignment::with('assigner')
+            ->for($user->id)
+            ->active()
+            ->whereDate('starts_on', '<=', $today)
+            ->whereDate('due_on', '>=', $today)
+            ->orderBy('due_on')
+            ->get()
+            ->map(fn (Assignment $a) => [
+                'assignment' => $a,
+                'typeName'   => $liveTypes[$a->type_code] ?? $a->type_code,
+                'done'       => $a->doneFor($user->id),
+                'share'      => $a->shareEach(),
+                'progress'   => $a->progressFor($user->id),
+            ]);
+
+        /* What this officer has actually produced, the three things
+           an inspection visit turns into - counted by kind rather than
+           left to a single "completed" figure, so "what have I done"
+           is answered on the dashboard itself instead of sending the
+           officer to three different lists to add it up by eye. */
+        $byType = (clone $mine)->where('status', 'completed')
+            ->selectRaw('type_code, COUNT(*) as n, AVG(compliance) as mean')
+            ->groupBy('type_code')
+            ->get()
+            ->map(fn ($row) => [
+                'code'       => $row->type_code,
+                'name'       => $liveTypes[$row->type_code] ?? \Illuminate\Support\Str::headline($row->type_code),
+                'count'      => (int) $row->n,
+                'compliance' => round((float) $row->mean, 1),
+            ])
+            ->sortByDesc('count')
+            ->values();
+
+        $docStages = [
+            'draft'    => [Document::DRAFT],
+            'review'   => [Document::PENDING_DIRECTOR, Document::PENDING_SENIOR, Document::PENDING_CHIEF],
+            'returned' => [Document::RETURNED],
+            'issued'   => [Document::APPROVED, Document::ISSUED],
+        ];
+
+        /* The letter and the report belong to the inspection, not to
+           whichever team member happened to click "draft" - a visit
+           made with a colleague is still this officer's own work, so
+           the document it produced counts here the same way the visit
+           itself already does (see Inspection::scopeForOfficer()). */
+        $docCounts = function (string $type) use ($user, $docStages) {
+            if (! Schema::hasTable('documents')) {
+                return collect($docStages)->map(fn () => 0);
+            }
+
+            return collect($docStages)->map(
+                fn ($statuses) => Document::where('type', $type)
+                    ->whereIn('status', $statuses)
+                    ->whereHas('inspection', fn ($q) => $q->forOfficer($user))
+                    ->count()
+            );
+        };
+
         return view('dashboard.inspector', [
             'role'     => $role,
             'district' => $user->district?->name,
+            'todaysTasks'    => $todaysTasks,
             'mine' => [
                 'drafts'     => $work->count('drafts', $user),
                 'completed'  => $work->count('completed', $user),
@@ -131,9 +195,10 @@ class DashboardController extends Controller
                                 ->orderByDesc('updated_at')->limit(5)->get(),
             'recent'   => (clone $filtered)->with('entity')->where('status', 'completed')
                                 ->orderByDesc('inspection_date')->limit(6)->get(),
-            'overview'     => $this->stats->overview($scope),
-            'distribution' => $this->stats->distribution($scope),
-            'failures'     => $this->stats->topFailures($scope, 5),
+
+            'byType'  => $byType,
+            'letters' => $docCounts('letter'),
+            'reports' => $docCounts('report'),
 
             'filters'  => array_merge([
                 'district' => null, 'sector' => null, 'cell' => null,
@@ -141,7 +206,7 @@ class DashboardController extends Controller
             ], $filters),
             'active'   => collect($filters)->except($user->isCityWide() ? [] : ['district'])->filter()->count(),
             'cityWide' => $user->isCityWide(),
-            'types'    => $this->liveTypes(),
+            'types'    => $liveTypes,
         ]);
     }
 

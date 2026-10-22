@@ -17,7 +17,8 @@
 @section('content')
 
 {{-- ══════════ Filter bar ══════════ --}}
-<form method="get" class="fbar" id="fpanel">
+<form method="get" class="fbar" id="fpanel"
+      data-sector="{{ $filters['sector'] ?? '' }}" data-cell="{{ $filters['cell'] ?? '' }}">
   <div class="fb-id">
     <span class="fb-crumb">{{ $type['group'] }}</span>
     <span class="fb-name">{{ $type['name'] }}</span>
@@ -52,8 +53,7 @@
 
     <div class="fb-group date-field">
       <label for="date-btn">Period</label>
-      <button type="button" class="date-btn" id="date-btn" aria-expanded="false"
-              onclick="event.stopPropagation();document.getElementById('date-pop').classList.toggle('on')">
+      <button type="button" class="date-btn" id="date-btn" aria-expanded="false">
         <span>{{ $periodLabel }}</span><i>&#9662;</i>
       </button>
 
@@ -635,8 +635,7 @@ document.querySelectorAll('.scroll-up, .scroll-down').forEach(function (b) {
 
   if (window.L && document.getElementById('cok-map') && mapped.length) {
     map = L.map('cok-map', { scrollWheelZoom: false, zoomControl: true });
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-      { attribution: '&copy; OpenStreetMap &copy; CARTO', maxZoom: 19 }).addTo(map);
+    if (window.CoK.addBasemaps) window.CoK.addBasemaps(map, 'Gray');
 
     var bounds = [];
     mapped.forEach(function (p) {
@@ -982,46 +981,6 @@ document.querySelectorAll('.scroll-up, .scroll-down').forEach(function (b) {
       drawSections(b.dataset.view);
     });
   }
-})();
-
-/* ═══════ Date range — its own closure ═══════ */
-(function () {
-  var pop    = document.getElementById('date-pop');
-  var panel  = document.getElementById('fpanel');
-  var period = document.getElementById('period');
-  var fromEl = document.getElementById('from');
-  var toEl   = document.getElementById('to');
-  if (!pop || !panel) return;
-
-  pop.addEventListener('click', function (e) { e.stopPropagation(); });
-  document.addEventListener('click', function () { pop.classList.remove('on'); });
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') pop.classList.remove('on');
-  });
-
-  pop.querySelectorAll('input[type=date]').forEach(function (el) {
-    ['click', 'mousedown', 'focus'].forEach(function (ev) {
-      el.addEventListener(ev, function (e) { e.stopPropagation(); });
-    });
-  });
-
-  function go() { panel.classList.add('fp-busy'); panel.submit(); }
-
-  pop.querySelectorAll('.dp-item').forEach(function (i) {
-    i.addEventListener('click', function () {
-      period.value = i.dataset.period;
-      if (fromEl) fromEl.value = '';
-      if (toEl) toEl.value = '';
-      go();
-    });
-  });
-
-  var ap = document.getElementById('date-apply');
-  if (ap) ap.addEventListener('click', function () {
-    if (!fromEl.value && !toEl.value) { pop.classList.remove('on'); return; }
-    period.value = 'custom';
-    go();
-  });
 })();
 </script>
 @endsection

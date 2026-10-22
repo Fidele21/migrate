@@ -601,6 +601,46 @@ window.CoK = { primary:'#34A8DB', primaryDark:'#2980B9', secondary:'#FFEB3B',
                tertiary:'#CDB896', grid:'#E0E0E0',
                blue:'#34A8DB', green:'#4CAF50', gold:'#F39C12', red:'#E74C3C', teal:'#2980B9' };
 
+/* ---------- Map basemaps ----------
+   Esri's public "World" tile services, not CARTO's - CARTO now requires
+   a registered key and stamps an "API KEY REQUIRED" watermark over
+   unauthenticated tiles. Esri's need no key at all. Gray matches the
+   muted look this app used CARTO for; Streets and Satellite give a
+   switchable view CARTO never offered here. Shared by every Leaflet
+   map in the app so each one only has to call it, not rebuild it. */
+if (window.L) {
+  window.CoK.addBasemaps = function (map, defaultLayer) {
+    var ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+    var ATTR = 'Tiles &copy; Esri';
+
+    /* The gray and satellite base layers carry no place names of their
+       own - each is paired with Esri's matching reference overlay so a
+       premises marker still lands somewhere recognisable. */
+    var gray = L.layerGroup([
+      L.tileLayer(ESRI + 'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 16, attribution: ATTR }),
+      L.tileLayer(ESRI + 'Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 16, attribution: ATTR }),
+    ]);
+
+    var streets = L.tileLayer(ESRI + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      { maxZoom: 19, attribution: ATTR });
+
+    var satellite = L.layerGroup([
+      L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 19, attribution: ATTR }),
+      L.tileLayer(ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 19, attribution: ATTR }),
+    ]);
+
+    var layers = { Gray: gray, Streets: streets, Satellite: satellite };
+    (layers[defaultLayer] || gray).addTo(map);
+    L.control.layers(layers, null, { position: 'topright' }).addTo(map);
+
+    return layers;
+  };
+}
+
 if (window.Chart) {
   Chart.defaults.font.family = "'Montserrat', sans-serif";
   Chart.defaults.font.size = 11.5;
@@ -747,6 +787,15 @@ if (window.Chart) {
       el.addEventListener('blur', function () {
         if (el.value.trim() !== was.trim()) apply();
       });
+    });
+
+    /* A screen with the date-button/popover above gets its from/to
+       submit from that block instead - this only picks up a screen
+       that put plain date inputs directly on the bar, which otherwise
+       bind to nothing and sit there doing nothing when changed. */
+    panel.querySelectorAll('input[type=date]').forEach(function (el) {
+      if (el.closest('.date-pop')) return;
+      el.addEventListener('change', apply);
     });
   } catch (e) { console.warn('other filters:', e); }
 })();

@@ -13,7 +13,8 @@
 @endphp
 
 {{-- ══════════ Filter panel ══════════ --}}
-<form method="get" class="fpanel" id="fpanel">
+<form method="get" class="fpanel" id="fpanel"
+      data-sector="{{ $filters['sector'] ?? '' }}" data-cell="{{ $filters['cell'] ?? '' }}">
   <div class="fp-head">
     <div>
       <div class="fp-title">Overview</div>
@@ -74,8 +75,7 @@
       {{-- One button for everything to do with time --}}
       <div class="fp-field date-field">
         <label>Date range</label>
-        <button type="button" class="date-btn" id="date-btn" aria-expanded="false"
-                onclick="event.stopPropagation();document.getElementById('date-pop').classList.toggle('on')">
+        <button type="button" class="date-btn" id="date-btn" aria-expanded="false">
           <span>{{ $periodLabel }}</span>
           <i>&#9662;</i>
         </button>
@@ -257,18 +257,15 @@
 
 @section('scripts')
 <script>
-const KIGALI = @json(config('kigali'));
-
 /* ═══════ Filters ═══════ */
 (function () {
   var panel = document.getElementById('fpanel');
   if (!panel) return;
 
-  function apply() {
-    panel.classList.add('fp-busy');
-    panel.submit();
-  }
-
+  /* District/sector/cell cascading, the date-button popover and every
+     other field on this bar are wired generically by the shared script
+     in layouts.app (see its "Filter bar" block) - this closure only
+     adds what that script does not know about: the collapsible panel. */
   var toggle = document.getElementById('fp-toggle');
   var body   = document.getElementById('fp-body');
   if (toggle && body) {
@@ -276,85 +273,6 @@ const KIGALI = @json(config('kigali'));
       toggle.setAttribute('aria-expanded', body.classList.toggle('open'));
     });
   }
-
-  /* ---- Cascading district, sector, cell ---- */
-  var dEl = document.getElementById('district');
-  var sEl = document.getElementById('sector');
-  var cEl = document.getElementById('cell');
-
-  var savedSector = @json($filters['sector'] ?? '');
-  var savedCell   = @json($filters['cell'] ?? '');
-
-  function key() {
-    var opt = dEl.options[dEl.selectedIndex];
-    return dEl.value || (opt ? opt.textContent.trim() : '');
-  }
-
-  function fill(select, values, selected, placeholder) {
-    select.innerHTML = '<option value="">' + placeholder + '</option>';
-    values.forEach(function (v) {
-      var o = document.createElement('option');
-      o.value = v; o.textContent = v;
-      if (v === selected) o.selected = true;
-      select.appendChild(o);
-    });
-    select.disabled = values.length === 0;
-  }
-
-  function onDistrict(keep) {
-    var sectors = KIGALI[key()] ? Object.keys(KIGALI[key()]) : [];
-    fill(sEl, sectors, keep ? savedSector : '', 'All sectors');
-    onSector(keep);
-  }
-
-  function onSector(keep) {
-    var cells = (KIGALI[key()] && KIGALI[key()][sEl.value]) || [];
-    fill(cEl, cells, keep ? savedCell : '', 'All cells');
-  }
-
-  onDistrict(true);
-
-  var activity = document.getElementById('activity');
-  if (activity) activity.addEventListener('change', apply);
-
-  dEl.addEventListener('change', function () { onDistrict(false); apply(); });
-  sEl.addEventListener('change', function () { onSector(false); apply(); });
-  cEl.addEventListener('change', apply);
-
-  /* ---- The date button ---- */
-  var btn    = document.getElementById('date-btn');
-  var pop    = document.getElementById('date-pop');
-  var period = document.getElementById('period');
-  var fromEl = document.getElementById('from');
-  var toEl   = document.getElementById('to');
-
-  btn.addEventListener('click', function (e) {
-    e.stopPropagation();
-    btn.setAttribute('aria-expanded', pop.classList.toggle('on'));
-  });
-
-  pop.addEventListener('click', function (e) { e.stopPropagation(); });
-
-  document.addEventListener('click', function () {
-    pop.classList.remove('on');
-    btn.setAttribute('aria-expanded', false);
-  });
-
-  /* A preset clears any custom dates, so the two cannot disagree. */
-  pop.querySelectorAll('.dp-item').forEach(function (item) {
-    item.addEventListener('click', function () {
-      period.value = item.dataset.period;
-      fromEl.value = '';
-      toEl.value = '';
-      apply();
-    });
-  });
-
-  document.getElementById('date-apply').addEventListener('click', function () {
-    if (!fromEl.value && !toEl.value) { pop.classList.remove('on'); return; }
-    period.value = 'custom';
-    apply();
-  });
 })();
 
 /* ═══════ Display — presentation only ═══════
@@ -485,46 +403,6 @@ const KIGALI = @json(config('kigali'));
   }
 })();
 
-/* Date range — its own closure, so a fault anywhere else on the page
-   cannot stop it. This control failed silently because a script above
-   it threw and everything after stopped. */
-(function () {
-  var pop    = document.getElementById('date-pop');
-  var panel  = document.getElementById('fpanel');
-  var period = document.getElementById('period');
-  var fromEl = document.getElementById('from');
-  var toEl   = document.getElementById('to');
-  if (!pop || !panel) return;
-
-  pop.addEventListener('click', function (e) { e.stopPropagation(); });
-  document.addEventListener('click', function () { pop.classList.remove('on'); });
-
-  /* The browser's date picker is drawn outside the popover, so a click
-     in it would otherwise close the panel before a date is chosen. */
-  pop.querySelectorAll('input[type=date]').forEach(function (el) {
-    ['click', 'mousedown', 'focus'].forEach(function (ev) {
-      el.addEventListener(ev, function (e) { e.stopPropagation(); });
-    });
-  });
-
-  function go() { panel.classList.add('fp-busy'); panel.submit(); }
-
-  pop.querySelectorAll('.dp-item').forEach(function (i) {
-    i.addEventListener('click', function () {
-      period.value = i.dataset.period;
-      if (fromEl) fromEl.value = '';
-      if (toEl) toEl.value = '';
-      go();
-    });
-  });
-
-  var ap = document.getElementById('date-apply');
-  if (ap) ap.addEventListener('click', function () {
-    if (!fromEl.value && !toEl.value) { pop.classList.remove('on'); return; }
-    period.value = 'custom';
-    go();
-  });
-})();
 </script>
 @endsection
 

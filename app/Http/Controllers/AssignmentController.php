@@ -589,22 +589,35 @@ class AssignmentController extends Controller
     }
 
     /**
-     * One inspection cannot honestly count toward two targets, and one
-     * day is one activity - checked against every other active
-     * assignment, ignoring the one being edited where there is one.
+     * One inspection cannot honestly count toward two targets - checked
+     * against every other active assignment for everyone being
+     * assigned to, ignoring the one being edited where there is one.
+     *
+     * "One day, one activity" binds only an Inspector, who does the
+     * single visit themselves. A Director or Senior Inspector holds
+     * work to pass it on rather than to do it personally, so the same
+     * day carrying a petrol assignment, a waste-water assignment and an
+     * occupied-building assignment together is the ordinary case for
+     * them - each bound for a different inspector below. See
+     * Assignment::otherActivityClashFor().
      */
     private function assertNoClashes(array $memberIds, string $typeCode, $startsOn, $dueOn, ?int $ignoreId = null): void
     {
+        $members = User::with('roles')->whereIn('id', $memberIds)->get()->keyBy('id');
+
         $clashing = [];
         $busy     = [];
 
         foreach ($memberIds as $id) {
+            $member    = $members->get((int) $id);
+            $dispatcher = $member && collect(self::HOLD_INDIVIDUALLY)->contains(fn ($role) => $member->hasRole($role));
+
             if (Assignment::clashesFor((int) $id, $typeCode, $startsOn, $dueOn, $ignoreId)) {
-                $clashing[] = User::find($id)?->name ?? ('User ' . $id);
+                $clashing[] = $member?->name ?? ('User ' . $id);
             }
 
-            if (Assignment::otherActivityClashFor((int) $id, $typeCode, $startsOn, $dueOn, $ignoreId)) {
-                $busy[] = User::find($id)?->name ?? ('User ' . $id);
+            if (! $dispatcher && Assignment::otherActivityClashFor((int) $id, $typeCode, $startsOn, $dueOn, $ignoreId)) {
+                $busy[] = $member?->name ?? ('User ' . $id);
             }
         }
 

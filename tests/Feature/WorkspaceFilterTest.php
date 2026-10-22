@@ -221,6 +221,56 @@ class WorkspaceFilterTest extends TestCase
         $this->assertStringContainsString($kept->entity->name, $html);
     }
 
+    public function test_dashboard_narrows_recent_inspections_by_cell(): void
+    {
+        $officer = $this->officer();
+        $this->inspection($officer, ['status' => 'completed', 'cell' => 'Karembure']);
+        $kept = $this->inspection($officer, ['status' => 'completed', 'cell' => 'Kamashashi']);
+
+        $html = $this->actingAs($officer)
+            ->get(route('dashboard', ['cell' => 'Kamashashi']))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString($kept->entity->name, $html);
+    }
+
+    public function test_dashboard_narrows_recent_inspections_by_date_range(): void
+    {
+        $officer = $this->officer();
+        $this->inspection($officer, ['status' => 'completed', 'inspection_date' => '2026-01-10']);
+        $recent = $this->inspection($officer, ['status' => 'completed', 'inspection_date' => '2026-09-10']);
+
+        $html = $this->actingAs($officer)
+            ->get(route('dashboard', ['from' => '2026-06-01']))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString($recent->entity->name, $html);
+    }
+
+    /**
+     * The Inspector dashboard's From/To inputs are plain date fields, not
+     * the date-button/popover the Recovery dashboard uses - the shared
+     * filter-bar script must bind them generically (any input[type=date]
+     * outside a .date-pop) rather than only through that popover's own
+     * wiring, or picking a date here would silently do nothing.
+     */
+    public function test_the_date_inputs_are_wired_to_auto_submit_without_a_popover(): void
+    {
+        $officer = $this->officer();
+        $this->inspection($officer);
+
+        $html = $this->actingAs($officer)->get(route('dashboard'))
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringContainsString(
+            "querySelectorAll('input[type=date]')", $html,
+            'the shared script no longer auto-binds plain date inputs'
+        );
+    }
+
     /** An Inspector's own district is fixed, not a filter they chose. */
     public function test_dashboard_district_is_locked_and_not_counted_as_a_filter(): void
     {

@@ -240,23 +240,23 @@ class ExecutiveDashboardTest extends TestCase
     }
 
     /**
-     * Every money figure on the page is one measure - what is still
-     * owed - and the rows behind it are listed, so a Mayor can open any
-     * total and see the fines it is made of.
+     * A snapshot dashboard holds figures, not rows - the fine behind
+     * the "RWF outstanding" total is opened through the Fines register
+     * link, not a table embedded in the page.
      */
-    public function test_the_fines_block_lists_the_rows_behind_its_total(): void
+    public function test_the_fines_figure_links_to_the_register_rather_than_listing_rows(): void
     {
         $entity = $this->entity(['name' => 'FINED PREMISES']);
         $this->inspection($entity);
-        $fine = $this->fine($entity, ['amount' => 750000, 'reference' => 'PF/9/abc']);
+        $this->fine($entity, ['amount' => 750000, 'reference' => 'PF/9/abc']);
 
-        $this->actingAs($this->mayor())->get(route('dashboard'))
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()
             ->assertSee('RWF outstanding')
-            ->assertSee('PF/9/abc')
-            ->assertSee('FINED PREMISES')
-            ->assertSee('750,000')
-            ->assertSee(route('fine.show', $fine), false);
+            ->assertSee(route('fine.index'), false)
+            ->getContent();
+
+        $this->assertStringNotContainsString('PF/9/abc', $html);
     }
 
     /**
@@ -389,8 +389,9 @@ class ExecutiveDashboardTest extends TestCase
         $html = $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()->getContent();
 
-        $this->assertStringContainsString('Outcomes at a glance', $html);
-        $this->assertStringContainsString('data-chart="cOutcomes"', $html);
+        $this->assertStringContainsString('Compliant', $html);
+        $this->assertStringContainsString('Fines issued', $html);
+        $this->assertStringContainsString('Closures', $html);
     }
 
     /** 98% is the line the rest of the platform already draws for "compliant". */
