@@ -29,14 +29,6 @@
   @if($filters['scope'] ?? null)
     <input type="hidden" name="scope" value="{{ $filters['scope'] }}">
   @endif
-  <div class="fb-id">
-    <span class="fb-crumb">Enforcement</span>
-    <span class="fb-name">Fines</span>
-    <span class="fb-scope">
-      {{ count($fines) }} {{ Str::plural('fine', count($fines)) }} in this selection
-    </span>
-  </div>
-
   <div class="fb-fields">
     <div class="fb-group">
       <label for="district">District</label>
@@ -67,12 +59,9 @@
       <select name="status" id="status">
         <option value="">Any status</option>
         @foreach([
-            'proposed'  => 'Proposed',
-            'confirmed' => 'Approved',
+            'confirmed' => 'Unpaid',
             'part_paid' => 'Part paid',
             'paid'      => 'Paid',
-            'waived'    => 'Waived',
-            'cancelled' => 'Cancelled',
         ] as $k => $label)
           <option value="{{ $k }}" @selected(($filters['status'] ?? '') === $k)>{{ $label }}</option>
         @endforeach
@@ -233,7 +222,7 @@
             </td>
             <td>
               <span class="pill {{ $tone }}">
-                {{ $f->status === 'confirmed' ? 'Approved' : Str::headline($f->status) }}
+                {{ $f->status === 'confirmed' ? 'Unpaid' : Str::headline($f->status) }}
               </span>
               @if($f->removal_ordered)
                 <br><span class="pill poor">Remove</span>

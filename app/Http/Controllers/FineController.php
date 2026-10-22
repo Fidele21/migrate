@@ -337,7 +337,9 @@ class FineController extends Controller
             'amount'    => ['required', 'numeric', 'min:1', 'max:' . $fine->outstanding()],
             'paid_on'   => ['required', 'date', 'before_or_equal:today'],
             'method'    => ['required', 'string', 'max:40'],
-            'reference' => ['nullable', 'string', 'max:80'],
+            /* The deposit slip / transaction reference - every other
+               field here is required too; only the note is optional. */
+            'reference' => ['required', 'string', 'max:80'],
             'note'      => ['nullable', 'string', 'max:500'],
         ], [
             'amount.max' => 'That is more than the outstanding balance of FRW '

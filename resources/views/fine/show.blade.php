@@ -3,9 +3,15 @@
 
 @section('content')
 
+@php
+  // Confirmed-but-unsettled reads as "Unpaid" everywhere a fine's status is
+  // shown, matching the Recovery dashboard - every other status headlines as-is.
+  $statusLabel = fn () => $fine->status === 'confirmed' ? 'Unpaid' : Str::headline($fine->status);
+@endphp
+
 <div class="page-head">
   <div>
-    <div class="crumb">Enforcement &middot; {{ Str::headline($fine->status) }}</div>
+    <div class="crumb">Enforcement &middot; {{ $statusLabel() }}</div>
     <h2>{{ $fine->entity->name }}</h2>
     <p>{{ $fine->reference ?: 'Reference assigned on confirmation' }}
        @if($fine->inspection) &middot; from the inspection of {{ $fine->inspection->inspection_date->format('j F Y') }}@endif</p>
@@ -43,7 +49,7 @@
   </div>
   <div style="text-align:right">
     <div class="m-label">Status</div>
-    <div class="m-status">{{ Str::headline($fine->status) }}</div>
+    <div class="m-status">{{ $statusLabel() }}</div>
     @if($fine->isOverdue())<div class="m-over">Overdue since {{ $fine->due_date->format('j M Y') }}</div>@endif
   </div>
 </div>
@@ -171,12 +177,22 @@
                    value="{{ (int) $fine->outstanding() }}" required></div>
           <div><label>Date received</label>
             <input type="date" name="paid_on" max="{{ date('Y-m-d') }}" value="{{ date('Y-m-d') }}" required></div>
-          <div><label>Method</label>
+          <div><label>Bank</label>
             <select name="method" required>
-              <option>Bank transfer</option><option>Mobile money</option>
-              <option>Cash</option><option>Cheque</option>
+              <option value="">Select the bank</option>
+              <option>Bank of Kigali (BK)</option>
+              <option>I&amp;M Bank</option>
+              <option>Equity Bank</option>
+              <option>Access Bank</option>
+              <option>Ecobank</option>
+              <option>GT Bank</option>
+              <option>NCBA Bank</option>
+              <option>BPR Bank</option>
+              <option>Cogebanque</option>
+              <option>Other</option>
             </select></div>
-          <div><label>Payment reference</label><input type="text" name="reference"></div>
+          <div><label>Deposit slip / transaction reference number</label>
+            <input type="text" name="reference" required></div>
           <div><label>Note</label><textarea name="note" rows="2"></textarea></div>
           <div><button type="submit" class="btn btn-success">Record Payment</button></div>
         </div>
@@ -186,7 +202,7 @@
       <h3>Status</h3>
       <div class="desc">No action is available to you on this fine</div>
       <div class="empty" style="padding:30px">
-        <b>{{ Str::headline($fine->status) }}</b>
+        <b>{{ $statusLabel() }}</b>
         <span>
           @switch($fine->status)
             @case('proposed') Awaiting confirmation by a Senior or Chief Inspector. @break
@@ -207,7 +223,7 @@
   <div class="desc">{{ $fine->payments->count() }} recorded</div>
   <div class="tbl-wrap">
     <table>
-      <thead><tr><th>Date</th><th style="text-align:right">Amount</th><th>Method</th>
+      <thead><tr><th>Date</th><th style="text-align:right">Amount</th><th>Bank</th>
                  <th>Reference</th><th>Recorded by</th><th>Note</th></tr></thead>
       <tbody>
         @foreach($fine->payments as $p)

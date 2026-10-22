@@ -98,7 +98,7 @@
   @if($fine)
     <div class="ff-state">
       <span class="pill {{ $fine->status === 'proposed' ? 'na' : ($fine->status === 'paid' ? 'good' : 'weak') }}">
-        {{ $fine->status === 'confirmed' ? 'Approved' : Str::headline($fine->status) }}
+        {{ $fine->status === 'confirmed' ? 'Unpaid' : Str::headline($fine->status) }}
       </span>
       @if($fine->status === 'proposed')
         Nothing is owed until the report is signed and a letter served.

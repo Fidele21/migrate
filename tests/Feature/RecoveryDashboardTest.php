@@ -231,7 +231,7 @@ class RecoveryDashboardTest extends TestCase
         $html = $this->actingAs($this->recoveryOfficer())
             ->get(route('dashboard'))->assertOk()->getContent();
 
-        $this->assertContains(route('fine.index', ['district' => 'Kicukiro']), $this->byDistrictUrls($html));
+        $this->assertContains(route('fine.index', ['district' => 'Kicukiro']), $this->locationPrimaryUrls($html));
     }
 
     /** The current status filter rides along into a location drill-through too. */
@@ -244,7 +244,7 @@ class RecoveryDashboardTest extends TestCase
 
         $this->assertContains(
             route('fine.index', ['status' => Fine::PAID, 'district' => 'Kicukiro']),
-            $this->byDistrictUrls($html)
+            $this->locationPrimaryUrls($html)
         );
     }
 
@@ -252,12 +252,15 @@ class RecoveryDashboardTest extends TestCase
      * The chart's urls are embedded as a JS array via @json(), which
      * HTML/JS-escapes "&" and "/" - so a raw route() string never
      * appears verbatim in the markup. Pulling the array back out and
-     * decoding it is what a browser would actually receive.
+     * decoding it is what a browser would actually receive. "primary"
+     * is the district dimension for a Recovery Officer (district/sector
+     * toggle) - see DashboardController::recovery()'s isSectorBound()
+     * branch for the sector/cell equivalent a Sector Revenue Officer gets.
      */
-    private function byDistrictUrls(string $html): array
+    private function locationPrimaryUrls(string $html): array
     {
-        preg_match('/var byDistrictUrls\s*=\s*(\[.*?\]);/s', $html, $m);
-        $this->assertNotEmpty($m, 'byDistrictUrls was not found in the page');
+        preg_match('/var locationPrimaryUrls\s*=\s*(\[.*?\]);/s', $html, $m);
+        $this->assertNotEmpty($m, 'locationPrimaryUrls was not found in the page');
 
         return json_decode($m[1], true);
     }

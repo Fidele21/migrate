@@ -59,7 +59,7 @@ class ScopedRevenueOfficerDashboardTest extends TestCase
         return $user->fresh();
     }
 
-    private function fine(string $district, string $sector, float $amount = 3000000): Fine
+    private function fine(string $district, string $sector, float $amount = 3000000, ?string $cell = null): Fine
     {
         $entity = Entity::create([
             'type_code' => 'BUILDING',
@@ -68,6 +68,7 @@ class ScopedRevenueOfficerDashboardTest extends TestCase
             'owner'     => 'TEST OWNER',
             'district'  => $district,
             'sector'    => $sector,
+            'cell'      => $cell,
         ]);
 
         $inspection = Inspection::create([
@@ -165,6 +166,91 @@ class ScopedRevenueOfficerDashboardTest extends TestCase
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('3,000,000');
+    }
+
+    /**
+     * A Sector Revenue Officer can already see only their own sector -
+     * a District/Sector toggle on the location chart would only ever
+     * offer them a single bar either way. They get Sector/Cell instead,
+     * which actually says something: their own sector's total, and a
+     * breakdown of where within it the money is.
+     */
+    public function test_a_sector_revenue_officer_sees_a_sector_and_cell_toggle_not_district_and_sector(): void
+    {
+        $this->fine('Gasabo', 'Bumbogo', 1500000, '1');
+
+        $this->actingAs($this->sectorRevenueOfficer('GASABO', 'Bumbogo'))
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('data-value="primary">Sector', false)
+            ->assertSee('data-value="secondary">Cell', false);
+    }
+
+    /** A Recovery Officer (city-wide) still gets the usual District/Sector toggle. */
+    public function test_a_recovery_officer_still_sees_a_district_and_sector_toggle(): void
+    {
+        $user = User::factory()->create(['is_active' => true, 'district_id' => null]);
+        $user->assignRole('Recovery Officer');
+
+        $this->actingAs($user->fresh())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('data-value="primary">District', false)
+            ->assertSee('data-value="secondary">Sector', false);
+    }
+
+    /**
+     * Every cell of the officer's own sector is listed, zero-filled,
+     * the same way every sector of a district-bound officer's district
+     * already is - a cell with nothing recovered is a gap worth
+     * showing, not an absence that quietly drops it from the chart.
+     */
+    public function test_a_sector_revenue_officers_cell_breakdown_is_zero_filled(): void
+    {
+        // Bumbogo's own cells, per config('kigali')['Gasabo']['Bumbogo'].
+        $this->fine('Gasabo', 'Bumbogo', 1500000, 'Kinyaga');
+
+        $html = $this->actingAs($this->sectorRevenueOfficer('GASABO', 'Bumbogo'))
+            ->get(route('dashboard'))->assertOk()->getContent();
+
+        preg_match('/var locationSecondary\s*=\s*(\[.*?\]);/s', $html, $m);
+        $this->assertNotEmpty($m, 'locationSecondary was not found in the page');
+        $cells = json_decode($m[1], true);
+
+        $labels = array_column($cells, 'label');
+        // All six of Bumbogo's cells must appear, not only the one
+        // with a fine recorded against it.
+        $this->assertCount(6, $cells);
+        $this->assertContains('Kinyaga', $labels);
+        $this->assertContains('Musave', $labels);
+
+        $withFine = $cells[array_search('Kinyaga', $labels, true)];
+        $this->assertEquals(1500000, $withFine['unpaid']);
+
+        $withoutFine = $cells[array_search('Musave', $labels, true)];
+        $this->assertEquals(0, $withoutFine['unpaid']);
+    }
+
+    /**
+     * The trend chart is scoped to the officer's own sector just like
+     * everything else on the page - a fine from a different sector in
+     * the same district must not inflate their "Fine over time" figures.
+     */
+    public function test_a_sector_revenue_officers_trend_excludes_other_sectors(): void
+    {
+        $this->fine('Gasabo', 'Bumbogo', 1500000);
+        $this->fine('Gasabo', 'Gatsata', 9000000);
+
+        $html = $this->actingAs($this->sectorRevenueOfficer('GASABO', 'Bumbogo'))
+            ->get(route('dashboard'))->assertOk()->getContent();
+
+        preg_match('/var yearly\s*=\s*(\[.*?\]);/s', $html, $m);
+        $this->assertNotEmpty($m, 'yearly data was not found in the page');
+        $yearly = json_decode($m[1], true);
+
+        $totalUnpaid = array_sum(array_column($yearly, 'unpaid'));
+        $this->assertEquals(1500000, $totalUnpaid,
+            'the Gatsata fine must not appear in a Bumbogo-only officer\'s trend');
     }
 
     /** Explicitly routed, not merely falling through to the generic Inspector dashboard. */

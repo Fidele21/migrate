@@ -160,8 +160,7 @@
       <div class="stat-ic">&#8721;</div>
       <div class="stat-body">
         <span>Total Fine</span>
-        <div class="stat-figure"><b>{{ $money($stats['total']) }}</b></div>
-        <em>RWF &middot; {{ $stats['count'] }} confirmed {{ Str::plural('fine', $stats['count']) }}</em>
+        <div class="stat-figure"><b>{{ $money($stats['total']) }}</b><small class="stat-unit">RWF</small></div>
       </div>
     </a>
 
@@ -169,26 +168,32 @@
       <div class="stat-ic">&#10003;</div>
       <div class="stat-body">
         <span>Total paid fine</span>
-        <div class="stat-figure"><b>{{ $money($stats['paid']) }}</b><i class="stat-pct">{{ $pct($stats['paidPct']) }}</i></div>
-        <em>RWF &middot; {{ $stats['paidCount'] }} settled in full</em>
+        <div class="stat-figure">
+          <b>{{ $money($stats['paid']) }}</b><small class="stat-unit">RWF</small>
+          <i class="stat-pct">{{ $pct($stats['paidPct']) }}</i>
+        </div>
       </div>
     </a>
 
     <a href="{{ $links['unpaid'] }}" class="stat-card neutral">
       <div class="stat-ic">&#8776;</div>
       <div class="stat-body">
-        <span>Total unpaid fine</span>
-        <div class="stat-figure"><b>{{ $money($stats['unpaid']) }}</b><i class="stat-pct">{{ $pct($stats['unpaidPct']) }}</i></div>
-        <em>RWF still owed &middot; pending + overdue</em>
+        <span>Total outstanding fine</span>
+        <div class="stat-figure">
+          <b>{{ $money($stats['unpaid']) }}</b><small class="stat-unit">RWF</small>
+          <i class="stat-pct">{{ $pct($stats['unpaidPct']) }}</i>
+        </div>
       </div>
     </a>
 
     <a href="{{ $links['pending'] }}" class="stat-card warn">
       <div class="stat-ic">&#9201;</div>
       <div class="stat-body">
-        <span>Pending &mdash; not overdue</span>
-        <div class="stat-figure"><b>{{ $money($stats['pending']) }}</b><i class="stat-pct">{{ $pct($stats['pendingPct']) }}</i></div>
-        <em>RWF &middot; {{ $stats['pendingCount'] }} {{ Str::plural('fine', $stats['pendingCount']) }}</em>
+        <span>Pending</span>
+        <div class="stat-figure">
+          <b>{{ $money($stats['pending']) }}</b><small class="stat-unit">RWF</small>
+          <i class="stat-pct">{{ $pct($stats['pendingPct']) }}</i>
+        </div>
       </div>
     </a>
 
@@ -196,38 +201,28 @@
       <div class="stat-ic">&#9888;</div>
       <div class="stat-body">
         <span>Overdue</span>
-        <div class="stat-figure"><b>{{ $money($stats['overdue']) }}</b><i class="stat-pct">{{ $pct($stats['overduePct']) }}</i></div>
-        <em>RWF &middot; {{ $stats['overdueCount'] }} {{ Str::plural('fine', $stats['overdueCount']) }}</em>
-      </div>
-    </a>
-
-    <a href="{{ $links['partPaid'] }}" class="stat-card info">
-      <div class="stat-ic">&#9680;</div>
-      <div class="stat-body">
-        <span>Part paid</span>
-        <div class="stat-figure"><b>{{ $money($stats['partPaid']) }}</b><i class="stat-pct">{{ $pct($stats['partPaidPct']) }}</i></div>
-        <em>RWF still owed &middot; {{ $stats['partPaidCount'] }} {{ Str::plural('fine', $stats['partPaidCount']) }}</em>
+        <div class="stat-figure">
+          <b>{{ $money($stats['overdue']) }}</b><small class="stat-unit">RWF</small>
+          <i class="stat-pct">{{ $pct($stats['overduePct']) }}</i>
+        </div>
       </div>
     </a>
   </div>
 
   <div class="recovery-charts">
-    <section class="card">
+    <section class="card" id="card-location">
       <div class="card-head">
         <div>
-          <h3>Fine rate</h3>
-          <div class="desc">
-             @if($district)&middot; every sector of {{ $district }}, even one with nothing recovered yet @endif
-          </div>
+          <h3>Recovery rate</h3>
         </div>
         <div class="seg" id="seg-location">
-          <button type="button" class="seg-item on" data-value="district">District</button>
-          <button type="button" class="seg-item" data-value="sector">Sector</button>
+          <button type="button" class="seg-item on" data-value="primary">{{ $primaryLabel }}</button>
+          <button type="button" class="seg-item" data-value="secondary">{{ $secondaryLabel }}</button>
         </div>
       </div>
       <div class="chart-box" id="locationBox">
         <button type="button" class="chart-expand" data-chart="cLocation"
-                data-title="Fine rate" aria-label="Full view">&#10530;</button>
+                data-title="Recovery rate" aria-label="Full view">&#10530;</button>
         <canvas id="cLocation"></canvas>
       </div>
     </section>
@@ -239,7 +234,6 @@
       <div class="card-head" id="time-head">
         <div>
           <h3>Fine over time</h3>
-          <div class="desc">Every period on record, back to 2022 &mdash; paid vs still owed, not limited by the Time filter above</div>
         </div>
         <div class="card-head-actions">
           <select id="time-year" class="time-year" aria-label="Year">
@@ -311,10 +305,10 @@
   if (!window.Chart) return;
   var C = window.CoK;
 
-  var byDistrict     = @json($byDistrict);
-  var bySector       = @json($bySector);
-  var byDistrictUrls = @json($byDistrictUrls);
-  var bySectorUrls   = @json($bySectorUrls);
+  var locationPrimary       = @json($locationPrimary);
+  var locationSecondary     = @json($locationSecondary);
+  var locationPrimaryUrls   = @json($locationPrimaryUrls);
+  var locationSecondaryUrls = @json($locationSecondaryUrls);
   var monthly        = @json($monthly);
   var yearly         = @json($yearly);
   var monthlyByYear  = @json($monthlyByYear);
@@ -346,27 +340,46 @@
   var locEl  = document.getElementById('cLocation');
   var locBox = document.getElementById('locationBox');
   if (locEl) {
-    var locSets = { district: byDistrict, sector: bySector };
-    var locUrls = { district: byDistrictUrls, sector: bySectorUrls };
+    var locSets = { primary: locationPrimary, secondary: locationSecondary };
+    var locUrls = { primary: locationPrimaryUrls, secondary: locationSecondaryUrls };
 
-    /* A sector list can run to 30+ rows - a fixed-height box would
-       either crush every bar down to a sliver or quietly clip the
-       rest. The box grows with the row count instead, here and again
-       on every toggle, so all of them stay a readable thickness. */
+    /* A sector or cell list can run to 30+ rows - a fixed-height box
+       would either crush every bar down to a sliver or quietly clip
+       the rest. The box grows with the row count instead, here and
+       again on every toggle, so all of them stay a readable thickness. */
     function sizeLocBox(rows) {
-      locBox.style.height = Math.max(240, rows.length * 32 + 70) + 'px';
+      var rowH = Math.max(220, rows.length * 26 + 70);
+
+      /* Lines the Fine rate card's own bottom edge up with the last
+         stat card (Overdue) when there's room, so the two columns
+         read as one balanced block instead of one trailing off past
+         the other. A dense sector/cell list still wins via the
+         max() above, so bars never get crushed to force the match. */
+      var statsEl = document.querySelector('.recovery-stats');
+      var card    = document.getElementById('card-location');
+      var head    = card ? card.querySelector('.card-head') : null;
+      if (statsEl && card && head && window.innerWidth > 900) {
+        var cardStyle = getComputedStyle(card);
+        var headStyle = getComputedStyle(head);
+        var headSpace = head.getBoundingClientRect().height + parseFloat(headStyle.marginBottom);
+        var cardPad   = parseFloat(cardStyle.paddingTop) + parseFloat(cardStyle.paddingBottom);
+        var target    = statsEl.getBoundingClientRect().height - headSpace - cardPad;
+        rowH = Math.max(rowH, target);
+      }
+      locBox.style.height = rowH + 'px';
     }
-    sizeLocBox(locSets.district);
+    sizeLocBox(locSets.primary);
+    window.addEventListener('resize', function () { sizeLocBox(locSets[document.querySelector('#seg-location .seg-item.on').dataset.value]); });
 
     var locChart = new Chart(locEl, {
       type: 'bar',
       data: {
-        labels: locSets.district.map(function (r) { return r.label; }),
+        labels: locSets.primary.map(function (r) { return r.label; }),
         datasets: [
-          { label: 'Collected', data: locSets.district.map(function (r) { return r.collected; }),
-            backgroundColor: PAID_COLOR, stack: 'total', maxBarThickness: 26, barPercentage: 0.78 },
-          { label: 'Unpaid', data: locSets.district.map(function (r) { return r.unpaid; }),
-            backgroundColor: UNPAID_COLOR, stack: 'total', maxBarThickness: 26, barPercentage: 0.78 }
+          { label: 'Collected', data: locSets.primary.map(function (r) { return r.collected; }),
+            backgroundColor: PAID_COLOR, stack: 'total', maxBarThickness: 16, barPercentage: 0.5, categoryPercentage: 0.8 },
+          { label: 'Unpaid', data: locSets.primary.map(function (r) { return r.unpaid; }),
+            backgroundColor: UNPAID_COLOR, stack: 'total', maxBarThickness: 16, barPercentage: 0.5, categoryPercentage: 0.8 }
         ]
       },
       options: {
@@ -393,7 +406,7 @@
     });
     window.__charts.cLocation = locChart;
     locEl.style.cursor = 'pointer';
-    locEl.onclick = clickThrough(locChart, locUrls.district);
+    locEl.onclick = clickThrough(locChart, locUrls.primary);
 
     document.querySelectorAll('#seg-location .seg-item').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -651,15 +664,15 @@
      total nobody disputes, what is resolved, a subtotal, what is
      early, what needs a visit. Each colour appears exactly once, so
      a colour never has to be read against a second card wearing it. ═══════ */
-  .recovery-stats{display:flex;flex-direction:column;gap:9px}
-  .stat-card{position:relative;display:flex;align-items:flex-start;gap:12px;
-             background:var(--white);box-shadow:var(--shadow-sm);padding:12px 16px;
+  .recovery-stats{display:flex;flex-direction:column;gap:7px}
+  .stat-card{position:relative;display:flex;align-items:center;gap:10px;
+             background:var(--white);box-shadow:var(--shadow-sm);padding:9px 14px;
              border-top:3px solid var(--border);transition:all .2s;
              text-decoration:none;color:inherit;cursor:pointer}
   .stat-card:hover{box-shadow:var(--shadow);transform:translateY(-1px)}
   .stat-card:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
-  .stat-ic{flex-shrink:0;width:28px;height:28px;display:flex;align-items:center;justify-content:center;
-           border-radius:50%;font-size:13px;line-height:1;background:var(--canvas);color:var(--tertiary)}
+  .stat-ic{flex-shrink:0;width:24px;height:24px;display:flex;align-items:center;justify-content:center;
+           border-radius:50%;font-size:11px;line-height:1;background:var(--canvas);color:var(--tertiary)}
   .stat-body{flex:1;min-width:0}
   .stat-card.base{border-top-color:var(--primary)}
   .stat-card.base .stat-ic{background:rgba(52,168,219,.12);color:var(--primary)}
@@ -675,18 +688,19 @@
   .stat-card.poor{border-top-color:var(--danger)}
   .stat-card.poor .stat-ic{background:rgba(231,76,60,.12);color:var(--danger)}
   .stat-card.poor .stat-pct{color:var(--danger)}
-  .stat-card.info{border-top-color:var(--secondary)}
-  .stat-card.info .stat-ic{background:rgba(255,235,59,.25);color:#8a7a1f}
-  .stat-card.info .stat-pct{color:#8a7a1f}
 
-  .stat-card span{display:block;font-family:var(--f-head);font-size:10px;letter-spacing:.8px;
+  .stat-card span{display:block;font-family:var(--f-head);font-size:9.5px;letter-spacing:.8px;
                   text-transform:uppercase;color:var(--tertiary);font-weight:600}
-  .stat-figure{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;margin-top:3px}
-  .stat-card b{font-family:var(--f-head);font-size:22px;font-weight:800;color:var(--ink);
+  /* Number and its unit sit together as one figure; the percentage is
+     its own badge right beside them, not a second, disconnected number -
+     everything the figure needs to be read on its own, in one line. */
+  .stat-figure{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;margin-top:2px}
+  .stat-card b{font-family:var(--f-head);font-size:18px;font-weight:800;color:var(--ink);
                line-height:1.15;font-variant-numeric:tabular-nums}
-  .stat-pct{font-style:normal;font-family:var(--f-head);font-size:17px;font-weight:800;
-            font-variant-numeric:tabular-nums}
-  .stat-card em{font-style:normal;font-size:11px;color:var(--body-text);display:block;margin-top:1px}
+  .stat-unit{font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.4px;
+             text-transform:uppercase;color:var(--tertiary);margin-left:-2px}
+  .stat-pct{font-style:normal;font-family:var(--f-head);font-size:13px;font-weight:800;
+            font-variant-numeric:tabular-nums;margin-left:auto}
 
   .recovery-charts{display:flex;flex-direction:column;gap:18px}
 

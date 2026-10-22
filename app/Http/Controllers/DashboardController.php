@@ -580,9 +580,6 @@ class DashboardController extends Controller
         $overdueSum = (float) $overdueFines->sum(fn ($f) => $f->outstanding());
         $pendingSum = (float) $pendingFines->sum(fn ($f) => $f->outstanding());
 
-        $partPaidFines = $base->where('status', Fine::PART_PAID);
-        $partPaidSum   = (float) $partPaidFines->sum(fn ($f) => $f->outstanding());
-
         $pct = fn ($n) => $totalFine > 0 ? round(100 * $n / $totalFine, 2) : 0;
 
         /* Both charts carry collected AND unpaid side by side, not
@@ -622,6 +619,49 @@ class DashboardController extends Controller
             : $sectorTotals->map(fn ($row, $name) => array_merge(['label' => $name], $row))->values();
 
         $bySector = $bySector->sortByDesc(fn ($r) => $r['collected'] + $r['unpaid'])->values();
+
+        /* A Sector Revenue Officer already can't see any sector but
+           their own - zero-filling $bySector's usual siblings would
+           draw every OTHER sector in the district as a false "nothing
+           recovered" rather than "not this account's to see". Their
+           own location chart drills one level narrower instead: their
+           one sector (exactly like $byDistrict already reads as "my
+           one district" for any district-bound role, with no siblings
+           drawn), toggling down into every cell of it, zero-filled the
+           same way $bySector already zero-fills a district's sectors. */
+        if ($user->isSectorBound()) {
+            $locationPrimary   = $sectorTotals->map(fn ($row, $name) => array_merge(['label' => $name], $row))->values();
+            $primaryParam      = 'sector';
+
+            $cellTotals = $base->filter(fn ($f) => $f->entity?->cell)
+                ->groupBy(fn ($f) => $f->entity->cell)
+                ->map(fn ($g) => [
+                    'collected' => (float) $g->sum('amount_paid'),
+                    'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
+                    'count'     => $g->count(),
+                ]);
+
+            /* One level deeper than $districtSectors above: a sector's
+               own entry in config('kigali') is already a plain list of
+               cell names (not a sector-name-keyed map), so the names
+               are its values, not its keys. */
+            $sectorCells = config('kigali')[$district][$sector] ?? [];
+
+            $locationSecondary = $sectorCells
+                ? collect($sectorCells)->map(fn ($name) => array_merge(
+                    ['label' => $name, 'collected' => 0.0, 'unpaid' => 0.0, 'count' => 0],
+                    $cellTotals->get($name, [])
+                ))
+                : $cellTotals->map(fn ($row, $name) => array_merge(['label' => $name], $row))->values();
+
+            $locationSecondary = $locationSecondary->sortByDesc(fn ($r) => $r['collected'] + $r['unpaid'])->values();
+            $secondaryParam = 'cell';
+        } else {
+            $locationPrimary   = $byDistrict;
+            $primaryParam      = 'district';
+            $locationSecondary = $bySector; // already sorted above
+            $secondaryParam    = 'sector';
+        }
 
         /* The trend chart tells its own story across time, so it is not
            narrowed by the page's own time filter the way everything
@@ -754,9 +794,6 @@ class DashboardController extends Controller
                 'overdue'      => $overdueSum,
                 'overduePct'   => $pct($overdueSum),
                 'overdueCount' => $overdueFines->count(),
-                'partPaid'      => $partPaidSum,
-                'partPaidPct'   => $pct($partPaidSum),
-                'partPaidCount' => $partPaidFines->count(),
             ],
 
             'links' => [
@@ -765,17 +802,26 @@ class DashboardController extends Controller
                 'unpaid'      => $cardLink(['scope' => 'unpaid']),
                 'pending'     => $cardLink(['scope' => 'pending']),
                 'overdue'     => $cardLink(['scope' => 'overdue']),
-                'partPaid'    => $cardLink(['status' => Fine::PART_PAID]),
             ],
 
-            'byDistrict'     => $byDistrict,
-            'bySector'       => $bySector,
+            /* District/Sector for everyone else; Sector/Cell for a
+               Sector Revenue Officer, who has no use for a district
+               toggle that can only ever show the one district they are
+               already locked to. See the isSectorBound() branch above. */
+            'primaryLabel'      => ucfirst($primaryParam),
+            'secondaryLabel'    => ucfirst($secondaryParam),
+            'locationPrimary'   => $locationPrimary,
+            'locationSecondary' => $locationSecondary,
             /* The "—" bucket names entities with no district on record at
                all - there is no register filter for "unset", so it is
                left unclickable rather than linking to a search for the
                literal dash. */
-            'byDistrictUrls' => $byDistrict->map(fn ($r) => $r['label'] === '—' ? null : $locationLink(['district' => $r['label']]))->values(),
-            'bySectorUrls'   => $bySector->map(fn ($r) => $locationLink(['sector' => $r['label']]))->values(),
+            'locationPrimaryUrls'   => $locationPrimary->map(
+                fn ($r) => $r['label'] === '—' ? null : $locationLink([$primaryParam => $r['label']])
+            )->values(),
+            'locationSecondaryUrls' => $locationSecondary->map(
+                fn ($r) => $locationLink([$secondaryParam => $r['label']])
+            )->values(),
             'monthly'        => $monthly,
             'yearly'         => $yearly,
             'monthlyByYear'  => $monthlyByYear,
