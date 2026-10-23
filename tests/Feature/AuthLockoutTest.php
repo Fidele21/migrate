@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\MessageBag;
+use Illuminate\Support\ViewErrorBag;
 use Tests\TestCase;
 
 /**
@@ -130,52 +132,70 @@ class AuthLockoutTest extends TestCase
             ->assertSee(route('password.request'), false);
     }
 
-    /** Not offered on an ordinary first or second typo - only once it looks like someone is stuck. */
-    public function test_the_whatsapp_contact_is_not_offered_after_one_or_two_failed_attempts(): void
+    /**
+     * AuthController::countFailedAttempt() builds up the count a failed
+     * sign-in attempt leaves in the session - checked directly against
+     * the session rather than by rendering a second, separate request,
+     * since the test session driver (array, see phpunit.xml) does not
+     * itself persist across separate $this->post() calls the way a
+     * browser's cookie and the database driver used outside testing do.
+     */
+    public function test_a_failed_attempt_is_counted_in_the_session(): void
     {
         $user = $this->account();
 
-        $this->followingRedirects()->post(route('login'), ['email' => $user->email, 'password' => 'wrong-1'])
-            ->assertDontSee('Chat with support');
-
-        $this->followingRedirects()->post(route('login'), ['email' => $user->email, 'password' => 'wrong-2'])
-            ->assertDontSee('Chat with support');
-    }
-
-    public function test_the_whatsapp_contact_appears_after_three_failed_attempts(): void
-    {
-        $user = $this->account();
-
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong-1']);
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong-2']);
-
-        $this->followingRedirects()->post(route('login'), ['email' => $user->email, 'password' => 'wrong-3'])
-            ->assertSee('Chat with support')
-            ->assertDontSee('0782 253 882');
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong'])
+            ->assertSessionHasErrors('email')
+            ->assertSessionHas('login_fail_count', 1);
     }
 
     /** A mistyped email matches no account, so it must still count towards the threshold. */
-    public function test_an_unrecognised_email_also_counts_towards_the_whatsapp_threshold(): void
+    public function test_an_unrecognised_email_also_counts_towards_the_threshold(): void
     {
-        $this->post(route('login'), ['email' => 'nobody1@example.com', 'password' => 'x']);
-        $this->post(route('login'), ['email' => 'nobody2@example.com', 'password' => 'x']);
-
-        $this->followingRedirects()->post(route('login'), ['email' => 'nobody3@example.com', 'password' => 'x'])
-            ->assertSee('Chat with support');
+        $this->withSession(['login_fail_count' => 2])
+            ->post(route('login'), ['email' => 'nobody@example.com', 'password' => 'x'])
+            ->assertSessionHas('login_fail_count', 3);
     }
 
-    public function test_a_successful_login_resets_the_count_for_the_next_session(): void
+    public function test_a_successful_login_clears_the_failed_attempt_count(): void
     {
         $user = $this->account();
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong-1']);
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong-2']);
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password'])
-            ->assertRedirect(route('dashboard'));
+        $this->withSession(['login_fail_count' => 2])
+            ->post(route('login'), ['email' => $user->email, 'password' => 'correct-password'])
+            ->assertRedirect(route('dashboard'))
+            ->assertSessionMissing('login_fail_count');
+    }
 
-        $this->post(route('logout'));
+    /**
+     * The view's own half of the behaviour, rendered directly rather
+     * than through an HTTP round trip - $errors has to be a real
+     * ViewErrorBag for @if($errors->any()) to behave as it does for an
+     * actual failed sign-in, which a plain GET to the login page never
+     * carries on its own.
+     */
+    private function renderLoginPageWithError(int $failCount): string
+    {
+        $errors = new ViewErrorBag();
+        $errors->put('default', new MessageBag(['email' => 'Those credentials do not match our records.']));
 
-        $this->followingRedirects()->post(route('login'), ['email' => $user->email, 'password' => 'wrong-again'])
-            ->assertDontSee('Chat with support');
+        session(['login_fail_count' => $failCount]);
+
+        return view('auth.login')->with('errors', $errors)->render();
+    }
+
+    /** Not offered on an ordinary first or second typo - only once it looks like someone is stuck. */
+    public function test_the_whatsapp_contact_is_not_offered_below_the_threshold(): void
+    {
+        $this->assertStringNotContainsString('Chat with support', $this->renderLoginPageWithError(1));
+        $this->assertStringNotContainsString('Chat with support', $this->renderLoginPageWithError(2));
+    }
+
+    public function test_the_whatsapp_contact_appears_past_the_threshold(): void
+    {
+        $html = $this->renderLoginPageWithError(3);
+
+        $this->assertStringContainsString('Chat with support', $html);
+        $this->assertStringNotContainsString('0782 253 882', $html);
     }
 }
