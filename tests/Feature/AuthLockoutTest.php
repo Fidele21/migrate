@@ -129,4 +129,53 @@ class AuthLockoutTest extends TestCase
             ->assertOk()
             ->assertSee(route('password.request'), false);
     }
+
+    /** Not offered on an ordinary first or second typo - only once it looks like someone is stuck. */
+    public function test_the_whatsapp_contact_is_not_offered_after_one_or_two_failed_attempts(): void
+    {
+        $user = $this->account();
+
+        $this->followingRedirects()->post(route('login'), ['email' => $user->email, 'password' => 'wrong-1'])
+            ->assertDontSee('Chat with support');
+
+        $this->followingRedirects()->post(route('login'), ['email' => $user->email, 'password' => 'wrong-2'])
+            ->assertDontSee('Chat with support');
+    }
+
+    public function test_the_whatsapp_contact_appears_after_three_failed_attempts(): void
+    {
+        $user = $this->account();
+
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong-1']);
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong-2']);
+
+        $this->followingRedirects()->post(route('login'), ['email' => $user->email, 'password' => 'wrong-3'])
+            ->assertSee('Chat with support')
+            ->assertDontSee('0782 253 882');
+    }
+
+    /** A mistyped email matches no account, so it must still count towards the threshold. */
+    public function test_an_unrecognised_email_also_counts_towards_the_whatsapp_threshold(): void
+    {
+        $this->post(route('login'), ['email' => 'nobody1@example.com', 'password' => 'x']);
+        $this->post(route('login'), ['email' => 'nobody2@example.com', 'password' => 'x']);
+
+        $this->followingRedirects()->post(route('login'), ['email' => 'nobody3@example.com', 'password' => 'x'])
+            ->assertSee('Chat with support');
+    }
+
+    public function test_a_successful_login_resets_the_count_for_the_next_session(): void
+    {
+        $user = $this->account();
+
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong-1']);
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong-2']);
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password'])
+            ->assertRedirect(route('dashboard'));
+
+        $this->post(route('logout'));
+
+        $this->followingRedirects()->post(route('login'), ['email' => $user->email, 'password' => 'wrong-again'])
+            ->assertDontSee('Chat with support');
+    }
 }

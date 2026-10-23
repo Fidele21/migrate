@@ -129,6 +129,13 @@
   .alert.ok{border-left-color:var(--success);background:#E8F5E9;color:#1F5C23}
   .alert.ok strong{color:#2E7D32}
 
+  .wa-help{margin-top:10px;padding-top:10px;border-top:1px solid rgba(139,42,32,.15);
+           font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .wa-link{display:inline-flex;align-items:center;gap:6px;color:#fff;background:#25D366;
+           font-weight:600;text-decoration:none;padding:5px 12px;border-radius:999px;
+           font-size:12.5px;transition:background .2s}
+  .wa-link:hover{background:#1EBE59}
+
   .help{margin-top:30px;padding-top:22px;border-top:1px solid var(--border);
         font-size:13px;line-height:1.7;color:var(--body-text)}
   .help strong{font-family:var(--f-head);font-size:11.5px;font-weight:600;letter-spacing:.7px;
@@ -191,6 +198,22 @@
         <div class="alert">
           <strong>Could not sign in</strong>
           {{ $errors->first() }}
+          {{-- Only once it looks like someone is genuinely stuck, not
+               on the first ordinary typo - see
+               AuthController::countFailedAttempt(). --}}
+          @if(session('login_fail_count', 0) > 2)
+            <div class="wa-help">
+              Still stuck?
+              <a href="https://wa.me/250782253882" target="_blank" rel="noopener"
+                 class="wa-link" aria-label="Contact support on WhatsApp">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <path d="M17.472 14.382c-.297-.149-1.758-.868-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.149-.15.3-.55.45-.75.15-.2.199-.351.3-.586.099-.235-.045-.399-.148-.598-.095-.185-.433-1.045-.666-1.608-.237-.56-.445-.466-.593-.47-.148-.004-.313-.004-.47-.004-.173 0-.447.05-.645.249-.198.198-.767.741-.767 1.78 0 1.04.754 2.045.86 2.192.106.148 1.439 2.197 3.479 3.012 1.65.66 2.295.72 3.14.606.496-.063 1.254-.516 1.431-1.01.173-.496.173-.916.123-1.01-.05-.093-.199-.148-.396-.248z"/>
+                  <path d="M12.004 2.003c-5.523 0-10 4.477-10 10 0 1.822.489 3.53 1.342 5.005l-1.423 4.153a.75.75 0 0 0 .943.953l4.223-1.376a9.953 9.953 0 0 0 4.915 1.265c5.523 0 10-4.477 10-10s-4.477-10-10-10zm0 18.198c-1.606 0-3.108-.44-4.396-1.207a.75.75 0 0 0-.598-.064l-2.973.969 1.003-2.927a.75.75 0 0 0-.08-.65 8.197 8.197 0 0 1-1.355-4.519c0-4.527 3.68-8.198 8.399-8.198 4.527 0 8.198 3.671 8.198 8.198 0 4.527-3.671 8.398-8.198 8.398z"/>
+                </svg>
+                Chat with support
+              </a>
+            </div>
+          @endif
         </div>
       @endif
 
