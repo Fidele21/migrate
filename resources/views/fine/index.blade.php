@@ -136,6 +136,17 @@
     <span class="f-note">{{ $counts['paid'] }} with a payment recorded</span>
   </a>
 
+  {{-- Pending and overdue are this same figure split by whether the due
+       date has passed - shown here as one headline total, with the two
+       slices of it right after. --}}
+  <a href="{{ $link(['scope' => 'unpaid']) }}" class="fig ok">
+    <span class="f-label">Total outstanding</span>
+    <b class="f-value">{{ $money($figures['pending'] + $figures['overdue']) }}</b>
+    <span class="f-note">
+      {{ $counts['approved'] }} {{ Str::plural('fine', $counts['approved']) }} still owed, in full or in part
+    </span>
+  </a>
+
   <a href="{{ $link(['scope' => 'pending']) }}" class="fig warn">
     <span class="f-label">Pending</span>
     <b class="f-value">{{ $money($figures['pending']) }}</b>
@@ -159,13 +170,16 @@
   @endif
 </div>
 
-{{-- ══════════ Payments an Assistant Recovery Officer recorded ══════════ --}}
+{{-- ══════════ Payments an Assistant Recovery Officer recorded ══════════
+     Hidden until the "Awaiting confirmation" card above is opened - see
+     #awaiting-confirmation:target in the styles below - rather than
+     shown on every visit to a page that is otherwise about fines, not
+     individual payments. --}}
 @if($canConfirmPayment && $pendingPayments->isNotEmpty())
 <section id="awaiting-confirmation">
-  <h3>Payments awaiting confirmation</h3>
-  <div class="desc">
-    Recorded by an Assistant Recovery Officer and not yet counted towards what each fine has collected.
-    Confirm all of them together, or only the ones you have checked.
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap">
+    <h3>Payments awaiting confirmation</h3>
+    <a href="#_" class="btn btn-ghost btn-sm">Hide</a>
   </div>
   <form method="post" action="{{ route('fine.payment.confirm.bulk') }}"
         onsubmit="if(!this.querySelector('.pp-check:checked')){alert('Choose at least one payment to confirm.');return false;}">
@@ -310,10 +324,13 @@
 
 @push('styles')
 <style>
-  /* ---- What is owed at each stage ---- */
+  /* ---- What is owed at each stage ----
+     auto-fit rather than a fixed column count: how many cards show up
+     varies by role and by what is currently pending, so a fixed
+     repeat() either leaves a ragged gap or squeezes an extra card
+     into a row sized for fewer. */
   .fig-row{display:grid;gap:10px;grid-template-columns:repeat(2,1fr);margin-bottom:16px}
-  @media(min-width:700px){.fig-row{grid-template-columns:repeat(3,1fr)}}
-  @media(min-width:1100px){.fig-row{grid-template-columns:repeat(6,1fr)}}
+  @media(min-width:700px){.fig-row{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}}
 
   .fig{background:var(--white);box-shadow:var(--shadow-sm);padding:12px 15px;
        border-top:3px solid var(--tertiary);text-decoration:none;display:block;
@@ -355,5 +372,12 @@
                letter-spacing:.9px;text-transform:uppercase;margin-bottom:5px;color:var(--primary)}
   .note.warn{border-left-color:var(--warning);background:#FFF8E5;color:#6B4A00}
   .note.warn strong{color:#8A6D00}
+
+  /* ---- Payments awaiting confirmation: closed until the card above
+     is clicked, open once its #awaiting-confirmation anchor is the
+     page's current target, closed again by the panel's own "Hide"
+     link, which simply points at an id nothing on the page has. ---- */
+  #awaiting-confirmation{display:none;scroll-margin-top:16px}
+  #awaiting-confirmation:target{display:block}
 </style>
 @endpush
