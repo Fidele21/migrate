@@ -224,17 +224,116 @@
   <div class="tbl-wrap">
     <table>
       <thead><tr><th>Date</th><th style="text-align:right">Amount</th><th>Bank</th>
-                 <th>Reference</th><th>Recorded by</th><th>Note</th></tr></thead>
+                 <th>Reference</th><th>Recorded by</th><th>Note</th><th>Status</th>
+                 @if($canConfirmPayment || $canEditPayment)<th></th>@endif</tr></thead>
       <tbody>
         @foreach($fine->payments as $p)
-          <tr>
+          <tr id="payment-row-{{ $p->id }}">
             <td style="white-space:nowrap">{{ $p->paid_on->format('j M Y') }}</td>
             <td class="num">{{ number_format((float) $p->amount) }}</td>
             <td style="font-size:12.5px">{{ $p->method }}</td>
             <td style="font-size:12.5px">{{ $p->reference ?: '—' }}</td>
             <td style="font-size:12.5px">{{ $p->recorder?->name }}</td>
             <td style="font-size:12.5px">{{ $p->note ?: '—' }}</td>
+            <td style="font-size:12.5px">
+              @if($p->isPending())
+                <span class="pill weak">Pending confirmation</span>
+              @else
+                <span class="pill good">Confirmed</span>
+              @endif
+              @if($p->edited_at)
+                <div class="mini" style="color:var(--tertiary);margin-top:3px">
+                  Corrected by {{ $p->editor?->name }}
+                  @if($p->edit_reason) &mdash; {{ $p->edit_reason }}@endif
+                </div>
+              @endif
+            </td>
+            @if($canConfirmPayment || $canEditPayment)
+              <td style="white-space:nowrap">
+                @if($canConfirmPayment && $p->isPending())
+                  <form method="post" action="{{ route('fine.payment.confirm', [$fine, $p]) }}" style="display:inline">
+                    @csrf
+                    <button type="submit" class="btn btn-ghost btn-sm">Confirm</button>
+                  </form>
+                @endif
+                @if($canEditPayment)
+                  <button type="button" class="btn btn-ghost btn-sm"
+                          onclick="document.getElementById('edit-payment-{{ $p->id }}').style.display='table-row'; document.getElementById('payment-row-{{ $p->id }}').style.display='none'">
+                    Edit
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-sm"
+                          onclick="document.getElementById('delete-payment-{{ $p->id }}').style.display='table-row'; document.getElementById('payment-row-{{ $p->id }}').style.display='none'">
+                    Delete
+                  </button>
+                @endif
+              </td>
+            @endif
           </tr>
+          @if($canEditPayment)
+            <tr id="edit-payment-{{ $p->id }}" style="display:none">
+              <td colspan="8">
+                <form method="post" action="{{ route('fine.payment.edit', [$fine, $p]) }}" style="padding:10px 0">
+                  @csrf
+                  @method('PUT')
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+                    <div><label>Amount received (RWF)</label>
+                      <input type="number" name="amount" step="1" min="1" value="{{ (int) $p->amount }}" required></div>
+                    <div><label>Date received</label>
+                      <input type="date" name="paid_on" max="{{ date('Y-m-d') }}" value="{{ $p->paid_on->format('Y-m-d') }}" required></div>
+                    <div><label>Bank</label>
+                      <select name="method" required>
+                        <option value="">Select the bank</option>
+                        @foreach(['Bank of Kigali (BK)','I&M Bank','Equity Bank','Access Bank','Ecobank','GT Bank','NCBA Bank','BPR Bank','Cogebanque','Other'] as $bank)
+                          <option @selected($p->method === $bank)>{{ $bank }}</option>
+                        @endforeach
+                      </select></div>
+                    <div><label>Deposit slip / transaction reference</label>
+                      <input type="text" name="reference" value="{{ $p->reference }}" required></div>
+                    <div style="grid-column:1/-1"><label>Note</label>
+                      <textarea name="note" rows="2">{{ $p->note }}</textarea></div>
+                    @if((int) $p->recorded_by !== auth()->id())
+                      <div style="grid-column:1/-1"><label>Reason for this change <span style="font-weight:400">(required &mdash; you did not record this payment)</span></label>
+                        <textarea name="reason" rows="2" required></textarea></div>
+                    @else
+                      <div style="grid-column:1/-1"><label>Reason for this change <span style="font-weight:400">(optional)</span></label>
+                        <textarea name="reason" rows="2"></textarea></div>
+                    @endif
+                  </div>
+                  <div style="margin-top:12px;display:flex;gap:10px">
+                    <button type="submit" class="btn btn-success btn-sm">Save correction</button>
+                    <button type="button" class="btn btn-ghost btn-sm"
+                            onclick="document.getElementById('edit-payment-{{ $p->id }}').style.display='none'; document.getElementById('payment-row-{{ $p->id }}').style.display='table-row'">
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              </td>
+            </tr>
+            <tr id="delete-payment-{{ $p->id }}" style="display:none">
+              <td colspan="8">
+                <form method="post" action="{{ route('fine.payment.destroy', [$fine, $p]) }}" style="padding:10px 0">
+                  @csrf
+                  @method('DELETE')
+                  <div class="alert-bad" style="margin-bottom:12px">
+                    Removing this payment returns FRW {{ number_format((float) $p->amount) }} to outstanding
+                    on this fine. This cannot be undone from here.
+                  </div>
+                  <label>Reason for removing this payment <span style="font-weight:400">(required)</span></label>
+                  <textarea name="reason" rows="2" required placeholder="e.g. recorded against the wrong fine, or the owner never actually paid"></textarea>
+                  <div style="margin-top:12px;display:flex;gap:10px">
+                    <button type="submit" class="btn btn-danger btn-sm"
+                            onclick="return confirm('Remove this payment? The fine will go back to being unpaid for this amount.')">
+                      Remove payment
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm"
+                            onclick="document.getElementById('delete-payment-{{ $p->id }}').style.display='none'; document.getElementById('payment-row-{{ $p->id }}').style.display='table-row'">
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              </td>
+            </tr>
+          @endif
         @endforeach
       </tbody>
     </table>

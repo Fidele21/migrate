@@ -28,15 +28,21 @@ use Spatie\Permission\PermissionRegistrar;
  * record it oversees.
  *
  * SUPPORTING ROLES (outside the approval chain):
- *   Secretary                letter reference, printing, stamping, scan
- *                            upload and dispatch to the premises owner
- *   Recovery Officer         records settlement of fines, city-wide
- *   District Revenue Officer the same, bound to one district
- *   Sector Revenue Officer   the same, bound to one sector
- *   Hygiene and Sanitation   field inspection work, the same as an
- *     Officer                  Inspector, bound to one sector
- *   Administrator            accounts and system configuration only,
- *                            and can never sign or verify a document
+ *   Secretary                  letter reference, printing, stamping, scan
+ *                                upload and dispatch to the premises owner
+ *   Recovery Officer           records settlement of fines, city-wide,
+ *                                and alone may confirm an Assistant
+ *                                Recovery Officer's entries or correct
+ *                                anyone's
+ *   District Revenue Officer   the same recording, bound to one district
+ *   Sector Revenue Officer     the same recording, bound to one sector
+ *   Assistant Recovery Officer the same recording, city-wide, but each
+ *                                payment waits on a Recovery Officer's
+ *                                confirmation before it counts
+ *   Hygiene and Sanitation     field inspection work, the same as an
+ *     Officer                    Inspector, bound to one sector
+ *   Administrator               accounts and system configuration only,
+ *                                and can never sign or verify a document
  *
  * Senior roles retain the operational permissions of the roles below
  * them - a Chief Inspector may still record an inspection - but the
@@ -79,6 +85,11 @@ class RolePermissionSeeder extends Seeder
 
             // ---- Fines ----
             'fine.suggest', 'fine.confirm', 'fine.payment.update', 'fine.view',
+            /* Held by a Recovery Officer alone - confirming what an
+               Assistant Recovery Officer recorded, and correcting any
+               payment whoever recorded it. See
+               FineController::confirmPayment() and editPayment(). */
+            'fine.payment.confirm', 'fine.payment.edit',
 
             // ---- Fine appeals ----
             'fine.appeal.record', 'fine.appeal.respond',
@@ -213,12 +224,19 @@ class RolePermissionSeeder extends Seeder
             ],
 
             /* Collects what is owed, nothing more - the only difference
-               between the three is how much of the city they collect
-               it across, decided by district_id/sector on the account
-               itself (see User::isSectorBound()), not by a permission. */
-            'Recovery Officer'         => $revenue,
-            'District Revenue Officer' => $revenue,
-            'Sector Revenue Officer'   => $revenue,
+               between these is how much of the city they collect it
+               across, decided by district_id/sector on the account
+               itself (see User::isSectorBound()), not by a permission.
+               An Assistant Recovery Officer narrows differently - not
+               by area, but by trust: User::needsPaymentConfirmation()
+               holds every payment it records until a Recovery Officer
+               reviews it. */
+            'Recovery Officer'           => array_merge($revenue, [
+                'fine.payment.confirm', 'fine.payment.edit',
+            ]),
+            'District Revenue Officer'   => $revenue,
+            'Sector Revenue Officer'     => $revenue,
+            'Assistant Recovery Officer' => $revenue,
 
             /* Field inspection work, the same as an Inspector - bound to
                one sector instead of one district, the same way a Sector

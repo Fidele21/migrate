@@ -39,6 +39,20 @@ class RecoveryDashboardTest extends TestCase
             ->assertSee('Total Fine');
     }
 
+    /** An Assistant Recovery Officer reaches the same city-wide register a Recovery Officer does. */
+    public function test_the_dashboard_also_loads_for_an_assistant_recovery_officer(): void
+    {
+        $this->fine(Fine::CONFIRMED, 'Kicukiro');
+
+        $intern = User::factory()->create(['is_active' => true, 'district_id' => null]);
+        $intern->assignRole('Assistant Recovery Officer');
+
+        $this->actingAs($intern->fresh())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('IDMS Fine recovery');
+    }
+
     /** A proposal is not a debt - it never reaches the totals at all. */
     public function test_a_proposed_fine_is_excluded_from_the_totals(): void
     {

@@ -42,7 +42,15 @@ class DashboardController extends Controller
             // recovery()'s own $district/$sector resolution.
             'Recovery Officer',
             'District Revenue Officer',
-            'Sector Revenue Officer'  => $this->recovery($user, $role),
+            'Sector Revenue Officer',
+            /* Not narrowed by area at all - an Assistant Recovery
+               Officer reaches the same city-wide register a Recovery
+               Officer does, and recovery() asks nothing about
+               district/sector for a role that isn't bound to either.
+               What is held back is each payment it records counting
+               on its own, not what it can see - see
+               User::needsPaymentConfirmation(). */
+            'Assistant Recovery Officer' => $this->recovery($user, $role),
             'Administrator'    => $this->administrator($user),
             // The Mayors and the DEA oversee rather than inspect, so they
             // read the same dashboard as the officers they oversee: the

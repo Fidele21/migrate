@@ -105,6 +105,20 @@ class User extends Authenticatable
     }
 
     /**
+     * An Assistant Recovery Officer records a payment the same way a
+     * Recovery Officer, District Revenue Officer or Sector Revenue
+     * Officer does, but is not yet trusted to make it count on its
+     * own - it sits unconfirmed until a Recovery Officer reviews it.
+     * A role check rather than a permission: the four share the same
+     * fine.payment.update, exactly as the three revenue roles already
+     * share one permission list and differ only by account attribute.
+     */
+    public function needsPaymentConfirmation(): bool
+    {
+        return $this->hasRole('Assistant Recovery Officer');
+    }
+
+    /**
      * Oversees inspectors' own fieldwork, rather than being one of them
      * or standing entirely outside the inspection chain.
      *

@@ -204,10 +204,16 @@ class Fine extends Model
             && $this->due_date->isPast();
     }
 
-    /** Recalculate status from what has actually been received. */
+    /**
+     * Recalculate status from what has actually been received.
+     *
+     * A payment an Assistant Recovery Officer entered sits unconfirmed
+     * until a Recovery Officer reviews it (see FinePayment::isPending()),
+     * so it is left out here - it is not yet owed to be subtracted.
+     */
     public function refreshSettlement(): void
     {
-        $paid = (float) $this->payments()->sum('amount');
+        $paid = (float) $this->payments()->whereNotNull('confirmed_at')->sum('amount');
         $this->amount_paid = $paid;
 
         if ($paid <= 0) {

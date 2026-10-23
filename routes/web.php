@@ -232,6 +232,10 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::post('/fines/{fine}/confirm', [FineController::class, 'confirm'])->name('fine.confirm');
     Route::post('/fines/{fine}/adjust',  [FineController::class, 'adjust'])->name('fine.adjust');
     Route::post('/fines/{fine}/pay',     [FineController::class, 'pay'])->name('fine.pay');
+    Route::post('/fines/{fine}/payments/{payment}/confirm', [FineController::class, 'confirmPayment'])->name('fine.payment.confirm');
+    Route::put('/fines/{fine}/payments/{payment}',          [FineController::class, 'editPayment'])->name('fine.payment.edit');
+    Route::delete('/fines/{fine}/payments/{payment}',       [FineController::class, 'destroyPayment'])->name('fine.payment.destroy');
+    Route::post('/fines/payments/confirm-bulk', [FineController::class, 'confirmPaymentsBulk'])->name('fine.payment.confirm.bulk');
 
     /* ---- An owner's appeal against a fine ----
        Filing is FineAppealController's; answering it is a separate

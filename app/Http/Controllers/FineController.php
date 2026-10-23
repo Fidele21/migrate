@@ -190,7 +190,61 @@ class FineController extends Controller
                them, see the exclusion above, so the card itself is
                dropped rather than shown permanently empty. */
             'collectorOnly' => $this->collectorOnly($user),
+
+            /* What an Assistant Recovery Officer has recorded but not
+               yet made count - held here rather than inside
+               $figures/$counts above, which are all about fines,
+               because this is a worklist of individual payments
+               across however many fines they touch. Nobody but a
+               Recovery Officer sees it: District/Sector Revenue
+               Officers and the Assistant Recovery Officer who
+               recorded these have no confirming rights of their own. */
+            'canConfirmPayment' => $user->can('fine.payment.confirm'),
+            'pendingPayments'   => $user->can('fine.payment.confirm')
+                ? \App\Models\FinePayment::whereNull('confirmed_at')
+                    ->with(['fine.entity', 'recorder'])
+                    ->orderBy('paid_on')
+                    ->get()
+                : collect(),
         ]);
+    }
+
+    /**
+     * A Recovery Officer confirms several Assistant Recovery Officer payments in
+     * one action - all of them, or only the ones chosen.
+     *
+     * One endpoint for both: the index page offers a "select all"
+     * checkbox alongside each individual one, so "all" is simply every
+     * box left checked rather than a separate action to maintain.
+     */
+    public function confirmPaymentsBulk(Request $request)
+    {
+        $user = auth()->user();
+        abort_unless($user->can('fine.payment.confirm'), 403);
+
+        $data = $request->validate([
+            'payment_ids'   => ['required', 'array', 'min:1'],
+            'payment_ids.*' => ['integer', 'exists:fine_payments,id'],
+        ], [
+            'payment_ids.required' => 'Choose at least one payment to confirm.',
+        ]);
+
+        $payments = FinePayment::whereIn('id', $data['payment_ids'])
+            ->whereNull('confirmed_at')
+            ->get();
+
+        DB::transaction(function () use ($payments, $user) {
+            foreach ($payments as $payment) {
+                $payment->forceFill(['confirmed_by' => $user->id, 'confirmed_at' => now()])->save();
+            }
+
+            Fine::whereIn('id', $payments->pluck('fine_id')->unique())
+                ->get()
+                ->each(fn (Fine $fine) => $fine->refreshSettlement());
+        });
+
+        return redirect()->route('fine.index')->with('status',
+            $payments->count() . ' ' . \Illuminate\Support\Str::plural('payment', $payments->count()) . ' confirmed.');
     }
 
     public function show(Fine $fine)
@@ -215,6 +269,12 @@ class FineController extends Controller
             'canAdjust'  => $user->can('fine.adjust')  && $fine->isAdjustable(),
             'canRecord'  => $user->can('fine.payment.update') && $fine->isPayable(),
             'canAppeal'  => $user->can('fine.appeal.record') && $fine->letterSigned(),
+
+            /* A Recovery Officer's two extra powers over any payment on
+               this fine, whoever recorded it - see confirmPayment() and
+               editPayment(). */
+            'canConfirmPayment' => $user->can('fine.payment.confirm'),
+            'canEditPayment'    => $user->can('fine.payment.edit'),
         ]);
     }
 
@@ -327,10 +387,21 @@ class FineController extends Controller
         });
     }
 
-    /** The Recovery Officer records a payment received. */
+    /**
+     * A Recovery Officer, a District or Sector Revenue Officer, or an
+     * Assistant Recovery Officer records a payment received.
+     *
+     * The first three stand by their own figure the moment they type
+     * it, exactly as this always worked. An Assistant Recovery
+     * Officer's entry is not yet trusted the same way: it is saved,
+     * but left unconfirmed - confirmPayment() below is what makes it
+     * count. See User::needsPaymentConfirmation() and
+     * Fine::refreshSettlement().
+     */
     public function pay(Request $request, Fine $fine)
     {
-        abort_unless(auth()->user()->can('fine.payment.update'), 403);
+        $user = auth()->user();
+        abort_unless($user->can('fine.payment.update'), 403);
         abort_unless($fine->isPayable(), 422, 'This fine is not currently payable.');
 
         $data = $request->validate([
@@ -346,26 +417,157 @@ class FineController extends Controller
                             . number_format($fine->outstanding()) . '.',
         ]);
 
-        DB::transaction(function () use ($fine, $data) {
+        $needsConfirmation = $user->needsPaymentConfirmation();
+
+        DB::transaction(function () use ($fine, $data, $user, $needsConfirmation) {
             FinePayment::create([
-                'fine_id'     => $fine->id,
-                'amount'      => $data['amount'],
-                'paid_on'     => $data['paid_on'],
-                'method'      => $data['method'],
-                'reference'   => $data['reference'] ?? null,
-                'note'        => $data['note'] ?? null,
-                'recorded_by' => auth()->id(),
+                'fine_id'      => $fine->id,
+                'amount'       => $data['amount'],
+                'paid_on'      => $data['paid_on'],
+                'method'       => $data['method'],
+                'reference'    => $data['reference'] ?? null,
+                'note'         => $data['note'] ?? null,
+                'recorded_by'  => $user->id,
+                'confirmed_by' => $needsConfirmation ? null : $user->id,
+                'confirmed_at' => $needsConfirmation ? null : now(),
             ]);
 
-            $fine->recorded_by = auth()->id();
+            $fine->recorded_by = $user->id;
             $fine->refreshSettlement();
         });
+
+        if ($needsConfirmation) {
+            return redirect()->route('fine.show', $fine)->with('status',
+                'FRW ' . number_format((float) $data['amount']) . ' recorded, awaiting '
+                . 'confirmation by a Recovery Officer before it counts towards what is owed.');
+        }
 
         return redirect()->route('fine.show', $fine)->with('status',
             'FRW ' . number_format((float) $data['amount']) . ' recorded. '
             . ($fine->fresh()->status === Fine::PAID
                 ? 'The fine is now settled in full.'
                 : 'FRW ' . number_format($fine->fresh()->outstanding()) . ' remains outstanding.'));
+    }
+
+    /**
+     * A Recovery Officer reviews an Assistant Recovery Officer's
+     * payment and lets it stand as entered.
+     *
+     * Confirming and editing are deliberately separate: this is for a
+     * figure that was already right, so no reason is asked for it the
+     * way editPayment() asks when the figure itself is being changed.
+     */
+    public function confirmPayment(Fine $fine, FinePayment $payment)
+    {
+        abort_unless(auth()->user()->can('fine.payment.confirm'), 403);
+        abort_unless($payment->fine_id === $fine->id, 404);
+        abort_unless($payment->isPending(), 422, 'This payment has already been confirmed.');
+
+        $payment->forceFill([
+            'confirmed_by' => auth()->id(),
+            'confirmed_at' => now(),
+        ])->save();
+
+        $fine->refreshSettlement();
+
+        return redirect()->route('fine.show', $fine)
+            ->with('status', 'Payment confirmed. It now counts towards what has been collected.');
+    }
+
+    /**
+     * A Recovery Officer corrects a payment - theirs or anyone else's.
+     *
+     * Confirms it in the same act, whether it was pending or already
+     * confirmed: the Recovery Officer is now the one vouching for the
+     * figure. A reason is required whenever it was not their own entry
+     * to begin with - what was changed from what somebody else
+     * recorded has to be explained, not just overwritten.
+     */
+    public function editPayment(Request $request, Fine $fine, FinePayment $payment)
+    {
+        $user = auth()->user();
+        abort_unless($user->can('fine.payment.edit'), 403);
+        abort_unless($payment->fine_id === $fine->id, 404);
+
+        $ownRecord = (int) $payment->recorded_by === $user->id;
+
+        $otherConfirmed = (float) $fine->payments()
+            ->whereNotNull('confirmed_at')
+            ->where('id', '!=', $payment->id)
+            ->sum('amount');
+        $maxAllowed = max(0, (float) $fine->amount - $otherConfirmed);
+
+        $data = $request->validate([
+            'amount'    => ['required', 'numeric', 'min:1', 'max:' . $maxAllowed],
+            'paid_on'   => ['required', 'date', 'before_or_equal:today'],
+            'method'    => ['required', 'string', 'max:40'],
+            'reference' => ['required', 'string', 'max:80'],
+            'note'      => ['nullable', 'string', 'max:500'],
+            'reason'    => [$ownRecord ? 'nullable' : 'required', 'string', 'max:500'],
+        ], [
+            'amount.max'     => 'That would leave the fine over-collected.',
+            'reason.required' => 'Give the reason. Correcting what another officer recorded '
+                                . 'cannot be explained later unless it is written down now.',
+        ]);
+
+        DB::transaction(function () use ($fine, $payment, $data, $user) {
+            $payment->forceFill([
+                'amount'       => $data['amount'],
+                'paid_on'      => $data['paid_on'],
+                'method'       => $data['method'],
+                'reference'    => $data['reference'] ?? null,
+                'note'         => $data['note'] ?? null,
+                'confirmed_by' => $user->id,
+                'confirmed_at' => now(),
+                'edited_by'    => $user->id,
+                'edited_at'    => now(),
+                'edit_reason'  => $data['reason'] ?? null,
+            ])->save();
+
+            $fine->refreshSettlement();
+        });
+
+        return redirect()->route('fine.show', $fine)->with('status', 'Payment corrected.');
+    }
+
+    /**
+     * A Recovery Officer removes a payment that should never have
+     * counted - typed against the wrong fine, for an amount nobody
+     * actually paid, or one of the entries from before a reference
+     * number was required. It is soft-deleted rather than gone
+     * outright, the same choice Fine itself makes for a cancelled
+     * fine: what was recorded and why it was undone stays on record,
+     * it simply stops counting. The fine falls back to unpaid or
+     * part-paid on its own, through the same refreshSettlement() every
+     * other change here goes through.
+     */
+    public function destroyPayment(Request $request, Fine $fine, FinePayment $payment)
+    {
+        $user = auth()->user();
+        abort_unless($user->can('fine.payment.edit'), 403);
+        abort_unless($payment->fine_id === $fine->id, 404);
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'max:500'],
+        ], [
+            'reason.required' => 'Give the reason. A payment removed without one cannot be explained later.',
+        ]);
+
+        DB::transaction(function () use ($fine, $payment, $data, $user) {
+            $payment->forceFill([
+                'deleted_by'    => $user->id,
+                'delete_reason' => $data['reason'],
+            ])->save();
+
+            $payment->delete();
+
+            $fine->refreshSettlement();
+        });
+
+        return redirect()->route('fine.show', $fine)->with('status',
+            'Payment removed. ' . ($fine->fresh()->outstanding() > 0
+                ? 'FRW ' . number_format($fine->fresh()->outstanding()) . ' is now outstanding again.'
+                : 'The fine is still settled by its other payments.'));
     }
 
     /**

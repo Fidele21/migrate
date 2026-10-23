@@ -148,8 +148,65 @@
     <span class="f-note">{{ $counts['overdue'] }} past the due date</span>
   </a>
 
-  
+  @if($canConfirmPayment && $pendingPayments->isNotEmpty())
+  <a href="#awaiting-confirmation" class="fig warn">
+    <span class="f-label">Awaiting confirmation</span>
+    <b class="f-value">{{ $pendingPayments->count() }}</b>
+    <span class="f-note">
+      {{ $money($pendingPayments->sum('amount')) }} RWF recorded by an Assistant Recovery Officer
+    </span>
+  </a>
+  @endif
 </div>
+
+{{-- ══════════ Payments an Assistant Recovery Officer recorded ══════════ --}}
+@if($canConfirmPayment && $pendingPayments->isNotEmpty())
+<section id="awaiting-confirmation">
+  <h3>Payments awaiting confirmation</h3>
+  <div class="desc">
+    Recorded by an Assistant Recovery Officer and not yet counted towards what each fine has collected.
+    Confirm all of them together, or only the ones you have checked.
+  </div>
+  <form method="post" action="{{ route('fine.payment.confirm.bulk') }}"
+        onsubmit="if(!this.querySelector('.pp-check:checked')){alert('Choose at least one payment to confirm.');return false;}">
+    @csrf
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th><input type="checkbox" id="pp-select-all"></th>
+            <th>Date</th>
+            <th>Reference</th>
+            <th>Premises</th>
+            <th class="num">Amount</th>
+            <th>Recorded by</th>
+          </tr>
+        </thead>
+        <tbody>
+          @foreach($pendingPayments as $p)
+            <tr>
+              <td><input type="checkbox" name="payment_ids[]" value="{{ $p->id }}" class="pp-check"></td>
+              <td style="white-space:nowrap">{{ $p->paid_on->format('j M Y') }}</td>
+              <td><a href="{{ route('fine.show', $p->fine) }}">{{ $p->fine->reference ?: $p->fine->case_reference ?: '—' }}</a></td>
+              <td>{{ $p->fine->entity->name ?? '—' }}</td>
+              <td class="num">{{ $money($p->amount) }}</td>
+              <td style="font-size:12.5px">{{ $p->recorder?->name }}</td>
+            </tr>
+          @endforeach
+        </tbody>
+      </table>
+    </div>
+    <div style="margin-top:14px">
+      <button type="submit" class="btn btn-success">Confirm selected</button>
+    </div>
+  </form>
+</section>
+<script>
+  document.getElementById('pp-select-all')?.addEventListener('change', function () {
+    document.querySelectorAll('.pp-check').forEach(function (cb) { cb.checked = this.checked; }.bind(this));
+  });
+</script>
+@endif
 
 
 {{-- ══════════ The register ══════════ --}}
