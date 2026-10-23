@@ -94,9 +94,9 @@
 
         <div>
           <label class="fl">Sector <span style="text-transform:none;font-weight:400;letter-spacing:0">(optional, several allowed)</span></label>
-          <select class="fi" name="sectors[]" id="sectors" multiple size="5">
-            <option value="" disabled>{{ $cityWide ? 'Choose a district first' : 'Choose a sector' }}</option>
-          </select>
+          <div class="sector-grid" id="sectors">
+            <div class="hint">{{ $cityWide ? 'Choose a district first' : 'Choose a sector' }}</div>
+          </div>
           <div class="hint">Points the work at a part of the district rather than all of it.</div>
         </div>
       </div>
@@ -191,18 +191,30 @@
     sectorsEl.innerHTML = '';
 
     if (!sectors.length) {
-      var placeholder = document.createElement('option');
-      placeholder.disabled = true;
+      var placeholder = document.createElement('div');
+      placeholder.className = 'hint';
       placeholder.textContent = names.length ? 'No sectors found' : 'Choose a district first';
       sectorsEl.appendChild(placeholder);
       return;
     }
 
     sectors.forEach(function (s) {
-      var o = document.createElement('option');
-      o.value = s; o.textContent = s;
-      if (savedSectors.indexOf(s) !== -1) o.selected = true;
-      sectorsEl.appendChild(o);
+      var label = document.createElement('label');
+      label.className = 'chip';
+      var input = document.createElement('input');
+      input.type = 'checkbox'; input.name = 'sectors[]'; input.value = s;
+      if (savedSectors.indexOf(s) !== -1) {
+        input.checked = true;
+        label.classList.add('selected');
+      }
+      input.addEventListener('change', function () {
+        label.classList.toggle('selected', input.checked);
+      });
+      var span = document.createElement('span');
+      span.textContent = s;
+      label.appendChild(input);
+      label.appendChild(span);
+      sectorsEl.appendChild(label);
     });
   }
 
@@ -232,6 +244,14 @@
   .who-pick input{margin-top:3px}
   .who-pick b{display:block;font-size:13.5px}
   .who-pick em{display:block;font-style:normal;font-size:11.5px;color:var(--tertiary);margin-top:2px}
+
+  .sector-grid{display:flex;flex-wrap:wrap;gap:8px;min-height:38px;align-content:flex-start}
+  .chip{display:inline-flex;align-items:center;padding:7px 14px;border:1px solid var(--border);
+        border-radius:999px;cursor:pointer;font-size:12.5px;color:var(--tertiary);
+        transition:border-color .15s,background .15s,color .15s;user-select:none}
+  .chip:hover{border-color:var(--primary)}
+  .chip input{display:none}
+  .chip.selected{background:var(--primary);border-color:var(--primary);color:#fff}
 
   .alert-bad{background:#fde8e8;color:#b71c1c;padding:14px 18px;border-radius:8px;
              margin-bottom:20px;font-size:13.5px;line-height:1.6}

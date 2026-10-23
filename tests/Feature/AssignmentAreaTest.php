@@ -210,6 +210,69 @@ class AssignmentAreaTest extends TestCase
         $this->assertTrue($child->members->contains('id', $inspector->id));
     }
 
+    /**
+     * The "Pass on" form never renders a submittable type_code field -
+     * the category is fixed to the parent's own and shown read-only -
+     * so passing on a share must not require one. See the disabled
+     * input in assignment/create.blade.php and the override in
+     * AssignmentController::store().
+     */
+    public function test_passing_on_a_share_needs_no_type_code_of_its_own(): void
+    {
+        $senior   = User::factory()->create(['is_active' => true, 'district_id' => null]);
+        $senior->assignRole('Senior Inspector');
+
+        $director  = $this->director();
+        $inspector = $this->inspector();
+
+        $this->actingAs($senior)->post(route('assignment.store'), [
+            'type_code' => 'building',
+            'starts_on' => '2026-02-01',
+            'due_on'    => '2026-02-28',
+            'districts' => [$director->district_id],
+        ])->assertRedirect();
+
+        $parent = Assignment::first();
+
+        $this->actingAs($director)->post(route('assignment.store'), [
+            'parent_id' => $parent->id,
+            'quantity'  => 1,
+            'starts_on' => '2026-02-01',
+            'due_on'    => '2026-02-28',
+            'members'   => [$inspector->id],
+        ])->assertRedirect()->assertSessionDoesntHaveErrors();
+
+        $child = Assignment::where('parent_id', $parent->id)->first();
+
+        $this->assertNotNull($child);
+        $this->assertSame('building', $child->type_code);
+    }
+
+    /** The sectors a share was itself given over carry into the "Pass on" form by default. */
+    public function test_the_pass_on_form_pre_fills_the_parents_own_sectors(): void
+    {
+        $senior = User::factory()->create(['is_active' => true, 'district_id' => null]);
+        $senior->assignRole('Senior Inspector');
+
+        $director = $this->director();
+
+        $this->actingAs($senior)->post(route('assignment.store'), [
+            'type_code' => 'building',
+            'starts_on' => '2026-02-01',
+            'due_on'    => '2026-02-28',
+            'districts' => [$director->district_id],
+            'sectors'   => ['Gahanga', 'Kagarama'],
+        ])->assertRedirect();
+
+        $parent = Assignment::first();
+
+        $this->actingAs($director)
+            ->get(route('assignment.create', ['from' => $parent->id]))
+            ->assertOk()
+            ->assertSee('Gahanga')
+            ->assertSee('Kagarama');
+    }
+
     /** A day is one activity, not two different ones competing for it. */
     public function test_an_inspector_cannot_be_given_a_different_activity_the_same_day(): void
     {

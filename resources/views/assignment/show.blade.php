@@ -12,7 +12,7 @@
 <div class="page-head">
   <div>
     <div class="crumb">
-      Inspection &middot; Assignments
+      Inspection &middot; <a href="{{ route('assignment.index') }}">Assignments</a>
       @if($assignment->parent)
         &middot; <a href="{{ route('assignment.show', $assignment->parent) }}">from {{ $assignment->parent->assigner->name ?? 'above' }}</a>
       @endif

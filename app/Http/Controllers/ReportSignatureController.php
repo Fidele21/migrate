@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\CertificateSigner;
 use App\Services\ProposedFine;
 use App\Services\ReportRenderer;
+use App\Services\ReportSealedNotifier;
 use App\Services\ReportSealer;
 use App\Services\SignatureNotifier;
 use Illuminate\Http\Request;
@@ -190,6 +191,10 @@ class ReportSignatureController extends Controller
             $told = app(SignatureNotifier::class)->afterSigning(
                 $report, $user, $this->outstandingAccounts($report), $this->approvers($report)
             );
+        } else {
+            /* A compliant finding needs no letter at all, and this sends
+               only for the other kind - see ReportSealedNotifier. */
+            app(ReportSealedNotifier::class)->notify($report->fresh());
         }
 
         return back()->with('status', $this->seals($stage)

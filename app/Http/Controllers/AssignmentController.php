@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Assignment;
 use App\Models\User;
+use App\Services\AssignmentNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -187,7 +188,7 @@ class AssignmentController extends Controller
 
         $data = $request->validate([
             'parent_id'    => ['nullable', 'integer', 'exists:assignments,id'],
-            'type_code'    => ['required', 'string', 'max:40'],
+            'type_code'    => [$parent ? 'nullable' : 'required', 'string', 'max:40'],
             'quantity'     => [$parent ? 'required' : 'nullable', 'integer', 'min:1', 'max:500'],
             'single_day'   => ['nullable', 'boolean'],
             'starts_on'    => ['required', 'date'],
@@ -244,7 +245,7 @@ class AssignmentController extends Controller
 
         $this->assertNoClashes($data['members'], $data['type_code'], $data['starts_on'], $data['due_on']);
 
-        return DB::transaction(function () use ($data, $user, $parent) {
+        [$assignment, $members] = DB::transaction(function () use ($data, $user, $parent) {
             $members = User::with('roles')->whereIn('id', $data['members'])->get();
 
             /* The districts explicitly chosen, where any were - a
@@ -277,9 +278,16 @@ class AssignmentController extends Controller
                 $assignment->districts()->sync($districtIds);
             }
 
-            return redirect()->route('assignment.show', $assignment)
-                ->with('status', $parent ? 'Share passed on.' : 'Assignment given out.');
+            return [$assignment, $members];
         });
+
+        /* Told after the transaction, never inside it: a mail server
+           that is slow or down must not roll back an assignment that
+           was properly given. */
+        app(AssignmentNotifier::class)->sent($assignment, $members, $user);
+
+        return redirect()->route('assignment.show', $assignment)
+            ->with('status', $parent ? 'Share passed on.' : 'Assignment given out.');
     }
 
     public function show(Assignment $assignment)
