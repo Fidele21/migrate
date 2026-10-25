@@ -131,7 +131,7 @@ class InspectionStats
 
         $rows = DB::table(DB::raw('(
                 SELECT i.id, i.entity_id, i.compliance, i.inspection_date, i.inspector_name,
-                       i.visit_number, i.case_reference,
+                       i.visit_number, i.case_reference, i.type_code,
                        ROW_NUMBER() OVER (
                            PARTITION BY i.entity_id
                            ORDER BY i.inspection_date DESC, i.id DESC
@@ -144,6 +144,10 @@ class InspectionStats
             ->select(
                 'latest.id as inspection_id', 'latest.compliance', 'latest.inspection_date',
                 'latest.inspector_name', 'latest.visit_number', 'latest.case_reference',
+                /* The activity each premises was last seen under, so a map
+                   drawn from these rows can be narrowed to one activity
+                   without asking the database again. */
+                'latest.type_code',
                 'e.id as entity_id', 'e.name', 'e.upi', 'e.owner', 'e.telephone', 'e.email',
                 'e.district', 'e.sector', 'e.cell', 'e.latitude', 'e.longitude'
             )
@@ -467,6 +471,113 @@ class InspectionStats
             ->orderBy('inspections.compliance')
             ->limit($limit)
             ->get()->all();
+    }
+
+    /**
+     * Every inspection the caller's filters reach, newest first.
+     *
+     * Capped, and the real total returned beside the rows. This list
+     * is rendered into a page whether or not anybody opens it, and a
+     * city-wide financial year holds thousands of visits - a dashboard
+     * built to fit one screen cannot also carry an unbounded table in
+     * its markup. Telling the caller the true total is what lets the
+     * panel say plainly what it is not showing, rather than quietly
+     * presenting 500 rows as though they were all of them.
+     */
+    public function inScope(array $f = [], int $limit = 500): array
+    {
+        $q = $this->base($f);
+
+        $rows = (clone $q)->select(self::LIST_COLUMNS)
+            ->orderByDesc('inspections.inspection_date')
+            ->orderByDesc('inspections.id')
+            ->limit($limit)
+            ->get();
+
+        $this->applySitingVerdicts($rows);
+
+        return [
+            'total' => (clone $q)->count(),
+            'rows'  => $rows->all(),
+        ];
+    }
+
+    /**
+     * The same list, one row per premises instead of one per visit:
+     * each premises as it was last seen.
+     *
+     * Reads latestPerPremises() for which visits those are, so this
+     * list and the map drawn beside it can never disagree about what
+     * a premises' current standing is.
+     */
+    public function premisesInScope(array $f = [], int $limit = 500): array
+    {
+        $ids = collect($this->latestPerPremises($f))->pluck('inspection_id');
+
+        if ($ids->isEmpty()) {
+            return ['total' => 0, 'rows' => []];
+        }
+
+        $rows = Inspection::query()
+            ->join('entities', 'entities.id', '=', 'inspections.entity_id')
+            ->whereIn('inspections.id', $ids)
+            ->select(self::LIST_COLUMNS)
+            ->orderByDesc('inspections.inspection_date')
+            ->orderByDesc('inspections.id')
+            ->limit($limit)
+            ->get();
+
+        $this->applySitingVerdicts($rows);
+
+        return ['total' => $ids->count(), 'rows' => $rows->all()];
+    }
+
+    /**
+     * Everything a list row shows and everything its export writes.
+     *
+     * Wider than the table needs on purpose: a spreadsheet is where
+     * somebody follows a case up, and a telephone number or a case
+     * reference missing from it sends them back to the system to look
+     * up what the file should already have told them.
+     */
+    private const LIST_COLUMNS = [
+        'inspections.id', 'inspections.case_reference', 'inspections.compliance',
+        'inspections.inspection_date', 'inspections.type_code', 'inspections.inspector_name',
+        'inspections.decision', 'inspections.visit_number', 'inspections.status',
+        'inspections.earned_score', 'inspections.possible_score',
+        'entities.name', 'entities.district', 'entities.sector', 'entities.cell',
+        'entities.village', 'entities.upi', 'entities.owner', 'entities.telephone',
+        'entities.email', 'entities.zoning', 'entities.latitude', 'entities.longitude',
+    ];
+
+    /**
+     * The siting question, asked once for a whole set of rows rather
+     * than once per row.
+     *
+     * Inspection::band() and isCompliant() both rest on it, and a list
+     * calls both for every row it draws - left to themselves they
+     * would run two queries each, five hundred times over. See
+     * Inspection::$sitingVerdict.
+     */
+    private function applySitingVerdicts($rows): void
+    {
+        $petrol = $rows->where('type_code', 'petrol');
+
+        $violated = $petrol->isNotEmpty()
+            ? DB::table('inspection_answers')
+                ->whereIn('inspection_id', $petrol->pluck('id'))
+                ->whereIn('item_id', Inspection::PETROL_SITING_ITEMS)
+                ->where('status', 'no')
+                ->distinct()
+                ->pluck('inspection_id')
+                ->flip()
+            : collect();
+
+        foreach ($rows as $row) {
+            $row->sitingVerdict = $row->type_code === 'petrol'
+                && ($violated->has($row->id)
+                    || in_array($row->zoning, Inspection::PETROL_WETLAND_ZONING_CODES, true));
+        }
     }
 
     /** Volume and mean compliance per inspection category. */

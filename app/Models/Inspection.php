@@ -90,6 +90,14 @@ class Inspection extends Model
         self::DECISION_PERMANENT_CLOSURE,
     ];
 
+    /**
+     * Set by a caller that has answered the siting question in bulk;
+     * null means nobody has, and hasSitingViolation() asks for itself.
+     * Not an attribute - it is never stored, never mass-assigned, and
+     * never part of the record.
+     */
+    public ?bool $sitingVerdict = null;
+
     protected $fillable = [
         'import_id',
         'case_reference',
@@ -423,6 +431,17 @@ class Inspection extends Model
      */
         public function hasSitingViolation(): bool
     {
+        /* A verdict a caller already worked out for a whole set of
+           inspections at once (see InspectionStats::inScope). The two
+           lookups below cost one query each, per inspection, which is
+           nothing for a single report and ruinous for a list of five
+           hundred. Handing the answer in here keeps band(),
+           isCompliant() and deliberation() exactly as they are while
+           costing such a caller nothing at all. */
+        if ($this->sitingVerdict !== null) {
+            return $this->sitingVerdict;
+        }
+
         if ($this->type_code !== 'petrol') {
             return false;
         }

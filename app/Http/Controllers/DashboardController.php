@@ -439,6 +439,18 @@ class DashboardController extends Controller
             'byType'       => $byType,
             'failures'     => $type ? $this->stats->topFailures($filters, 6) : [],
             'records'      => $this->stats->lowestScoring($filters, 8),
+
+            /* The visits behind the headline count, for the reader who
+               wants to see them rather than trust them. Capped - see
+               InspectionStats::inScope() for why - and carrying its own
+               true total so the panel can say what it is holding back. */
+            'inspectionList' => $this->stats->inScope($filters, 500),
+
+            /* The same rows one per premises rather than one per
+               visit, behind the Premises tile - and behind Compliant,
+               which is this same list with its status filter already
+               set. */
+            'premisesList'   => $this->stats->premisesInScope($filters, 500),
             'mapped'       => $mapped->values()->all(),
             'monthly'      => $this->stats->monthlyTrend($filters, 6),
 

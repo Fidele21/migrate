@@ -466,17 +466,453 @@ class ExecutiveDashboardTest extends TestCase
     }
 
     /* ==============================================================
-       The map: its own full view, and a way back to its own bounds
+       The map: its own buttons, its panel, and the city under them
        ============================================================== */
 
-    public function test_the_map_offers_a_full_view_and_a_recentre_button(): void
+    /**
+     * Symbols, not words: home, the activity and legend panel, and
+     * the full view, each a square button standing on the map
+     * itself rather than a labelled control in a header above it.
+     */
+    public function test_the_map_offers_a_full_view_a_home_button_and_one_tools_panel(): void
+    {
+        $this->inspection($this->entity());
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('data-chart="cok-map"', $html);
+        $this->assertStringContainsString('id="map-home"', $html);
+
+        /* One button over one panel holding both halves - not a
+           panel each for the activities and the legend. */
+        $this->assertStringContainsString('id="map-tools-toggle"', $html);
+        $this->assertStringContainsString('id="map-tools"', $html);
+        $this->assertSame(1, substr_count($html, 'id="mt-type-list"'));
+
+        /* The panel opens on a click, not on arrival - the map is
+           what the card is for. */
+        $this->assertStringContainsString('id="map-tools" hidden', $html);
+
+        /* No running count anywhere: the per-activity figures in the
+           panel are the feedback, and a second tally over the map
+           was one more thing to read. */
+        $this->assertStringNotContainsString('map-count', $html);
+        $this->assertStringNotContainsString('located</div>', $html);
+    }
+
+    /**
+     * Every chart can be opened full-screen from its own card, the
+     * compliance mix included - it was the one chart with no way
+     * out of the narrowest card on the page.
+     */
+    public function test_every_chart_including_the_mix_opens_full_screen(): void
+    {
+        $this->inspection($this->entity(['district' => 'Gasabo']));
+        $this->inspection($this->entity(['district' => 'Kicukiro']));
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        foreach (['cMix', 'cTrend', 'cDistrict', 'cok-map'] as $chart) {
+            $this->assertStringContainsString('data-chart="' . $chart . '"', $html);
+        }
+
+        /* One frame, shared by all of them. */
+        $this->assertSame(1, substr_count($html, 'id="chart-modal"'));
+    }
+
+    /**
+     * The Inspections tile opens the visits behind its own number:
+     * the same frame every chart opens, holding a list instead of a
+     * canvas, with a row per inspection and each row its own report.
+     */
+    public function test_the_inspections_tile_opens_a_list_of_every_inspection(): void
+    {
+        $first  = $this->inspection($this->entity(['name' => 'FIRST PLACE']),
+            ['inspection_date' => now()->subDays(3)->toDateString()]);
+        $second = $this->inspection($this->entity(['name' => 'SECOND PLACE']),
+            ['inspection_date' => now()->toDateString()]);
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        /* The button on the tile, pointing at the panel. */
+        $this->assertStringContainsString('data-chart="list-inspections"', $html);
+        $this->assertStringContainsString('id="list-inspections"', $html);
+
+        /* Every inspection in scope, newest first, each openable. */
+        $this->assertStringContainsString('FIRST PLACE', $html);
+        $this->assertStringContainsString('SECOND PLACE', $html);
+        $this->assertStringContainsString(route('inspection.show', $first->id), $html);
+        $this->assertStringContainsString(route('inspection.show', $second->id), $html);
+        $this->assertTrue(
+            strpos($html, 'SECOND PLACE') < strpos($html, 'FIRST PLACE'),
+            'the list must run newest first'
+        );
+
+        /* It sits off the page until the frame takes it. */
+        $this->assertStringContainsString('class="offstage"', $html);
+    }
+
+    /**
+     * The list carries its own filters, and every row carries what
+     * they read: activity, district, sector, cell, a date that sorts
+     * as text, and one haystack holding the premises name, its UPI
+     * and its owner for the free search.
+     */
+    public function test_the_inspection_list_can_be_filtered_where_it_stands(): void
+    {
+        $entity = $this->entity([
+            'name'     => 'KIGALI HEIGHTS',
+            'district' => 'Gasabo',
+            'sector'   => 'Kimironko',
+            'cell'     => 'Bibare',
+            'upi'      => '1/02/03/04/555',
+            'owner'    => 'UWASE Alice',
+        ]);
+        $this->inspection($entity, ['inspection_date' => '2026-09-14', 'type_code' => 'petrol']);
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        foreach (['lf-text', 'lf-activity', 'lf-district', 'lf-sector',
+                  'lf-cell', 'lf-status', 'lf-from', 'lf-to', 'lf-clear'] as $control) {
+            $this->assertStringContainsString($control, $html);
+        }
+
+        /* One filter row per list that has one - the inspections and
+           the premises - and each stands above its own count rather
+           than under it. */
+        $this->assertSame(2, substr_count($html, 'class="list-filters"'));
+        $this->assertTrue(
+            strpos($html, 'class="list-filters"') < strpos($html, 'class="list-head"'),
+            'the filters must render above the header they filter'
+        );
+
+        $this->assertStringContainsString('data-activity="Petrol Station"', $html);
+        $this->assertStringContainsString('data-district="Gasabo"', $html);
+        $this->assertStringContainsString('data-sector="Kimironko"', $html);
+        $this->assertStringContainsString('data-cell="Bibare"', $html);
+
+        /* The date the filters compare is the sortable one, not the
+           one the row shows. */
+        $this->assertStringContainsString('data-date="2026-09-14"', $html);
+        $this->assertStringContainsString('14 Sep 2026', $html);
+
+        /* One lowercased haystack: name, UPI and owner together. */
+        $this->assertMatchesRegularExpression(
+            '/data-text="[^"]*kigali heights[^"]*1\/02\/03\/04\/555[^"]*uwase alice[^"]*"/',
+            $html
+        );
+    }
+
+    /**
+     * The premises name opens its own PDF report, in its own tab.
+     * The rest of the row still opens the full record - two
+     * destinations, because they answer two different questions.
+     */
+    public function test_a_premises_in_the_list_opens_its_pdf_report(): void
+    {
+        $inspection = $this->inspection($this->entity(['name' => 'GIKONDO WORKS']));
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $pdf    = route('inspection.preview', $inspection->id);
+        $record = route('inspection.show', $inspection->id);
+
+        /* The name links to the report... */
+        $this->assertStringContainsString(
+            '<a href="' . $pdf . '" target="_blank" rel="noopener"', $html
+        );
+
+        /* ...and so does the row itself, in a tab of its own so the
+           list is still there afterwards. */
+        $this->assertStringContainsString('data-href="' . $pdf . '"', $html);
+        $this->assertStringContainsString('data-blank="1"', $html);
+
+        /* The whole record is one click further, on its own button. */
+        $this->assertStringContainsString(
+            '<a class="row-view" href="' . $record . '"', $html
+        );
+    }
+
+    /**
+     * The list counts its rows, and counts what is left after a
+     * filter rather than keeping the numbers it was loaded with -
+     * the renumbering itself is the script's, and is covered where
+     * the filters are.
+     */
+    public function test_the_list_numbers_its_rows(): void
+    {
+        foreach (range(1, 3) as $i) {
+            $this->inspection($this->entity(['name' => 'PLACE ' . $i]));
+        }
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('<th class="num list-no-h">#</th>', $html);
+
+        /* Three inspections, three premises, three activities' worth
+           of rows: the counter appears on every row of every pane. */
+        $this->assertGreaterThanOrEqual(6, substr_count($html, 'class="num list-no"'));
+
+        /* No heading over the list: the panel says its own count, and
+           a second claim about the scope was one more thing to keep
+           in step. */
+        $this->assertStringNotContainsString('data-title="Inspections', $html);
+    }
+
+    /**
+     * The export writes what is on screen. Every column it needs is
+     * on the row itself, so it never has to unpick the cells.
+     */
+    public function test_the_list_offers_an_export_carrying_every_column(): void
+    {
+        $this->inspection($this->entity([
+            'name'      => 'REMERA DEPOT',
+            'upi'       => '1/02/03/04/777',
+            'owner'     => 'MUKAMANA Grace',
+            'cell'      => 'Bibare',
+            'zoning'    => 'Commercial',
+            'telephone' => '0788111222',
+            'email'     => 'grace@kigali.rw',
+        ]));
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('class="lf-export"', $html);
+        $this->assertStringContainsString('Export to Excel', $html);
+
+        /* The filters read the row; the export reads the pane's own
+           data block, which carries the whole record rather than the
+           dozen columns the screen had room for. */
+        foreach (['data-cell="Bibare"', 'data-status='] as $field) {
+            $this->assertStringContainsString($field, $html);
+        }
+
+        $this->assertStringContainsString('class="lf-data"', $html);
+
+        foreach (['Case reference', 'Telephone', 'Email', 'Village', 'Latitude', 'Longitude',
+                  'Earned score', 'Possible score', 'All decisions', 'Officer',
+                  'Report', 'Record'] as $column) {
+            $this->assertStringContainsString($column, $html, "the export is missing {$column}");
+        }
+
+        /* Carried in the file even though no column on screen shows
+           them. */
+        $this->assertStringContainsString('0788111222', $html);
+        $this->assertStringContainsString('grace@kigali.rw', $html);
+    }
+
+    /**
+     * Every headline figure opens the rows behind it, through the
+     * same frame and the same button in the same corner. A number
+     * nobody can open is a number nobody can check.
+     */
+    public function test_every_headline_tile_opens_its_own_rows(): void
+    {
+        $this->inspection($this->entity(['district' => 'Gasabo']));
+        $this->inspection($this->entity(['district' => 'Kicukiro']));
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        /* Inspections, Premises, Compliant, Activities with work. */
+        $this->assertSame(4, substr_count($html, 'class="chart-expand stat-open"'));
+
+        foreach (['list-inspections', 'list-premises', 'list-activities'] as $pane) {
+            $this->assertStringContainsString('<div id="' . $pane . '" class="list-pane">', $html);
+            $this->assertStringContainsString('data-chart="' . $pane . '"', $html);
+        }
+
+        /* Compliant is the premises list with its status filter set,
+           not a third copy of the same rows. */
+        $this->assertStringContainsString('data-preset="status:Compliant"', $html);
+        $this->assertSame(2, substr_count($html, 'data-chart="list-premises"'));
+    }
+
+    /**
+     * The premises list holds one row per premises, where the
+     * inspection list holds one per visit.
+     */
+    public function test_the_premises_list_counts_each_premises_once(): void
+    {
+        $entity = $this->entity(['name' => 'TWICE VISITED']);
+        $this->inspection($entity, ['inspection_date' => now()->subMonth()->toDateString()]);
+        $this->inspection($entity, ['inspection_date' => now()->toDateString()]);
+
+        $stats = app(\App\Services\InspectionStats::class);
+
+        $this->assertSame(2, $stats->inScope([])['total']);
+        $this->assertSame(1, $stats->premisesInScope([])['total']);
+
+        /* And it is the latest visit that stands for the premises. */
+        $rows = $stats->premisesInScope([])['rows'];
+        $this->assertSame(
+            now()->toDateString(),
+            \Illuminate\Support\Carbon::parse($rows[0]->inspection_date)->toDateString()
+        );
+    }
+
+    /**
+     * The columns the list shows, in the order it shows them, with
+     * the premises name doubling as a project name where the activity
+     * is a desk review or ongoing construction (Entity::name is one
+     * field either way - see SecretaryController).
+     */
+    public function test_the_list_columns_read_owner_upi_name_then_the_verdict(): void
+    {
+        $this->inspection(
+            $this->entity(['name' => 'NUNGA PLAZA PROJECT', 'zoning' => 'Mixed']),
+            ['type_code' => 'construction', 'compliance' => 76,
+             'decision' => [Inspection::DECISION_IMPROVEMENT_LETTER]]
+        );
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $headers = ['Owner', 'UPI', 'Premises / project', 'Inspection date', 'Location',
+                    'Inspection type', 'Zoning', 'Compliance status', 'Compliance rate',
+                    'Deliberation'];
+
+        $at = -1;
+        foreach ($headers as $header) {
+            $next = strpos($html, '<th>' . $header . '</th>');
+            if ($next === false) {
+                $next = strpos($html, '<th class="num">' . $header . '</th>');
+            }
+            $this->assertNotFalse($next, "the list is missing its {$header} column");
+            $this->assertGreaterThan($at, $next, "{$header} is out of order");
+            $at = $next;
+        }
+
+        /* Officer is gone. */
+        $this->assertStringNotContainsString('<th>Officer</th>', $html);
+
+        /* A project name sits in the same column a premises name does. */
+        $this->assertStringContainsString('NUNGA PLAZA PROJECT', $html);
+
+        /* The team's own decision is the deliberation, and the status
+           is the plain verdict beside it. */
+        $this->assertStringContainsString('Improvement letter', $html);
+        $this->assertStringContainsString('Not compliant', $html);
+    }
+
+    /**
+     * The list's verdict columns cost no queries of their own.
+     *
+     * Every row asks Inspection::band() and isCompliant(), and both
+     * rest on the siting question, which left to itself runs two
+     * queries per petrol inspection. InspectionStats::inScope()
+     * answers it once for the whole set instead (see
+     * Inspection::$sitingVerdict) - so the page costs the same
+     * whether the list holds three rows or thirty.
+     */
+    public function test_the_list_costs_no_query_per_row(): void
+    {
+        $officer = $this->officer();
+
+        $petrol = function (int $n) use ($officer) {
+            for ($i = 0; $i < $n; $i++) {
+                $this->inspection(
+                    $this->entity(['type_code' => 'PETROL', 'zoning' => 'Commercial']),
+                    ['type_code' => 'petrol', 'compliance' => 50, 'inspector_id' => $officer->id]
+                );
+            }
+        };
+
+        $mayor = $this->mayor();
+
+        $petrol(3);
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $this->actingAs($mayor)->get(route('dashboard'))->assertOk();
+        $few = count(DB::getQueryLog());
+
+        $petrol(27);
+        DB::flushQueryLog();
+        $this->actingAs($mayor)->get(route('dashboard'))->assertOk();
+        $many = count(DB::getQueryLog());
+
+        DB::disableQueryLog();
+
+        /* Ten times the rows must not cost ten times the queries. The
+           small allowance is for the page's other panels, not for the
+           list - a per-row query would show up as dozens, not two. */
+        $this->assertLessThanOrEqual(
+            $few + 2, $many,
+            "the list queried per row: {$few} queries for 3 rows, {$many} for 30"
+        );
+    }
+
+    /**
+     * The list is capped, and says so. A table that stopped at its
+     * limit without a word would read as the whole register.
+     */
+    public function test_a_capped_inspection_list_says_what_it_is_holding_back(): void
+    {
+        foreach (range(1, 3) as $i) {
+            $this->inspection($this->entity(['name' => 'PLACE ' . $i]));
+        }
+
+        $stats = app(\App\Services\InspectionStats::class);
+        $list  = $stats->inScope([], 2);
+
+        $this->assertSame(3, $list['total']);
+        $this->assertCount(2, $list['rows']);
+    }
+
+    /**
+     * The four headline tiles fold away behind a button that is not
+     * itself inside them - a control a reader can hide has no way of
+     * bringing anything back.
+     */
+    public function test_the_headline_figures_can_be_folded_away(): void
+    {
+        $this->inspection($this->entity());
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('id="ops-stats"', $html);
+        $this->assertStringContainsString('id="ops-stats-toggle"', $html);
+        $this->assertStringContainsString('aria-controls="ops-stats"', $html);
+
+        /* The button sits in the scope strip, which never folds. */
+        $this->assertTrue(
+            strpos($html, 'id="ops-stats-toggle"') < strpos($html, 'id="ops-stats"'),
+            'the toggle must render outside, and before, the row it hides'
+        );
+    }
+
+    /**
+     * The city is drawn from a boundary file shipped with the app,
+     * so the map can dim everywhere that is not Kigali. The page
+     * only has to point at it - a missing file leaves the map
+     * unhighlighted rather than broken - but a page pointing at a
+     * file that is not there would highlight nothing, forever.
+     */
+    public function test_the_map_points_at_a_boundary_file_that_exists(): void
     {
         $this->inspection($this->entity());
 
         $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('data-chart="cok-map"', false)
-            ->assertSee('id="map-recentre"', false);
+            ->assertSee('kigali.json', false);
+
+        $path = public_path('geo/kigali.json');
+        $this->assertFileExists($path);
+
+        $geo = json_decode(file_get_contents($path), true);
+        $this->assertSame('FeatureCollection', $geo['type']);
+        $this->assertSame(
+            ['Gasabo', 'Kicukiro', 'Nyarugenge'],
+            array_column(array_column($geo['features'], 'properties'), 'district')
+        );
     }
 
     private function givePetrolSitingViolation(Inspection $inspection): void
