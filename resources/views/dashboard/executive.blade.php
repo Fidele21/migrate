@@ -246,8 +246,8 @@
                 </button>
 
                 <button type="button" id="map-tools-toggle" aria-controls="map-tools"
-                        aria-expanded="false" title="Filter what is drawn"
-                        aria-label="Filter what is drawn">
+                        aria-expanded="false" title="Activities and legend"
+                        aria-label="Activities and legend">
                   <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                     <path d="M1.3 2.2h13.4L9.5 8.5v5.3L6.5 12.2V8.5z"/>
                   </svg>
@@ -288,27 +288,26 @@
                   </div>
                 </section>
 
-                {{-- Compliance, not a legend: every dot is the same
-                     colour now, so there is nothing for a key to
-                     explain. These four still narrow what is drawn,
-                     which is what a reader actually used them for. --}}
+                {{-- A key and a filter at once: the swatch is the
+                     colour that band is drawn in on the map, and the
+                     box beside it takes that band off the map. --}}
                 <section class="mt-sec">
-                  <h4>Compliance</h4>
+                  <h4>Legend</h4>
                   <label class="mt-row">
                     <input type="checkbox" class="mt-band" value="good" checked>
-                    <span>85% and above</span>
+                    <i style="background:#4CAF50"></i><span>85% and above</span>
                   </label>
                   <label class="mt-row">
                     <input type="checkbox" class="mt-band" value="fair" checked>
-                    <span>70 to 84%</span>
+                    <i style="background:#8BC34A"></i><span>70 to 84%</span>
                   </label>
                   <label class="mt-row">
                     <input type="checkbox" class="mt-band" value="weak" checked>
-                    <span>50 to 69%</span>
+                    <i style="background:#F39C12"></i><span>50 to 69%</span>
                   </label>
                   <label class="mt-row">
                     <input type="checkbox" class="mt-band" value="poor" checked>
-                    <span>Below 50%</span>
+                    <i style="background:#E74C3C"></i><span>Below 50%</span>
                   </label>
                 </section>
               </div>
@@ -380,14 +379,17 @@
                         . \Illuminate\Support\Str::plural('fine', $fines['composition']['count']);
           @endphp
 
+          {{-- Each card carries the button the headline tiles carry,
+               in the same corner: the rows behind the figure.
+
+               One panel for all three, because the three figures are
+               three readings of a single set of fines - but each card
+               opens it already narrowed to its own, so Paid shows the
+               fines money has come in against and Outstanding the
+               ones still owing. The panel holds amount, paid and
+               outstanding as columns either way, so the figure a
+               reader clicked is a column they can add up. --}}
           <div class="card fine-card">
-            {{-- The same button the headline tiles carry, in the
-                 same corner: the rows behind the figure. All three
-                 open the one panel, because the three figures are
-                 three readings of a single set of fines - the panel
-                 carries amount, paid and outstanding as columns, so
-                 whichever card a reader came from, the number they
-                 were looking at is there. --}}
             <button type="button" class="chart-expand stat-open" data-chart="list-fines"
                     title="List the fines behind this total" aria-label="List the fines behind this total">
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -401,15 +403,10 @@
           </div>
 
           <div class="card fine-card paid">
-            {{-- The same button the headline tiles carry, in the
-                 same corner: the rows behind the figure. All three
-                 open the one panel, because the three figures are
-                 three readings of a single set of fines - the panel
-                 carries amount, paid and outstanding as columns, so
-                 whichever card a reader came from, the number they
-                 were looking at is there. --}}
             <button type="button" class="chart-expand stat-open" data-chart="list-fines"
-                    title="List the fines this has been paid against" aria-label="List the fines this has been paid against">
+                    data-preset="status:Paid"
+                    title="List the fines this money came from"
+                    aria-label="List the fines this money came from">
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                 <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
               </svg>
@@ -421,14 +418,8 @@
           </div>
 
           <div class="card fine-card owed">
-            {{-- The same button the headline tiles carry, in the
-                 same corner: the rows behind the figure. All three
-                 open the one panel, because the three figures are
-                 three readings of a single set of fines - the panel
-                 carries amount, paid and outstanding as columns, so
-                 whichever card a reader came from, the number they
-                 were looking at is there. --}}
             <button type="button" class="chart-expand stat-open" data-chart="list-fines"
+                    data-preset="status:Owing"
                     title="List the fines still owing" aria-label="List the fines still owing">
               <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                 <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
@@ -787,9 +778,6 @@
     { key: 'poor', label: 'Below 50%',     short: '<50%',   min: -1, color: C.danger }
   ];
 
-  /* The one colour every premises is drawn in. */
-  var MARK = '#4a7f45';
-
   function bandIndex(pct) {
     for (var i = 0; i < BANDS.length; i++) if (pct >= BANDS[i].min) return i;
     return BANDS.length - 1;
@@ -922,13 +910,14 @@
       var hasFine = fined.indexOf(p.entity_id) !== -1;
       var code    = p.type_code || '';
 
-      /* One colour for every premises, and a small dot. Hundreds of
-         ringed, banded circles over a grey city read as a rash
-         rather than as a map; the standing of a premises is in the
-         popup, in the mix beside the map and in the list behind the
-         tiles, and the bands are still a filter in the panel. */
+      /* The band the premises falls in, which is the one thing a
+         reader wants off the map at a glance. Small, but with a thin
+         white ring: at this size on a grey basemap the ring is what
+         separates one dot from the next and keeps the colour
+         readable where premises crowd together. */
       var marker = L.circleMarker([lat, lng], {
-        radius: 4, weight: 0, fillColor: MARK, fillOpacity: .9
+        radius: 5, weight: 1.5, color: '#fff', opacity: .9,
+        fillColor: BANDS[ix].color, fillOpacity: 1
       })
       .bindPopup(
         '<b>' + p.name + '</b>' +
@@ -1336,7 +1325,11 @@
         if (k !== skip && f[k] && row.dataset[k] !== f[k]) return false;
       }
 
-      if (f.status && row.dataset.status !== f.status) return false;
+      /* Split rather than compared: a fine that has been part paid
+         is money received and money still owed at once, so its row
+         answers to both. Delimited tokens, because a plain substring
+         test would match "Compliant" inside "Not compliant". */
+      if (f.status && (row.dataset.status || '').split('|').indexOf(f.status) === -1) return false;
       if (f.text && row.dataset.text.indexOf(f.text) === -1) return false;
 
       /* ISO dates compare as text, which is the whole reason the rows
@@ -1945,7 +1938,8 @@
           font-size:12px;font-weight:600;color:var(--esri-text);line-height:1.3}
   .mt-row.mt-static{cursor:default;color:var(--body-text)}
   .mt-row input{margin:0;accent-color:var(--esri-greenDark);flex-shrink:0;cursor:pointer}
-  .mt-row i{display:inline-block;width:11px;height:11px;border-radius:50%;flex-shrink:0}
+  .mt-row i{display:inline-block;width:11px;height:11px;border-radius:50%;flex-shrink:0;
+            box-shadow:0 0 0 1.5px #fff,0 0 0 2px rgb(0 0 0 / 12%)}
   .mt-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .mt-row b{font-size:11px;font-weight:700;color:var(--tertiary);font-variant-numeric:tabular-nums}
   .mt-every{border-bottom:1px solid var(--esri-line);margin-bottom:3px;padding-bottom:5px}

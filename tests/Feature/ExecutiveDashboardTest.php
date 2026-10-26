@@ -834,26 +834,67 @@ class ExecutiveDashboardTest extends TestCase
     }
 
     /**
-     * The map draws one premises the same as any other: a small dot
-     * in one colour. Hundreds of ringed, banded circles over a grey
-     * city read as a rash rather than as a map, and where a premises
-     * stands is in its popup, in the mix beside the map and in the
-     * list behind the tiles.
+     * A card opens the panel already narrowed to its own figure:
+     * Paid shows the fines money has come in against, Outstanding
+     * the ones still owing, Total all of them.
+     *
+     * A part-paid fine answers to both, because it has put money in
+     * and still owes some - which is why each card's column sums to
+     * that card without either double-counting the other.
      */
-    public function test_the_map_draws_one_small_dot_per_premises(): void
+    public function test_each_fine_card_opens_the_panel_on_its_own_figure(): void
+    {
+        $part = $this->entity(['district' => 'Gasabo']);
+        $this->inspection($part);
+        $this->fine($part, ['amount' => 600000, 'amount_paid' => 100000,
+                            'status' => Fine::PART_PAID]);
+
+        $settled = $this->entity(['district' => 'Kicukiro']);
+        $this->inspection($settled);
+        $this->fine($settled, ['amount' => 400000, 'amount_paid' => 400000,
+                               'status' => Fine::PAID]);
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        /* Total opens it whole; the other two open it narrowed. */
+        $this->assertStringContainsString('data-preset="status:Paid"', $html);
+        $this->assertStringContainsString('data-preset="status:Owing"', $html);
+
+        /* The two groups the settlement filter offers. */
+        $this->assertStringContainsString('<option value="Paid">Money received</option>', $html);
+        $this->assertStringContainsString('<option value="Owing">Still owing</option>', $html);
+
+        /* The part-paid fine belongs to both, the settled one only
+           to the first. The pill still names each precisely. */
+        $this->assertStringContainsString('data-status="Paid|Owing"', $html);
+        $this->assertStringContainsString('data-status="Paid"', $html);
+        $this->assertStringContainsString('>Part paid', $html);
+    }
+
+    /**
+     * A premises is drawn in the colour of the band it falls in,
+     * and the panel's legend says what those colours mean.
+     */
+    public function test_the_map_colours_each_dot_by_its_compliance(): void
     {
         $this->inspection($this->entity(['district' => 'Gasabo']));
 
         $html = $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()->getContent();
 
-        $this->assertStringContainsString("var MARK = '#4a7f45'", $html);
-        $this->assertStringContainsString('radius: 4, weight: 0, fillColor: MARK', $html);
+        /* The band the premises falls in, small, with a thin white
+           ring so the colour stays readable where dots crowd. */
+        $this->assertStringContainsString('radius: 5, weight: 1.5', $html);
+        $this->assertStringContainsString('fillColor: BANDS[ix].color', $html);
 
-        /* No band colours on the dots, and so no key to explain
-           them - the four bands are a filter now, not a legend. */
-        $this->assertStringNotContainsString('fillColor: BANDS[ix].color', $html);
-        $this->assertStringContainsString('<h4>Compliance</h4>', $html);
+        /* And a key that says what those colours mean, each row of
+           it also taking its band off the map. */
+        $this->assertStringContainsString('<h4>Legend</h4>', $html);
+        $this->assertSame(4, substr_count($html, 'class="mt-band"'));
+        foreach (['#4CAF50', '#8BC34A', '#F39C12', '#E74C3C'] as $colour) {
+            $this->assertStringContainsString('<i style="background:' . $colour . '"></i>', $html);
+        }
     }
 
     /**

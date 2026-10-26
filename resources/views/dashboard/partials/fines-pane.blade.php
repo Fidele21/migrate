@@ -35,15 +35,21 @@
       <select class="lf-sector"   aria-label="Sector"><option value="">All sectors</option></select>
       <select class="lf-cell"     aria-label="Cell"><option value="">All cells</option></select>
 
-      {{-- Fixed options rather than ones built from the rows: these
-           three are what the cards above divide the money into, and
-           they should be offerable even in a scope where one of them
-           happens to be empty. --}}
+      {{-- The two the cards above divide the money into, fixed
+           rather than built from the rows: a card opens this panel
+           with one of them already chosen, and a choice that only
+           exists once something matches it could not be chosen at
+           all.
+
+           They overlap on purpose. A part-paid fine is money
+           received and money still owed at once, so it answers to
+           both - which is exactly why the Paid card's figure and the
+           Outstanding card's figure can both be traced to rows here
+           without either double-counting the other. --}}
       <select class="lf-status" aria-label="Settlement">
         <option value="">Any settlement</option>
-        <option value="Paid">Paid</option>
-        <option value="Part paid">Part paid</option>
-        <option value="Unpaid">Unpaid</option>
+        <option value="Paid">Money received</option>
+        <option value="Owing">Still owing</option>
       </select>
 
       <span class="lf-dates">
@@ -98,12 +104,19 @@
             @php
               $owed = $f->outstanding();
 
-              /* The three states the money is in, which is what the
-                 cards above divide it into - not the fine's own
-                 status, which also carries proposed, waived and
-                 cancelled and so would not line up with them. */
+              /* What the row says, and what it answers to, are two
+                 different things. The pill tells a reader precisely
+                 where this fine stands; the tokens tell the filter
+                 which of the two cards above it belongs to - and a
+                 part-paid fine belongs to both, because it has put
+                 money in and still owes some. */
               $settle = $owed <= 0 ? 'Paid'
                       : ((float) $f->amount_paid > 0 ? 'Part paid' : 'Unpaid');
+
+              $settleTokens = implode('|', array_filter([
+                  (float) $f->amount_paid > 0 ? 'Paid'  : null,
+                  $owed > 0                   ? 'Owing' : null,
+              ]));
 
               $due     = $f->due_date;
               $overdue = $f->isOverdue();
@@ -140,7 +153,7 @@
                 data-district="{{ $place?->district }}"
                 data-sector="{{ $place?->sector }}"
                 data-cell="{{ $place?->cell }}"
-                data-status="{{ $settle }}"
+                data-status="{{ $settleTokens }}"
                 data-date="{{ $due?->toDateString() }}"
                 data-text="{{ $haystack }}">
 
@@ -156,9 +169,7 @@
               <td class="num">{{ number_format((float) $f->amount_paid, 0) }}</td>
               <td class="num">{{ number_format($owed, 0) }}</td>
               <td>
-                <span class="pill {{ $settle === 'Paid' ? 'good' : ($settle === 'Part paid' ? 'weak' : 'poor') }}">
-                  {{ $settle }}
-                </span>
+                <span class="pill {{ $settle === 'Paid' ? 'good' : ($settle === 'Part paid' ? 'weak' : 'poor') }}">{{ $settle }}</span>
               </td>
               <td>
                 {{ $due ? $due->format('d M Y') : '—' }}
