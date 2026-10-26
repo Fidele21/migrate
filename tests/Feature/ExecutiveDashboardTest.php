@@ -739,10 +739,17 @@ class ExecutiveDashboardTest extends TestCase
             $this->assertStringContainsString('>' . $caption . '</span>', $html);
         }
 
-        $this->assertStringContainsString('1,000,000', $html);  // total
-        $this->assertStringContainsString('350,000', $html);    // paid
-        $this->assertStringContainsString('650,000', $html);    // outstanding
-        $this->assertStringContainsString('2 fines confirmed', $html);
+        /* Shortened to fit the card... */
+        $this->assertStringContainsString('>1M<', $html);
+        $this->assertStringContainsString('>350k<', $html);
+        $this->assertStringContainsString('>650k<', $html);
+        $this->assertStringContainsString('2 fines', $html);
+
+        /* ...with the exact figure kept on the card itself, for a
+           reader who needs the francs rather than the headline. */
+        $this->assertStringContainsString('title="1,000,000 RWF"', $html);
+        $this->assertStringContainsString('title="350,000 RWF"', $html);
+        $this->assertStringContainsString('title="650,000 RWF"', $html);
 
         /* The proposed one is in none of the three. */
         $this->assertStringNotContainsString('6,000,000', $html);
@@ -776,6 +783,99 @@ class ExecutiveDashboardTest extends TestCase
     }
 
     /**
+     * Each fine card carries the same button the headline tiles do,
+     * opening the rows behind the figure. All three open the one
+     * panel: the three figures are three readings of a single set of
+     * fines, and that panel holds amount, paid and outstanding as
+     * columns, so whichever card a reader came from the number they
+     * were looking at is there.
+     */
+    public function test_each_fine_card_opens_the_fines_behind_it(): void
+    {
+        $first = $this->entity(['district' => 'Gasabo', 'owner' => 'UWASE Alice']);
+        $this->inspection($first);
+        $this->fine($first, ['amount' => 600000, 'amount_paid' => 100000,
+                             'status' => Fine::PART_PAID, 'reference' => 'FN-1']);
+
+        $settled = $this->entity(['district' => 'Kicukiro']);
+        $this->inspection($settled);
+        $this->fine($settled, ['amount' => 400000, 'amount_paid' => 400000,
+                               'status' => Fine::PAID, 'reference' => 'FN-2']);
+
+        /* Never agreed, so it belongs in neither the figures nor the
+           panel behind them. */
+        $proposed = $this->entity(['district' => 'Gasabo']);
+        $this->inspection($proposed);
+        $this->fine($proposed, ['amount' => 5000000, 'status' => Fine::PROPOSED,
+                                'reference' => 'FN-NEVER']);
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        /* One button per card, all naming the same panel. */
+        $this->assertSame(3, substr_count($html, 'data-chart="list-fines"'));
+        $this->assertStringContainsString('<div id="list-fines" class="list-pane">', $html);
+
+        /* The panel holds the fines the figures are made of. */
+        $this->assertStringContainsString('FN-1', $html);
+        $this->assertStringContainsString('FN-2', $html);
+        $this->assertStringNotContainsString('FN-NEVER', $html);
+
+        /* Each row carries the three amounts, and the way out to the
+           fine itself. */
+        $this->assertStringContainsString('Outstanding', $html);
+        $this->assertStringContainsString('Part paid', $html);
+        $this->assertStringContainsString(route('fine.show', 1), $html);
+
+        /* A fine stands against a plot, not an inspection type, so
+           this panel offers no activity filter - and still filters. */
+        $this->assertStringContainsString('class="lf-status"', $html);
+        $this->assertStringContainsString('Any settlement', $html);
+    }
+
+    /**
+     * The map draws one premises the same as any other: a small dot
+     * in one colour. Hundreds of ringed, banded circles over a grey
+     * city read as a rash rather than as a map, and where a premises
+     * stands is in its popup, in the mix beside the map and in the
+     * list behind the tiles.
+     */
+    public function test_the_map_draws_one_small_dot_per_premises(): void
+    {
+        $this->inspection($this->entity(['district' => 'Gasabo']));
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString("var MARK = '#4a7f45'", $html);
+        $this->assertStringContainsString('radius: 4, weight: 0, fillColor: MARK', $html);
+
+        /* No band colours on the dots, and so no key to explain
+           them - the four bands are a filter now, not a legend. */
+        $this->assertStringNotContainsString('fillColor: BANDS[ix].color', $html);
+        $this->assertStringContainsString('<h4>Compliance</h4>', $html);
+    }
+
+    /**
+     * And the reader can put themselves on it.
+     */
+    public function test_the_map_offers_to_find_the_reader(): void
+    {
+        $this->inspection($this->entity());
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('id="map-locate"', $html);
+        $this->assertStringContainsString('map.locate(', $html);
+
+        /* A refusal is told on the button, not left looking broken -
+           and the commonest one is the page not being on HTTPS. */
+        $this->assertStringContainsString("map.on('locationerror'", $html);
+        $this->assertStringContainsString('only shares a location over HTTPS', $html);
+    }
+
+    /**
      * Every headline figure opens the rows behind it, through the
      * same frame and the same button in the same corner. A number
      * nobody can open is a number nobody can check.
@@ -788,8 +888,11 @@ class ExecutiveDashboardTest extends TestCase
         $html = $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()->getContent();
 
-        /* Inspections, Premises, Compliant, Activities with work. */
-        $this->assertSame(4, substr_count($html, 'class="chart-expand stat-open"'));
+        /* Inspections, Premises, Compliant and Activities with work
+           at the top, and the three fine cards under the map - every
+           figure on the page opens its own rows through the same
+           button in the same corner. */
+        $this->assertSame(7, substr_count($html, 'class="chart-expand stat-open"'));
 
         foreach (['list-inspections', 'list-premises', 'list-activities'] as $pane) {
             $this->assertStringContainsString('<div id="' . $pane . '" class="list-pane">', $html);

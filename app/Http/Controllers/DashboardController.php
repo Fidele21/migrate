@@ -521,6 +521,14 @@ class DashboardController extends Controller
                 'rows' => $payableFines
                     ->sortByDesc(fn ($f) => $f->outstanding())
                     ->take(10)->values(),
+
+                /* And the whole set the three cards are made of, for
+                   the panel each card's button opens: confirmed,
+                   part-paid or paid, the ones most recently settled
+                   on first, capped the way the other lists are. */
+                'list' => $finalizedFines
+                    ->sortByDesc(fn ($f) => $f->confirmed_at ?? $f->proposed_at)
+                    ->take(500)->values(),
             ],
         ]);
     }

@@ -232,9 +232,22 @@
                   </svg>
                 </button>
 
+                {{-- Where the reader is standing. The browser asks
+                     their permission the first time, and will refuse
+                     outright unless the page is served over HTTPS -
+                     both of which the script below says plainly
+                     rather than leaving the button looking broken. --}}
+                <button type="button" id="map-locate"
+                        title="Show my location" aria-label="Show my location">
+                  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                    <path d="M8 4.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zm0 5a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2z"/>
+                    <path d="M14.8 7.1h-1.2A5.7 5.7 0 0 0 8.9 2.4V1.2H7.1v1.2A5.7 5.7 0 0 0 2.4 7.1H1.2v1.8h1.2A5.7 5.7 0 0 0 7.1 13.6v1.2h1.8v-1.2a5.7 5.7 0 0 0 4.7-4.7h1.2zM8 11.9A3.9 3.9 0 1 1 11.9 8 3.9 3.9 0 0 1 8 11.9z"/>
+                  </svg>
+                </button>
+
                 <button type="button" id="map-tools-toggle" aria-controls="map-tools"
-                        aria-expanded="false" title="Activities and legend"
-                        aria-label="Activities and legend">
+                        aria-expanded="false" title="Filter what is drawn"
+                        aria-label="Filter what is drawn">
                   <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                     <path d="M1.3 2.2h13.4L9.5 8.5v5.3L6.5 12.2V8.5z"/>
                   </svg>
@@ -275,27 +288,28 @@
                   </div>
                 </section>
 
+                {{-- Compliance, not a legend: every dot is the same
+                     colour now, so there is nothing for a key to
+                     explain. These four still narrow what is drawn,
+                     which is what a reader actually used them for. --}}
                 <section class="mt-sec">
-                  <h4>Legend</h4>
+                  <h4>Compliance</h4>
                   <label class="mt-row">
                     <input type="checkbox" class="mt-band" value="good" checked>
-                    <i style="background:#4CAF50"></i><span>85% and above</span>
+                    <span>85% and above</span>
                   </label>
                   <label class="mt-row">
                     <input type="checkbox" class="mt-band" value="fair" checked>
-                    <i style="background:#8BC34A"></i><span>70 to 84%</span>
+                    <span>70 to 84%</span>
                   </label>
                   <label class="mt-row">
                     <input type="checkbox" class="mt-band" value="weak" checked>
-                    <i style="background:#F39C12"></i><span>50 to 69%</span>
+                    <span>50 to 69%</span>
                   </label>
                   <label class="mt-row">
                     <input type="checkbox" class="mt-band" value="poor" checked>
-                    <i style="background:#E74C3C"></i><span>Below 50%</span>
+                    <span>Below 50%</span>
                   </label>
-                  <div class="mt-row mt-static">
-                    <i style="background:#fff;border:3px solid #D4AF37"></i><span>Fine outstanding</span>
-                  </div>
                 </section>
               </div>
             </div>
@@ -336,38 +350,95 @@
             ], fn ($v) => $v !== null && $v !== '');
 
             $share = fn ($part) => $finesTotal > 0
-                ? round($part / $finesTotal * 100) . '% of the total'
-                : 'nothing confirmed yet';
+                ? round($part / $finesTotal * 100) . '% of total'
+                : 'none yet';
+
+            /* Short enough to fit the card. A card is a headline and
+               these are millions of francs - the exact figure is a
+               click away in the panel behind it, and every one of
+               them is in the export. The reference dashboard does the
+               same thing with its own k/M prefixes. */
+            $money = function ($n) {
+                $n = (float) $n;
+
+                if ($n >= 1000000) {
+                    return rtrim(rtrim(number_format($n / 1000000, 2, '.', ''), '0'), '.') . 'M';
+                }
+
+                if ($n >= 1000) {
+                    return rtrim(rtrim(number_format($n / 1000, 1, '.', ''), '0'), '.') . 'k';
+                }
+
+                return number_format($n, 0);
+            };
 
             /* Built here rather than across two lines of markup: Blade
                keeps the newline between them, and "4" followed by a
                line break and "fines confirmed" is not the same string
                a reader - or a test - sees. */
             $finesCount = number_format($fines['composition']['count']) . ' '
-                        . \Illuminate\Support\Str::plural('fine', $fines['composition']['count'])
-                        . ' confirmed';
+                        . \Illuminate\Support\Str::plural('fine', $fines['composition']['count']);
           @endphp
 
-          <a class="card fine-card"
-             href="{{ route('fine.index', $finesScope + ['scope' => 'recoverable']) }}">
+          <div class="card fine-card">
+            {{-- The same button the headline tiles carry, in the
+                 same corner: the rows behind the figure. All three
+                 open the one panel, because the three figures are
+                 three readings of a single set of fines - the panel
+                 carries amount, paid and outstanding as columns, so
+                 whichever card a reader came from, the number they
+                 were looking at is there. --}}
+            <button type="button" class="chart-expand stat-open" data-chart="list-fines"
+                    title="List the fines behind this total" aria-label="List the fines behind this total">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
+              </svg>
+            </button>
             <span class="fine-cap">Total fines</span>
-            <b>{{ number_format($finesTotal, 0) }}<small>RWF</small></b>
-            <span class="fine-note">{{ $finesCount }}</span>
-          </a>
+            <b title="{{ number_format($finesTotal, 0) }} RWF">{{ $money($finesTotal) }}<small>RWF</small></b>
+            <a class="fine-note" href="{{ route('fine.index', $finesScope + ['scope' => 'recoverable']) }}"
+               title="Open the register">{{ $finesCount }}</a>
+          </div>
 
-          <a class="card fine-card paid"
-             href="{{ route('fine.index', $finesScope + ['scope' => 'recoverable']) }}">
+          <div class="card fine-card paid">
+            {{-- The same button the headline tiles carry, in the
+                 same corner: the rows behind the figure. All three
+                 open the one panel, because the three figures are
+                 three readings of a single set of fines - the panel
+                 carries amount, paid and outstanding as columns, so
+                 whichever card a reader came from, the number they
+                 were looking at is there. --}}
+            <button type="button" class="chart-expand stat-open" data-chart="list-fines"
+                    title="List the fines this has been paid against" aria-label="List the fines this has been paid against">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
+              </svg>
+            </button>
             <span class="fine-cap">Paid</span>
-            <b>{{ number_format($finesPaid, 0) }}<small>RWF</small></b>
-            <span class="fine-note">{{ $share($finesPaid) }}</span>
-          </a>
+            <b title="{{ number_format($finesPaid, 0) }} RWF">{{ $money($finesPaid) }}<small>RWF</small></b>
+            <a class="fine-note" href="{{ route('fine.index', $finesScope + ['scope' => 'recoverable']) }}"
+               title="Open the register">{{ $share($finesPaid) }}</a>
+          </div>
 
-          <a class="card fine-card owed"
-             href="{{ route('fine.index', $finesScope + ['scope' => 'unpaid']) }}">
+          <div class="card fine-card owed">
+            {{-- The same button the headline tiles carry, in the
+                 same corner: the rows behind the figure. All three
+                 open the one panel, because the three figures are
+                 three readings of a single set of fines - the panel
+                 carries amount, paid and outstanding as columns, so
+                 whichever card a reader came from, the number they
+                 were looking at is there. --}}
+            <button type="button" class="chart-expand stat-open" data-chart="list-fines"
+                    title="List the fines still owing" aria-label="List the fines still owing">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
+              </svg>
+            </button>
             <span class="fine-cap">Outstanding</span>
-            <b>{{ number_format($finesOwed, 0) }}<small>RWF</small></b>
-            <span class="fine-note">{{ $share($finesOwed) }}</span>
-          </a>
+            <b title="{{ number_format($finesOwed, 0) }} RWF">{{ $money($finesOwed) }}<small>RWF</small></b>
+            <a class="fine-note" href="{{ route('fine.index', $finesScope + ['scope' => 'unpaid']) }}"
+               title="Open the register">{{ $share($finesOwed) }}</a>
+          </div>
         </div>
       </div>
     </div>
@@ -429,6 +500,11 @@
       'total'      => $premisesList['total'],
       'noun'       => 'premises',
       'exportName' => 'premises',
+  ])
+
+  @include('dashboard.partials.fines-pane', [
+      'rows'  => $fines['list'],
+      'total' => $fines['composition']['count'],
   ])
 
   {{-- The activities, which need no filters: there are five of them
@@ -711,6 +787,9 @@
     { key: 'poor', label: 'Below 50%',     short: '<50%',   min: -1, color: C.danger }
   ];
 
+  /* The one colour every premises is drawn in. */
+  var MARK = '#4a7f45';
+
   function bandIndex(pct) {
     for (var i = 0; i < BANDS.length; i++) if (pct >= BANDS[i].min) return i;
     return BANDS.length - 1;
@@ -843,11 +922,13 @@
       var hasFine = fined.indexOf(p.entity_id) !== -1;
       var code    = p.type_code || '';
 
+      /* One colour for every premises, and a small dot. Hundreds of
+         ringed, banded circles over a grey city read as a rash
+         rather than as a map; the standing of a premises is in the
+         popup, in the mix beside the map and in the list behind the
+         tiles, and the bands are still a filter in the panel. */
       var marker = L.circleMarker([lat, lng], {
-        radius: hasFine ? 10 : 8,
-        weight: hasFine ? 3.5 : 2,
-        color: hasFine ? '#D4AF37' : '#fff',
-        fillColor: BANDS[ix].color, fillOpacity: .92
+        radius: 4, weight: 0, fillColor: MARK, fillOpacity: .9
       })
       .bindPopup(
         '<b>' + p.name + '</b>' +
@@ -856,6 +937,7 @@
         'Compliance: <strong>' + pct.toFixed(1) + '%</strong><br>' +
         'Inspected ' + p.inspection_date +
         (hasFine ? '<br><strong style="color:#B8860B">Fine outstanding</strong>' : '') +
+        '' +
         '<br><a href="/inspect/inspections/' + p.inspection_id + '">Open report</a>'
       );
 
@@ -1032,6 +1114,63 @@
     window.__charts = window.__charts || {};
     window.__charts['cok-map'] = { resize: function () { map.invalidateSize(); } };
 
+    /* ---------- Where the reader is ----------
+       Leaflet asks the browser, the browser asks the person, and the
+       answer lands in one of the two handlers below. A refusal is
+       told plainly on the button rather than left to look like a
+       button that does nothing - and the commonest refusal is not a
+       refusal at all but the page being served over plain HTTP,
+       which every browser now turns down outright. */
+    var locateBtn = document.getElementById('map-locate');
+    var hereMark  = null;
+    var hereRing  = null;
+
+    if (locateBtn && navigator.geolocation) {
+      locateBtn.addEventListener('click', function () {
+        locateBtn.classList.add('busy');
+        locateBtn.title = 'Finding you…';
+        map.locate({ setView: true, maxZoom: 16, enableHighAccuracy: true, timeout: 12000 });
+      });
+
+      map.on('locationfound', function (e) {
+        locateBtn.classList.remove('busy');
+        locateBtn.classList.add('on');
+        locateBtn.title = 'Show my location';
+
+        if (hereMark) map.removeLayer(hereMark);
+        if (hereRing) map.removeLayer(hereRing);
+
+        /* The dot is where the device thinks it is; the ring is how
+           sure it is. Drawn in a different colour from the premises
+           for the one reason colour is worth spending here - this
+           one point is not an inspection. */
+        hereRing = L.circle(e.latlng, {
+          radius: e.accuracy || 0, weight: 1,
+          color: '#2980B9', fillColor: '#2980B9', fillOpacity: .12
+        }).addTo(map);
+
+        hereMark = L.circleMarker(e.latlng, {
+          radius: 6, weight: 2, color: '#fff',
+          fillColor: '#2980B9', fillOpacity: 1
+        }).addTo(map).bindPopup('You are here').openPopup();
+      });
+
+      map.on('locationerror', function (e) {
+        locateBtn.classList.remove('busy');
+        locateBtn.title = window.isSecureContext === false
+          ? 'Your browser only shares a location over HTTPS'
+          : (e && e.message ? e.message : 'Could not find your location');
+
+        /* Said once, where the reader is looking, rather than in a
+           dialog they have to dismiss. */
+        locateBtn.classList.add('failed');
+        setTimeout(function () { locateBtn.classList.remove('failed'); }, 2500);
+      });
+    } else if (locateBtn) {
+      locateBtn.disabled = true;
+      locateBtn.title = 'This browser cannot share a location';
+    }
+
     /* ---------- The city itself ----------
        Kigali in the clear and everywhere else dimmed, which is one
        shape drawn once: a rectangle over the world with the city's
@@ -1149,10 +1288,9 @@
     var exportEl = pane.querySelector('.lf-export');
     var dataEl   = pane.querySelector('.lf-data');
 
-    /* A pane without filters - the activities, which are five rows
-       and need none - still gets its rows numbered and nothing
-       else. */
-    if (!el.activity) return;
+    /* A pane with no filter row at all - the activities, which are
+       five rows and need none - is left as it stands. */
+    if (!el.text) return;
 
     /* The number cells, cached once: they are rewritten on every
        keystroke, and asking the DOM for five hundred of them each
@@ -1162,8 +1300,13 @@
       return r.querySelector ? r.querySelector('.list-no') : null;
     });
 
-    /* The cascading ones. Status is filtered on but never rebuilt. */
-    var PLACES = ['activity', 'district', 'sector', 'cell'];
+    /* The cascading ones, and only those this panel actually offers:
+       the fines list has no activity to choose between, since a fine
+       stands against a plot rather than against an inspection type.
+       Status is filtered on but never rebuilt. */
+    var PLACES = ['activity', 'district', 'sector', 'cell'].filter(function (k) {
+      return !!el[k];
+    });
 
     /* The total the header falls back to when nothing is filtered:
        the figure the server counted, which can be larger than the
@@ -1173,16 +1316,16 @@
     var wholeScope = countEl ? countEl.textContent : String(rows.length);
 
     function current() {
-      return {
-        text:     (el.text.value || '').trim().toLowerCase(),
-        activity: el.activity.value,
-        district: el.district.value,
-        sector:   el.sector.value,
-        cell:     el.cell.value,
-        status:   el.status ? el.status.value : '',
-        from:     el.from.value,
-        to:       el.to.value
+      var f = {
+        text:   (el.text.value || '').trim().toLowerCase(),
+        status: el.status ? el.status.value : '',
+        from:   el.from ? el.from.value : '',
+        to:     el.to ? el.to.value : ''
       };
+
+      PLACES.forEach(function (k) { f[k] = el[k].value; });
+
+      return f;
     }
 
     /* `skip` leaves one filter out, which is how a selector's own
@@ -1256,8 +1399,8 @@
         if (numCells[i]) numCells[i].textContent = shown;
       });
 
-      var filtering = !!(f.text || f.activity || f.district || f.sector
-                         || f.cell || f.status || f.from || f.to);
+      var filtering = !!(f.text || f.status || f.from || f.to)
+                      || PLACES.some(function (k) { return !!f[k]; });
 
       if (countEl) {
         countEl.textContent = filtering ? shown.toLocaleString('en-US') : wholeScope;
@@ -1276,8 +1419,8 @@
 
     function clearAll() {
       el.text.value = '';
-      el.from.value = '';
-      el.to.value = '';
+      if (el.from)   el.from.value = '';
+      if (el.to)     el.to.value = '';
       if (el.status) el.status.value = '';
       PLACES.forEach(function (k) { el[k].value = ''; });
       apply();
@@ -1538,7 +1681,7 @@
      need no scrollbar on a normal desktop screen, but a scrollbar
      that only sometimes appears beats data silently clipped away on
      a shorter one. */
-  .content{padding:9px 12px;height:calc(100vh - var(--topbar-h));overflow-y:auto}
+  .content{padding:7px 9px;height:calc(100vh - var(--topbar-h));overflow-y:auto}
 
   /* ═══════ Scope strip ═══════
      What the page is narrowed to, and a link off each narrowing to
@@ -1547,7 +1690,7 @@
      one, only the way back from a bar, a row or the map's own
      activity list. */
   .ops-scope{display:flex;align-items:center;justify-content:space-between;gap:12px;
-             flex-wrap:wrap;min-height:var(--scope-h);margin:0 0 9px;
+             flex-wrap:wrap;min-height:var(--scope-h);margin:0 0 7px;
              background:var(--esri-el);border:1px solid var(--esri-line);padding:0 10px}
   .sc-set{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-height:30px}
   .sc-label{font-family:var(--f-head);font-size:9.5px;font-weight:700;letter-spacing:.9px;
@@ -1576,7 +1719,7 @@
      The reference's panels: the element fill, a 1px outline in the
      outline colour, no shadow, and the tight padding a one-screen
      layout needs. Captions are the reference's own 18px bold. */
-  .card{position:relative;background:var(--esri-el);padding:9px 12px;margin:0 0 18px;
+  .card{position:relative;background:var(--esri-el);padding:7px 10px;margin:0 0 8px;
         border:1px solid var(--esri-line);box-shadow:none}
   .card>h3,.card-head h3{font-size:18px;font-weight:700;line-height:1.25;color:var(--esri-text)}
   .card>h3{margin:0 0 6px;padding-right:28px}
@@ -1653,9 +1796,12 @@
      that too. The real arrangement, one screen, no scroll, from
      900px up: with no filter bar and a thin topbar there is little
      chrome left to account for. */
-  .ops-grid{display:flex;flex-direction:column;gap:14px}
-  .ops-left,.ops-lower,.ops-mapcol,.ops-right{display:flex;flex-direction:column;gap:14px;min-width:0}
-  .ops-indicators{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+  /* Tight gaps throughout: every pixel between two cards is a pixel
+     the map does not have, and the map is the one thing on this page
+     that is worth more the bigger it is. */
+  .ops-grid{display:flex;flex-direction:column;gap:8px}
+  .ops-left,.ops-lower,.ops-mapcol,.ops-right{display:flex;flex-direction:column;gap:8px;min-width:0}
+  .ops-indicators{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
 
   /* ═══════ Indicators ═══════
      The reference's indicator widget: its caption at the top in the
@@ -1688,7 +1834,7 @@
     /* One screen: the viewport less the header, the content padding,
        and the scope strip with its own gap. */
     .ops-grid{flex-direction:row;align-items:stretch;
-              height:calc(100vh - var(--topbar-h) - 18px - var(--scope-h) - 9px);
+              height:calc(100vh - var(--topbar-h) - 14px - var(--scope-h) - 7px);
               min-height:480px}
     .ops-left{flex:0 0 67.5%;max-width:67.5%}
     .ops-right{flex:1;min-width:260px}
@@ -1697,7 +1843,7 @@
     .ops-lower .geo-card{flex:0 0 25%;max-width:25%}
     .geo-card,.geo-card .chart-box,.ops-mapcol{min-height:0}
     .ops-mapcol{flex:1}
-    .map-card{display:flex;flex-direction:column;flex:0 0 62%;min-height:0}
+    .map-card{display:flex;flex-direction:column;flex:0 0 70%;min-height:0}
     .map-card .map-wrap{flex:1;min-height:0}
     .map-card .map-wrap #cok-map{height:100%}
     /* Under the map there is money and nothing else. */
@@ -1725,11 +1871,11 @@
      headline tiles at the top of the page: the caption above, the
      amount large in the middle, and one quiet line of context under
      it. Each opens the register on the rows it counts. */
-  .ops-fines{display:grid;gap:14px;grid-template-columns:repeat(3,1fr)}
+  .ops-fines{display:grid;gap:8px;grid-template-columns:repeat(3,1fr)}
 
-  .fine-card{display:flex;flex-direction:column;text-decoration:none;color:inherit;
-             padding:8px 12px 10px;transition:border-color .15s,background .15s}
-  .fine-card:hover{border-color:var(--esri-green);background:#f7fbf5}
+  .fine-card{position:relative;display:flex;flex-direction:column;
+             padding:8px 12px 10px}
+  .fine-card .stat-open{top:6px;right:6px}
 
   .fine-cap{font-family:var(--f-head);font-size:13.5px;font-weight:700;color:var(--esri-text);
             line-height:1.25}
@@ -1739,8 +1885,14 @@
                padding:6px 0;min-width:0;overflow:hidden}
   .fine-card>b small{font-size:10px;font-weight:700;letter-spacing:.7px;color:var(--tertiary);
                      align-self:flex-end;padding-bottom:3px}
+  /* The quiet line under each figure is the way into the register:
+     the button opens the rows this page holds, the line opens every
+     fine the City has. */
   .fine-note{font-family:var(--f-head);font-size:10px;font-weight:600;letter-spacing:.5px;
-             text-transform:uppercase;color:var(--tertiary);text-align:center;line-height:1.3}
+             text-transform:uppercase;color:var(--tertiary);text-align:center;line-height:1.3;
+             text-decoration:none;border-bottom:1px solid transparent;align-self:center}
+  a.fine-note:hover{color:var(--esri-greenDark);border-bottom-color:var(--esri-greenDark)}
+  .fine-cap{padding-right:24px}
 
   /* The two halves of the total, told apart by a line of colour at
      the foot rather than by colouring the figures themselves. */
@@ -1818,6 +1970,9 @@
   .map-btns button svg{width:15px;height:15px;fill:currentColor;display:block}
   .map-btns button:hover{background:#eaf3e6;color:var(--esri-greenDark)}
   .map-btns button.on{background:var(--esri-green);color:#fff}
+  .map-btns button.busy{background:#eaf3e6;color:var(--esri-greenDark);opacity:.7}
+  .map-btns button.failed{background:#FDECEA;color:#C62828}
+  .map-btns button:disabled{opacity:.45;cursor:not-allowed}
 
   /* Leaflet's basemap switcher, squared off to match the buttons it
      now sits among. */
