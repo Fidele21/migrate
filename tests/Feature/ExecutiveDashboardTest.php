@@ -709,6 +709,73 @@ class ExecutiveDashboardTest extends TestCase
     }
 
     /**
+     * Money, under the map: three cards and nothing else.
+     *
+     * Total, paid and outstanding are the one set of fines where the
+     * figures genuinely add up - confirmed, part-paid or paid. A
+     * proposed fine carries no agreed amount yet, so it is counted in
+     * none of them.
+     */
+    public function test_the_three_fine_cards_add_up(): void
+    {
+        $first = $this->entity(['district' => 'Gasabo']);
+        $this->inspection($first);
+        $this->fine($first, ['amount' => 600000, 'amount_paid' => 100000]);
+
+        $second = $this->entity(['district' => 'Kicukiro']);
+        $this->inspection($second);
+        $this->fine($second, ['amount' => 400000, 'amount_paid' => 250000,
+                              'status' => Fine::PART_PAID]);
+
+        /* Never agreed, so never counted. */
+        $proposed = $this->entity(['district' => 'Gasabo']);
+        $this->inspection($proposed);
+        $this->fine($proposed, ['amount' => 5000000, 'status' => Fine::PROPOSED]);
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        foreach (['Total fines', 'Paid', 'Outstanding'] as $caption) {
+            $this->assertStringContainsString('>' . $caption . '</span>', $html);
+        }
+
+        $this->assertStringContainsString('1,000,000', $html);  // total
+        $this->assertStringContainsString('350,000', $html);    // paid
+        $this->assertStringContainsString('650,000', $html);    // outstanding
+        $this->assertStringContainsString('2 fines confirmed', $html);
+
+        /* The proposed one is in none of the three. */
+        $this->assertStringNotContainsString('6,000,000', $html);
+        $this->assertStringNotContainsString('5,000,000', $html);
+
+        /* Each card opens the rows it counts. */
+        $this->assertStringContainsString(route('fine.index', ['scope' => 'recoverable']), $html);
+        $this->assertStringContainsString(route('fine.index', ['scope' => 'unpaid']), $html);
+    }
+
+    /**
+     * Figures only under the map - no chart, and nothing else in that
+     * band either.
+     */
+    public function test_nothing_but_the_fine_cards_sits_under_the_map(): void
+    {
+        $entity = $this->entity();
+        $this->inspection($entity);
+        $this->fine($entity);
+
+        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('class="ops-fines"', $html);
+        $this->assertSame(3, substr_count($html, 'class="card fine-card'));
+
+        /* No canvas, and none of what used to share the band. */
+        $this->assertStringNotContainsString('cFines', $html);
+        $this->assertStringNotContainsString('ops-mapfoot', $html);
+        $this->assertStringNotContainsString('District summary', $html);
+    }
+
+    /**
      * Every headline figure opens the rows behind it, through the
      * same frame and the same button in the same corner. A number
      * nobody can open is a number nobody can check.

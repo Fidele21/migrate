@@ -27,6 +27,7 @@
      real page load, and the link that does it has to carry the rest
      of the scope with it. */
   $typeUrls = collect($liveTypes)->map(fn ($n, $code) => $withFilter(['type' => $code]))->all();
+
 @endphp
 
 {{-- One screen, laid out as the Esri reference lays its own out, and
@@ -309,54 +310,64 @@
           @endif
         </section>
 
-        <div class="ops-mapfoot">
-          <section class="card">
-            <h3>{{ $cityWide && ! $district ? 'District summary' : 'Sector summary' }}</h3>
-            @php $summaryRows = ($district ? $sectors : $districts) ?? []; @endphp
-            @if(count($summaryRows))
-              <div class="tbl-wrap">
-                <table class="esri-tbl">
-                  <thead>
-                    <tr><th>{{ $district ? 'Sector' : 'District' }}</th>
-                        {{-- Districts are counted by visit and sectors by
-                             premises (see InspectionStats::byDistrict and
-                             bySector), so the column is named for what it
-                             actually holds rather than one name covering
-                             two different counts. --}}
-                        <th class="num">{{ $district ? 'Premises' : 'Inspections' }}</th>
-                        <th class="num">Compliance</th></tr>
-                  </thead>
-                  <tbody>
-                    @foreach($summaryRows as $row)
-                      @php
-                        /* A row narrows the page the way a bar does - the
-                           reference's own table rows do the same. */
-                        $rowName = $district ? $row->name : $row->district;
-                        $rowUrl  = $district
-                            ? $withFilter(['sector' => $rowName])
-                            : $withFilter(['district' => $rowName]);
-                        $rowOn = $district
-                            ? (($filters['sector'] ?? null) === $rowName)
-                            : false;
-                      @endphp
-                      <tr class="rowclick {{ $rowOn ? 'chosen' : '' }}" data-href="{{ $rowUrl }}">
-                        <td><a href="{{ $rowUrl }}">{{ $rowName }}</a></td>
-                        <td class="num">{{ $district ? $row->premises : $row->inspections }}</td>
-                        <td class="num">{{ $row->compliance }}%</td>
-                      </tr>
-                    @endforeach
-                  </tbody>
-                </table>
-              </div>
-            @else
-              <div class="empty" style="padding:14px 10px"><b>Nothing to summarise</b></div>
-            @endif
-          </section>
+        {{-- Money, under the map it belongs beside: three figures,
+             and the one set of fines where they genuinely add up.
 
-          <section class="card ops-count">
-            <b>{{ $district ? count($sectors) : count($districts) }}</b>
-            <span>{{ $district ? 'Sectors' : 'Districts' }}</span>
-          </section>
+             Total is what the City has actually settled on - fines
+             confirmed, part-paid or paid. A proposed fine carries no
+             agreed amount yet and a waived one is no longer a debt,
+             so neither enters here; see DashboardController's own
+             note on the composition. Paid is what has come in against
+             that total, and Outstanding is the rest of it. Three
+             cards that sum, rather than three measures that look as
+             though they should. --}}
+        <div class="ops-fines">
+          @php
+            $finesTotal = (float) $fines['composition']['total'];
+            $finesPaid  = (float) $fines['composition']['paid'];
+            $finesOwed  = (float) $fines['composition']['unsettled'];
+
+            /* The scope's own place, carried into the register so a
+               figure and the rows behind it agree. */
+            $finesScope = array_filter([
+                'district' => $district,
+                'sector'   => $filters['sector'] ?? null,
+                'cell'     => $filters['cell'] ?? null,
+            ], fn ($v) => $v !== null && $v !== '');
+
+            $share = fn ($part) => $finesTotal > 0
+                ? round($part / $finesTotal * 100) . '% of the total'
+                : 'nothing confirmed yet';
+
+            /* Built here rather than across two lines of markup: Blade
+               keeps the newline between them, and "4" followed by a
+               line break and "fines confirmed" is not the same string
+               a reader - or a test - sees. */
+            $finesCount = number_format($fines['composition']['count']) . ' '
+                        . \Illuminate\Support\Str::plural('fine', $fines['composition']['count'])
+                        . ' confirmed';
+          @endphp
+
+          <a class="card fine-card"
+             href="{{ route('fine.index', $finesScope + ['scope' => 'recoverable']) }}">
+            <span class="fine-cap">Total fines</span>
+            <b>{{ number_format($finesTotal, 0) }}<small>RWF</small></b>
+            <span class="fine-note">{{ $finesCount }}</span>
+          </a>
+
+          <a class="card fine-card paid"
+             href="{{ route('fine.index', $finesScope + ['scope' => 'recoverable']) }}">
+            <span class="fine-cap">Paid</span>
+            <b>{{ number_format($finesPaid, 0) }}<small>RWF</small></b>
+            <span class="fine-note">{{ $share($finesPaid) }}</span>
+          </a>
+
+          <a class="card fine-card owed"
+             href="{{ route('fine.index', $finesScope + ['scope' => 'unpaid']) }}">
+            <span class="fine-cap">Outstanding</span>
+            <b>{{ number_format($finesOwed, 0) }}<small>RWF</small></b>
+            <span class="fine-note">{{ $share($finesOwed) }}</span>
+          </a>
         </div>
       </div>
     </div>
@@ -1645,12 +1656,6 @@
   .ops-grid{display:flex;flex-direction:column;gap:14px}
   .ops-left,.ops-lower,.ops-mapcol,.ops-right{display:flex;flex-direction:column;gap:14px;min-width:0}
   .ops-indicators{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
-  .ops-mapfoot{display:grid;gap:14px;grid-template-columns:1fr}
-
-  .ops-count{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-  .ops-count b{font-family:var(--f-head);font-size:34px;font-weight:800;color:var(--ink);line-height:1}
-  .ops-count span{display:block;font-family:var(--f-head);font-size:10px;font-weight:600;letter-spacing:.8px;
-                  text-transform:uppercase;color:var(--tertiary);margin-top:6px}
 
   /* ═══════ Indicators ═══════
      The reference's indicator widget: its caption at the top in the
@@ -1692,11 +1697,12 @@
     .ops-lower .geo-card{flex:0 0 25%;max-width:25%}
     .geo-card,.geo-card .chart-box,.ops-mapcol{min-height:0}
     .ops-mapcol{flex:1}
-    .map-card{display:flex;flex-direction:column;flex:0 0 60%;min-height:0}
+    .map-card{display:flex;flex-direction:column;flex:0 0 62%;min-height:0}
     .map-card .map-wrap{flex:1;min-height:0}
     .map-card .map-wrap #cok-map{height:100%}
-    .ops-mapfoot{grid-template-columns:69.5fr 30.5fr;flex:1;min-height:0}
-    .ops-mapfoot .card{overflow-y:auto;min-height:0}
+    /* Under the map there is money and nothing else. */
+    .ops-fines{flex:1;min-height:0}
+    .ops-fines .card{min-height:0;overflow-y:auto}
     /* The share the danger panel held is given back to these two
        rather than left as a gap at the foot of the column. The trend
        takes the larger half: it carries two axes, six labels and a
@@ -1713,6 +1719,35 @@
        collapse to nothing. */
     .geo-card .chart-box,.ops-mix .chart-box,.ops-trend .chart-box{min-height:0}
   }
+
+  /* ═══════ Fines ═══════
+     Three figures across the band under the map, built like the
+     headline tiles at the top of the page: the caption above, the
+     amount large in the middle, and one quiet line of context under
+     it. Each opens the register on the rows it counts. */
+  .ops-fines{display:grid;gap:14px;grid-template-columns:repeat(3,1fr)}
+
+  .fine-card{display:flex;flex-direction:column;text-decoration:none;color:inherit;
+             padding:8px 12px 10px;transition:border-color .15s,background .15s}
+  .fine-card:hover{border-color:var(--esri-green);background:#f7fbf5}
+
+  .fine-cap{font-family:var(--f-head);font-size:13.5px;font-weight:700;color:var(--esri-text);
+            line-height:1.25}
+  .fine-card>b{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;
+               font-family:var(--f-head);font-size:28px;font-weight:600;line-height:1;
+               color:var(--esri-text);font-variant-numeric:tabular-nums;
+               padding:6px 0;min-width:0;overflow:hidden}
+  .fine-card>b small{font-size:10px;font-weight:700;letter-spacing:.7px;color:var(--tertiary);
+                     align-self:flex-end;padding-bottom:3px}
+  .fine-note{font-family:var(--f-head);font-size:10px;font-weight:600;letter-spacing:.5px;
+             text-transform:uppercase;color:var(--tertiary);text-align:center;line-height:1.3}
+
+  /* The two halves of the total, told apart by a line of colour at
+     the foot rather than by colouring the figures themselves. */
+  .fine-card.paid{border-bottom:3px solid var(--success)}
+  .fine-card.owed{border-bottom:3px solid var(--warning)}
+
+  @media(max-width:899px){.ops-fines{grid-template-columns:1fr}}
 
   /* ═══════ Map ═══════ */
   /* z-index:0 rather than nothing: it makes the map's own box a
@@ -1920,8 +1955,6 @@
   .esri-tbl td a{text-decoration:none;color:var(--esri-text)}
   tr.rowclick{cursor:pointer}
   tr.rowclick:hover td{background:#eaf3e6}
-  tr.chosen td{background:var(--esri-green);color:#fff}
-  tr.chosen td a{color:#fff}
   tr.late td{background:#FDECEA}
 
   @media(max-width:699px){

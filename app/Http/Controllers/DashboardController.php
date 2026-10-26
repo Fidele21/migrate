@@ -500,6 +500,10 @@ class DashboardController extends Controller
                     'total'     => $finalizedTotal,
                     'paid'      => $finalizedPaid,
                     'unsettled' => max(0.0, $finalizedTotal - $finalizedPaid),
+                    /* How many fines the total is made of - an amount
+                       alone says nothing about whether it is one large
+                       debt or forty small ones. */
+                    'count'     => $finalizedFines->count(),
                 ],
 
                 /* Outstanding by district, the same single measure, so
