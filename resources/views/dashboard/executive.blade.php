@@ -628,9 +628,11 @@
   @php
     /* A panel is a second request, and it reads the scope the same
        way the page did - so every part of the scope has to travel
-       with it, the custom range and the corridor flag included.
-       Fines carry no activity: that panel is the register for this
-       place and period, not for one activity within it. */
+       with it, the custom range, the band and the corridor flag
+       included. The fines panel takes the whole scope too: the three
+       cards above it now answer to the activity, so the rows behind
+       them have to as well, or a figure would open a list that does
+       not add up to it. */
     $paneWhere = array_filter([
         'band'     => $filters['band'] ?? null,
         'district' => $filters['district'] ?? null,
@@ -654,7 +656,7 @@
        data-src="{{ route('dashboard.list', ['pane' => 'premises'] + $paneScope) }}"></div>
 
   <div id="list-fines" class="list-pane"
-       data-src="{{ route('dashboard.list', ['pane' => 'fines'] + $paneWhere) }}"></div>
+       data-src="{{ route('dashboard.list', ['pane' => 'fines'] + $paneScope) }}"></div>
 
   {{-- The activities, which need no filters: there are five of them
        and a reader takes them in at a glance. Each row narrows the

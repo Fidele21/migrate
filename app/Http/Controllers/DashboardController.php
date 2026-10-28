@@ -686,6 +686,32 @@ class DashboardController extends Controller
                 fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('sector', $v)))
             ->when($filters['cell'] ?? null,
                 fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('cell', $v)))
+
+            /* The three narrowings a fine can only answer through the
+               visit that raised it: which activity it was, whether that
+               site stood on a main corridor, and what it scored.
+               Imported paper-register fines carry no inspection at all
+               (see Fine::$fillable), so any of these three leaves them
+               out - which is right. A fine nobody can trace to a petrol
+               inspection is not a petrol fine. */
+            ->when($filters['type'] ?? null,
+                fn ($q, $v) => $q->whereHas('inspection', fn ($i) => $i->where('type_code', $v)))
+            ->when($filters['corridor'] ?? null,
+                fn ($q) => $q->whereHas('inspection', fn ($i) => $i->where('on_main_corridor', true)))
+            ->when($filters['band'] ?? null, function ($q, $v) {
+                [$from, $under] = InspectionStats::BANDS[$v] ?? [null, null];
+
+                $q->whereHas('inspection', function ($i) use ($from, $under) {
+                    if ($from !== null) {
+                        $i->where('compliance', '>=', $from);
+                    }
+
+                    if ($under !== null) {
+                        $i->where('compliance', '<', $under);
+                    }
+                });
+            })
+
             ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('proposed_at', '>=', $v))
             ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('proposed_at', '<=', $v))
             ->get();

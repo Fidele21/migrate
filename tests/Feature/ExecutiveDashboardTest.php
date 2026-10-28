@@ -276,16 +276,51 @@ class ExecutiveDashboardTest extends TestCase
      * inspection at all - so narrowing by activity must not quietly
      * drop them from what the city is owed.
      */
-    public function test_fines_are_not_narrowed_by_the_chosen_activity(): void
+    /**
+     * Fines answer to the filter like every other figure on the page.
+     *
+     * A fine reaches its activity through the visit that raised it, so
+     * narrowing to petrol leaves out a fine raised on a building
+     * inspection - and leaves out an imported paper-register fine
+     * too, which carries no inspection to ask. See
+     * DashboardController::finesInScope().
+     */
+    public function test_fines_are_narrowed_by_the_chosen_activity(): void
     {
         $entity = $this->entity();
-        $this->inspection($entity, ['type_code' => 'building']);
-        $this->fine($entity, ['amount' => 640000]);
+        $building = $this->inspection($entity, ['type_code' => 'building']);
+        $this->fine($entity, ['amount' => 640000, 'inspection_id' => $building->id]);
 
+        $petrol = $this->entity(['type_code' => 'PETROL']);
+        $visit  = $this->inspection($petrol, ['type_code' => 'petrol']);
+        $this->fine($petrol, ['amount' => 250000, 'inspection_id' => $visit->id]);
+
+        /* Petrol in scope: its own fine counts and the building's
+           does not. */
         $this->actingAs($this->mayor())
             ->get(route('dashboard', ['type' => 'petrol']))
             ->assertOk()
-            ->assertSee('640,000');
+            ->assertSee('250,000')
+            ->assertDontSee('640,000');
+
+        /* Every activity: both. */
+        $this->actingAs($this->mayor())
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('890,000');
+    }
+
+    /** The rows behind the fine cards are narrowed the same way. */
+    public function test_the_fines_panel_is_narrowed_like_the_cards(): void
+    {
+        $entity = $this->entity();
+        $visit  = $this->inspection($entity, ['type_code' => 'building']);
+        $this->fine($entity, ['amount' => 640000, 'inspection_id' => $visit->id]);
+
+        $this->assertStringContainsString('640,000', $this->panel('fines'));
+        $this->assertStringNotContainsString(
+            '640,000', $this->panel('fines', ['type' => 'petrol'])
+        );
     }
 
     /* ==============================================================
