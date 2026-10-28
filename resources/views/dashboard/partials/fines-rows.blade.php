@@ -24,7 +24,6 @@
   $exportRows = [];
 @endphp
 
-<div id="list-fines" class="list-pane">
   @if(count($rows))
     <div class="list-filters">
       <input type="search" class="lf-text lf-grow"
@@ -74,6 +73,9 @@
     <b class="lf-count">{{ number_format($total) }}</b>
     <span>{{ \Illuminate\Support\Str::plural('fine', $total) }} behind these figures</span>
 
+    {{-- Never true while the list is whole, and left standing for
+         the day somebody caps it again: a table that stops at its own
+         limit without a word reads as the whole register. --}}
     @if($total > count($rows))
       <span class="list-note">newest {{ number_format(count($rows)) }} loaded, and
             what these filters search &mdash; narrow the period or the district
@@ -123,6 +125,10 @@
               $ref     = $f->case_reference ?: $f->reference;
               $place   = $f->entity;
 
+              /* Built once: route() is asked three times a row
+                 otherwise, for the same string each time. */
+              $urlFine = route('fine.show', $f->id);
+
               $haystack = mb_strtolower(trim(implode(' ', array_filter([
                   $place?->name, $place?->owner, $place?->upi, $ref,
               ]))));
@@ -143,12 +149,12 @@
                   $settle,
                   $due?->toDateString(),
                   $overdue ? 'Yes' : 'No',
-                  route('fine.show', $f->id),
+                  $urlFine,
               ];
             @endphp
 
             <tr class="rowclick {{ $overdue ? 'late' : '' }}"
-                data-href="{{ route('fine.show', $f->id) }}"
+                data-href="{{ $urlFine }}"
                 data-id="{{ $f->id }}"
                 data-district="{{ $place?->district }}"
                 data-sector="{{ $place?->sector }}"
@@ -176,7 +182,7 @@
                 @if($overdue)<small>overdue</small>@endif
               </td>
               <td class="list-act">
-                <a class="row-view" href="{{ route('fine.show', $f->id) }}"
+                <a class="row-view" href="{{ $urlFine }}"
                    title="Open the fine">View</a>
               </td>
             </tr>
@@ -194,4 +200,3 @@
   @else
     <div class="empty" style="padding:34px 20px"><b>No confirmed fines in this scope</b></div>
   @endif
-</div>

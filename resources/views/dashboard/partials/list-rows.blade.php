@@ -1,7 +1,6 @@
 {{-- One list, used by every tile that has rows behind its figure.
 
      Takes:
-       $paneId      the id the tile's button names
        $rows        Inspection models, already carrying their siting
                     verdict (see InspectionStats::applySitingVerdicts)
        $total       what the scope really holds, which may exceed the
@@ -10,9 +9,14 @@
        $exportName  the stem of the downloaded file's name
        $liveTypes   code => label, for naming an activity
 
-     The controls carry classes rather than ids: there is more than one
-     of these on the page now, and two elements cannot share an id. The
-     script finds each pane's own controls inside that pane. --}}
+     Rendered on demand, into the shell the page left for it (see
+     DashboardController::executiveList) - these lists are whole, and
+     a whole list for a city-wide year is thousands of rows that no
+     page should carry before anybody has asked for them.
+
+     The controls carry classes rather than ids: there is more than
+     one of these panels, and two elements cannot share an id. The
+     script finds each panel's own controls inside that panel. --}}
 
 @php
   /* Wider than the table shows on purpose. A spreadsheet is where
@@ -30,7 +34,6 @@
   $exportRows = [];
 @endphp
 
-<div id="{{ $paneId }}" class="list-pane">
   @if(count($rows))
     {{-- The list's own filters, across the top in a single row, and
          narrowing the rows already here rather than asking the server
@@ -88,6 +91,9 @@
     <b class="lf-count">{{ number_format($total) }}</b>
     <span>{{ \Illuminate\Support\Str::plural($noun, $total) }} in this scope</span>
 
+    {{-- Never true while the list is whole, and left standing for
+         the day somebody caps it again: a table that stops at its own
+         limit without a word reads as the whole register. --}}
     @if($total > count($rows))
       {{-- Said rather than silently truncated: a table that stops at
            500 without saying so reads as the whole register - and the
@@ -148,6 +154,13 @@
               $rowDecisions = $r->decisions();
               $rowStatus    = $rowCompliant ? 'Compliant' : 'Not compliant';
 
+              /* Built once each. route() is not free, and a whole
+                 list asks for these four times a row otherwise -
+                 which at two thousand rows is a second of the panel's
+                 time spent rebuilding the same two strings. */
+              $urlReport = route('inspection.preview', $r->id);
+              $urlRecord = route('inspection.show', $r->id);
+
               $exportRows[$r->id] = [
                   $r->case_reference,
                   $rowDate->format('d M Y'),
@@ -177,8 +190,8 @@
                       $rowDecisions
                   )),
                   $r->inspector_name,
-                  route('inspection.preview', $r->id),
-                  route('inspection.show', $r->id),
+                  $urlReport,
+                  $urlRecord,
               ];
             @endphp
 
@@ -187,7 +200,7 @@
                  record - history, documents, fines - is one click
                  further, behind the button at the end of the row, so
                  neither is reached by accident. --}}
-            <tr class="rowclick" data-href="{{ route('inspection.preview', $r->id) }}"
+            <tr class="rowclick" data-href="{{ $urlReport }}"
                 data-blank="1"
                 data-id="{{ $r->id }}"
                 data-activity="{{ $rowActivity }}"
@@ -202,7 +215,7 @@
               <td class="list-owner" title="{{ $r->owner }}">{{ $r->owner ?: '—' }}</td>
               <td class="list-upi">{{ $r->upi ?: '—' }}</td>
               <td class="list-name">
-                <a href="{{ route('inspection.preview', $r->id) }}" target="_blank" rel="noopener"
+                <a href="{{ $urlReport }}" target="_blank" rel="noopener"
                    title="{{ $r->name }}">{{ $r->name }}</a>
               </td>
               <td>{{ $rowDate->format('d M Y') }}</td>
@@ -224,7 +237,7 @@
                 @endif
               </td>
               <td class="list-act">
-                <a class="row-view" href="{{ route('inspection.show', $r->id) }}"
+                <a class="row-view" href="{{ $urlRecord }}"
                    title="Open the full record">View</a>
               </td>
             </tr>
@@ -246,4 +259,3 @@
   @else
     <div class="empty" style="padding:34px 20px"><b>No {{ \Illuminate\Support\Str::plural($noun, 2) }} in this scope</b></div>
   @endif
-</div>

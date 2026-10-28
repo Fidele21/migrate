@@ -28,6 +28,14 @@
      of the scope with it. */
   $typeUrls = collect($liveTypes)->map(fn ($n, $code) => $withFilter(['type' => $code]))->all();
 
+  /* One link per slice of the compliance mix, in the order the chart
+     draws them. The slice the page already stands on carries the link
+     that drops it, so clicking the same slice twice is in and out
+     again rather than a dead click. */
+  $bandUrls = collect(array_keys(\App\Services\InspectionStats::BANDS))
+      ->map(fn ($key) => $withFilter(['band' => ($filters['band'] ?? null) === $key ? null : $key]))
+      ->all();
+
 @endphp
 
 {{-- One screen, laid out as the Esri reference lays its own out, and
@@ -35,73 +43,179 @@
      that dashboard's header: title and subtitle on one line, white on
      green.
 
-     The strip below it is the only chrome the page adds - what the
-     figures are currently narrowed to, and a link off each narrowing
-     to drop it again. Without it a page that can be narrowed (by a
-     bar, a table row, or the map's own activity panel) gives no way
-     back. The account's own bound scope is stated but carries no such
-     link: a DEA cannot widen past their district. --}}
-<div class="ops-scope">
-  <div class="sc-set">
-    <span class="sc-label">Showing</span>
+     Under it, the one piece of chrome the page keeps: the filter, on
+     a single line - activity, then where, then when. Every pixel it
+     takes is a pixel off the map and the charts, which are what the
+     page is for. --}}
+@php
+  /* The buttons carry short names; the full one rides along as the
+     title. "Wastewater Management Inspection" spelled out on a filter
+     row costs the width three other choices need. Config's own short
+     name is the default, trimmed further here only where the row
+     cannot afford it. */
+  $typeShorts = [];
+  foreach (config('inspection_types.groups') as $group) {
+      foreach ($group['types'] as $code => $t) {
+          $typeShorts[$code] = $t['short'] ?? $t['name'];
+      }
+  }
 
-    @if($cityWide && $district)
-      <a class="sc-chip" href="{{ $withFilter(['district' => null, 'sector' => null, 'cell' => null]) }}"
-         title="All districts">{{ $district }}<i>&times;</i></a>
+  $typeShorts = array_merge($typeShorts, [
+      'petrol'      => 'Petrol',
+      'waste_water' => 'Wastewater',
+  ]);
+
+  /* How many ways the page is narrowed, counting only what this
+     account is free to widen again - a DEA's own district is not a
+     filter they chose, so it is not one they can clear. */
+  $activeCount = collect([
+      $cityWide ? $district : null,
+      $filters['sector'] ?? null,
+      $filters['cell'] ?? null,
+      $typeName,
+      $bandName,
+      $filters['period'] ?? null,
+  ])->filter()->count();
+@endphp
+
+<div class="ops-filters">
+  {{-- One line, three groups: what is being looked at, where, and
+       when. Activity is a run of links rather than a control -
+       choosing one is a page load either way, and each carries the
+       rest of the scope with it through $withFilter. They sit inside
+       the form only so that the whole filter is one flex line; links
+       submit nothing. --}}
+  <form method="get" class="of-bar" id="exec-filters">
+    {{-- The activity rides along with every change made to the
+         right: a GET form submits only its own fields and would
+         otherwise drop it. --}}
+    <input type="hidden" name="type" value="{{ $filters['type'] }}">
+    @if($filters['corridor'] ?? null)<input type="hidden" name="corridor" value="1">@endif
+
+    <nav class="of-seg" aria-label="Activity">
+      <a class="{{ ! $filters['type'] && ! ($filters['corridor'] ?? null) ? 'on' : '' }}"
+         href="{{ $withFilter(['type' => null, 'corridor' => null]) }}"
+         title="Every activity">All</a>
+
+      @foreach($liveTypes as $code => $name)
+        <a class="{{ $filters['type'] === $code && ! ($filters['corridor'] ?? null) ? 'on' : '' }}"
+           href="{{ $withFilter(['type' => $code, 'corridor' => null]) }}"
+           title="{{ $name }}">{{ $typeShorts[$code] ?? $name }}</a>
+      @endforeach
+
+      {{-- Not a type of its own - a construction inspection the
+           officer also flagged as standing on a main corridor. See
+           the note on InspectionStats::base(). --}}
+      <a class="{{ ($filters['corridor'] ?? null) ? 'on' : '' }}"
+         href="{{ $withFilter(['type' => 'construction', 'corridor' => 1]) }}"
+         title="Construction inspections on a main corridor">Corridor</a>
+    </nav>
+
+    <span class="of-div" aria-hidden="true"></span>
+
+    @if($cityWide)
+      <select class="of-sel {{ $district ? 'on' : '' }}" name="district" id="district" aria-label="District">
+        <option value="">All districts</option>
+        @foreach(array_keys(config('kigali')) as $d)
+          <option value="{{ $d }}" @selected($district === $d)>{{ $d }}</option>
+        @endforeach
+      </select>
     @else
-      <span class="sc-fixed">{{ $scopeName }}</span>
+      {{-- Stated, not offered: a DEA cannot widen past their own
+           district, so the control that would pretend otherwise is
+           not drawn at all. --}}
+      <span class="of-fixed" title="Your district">{{ $scopeName }}</span>
     @endif
 
-    @if($filters['sector'] ?? null)
-      <a class="sc-chip" href="{{ $withFilter(['sector' => null, 'cell' => null]) }}"
-         title="Every sector of {{ $district }}">{{ $filters['sector'] }}<i>&times;</i></a>
-    @endif
+    {{-- Sector and cell are offered whole-city until a district is
+         picked, so neither waits on one - see
+         DashboardController::locationOptions(). --}}
+    <select class="of-sel {{ ($filters['sector'] ?? null) ? 'on' : '' }}"
+            name="sector" id="sector" aria-label="Sector">
+      <option value="">All sectors</option>
+      @foreach($sectorOptions as $s)
+        <option value="{{ $s }}" @selected(($filters['sector'] ?? null) === $s)>{{ $s }}</option>
+      @endforeach
+    </select>
 
-    @if($filters['cell'] ?? null)
-      <a class="sc-chip" href="{{ $withFilter(['cell' => null]) }}"
-         title="Every cell">{{ $filters['cell'] }}<i>&times;</i></a>
-    @endif
+    <select class="of-sel {{ ($filters['cell'] ?? null) ? 'on' : '' }}"
+            name="cell" id="cell" aria-label="Cell">
+      <option value="">All cells</option>
+      @foreach($cellOptions as $c)
+        <option value="{{ $c }}" @selected(($filters['cell'] ?? null) === $c)>{{ $c }}</option>
+      @endforeach
+    </select>
 
-    @if($typeName)
-      <a class="sc-chip" href="{{ $withFilter(['type' => null]) }}"
-         title="Every activity">{{ $typeName }}<i>&times;</i></a>
-    @else
-      <span class="sc-fixed">All activities</span>
-    @endif
+    <div class="date-field of-date">
+      <button type="button" class="date-btn of-datebtn {{ ($filters['period'] ?? null) ? 'on' : '' }}"
+              id="date-btn" aria-expanded="false" aria-controls="date-pop">
+        <span>{{ $periodLabel }}</span><i>&#9662;</i>
+      </button>
 
-    <span class="sc-fixed">{{ $periodLabel }}</span>
-  </div>
+      {{-- A range and nothing else. The named periods - today, this
+           quarter, the financial year - were a second way of saying
+           what two dates already say, and the list they needed was
+           taller than the map's own panel. Either end on its own is
+           still a range: "since March" and "up to March" are both
+           things a reader asks for, and executiveScope() names
+           whichever it is given. --}}
+      <div class="date-pop" id="date-pop">
+        <div class="dp-custom">
+          <div class="dp-group">Date range</div>
+          <div class="dp-row">
+            <label for="from">From</label>
+            <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}"
+                   value="{{ $filters['from'] ?? '' }}">
+          </div>
+          <div class="dp-row">
+            <label for="to">To</label>
+            <input type="date" name="to" id="to" max="{{ date('Y-m-d') }}"
+                   value="{{ $filters['to'] ?? '' }}">
+          </div>
+          <button type="button" class="btn btn-primary btn-sm dp-apply" id="date-apply">Apply range</button>
 
-  @php
-    /* Narrowed at all? Only then is there anything to drop - and only
-       the parts an account is actually free to widen. */
-    $narrowed = ($typeName !== null)
-        || ($filters['sector'] ?? null) || ($filters['cell'] ?? null)
-        || ($cityWide && $district);
-  @endphp
+          {{-- The way back. Without it a reader who has set a range
+               can only widen again by dropping every other filter
+               too. --}}
+          <button type="button" class="dp-clear" id="date-clear">All time</button>
+        </div>
+      </div>
 
-  <div class="sc-right">
-    {{-- The four headline figures fold away behind this, and the
-         choice is remembered: a reader who wants the map and the
-         charts at full height should not have to put the tiles away
-         again on every visit. It lives up here rather than on the row
-         itself, because a button inside something that can be hidden
-         cannot bring it back. --}}
-    <button type="button" id="ops-stats-toggle" class="sc-btn" aria-controls="ops-stats"
-            aria-expanded="true" title="Headline figures" aria-label="Headline figures">
-      <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-        <path d="M1.2 8.8h3.1v6H1.2zM6.4 4.3h3.2v10.5H6.4zM11.7 1.2h3.1v13.6h-3.1z"/>
-      </svg>
-    </button>
+      <input type="hidden" name="period" id="period" value="{{ $filters['period'] ?? '' }}">
+    </div>
 
-    @if($narrowed)
-      <a class="sc-clear" href="{{ route('dashboard', array_filter([
-            'period' => $filters['period'] ?? null,
-            'from'   => $filters['from'] ?? null,
-            'to'     => $filters['to'] ?? null,
-         ], fn ($v) => $v !== null && $v !== '')) }}">Clear all</a>
-    @endif
-  </div>
+    <div class="of-right">
+      {{-- The one filter with no control of its own: it is set by
+           clicking a slice of the compliance mix, so it says so here
+           and carries its own way out. Without this a reader who
+           clicked a slice could only widen again by clearing
+           everything. --}}
+      @if($bandName)
+        <a class="of-band" href="{{ $withFilter(['band' => null]) }}"
+           title="Show every compliance band again">{{ $bandName }}<i>&times;</i></a>
+      @endif
+
+      @if($activeCount)
+        <a class="of-clear" href="{{ route('dashboard') }}"
+           title="Drop every filter">Clear <i>{{ $activeCount }}</i></a>
+      @endif
+
+      {{-- The four headline figures fold away behind this, and the
+           choice is remembered: a reader who wants the map and the
+           charts at full height should not have to put the tiles away
+           again on every visit. It lives out here rather than on the
+           row itself, because a button inside something that can be
+           hidden cannot bring it back. --}}
+      <button type="button" id="ops-stats-toggle" class="sc-btn" aria-controls="ops-stats"
+              aria-expanded="true" title="Headline figures" aria-label="Headline figures">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M1.2 8.8h3.1v6H1.2zM6.4 4.3h3.2v10.5H6.4zM11.7 1.2h3.1v13.6h-3.1z"/>
+        </svg>
+      </button>
+
+      <noscript><button type="submit" class="btn btn-secondary btn-sm">Apply</button></noscript>
+    </div>
+  </form>
 </div>
 
 <div class="ops-grid">
@@ -245,6 +359,20 @@
                   </svg>
                 </button>
 
+                {{-- Finding one premises among several hundred dots.
+                     An executive asked about a specific place arrives
+                     knowing its name, its owner or its UPI, and the
+                     map is where they are already looking - so the
+                     search is a button on it rather than a trip to
+                     the register. --}}
+                <button type="button" id="map-find-toggle" aria-controls="map-find"
+                        aria-expanded="false" title="Find a premises"
+                        aria-label="Find a premises">
+                  <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                    <path d="M6.9 1.3a5.6 5.6 0 1 0 3.4 10.05l3.2 3.2 1.25-1.25-3.2-3.2A5.6 5.6 0 0 0 6.9 1.3zm0 1.8a3.8 3.8 0 1 1 0 7.6 3.8 3.8 0 0 1 0-7.6z"/>
+                  </svg>
+                </button>
+
                 <button type="button" id="map-tools-toggle" aria-controls="map-tools"
                         aria-expanded="false" title="Activities and legend"
                         aria-label="Activities and legend">
@@ -272,6 +400,19 @@
                    the map's own bands - is recounted with them.
                    Narrowing the whole page to one activity is a
                    separate, stated link at the foot of the panel. --}}
+              {{-- Its own panel beside the legend's, because it
+                   answers a different question: not "what is drawn"
+                   but "where is this one". Matching is done against
+                   the rows the map already holds - name, owner and
+                   UPI all came down with them - so typing costs no
+                   request. --}}
+              <div class="map-find" id="map-find" hidden>
+                <label class="mf-lab" for="map-find-q">Find a premises</label>
+                <input type="search" id="map-find-q" autocomplete="off"
+                       placeholder="Name, owner or UPI">
+                <div class="mf-hits" id="map-find-hits"></div>
+              </div>
+
               <div class="map-tools" id="map-tools" hidden>
                 <section class="mt-sec">
                   <h4>Activity</h4>
@@ -477,26 +618,43 @@
      premises list too, with its status filter already set, rather
      than a third copy of the same rows. --}}
 <div class="offstage">
-  @include('dashboard.partials.list-pane', [
-      'paneId'     => 'list-inspections',
-      'rows'       => $inspectionList['rows'],
-      'total'      => $inspectionList['total'],
-      'noun'       => 'inspection',
-      'exportName' => 'inspections',
-  ])
+  {{-- Empty until asked for. Each of these lists is whole - every
+       inspection, every premises, every fine the scope holds - and a
+       city-wide year is thousands of rows apiece. Carried by the page
+       they were ten megabytes of markup and over a minute to build,
+       for panels most readers never open; fetched on the first click
+       they cost the page nothing and the reader one request. See
+       DashboardController::executiveList(). --}}
+  @php
+    /* A panel is a second request, and it reads the scope the same
+       way the page did - so every part of the scope has to travel
+       with it, the custom range and the corridor flag included.
+       Fines carry no activity: that panel is the register for this
+       place and period, not for one activity within it. */
+    $paneWhere = array_filter([
+        'band'     => $filters['band'] ?? null,
+        'district' => $filters['district'] ?? null,
+        'sector'   => $filters['sector'] ?? null,
+        'cell'     => $filters['cell'] ?? null,
+        'period'   => $filters['period'] ?? null,
+        'from'     => $filters['from'] ?? null,
+        'to'       => $filters['to'] ?? null,
+    ], fn ($v) => $v !== null && $v !== '');
 
-  @include('dashboard.partials.list-pane', [
-      'paneId'     => 'list-premises',
-      'rows'       => $premisesList['rows'],
-      'total'      => $premisesList['total'],
-      'noun'       => 'premises',
-      'exportName' => 'premises',
-  ])
+    $paneScope = array_filter([
+        'type'     => $filters['type'] ?? null,
+        'corridor' => $filters['corridor'] ?? null,
+    ], fn ($v) => $v !== null && $v !== '') + $paneWhere;
+  @endphp
 
-  @include('dashboard.partials.fines-pane', [
-      'rows'  => $fines['list'],
-      'total' => $fines['composition']['count'],
-  ])
+  <div id="list-inspections" class="list-pane"
+       data-src="{{ route('dashboard.list', ['pane' => 'inspections'] + $paneScope) }}"></div>
+
+  <div id="list-premises" class="list-pane"
+       data-src="{{ route('dashboard.list', ['pane' => 'premises'] + $paneScope) }}"></div>
+
+  <div id="list-fines" class="list-pane"
+       data-src="{{ route('dashboard.list', ['pane' => 'fines'] + $paneWhere) }}"></div>
 
   {{-- The activities, which need no filters: there are five of them
        and a reader takes them in at a glance. Each row narrows the
@@ -562,6 +720,129 @@
 
 @section('scripts')
 <script>
+/* ═══════ The filter ═══════
+   Its own script rather than the shared one in layouts/app.blade.php:
+   that bar fills sector and cell from the district chosen above them
+   and leaves both disabled until there is one, which is exactly what
+   this page is not to do. Here the lists arrive whole from the server
+   (see DashboardController::locationOptions()) and every change simply
+   reloads the page with them. */
+(function () {
+  var form = document.getElementById('exec-filters');
+  if (!form) return;
+
+  var district = document.getElementById('district');
+  var sector   = document.getElementById('sector');
+  var cell     = document.getElementById('cell');
+  var period   = document.getElementById('period');
+  var fromEl   = document.getElementById('from');
+  var toEl     = document.getElementById('to');
+
+  /* Empty controls are switched off a moment before the form goes, so
+     the address bar carries what is actually being filtered on rather
+     than a run of empty pairs - and so a link copied from it says
+     plainly what it shows. */
+  function submit() {
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (el.name && ! el.value) el.disabled = true;
+    });
+
+    form.submit();
+  }
+
+  /* A cell sits in a sector and a sector in a district, so changing
+     the wider one drops the narrower: a district carrying a sector
+     from somewhere else would report an empty city. */
+  if (district) {
+    district.addEventListener('change', function () {
+      if (sector) sector.value = '';
+      if (cell) cell.value = '';
+      submit();
+    });
+  }
+
+  if (sector) {
+    sector.addEventListener('change', function () {
+      if (cell) cell.value = '';
+      submit();
+    });
+  }
+
+  if (cell) cell.addEventListener('change', submit);
+
+  /* ---- Period ---- */
+  var btn = document.getElementById('date-btn');
+  var pop = document.getElementById('date-pop');
+
+  if (btn && pop) {
+    function close() {
+      pop.classList.remove('on');
+      btn.setAttribute('aria-expanded', 'false');
+    }
+
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      btn.setAttribute('aria-expanded', pop.classList.toggle('on'));
+    });
+
+    pop.addEventListener('click', function (e) { e.stopPropagation(); });
+
+    /* The browser draws its own date picker outside the popover, so a
+       click in it would otherwise close the popover before a date
+       could be chosen. */
+    pop.querySelectorAll('input[type=date]').forEach(function (el) {
+      ['click', 'mousedown', 'focus'].forEach(function (ev) {
+        el.addEventListener(ev, function (e) { e.stopPropagation(); });
+      });
+    });
+
+    document.addEventListener('click', close);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') close();
+    });
+
+    /* The way back to every date there is: both ends cleared and the
+       period with them, so nothing is left behind to narrow on. */
+    var clear = document.getElementById('date-clear');
+
+    if (clear) {
+      clear.addEventListener('click', function () {
+        if (period) period.value = '';
+        if (fromEl) fromEl.value = '';
+        if (toEl) toEl.value = '';
+        submit();
+      });
+    }
+
+    /* Enter in either date field is the same as pressing Apply - the
+       form must not submit itself raw, or it would go without
+       period=custom and the two dates would be ignored. */
+    pop.querySelectorAll('input[type=date]').forEach(function (el) {
+      el.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        var apply = document.getElementById('date-apply');
+        if (apply) apply.click();
+      });
+    });
+
+    var apply = document.getElementById('date-apply');
+
+    if (apply) {
+      apply.addEventListener('click', function () {
+        /* Either end on its own is a range; neither end is not. */
+        if ((! fromEl || ! fromEl.value) && (! toEl || ! toEl.value)) {
+          close();
+          return;
+        }
+
+        if (period) period.value = 'custom';
+        submit();
+      });
+    }
+  }
+})();
+
 /* ═══════ Counters and bars ═══════ */
 (function () {
   function countUp(el) {
@@ -761,6 +1042,11 @@
   var fined     = @json($finedEntityIds);
   var typeNames = @json($liveTypes);
   var typeUrls  = @json($typeUrls);
+
+  /* Built from the route rather than written out: the page lives at
+     /inspections/{id} and nowhere else, and a path typed into a
+     string here is a 404 nobody sees until they click a dot. */
+  var inspectionUrl = @json(url('/inspections'));
   var cityGeoUrl = @json(asset('geo/kigali.json'));
   var mapEl     = document.getElementById('cok-map');
 
@@ -791,6 +1077,19 @@
      report different premises. */
   var mixEl    = document.getElementById('cMix');
   var mixChart = null;
+
+  /* One link per slice, built server-side so each carries the rest of
+     the scope with it - and so the slice the page already stands on
+     carries the link that drops it again. */
+  var bandUrls = @json($bandUrls);
+
+  /* Which slice, if any, the page is already standing on - the chart
+     says so in its own tooltip rather than leaving a reader to guess
+     what a second click would do. */
+  var bandKeys = @json(array_keys(\App\Services\InspectionStats::BANDS));
+  var bandNow  = @json($filters['band'] ?? null);
+
+  function isBand(ix) { return bandKeys[ix] === bandNow; }
 
   if (mixEl && mapped.length) {
     mixChart = new Chart(mixEl, {
@@ -836,11 +1135,32 @@
             }
           },
           tooltip: {
-            callbacks: { label: function (ctx) { return ' ' + ctx.parsed + ' premises'; } }
+            callbacks: {
+              label: function (ctx) { return ' ' + ctx.parsed + ' premises'; },
+              footer: function (items) {
+                return bandUrls[items[0].dataIndex] && isBand(items[0].dataIndex)
+                  ? 'Click to show every band again'
+                  : 'Click to narrow the page to this band';
+              }
+            }
           }
+        },
+
+        /* A slice narrows the whole page to its own band, the way a
+           bar on the charts beside it does - tiles, map, charts and
+           the lists the tiles open, all on the one scope. Clicking
+           the band the page already stands on widens it again, and
+           the chip in the filter line says which one is in force. */
+        onClick: function (evt, items) {
+          if (! items.length) return;
+
+          var url = bandUrls[items[0].index];
+          if (url) window.location = url;
         }
       }
     });
+
+    mixEl.style.cursor = 'pointer';
     window.__charts.cMix = mixChart;
   }
 
@@ -927,10 +1247,18 @@
         'Inspected ' + p.inspection_date +
         (hasFine ? '<br><strong style="color:#B8860B">Fine outstanding</strong>' : '') +
         '' +
-        '<br><a href="/inspect/inspections/' + p.inspection_id + '">Open report</a>'
+        '<br><a href="' + inspectionUrl + '/' + p.inspection_id + '">Open report</a>'
       );
 
-      recs.push({ marker: marker, type: code, bandIx: ix, at: [lat, lng] });
+      /* The row itself travels with the marker: the search panel and
+         the mix's own list both read from these, and neither should
+         have to go looking for the premises a dot stands for. The
+         haystack is built once here rather than on every keystroke. */
+      recs.push({
+        marker: marker, type: code, bandIx: ix, at: [lat, lng], row: p,
+        hay: ((p.name || '') + ' ' + (p.upi || '') + ' ' + (p.owner || '')).toLowerCase()
+      });
+
       bounds.push([lat, lng]);
     });
 
@@ -1076,6 +1404,94 @@
       asControl(tools);
     }
 
+    /* ---------- Finding one premises ----------
+       Name, owner or UPI, matched against the rows the map already
+       holds. A hit pans to the dot and opens it, which is the
+       answer to the question a search on a map is actually asking:
+       not "does this exist" but "where is it". */
+    var findPanel = document.getElementById('map-find');
+    var findInput = document.getElementById('map-find-q');
+    var findHits  = document.getElementById('map-find-hits');
+    var findBtn   = document.getElementById('map-find-toggle');
+
+    if (findPanel && findInput && findHits) {
+      var LIMIT = 12;
+
+      function show(rec) {
+        /* A dot a panel has filtered off the map cannot be panned to,
+           so the panel gives way: the premises asked for is put back
+           before the map is moved to it. */
+        if (! drawn.hasLayer(rec.marker)) drawn.addLayer(rec.marker);
+
+        map.setView(rec.at, Math.max(map.getZoom(), 16));
+        rec.marker.openPopup();
+      }
+
+      function search() {
+        var q = findInput.value.trim().toLowerCase();
+
+        findHits.innerHTML = '';
+
+        if (q.length < 2) {
+          if (q.length) findHits.innerHTML = '<p class="mf-note">Two letters or more</p>';
+          return;
+        }
+
+        var hits = recs.filter(function (r) { return r.hay.indexOf(q) !== -1; });
+
+        if (! hits.length) {
+          findHits.innerHTML = '<p class="mf-note">Nothing here by that name</p>';
+          return;
+        }
+
+        hits.slice(0, LIMIT).forEach(function (r) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'mf-hit';
+
+          var where = [r.row.sector, r.row.district].filter(Boolean).join(', ');
+
+          b.innerHTML = '<b></b><span></span>';
+          b.querySelector('b').textContent = r.row.name || 'Not named';
+          b.querySelector('span').textContent =
+            (r.row.upi ? r.row.upi + ' · ' : '') + (r.row.owner || where || '');
+
+          b.addEventListener('click', function () { show(r); });
+          findHits.appendChild(b);
+        });
+
+        if (hits.length > LIMIT) {
+          var more = document.createElement('p');
+          more.className = 'mf-note';
+          more.textContent = (hits.length - LIMIT) + ' more - keep typing';
+          findHits.appendChild(more);
+        }
+      }
+
+      findInput.addEventListener('input', search);
+
+      /* Enter takes the first hit, which is what a reader who typed a
+         whole UPI expects and saves them a second gesture. */
+      findInput.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        var first = findHits.querySelector('.mf-hit');
+        if (first) first.click();
+      });
+
+      if (findBtn) {
+        findBtn.addEventListener('click', function () {
+          var open = findPanel.hidden;
+          findPanel.hidden = !open;
+          findBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+          findBtn.classList.toggle('on', open);
+          if (open) findInput.focus();
+        });
+      }
+
+      asControl(findPanel);
+    }
+
     /* Home is the view the map opens at - every located premises in
        scope - rather than whatever the panel has since narrowed it
        to. It is the same call either way, which is what makes the
@@ -1219,7 +1635,11 @@
    and a reader who tabs to that link, or opens it in a new tab, is
    never left with a row that answers only to a mouse. */
 (function () {
-  document.querySelectorAll('tr.rowclick').forEach(function (tr) {
+  wire(document);
+  window.__wireRowClicks = wire;
+
+  function wire(root) {
+  root.querySelectorAll('tr.rowclick').forEach(function (tr) {
     tr.addEventListener('click', function (e) {
       if (e.target.closest('a')) return;
 
@@ -1230,6 +1650,7 @@
       else window.location = tr.dataset.href;
     });
   });
+  }
 })();
 
 /* ═══════ Each list's own filters, numbering and export ═══════
@@ -1254,7 +1675,14 @@
   var panes = document.querySelectorAll('.list-pane');
   if (!panes.length) return;
 
-  Array.prototype.forEach.call(panes, function (pane) { wire(pane); });
+  /* A panel that already holds its rows is wired now; one that is
+     still an empty shell is wired by the frame, once its rows have
+     arrived. */
+  Array.prototype.forEach.call(panes, function (pane) {
+    if (!pane.dataset.src) wire(pane);
+  });
+
+  window.__wireListPane = wire;
 
   function wire(pane) {
     var rows = Array.prototype.slice.call(pane.querySelectorAll('tbody tr'));
@@ -1575,15 +2003,50 @@
 
     title.textContent = btn.dataset.title || '';
     body.appendChild(el);
-
-    /* A panel that filters itself is told what to show before it is
-       shown - and told to show everything when no preset is named, so
-       it never opens still carrying the last tile's choice. */
-    if (typeof el.__preset === 'function') el.__preset(btn.dataset.preset || '');
-
     modal.classList.add('on');
+
+    /* A panel that still has to be fetched says so while it is, then
+       settles into the same state a page-rendered one opens in. */
+    load(el, btn.dataset.preset || '');
     document.documentElement.style.overflow = 'hidden';
     resizeOpenChart();
+  }
+
+  /* ---- Fetching a panel ----
+     Once per panel per page: the rows are whole lists and the scope
+     they were asked for cannot change without the page itself
+     reloading, so there is nothing to re-fetch. A failure says so in
+     the panel rather than leaving an empty frame. */
+  function load(el, preset) {
+    function settle() {
+      if (typeof el.__preset === 'function') el.__preset(preset);
+      resizeOpenChart();
+    }
+
+    if (!el.dataset.src || el.dataset.loaded) { settle(); return; }
+
+    el.dataset.loaded = '1';
+    el.innerHTML = '<div class="list-loading">Loading…</div>';
+
+    fetch(el.dataset.src, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+      .then(function (html) {
+        el.innerHTML = html;
+
+        /* The rows are new to the page, so everything that reads rows
+           has to be told about them: the panel's own filters, and the
+           click that opens a row. */
+        if (window.__wireListPane) window.__wireListPane(el);
+        if (window.__wireRowClicks) window.__wireRowClicks(el);
+
+        settle();
+      })
+      .catch(function () {
+        el.dataset.loaded = '';
+        el.innerHTML = '<div class="empty" style="padding:34px 20px">'
+                     + '<b>That list could not be loaded</b>'
+                     + '<span>Close this and try again.</span></div>';
+      });
   }
 
   function dismiss() {
@@ -1643,6 +2106,10 @@
     --ink:var(--esri-text); --body-text:#4c504c; --tertiary:#6b6f6b;
     --canvas:#e8ebe8; --white:var(--esri-el); --border:var(--esri-line);
 
+    /* --scope-h is the filter's own height: one 28px line, its 4px
+       padding top and bottom, and its 1px border. The grid below
+       subtracts it from the viewport, so the two are changed
+       together or not at all. */
     --topbar-h:48px; --scope-h:32px;
 
     font-size:14px; background:var(--esri-page);
@@ -1676,37 +2143,96 @@
      a shorter one. */
   .content{padding:7px 9px;height:calc(100vh - var(--topbar-h));overflow-y:auto}
 
-  /* ═══════ Scope strip ═══════
-     What the page is narrowed to, and a link off each narrowing to
-     drop it. Reads as one line of the header's own family, not as a
-     filter panel - the reference has no filter panel and this is not
-     one, only the way back from a bar, a row or the map's own
-     activity list. */
-  .ops-scope{display:flex;align-items:center;justify-content:space-between;gap:12px;
-             flex-wrap:wrap;min-height:var(--scope-h);margin:0 0 7px;
-             background:var(--esri-el);border:1px solid var(--esri-line);padding:0 10px}
-  .sc-set{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-height:30px}
-  .sc-label{font-family:var(--f-head);font-size:9.5px;font-weight:700;letter-spacing:.9px;
-            text-transform:uppercase;color:var(--tertiary)}
-  .sc-fixed{font-family:var(--f-head);font-size:12.5px;font-weight:600;color:var(--esri-text)}
-  .sc-fixed+.sc-fixed::before,.sc-chip+.sc-fixed::before{content:'·';margin-right:7px;color:var(--tertiary)}
-  .sc-chip{display:inline-flex;align-items:center;gap:6px;text-decoration:none;
-           font-family:var(--f-head);font-size:12px;font-weight:600;color:#fff;
-           background:var(--esri-green);padding:3px 9px;transition:background .15s}
-  .sc-chip:hover{background:var(--esri-greenDark)}
-  .sc-chip i{font-style:normal;font-size:14px;line-height:1;opacity:.85}
-  .sc-clear{font-family:var(--f-head);font-size:11px;font-weight:700;letter-spacing:.7px;
+  /* ═══════ The filter ═══════
+     One outlined line: activity, a hairline, then where and when.
+     --scope-h is what the grid below subtracts from the viewport (see
+     .ops-grid), so the two must be kept in step - the panel is one
+     28px line plus its own padding and border, and the 7px below it
+     is the margin the grid's own calc already allows for.
+
+     --primary is retuned to the page's own green here so the date
+     popover and its Apply button - styled globally in
+     layouts/app.blade.php, where --primary is the app's blue - read
+     as part of this page rather than as a borrowed component. */
+  .ops-filters{--primary:var(--esri-greenDark);
+               background:var(--esri-el);border:1px solid var(--esri-line);
+               margin:0 0 6px;padding:2px 7px}
+  .of-bar{display:flex;align-items:center;gap:6px;min-height:26px;flex-wrap:nowrap}
+  .of-fixed{font-family:var(--f-head);font-size:11.5px;font-weight:700;color:var(--esri-text);
+            white-space:nowrap;flex-shrink:0;padding:0 2px}
+
+  /* Activity, as one segmented control rather than seven loose
+     buttons: shared borders, so the group reads as a single choice
+     with one answer lit. It is the one part allowed to scroll when
+     the line runs out of room - the controls to its right are each a
+     single word wide and have nowhere to go. */
+  .of-seg{display:flex;align-items:center;min-width:0;overflow-x:auto;overflow-y:hidden;
+          scrollbar-width:none}
+  .of-seg::-webkit-scrollbar{display:none}
+  .of-seg a{position:relative;flex-shrink:0;white-space:nowrap;text-decoration:none;
+            font-family:var(--f-head);font-size:11.5px;font-weight:600;
+            color:var(--esri-text);background:var(--esri-page);
+            border:1px solid var(--esri-line);margin-left:-1px;padding:3px 9px;
+            line-height:1.15;transition:background .15s,color .15s,border-color .15s}
+  .of-seg a:first-child{margin-left:0}
+  .of-seg a:hover{background:#eaf3e6;color:var(--esri-greenDark);
+                  border-color:var(--esri-green);z-index:1}
+  .of-seg a.on{background:var(--esri-green);border-color:var(--esri-green);
+               color:#fff;z-index:2}
+
+  /* A hairline between what is being looked at and where it is being
+     looked for - the two halves of the line answer different
+     questions. */
+  .of-div{width:1px;height:16px;background:var(--esri-line);flex-shrink:0}
+
+  .of-sel{font-family:var(--f-head);font-size:11.5px;font-weight:600;color:var(--esri-text);
+          background:var(--esri-page);border:1px solid var(--esri-line);
+          height:22px;padding:0 3px;max-width:128px;flex-shrink:0;cursor:pointer}
+  .of-sel:hover{border-color:var(--esri-green)}
+  .of-sel:focus{outline:none;border-color:var(--esri-green)}
+  .of-sel.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
+
+  /* The popover keeps the app's own styling; only the button that
+     opens it is brought down to this line's height. */
+  .of-date{flex-shrink:0}
+  .of-datebtn{height:22px;min-width:0;width:auto;padding:0 7px;gap:6px;
+              font-family:var(--f-head);font-size:11.5px;font-weight:600;
+              background:var(--esri-page);border-color:var(--esri-line);color:var(--esri-text)}
+  .of-datebtn:hover{border-color:var(--esri-green)}
+  .of-datebtn.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
+  .of-datebtn.on i{color:#fff}
+
+  /* The popover holds one thing now - two dates - so it needs none
+     of the height the preset list wanted. */
+  .ops-filters .date-pop{width:208px;max-height:none;overflow:visible}
+  .dp-clear{display:block;width:100%;margin-top:6px;padding:5px 0;border:0;background:none;
+            font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.7px;
+            text-transform:uppercase;color:var(--tertiary);cursor:pointer}
+  .dp-clear:hover{color:var(--esri-greenDark)}
+
+  .of-right{display:flex;align-items:center;gap:8px;flex-shrink:0;margin-left:auto}
+  /* The band a slice of the mix put the page on, and the way off it. */
+  .of-band{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
+           font-family:var(--f-head);font-size:11px;font-weight:700;color:#fff;
+           background:var(--esri-green);border:1px solid var(--esri-green);
+           padding:2px 7px;text-decoration:none}
+  .of-band:hover{background:var(--esri-greenDark);border-color:var(--esri-greenDark)}
+  .of-band i{font-style:normal;font-size:13px;line-height:1;opacity:.85}
+  .of-clear{display:inline-flex;align-items:center;gap:5px;
+            font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.7px;
             text-transform:uppercase;color:var(--esri-greenDark);text-decoration:none;
-            border-bottom:1px solid transparent;white-space:nowrap}
-  .sc-clear:hover{border-bottom-color:var(--esri-greenDark)}
-  .sc-right{display:flex;align-items:center;gap:10px;flex-shrink:0}
+            white-space:nowrap}
+  .of-clear:hover{text-decoration:underline}
+  .of-clear i{display:inline-flex;align-items:center;justify-content:center;
+              min-width:15px;height:15px;padding:0 3px;font-style:normal;font-size:9.5px;
+              background:var(--esri-green);color:#fff}
+
   .sc-btn{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;
-          padding:0;cursor:pointer;background:var(--esri-el);color:var(--tertiary);
+          padding:0;cursor:pointer;background:var(--esri-page);color:var(--tertiary);
           border:1px solid var(--esri-line);transition:all .15s}
-  .sc-btn svg{width:12px;height:12px;fill:currentColor;display:block}
+  .sc-btn svg{width:11px;height:11px;fill:currentColor;display:block}
   .sc-btn:hover{border-color:var(--esri-green);background:#eaf3e6;color:var(--esri-greenDark)}
   .sc-btn.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
-
 
   /* ═══════ Cards ═══════
      The reference's panels: the element fill, a 1px outline in the
@@ -1835,8 +2361,8 @@
     .ops-lower{flex-direction:row;align-items:stretch;flex:1;min-height:0}
     .ops-lower .geo-card{flex:0 0 25%;max-width:25%}
     .geo-card,.geo-card .chart-box,.ops-mapcol{min-height:0}
-    .ops-mapcol{flex:1}
-    .map-card{display:flex;flex-direction:column;flex:0 0 70%;min-height:0}
+    .ops-mapcol{flex:1;gap:4px}
+    .map-card{display:flex;flex-direction:column;flex:0 0 80%;min-height:0}
     .map-card .map-wrap{flex:1;min-height:0}
     .map-card .map-wrap #cok-map{height:100%}
     /* Under the map there is money and nothing else. */
@@ -1864,28 +2390,28 @@
      headline tiles at the top of the page: the caption above, the
      amount large in the middle, and one quiet line of context under
      it. Each opens the register on the rows it counts. */
-  .ops-fines{display:grid;gap:8px;grid-template-columns:repeat(3,1fr)}
+  .ops-fines{display:grid;gap:4px;grid-template-columns:repeat(3,1fr)}
 
   .fine-card{position:relative;display:flex;flex-direction:column;
-             padding:8px 12px 10px}
-  .fine-card .stat-open{top:6px;right:6px}
+             padding:4px 9px 5px}
+  .fine-card .stat-open{top:3px;right:3px}
 
-  .fine-cap{font-family:var(--f-head);font-size:13.5px;font-weight:700;color:var(--esri-text);
-            line-height:1.25}
+  .fine-cap{font-family:var(--f-head);font-size:11px;font-weight:700;color:var(--esri-text);
+            line-height:1.2}
   .fine-card>b{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;
-               font-family:var(--f-head);font-size:28px;font-weight:600;line-height:1;
+               font-family:var(--f-head);font-size:19px;font-weight:600;line-height:1;
                color:var(--esri-text);font-variant-numeric:tabular-nums;
-               padding:6px 0;min-width:0;overflow:hidden}
+               padding:2px 0;min-width:0;overflow:hidden}
   .fine-card>b small{font-size:10px;font-weight:700;letter-spacing:.7px;color:var(--tertiary);
                      align-self:flex-end;padding-bottom:3px}
   /* The quiet line under each figure is the way into the register:
      the button opens the rows this page holds, the line opens every
      fine the City has. */
-  .fine-note{font-family:var(--f-head);font-size:10px;font-weight:600;letter-spacing:.5px;
+  .fine-note{font-family:var(--f-head);font-size:9px;font-weight:600;letter-spacing:.4px;
              text-transform:uppercase;color:var(--tertiary);text-align:center;line-height:1.3;
              text-decoration:none;border-bottom:1px solid transparent;align-self:center}
   a.fine-note:hover{color:var(--esri-greenDark);border-bottom-color:var(--esri-greenDark)}
-  .fine-cap{padding-right:24px}
+  .fine-cap{padding-right:20px}
 
   /* The two halves of the total, told apart by a line of colour at
      the foot rather than by colouring the figures themselves. */
@@ -1982,7 +2508,31 @@
                           width:28px;height:28px;line-height:28px}
   #cok-map .leaflet-bar a:hover{background:#eaf3e6;color:var(--esri-greenDark)}
 
-  @media(max-width:699px){.map-tools{width:150px}}
+  /* ---- Find a premises ----
+     The legend's own panel, in the same corner and the same skin, so
+     the map carries one kind of panel rather than two. */
+  .map-find{position:absolute;top:110px;right:8px;z-index:451;width:216px;
+            font-family:var(--f-head);background:var(--esri-el);
+            border:1px solid var(--esri-line);box-shadow:0 1px 4px rgb(0 0 0 / 14%);
+            padding:7px 9px 8px}
+  .map-find.leaflet-control{position:static;z-index:auto;margin:6px 10px 0;clear:both}
+  .mf-lab{display:block;font-size:10.5px;font-weight:700;letter-spacing:.9px;
+          text-transform:uppercase;color:var(--esri-text);margin-bottom:4px}
+  #map-find-q{width:100%;height:26px;padding:0 7px;font-family:var(--f-body);font-size:12px;
+              color:var(--esri-text);background:#fff;border:1px solid var(--esri-line)}
+  #map-find-q:focus{outline:none;border-color:var(--esri-green)}
+  .mf-hits{max-height:40vh;overflow-y:auto;margin-top:5px}
+  .mf-hit{display:block;width:100%;text-align:left;border:0;background:none;cursor:pointer;
+          padding:5px 6px;border-top:1px solid var(--esri-line);line-height:1.3}
+  .mf-hit:first-child{border-top:0}
+  .mf-hit:hover{background:#eaf3e6}
+  .mf-hit b{display:block;font-size:11.5px;font-weight:700;color:var(--esri-text);
+            overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mf-hit span{display:block;font-size:10.5px;font-weight:600;color:var(--tertiary);
+               overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mf-note{font-size:10.5px;font-weight:600;color:var(--tertiary);padding:5px 6px;margin:0}
+
+  @media(max-width:699px){.map-tools{width:150px}.map-find{width:176px}}
 
   /* The map card carries the map and nothing else, so it gives up
      its own padding: the map runs to the card's outline, the way the
@@ -2004,6 +2554,8 @@
      one in. The list fills the frame and scrolls inside it, with its
      own header staying put as it does. */
   .offstage{display:none}
+  .list-loading{padding:34px 20px;text-align:center;font-family:var(--f-head);
+                font-size:13px;font-weight:600;color:var(--tertiary)}
   .list-pane{display:flex;flex-direction:column;height:100%;min-height:0}
   /* In the full-window frame the panel has the whole height to use,
      so the table takes what the filters and the count line leave. */

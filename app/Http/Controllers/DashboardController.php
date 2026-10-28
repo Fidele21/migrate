@@ -337,27 +337,9 @@ class DashboardController extends Controller
     {
         $request = request();
 
-        $district = $user->isCityWide()
-            ? $request->query('district')
-            : $user->district?->name;
+        [$filters, $liveTypes, $district, $type, $periodLabel, $corridor, $band] = $this->executiveScope($user);
 
-        [$from, $to, $periodLabel] = FiscalPeriod::resolve($request->query('period'));
-
-        /* Only an activity that is actually offered can be chosen; a
-           stale link naming a retired one falls back to all of them
-           rather than reporting an empty city. */
-        $liveTypes = $this->liveTypes();
-        $type      = $request->query('type');
-        $type      = $type && isset($liveTypes[$type]) ? $type : null;
-
-        $filters = array_filter([
-            'type'     => $type,
-            'district' => $district,
-            'sector'   => $request->query('sector'),
-            'cell'     => $request->query('cell'),
-            'from'     => $from?->toDateString(),
-            'to'       => $to?->toDateString(),
-        ]);
+        [$sectorOptions, $cellOptions] = $this->locationOptions($district, $request->query('sector'));
 
         /* Each activity on its own terms: its premises, its own mean,
            and how many of them are below half. Asked per type rather
@@ -421,6 +403,8 @@ class DashboardController extends Controller
 
             'filters' => [
                 'type'     => $type,
+                'corridor' => $corridor ? 1 : null,
+                'band'     => $band,
                 'district' => $district,
                 'sector'   => $request->query('sector'),
                 'cell'     => $request->query('cell'),
@@ -428,10 +412,22 @@ class DashboardController extends Controller
                 'from'     => $request->query('from'),
                 'to'       => $request->query('to'),
             ],
+            /* No preset list here any more - the filter offers a date
+               range and nothing else, so the options table (and the
+               query behind earliestYear()) is not built for a page
+               that would not draw it. */
             'periodLabel'   => $periodLabel,
-            'periodOptions' => FiscalPeriod::options($this->earliestYear()),
             'liveTypes'     => $liveTypes,
-            'typeName'      => $type ? $liveTypes[$type] : null,
+            'typeName'      => $corridor ? 'Main Corridor' : ($type ? $liveTypes[$type] : null),
+
+            /* The slice of the mix the page is standing on, named for
+               the chip that drops it again. */
+            'bandName'      => $band ? InspectionStats::BAND_LABELS[$band] : null,
+
+            /* The filter's own two lists. Offered whether or not a
+               district has been chosen - see locationOptions(). */
+            'sectorOptions' => $sectorOptions,
+            'cellOptions'   => $cellOptions,
 
             'overview'     => $overview,
             'distribution' => $type ? $this->stats->distribution($filters) : [],
@@ -440,17 +436,6 @@ class DashboardController extends Controller
             'failures'     => $type ? $this->stats->topFailures($filters, 6) : [],
             'records'      => $this->stats->lowestScoring($filters, 8),
 
-            /* The visits behind the headline count, for the reader who
-               wants to see them rather than trust them. Capped - see
-               InspectionStats::inScope() for why - and carrying its own
-               true total so the panel can say what it is holding back. */
-            'inspectionList' => $this->stats->inScope($filters, 500),
-
-            /* The same rows one per premises rather than one per
-               visit, behind the Premises tile - and behind Compliant,
-               which is this same list with its status filter already
-               set. */
-            'premisesList'   => $this->stats->premisesInScope($filters, 500),
             'mapped'       => $mapped->values()->all(),
             'monthly'      => $this->stats->monthlyTrend($filters, 6),
 
@@ -522,15 +507,131 @@ class DashboardController extends Controller
                     ->sortByDesc(fn ($f) => $f->outstanding())
                     ->take(10)->values(),
 
-                /* And the whole set the three cards are made of, for
-                   the panel each card's button opens: confirmed,
-                   part-paid or paid, the ones most recently settled
-                   on first, capped the way the other lists are. */
-                'list' => $finalizedFines
-                    ->sortByDesc(fn ($f) => $f->confirmed_at ?? $f->proposed_at)
-                    ->take(500)->values(),
             ],
         ]);
+    }
+
+    /**
+     * What the executive page is currently narrowed to.
+     *
+     * The dashboard and the panels its tiles open are two requests
+     * now, and both have to read the scope the same way - a panel
+     * that worked its filters out slightly differently would list
+     * rows the figure that opened it never counted.
+     */
+    private function executiveScope(User $user): array
+    {
+        $request = request();
+
+        $district = $user->isCityWide()
+            ? $request->query('district')
+            : $user->district?->name;
+
+        /* FiscalPeriod::resolve() only knows its own named presets - a
+           range typed into the filter is carried as its own from/to
+           pair instead, the way the recovery desk already carries one.
+           Either end on its own is a range too: "since March" and
+           "up to March" are both things a reader asks for. */
+        if ($request->query('period') === 'custom') {
+            $from = $request->query('from') ? Carbon::parse($request->query('from'))->startOfDay() : null;
+            $to   = $request->query('to') ? Carbon::parse($request->query('to'))->endOfDay() : null;
+
+            $periodLabel = match (true) {
+                $from && $to => $from->format('j M Y') . ' to ' . $to->format('j M Y'),
+                (bool) $from => 'Since ' . $from->format('j M Y'),
+                (bool) $to   => 'Up to ' . $to->format('j M Y'),
+                default      => 'All time',
+            };
+        } else {
+            [$from, $to, $periodLabel] = FiscalPeriod::resolve($request->query('period'));
+        }
+
+        /* Only an activity that is actually offered can be chosen; a
+           stale link naming a retired one falls back to all of them
+           rather than reporting an empty city. */
+        $liveTypes = $this->liveTypes();
+        $type      = $request->query('type');
+        $type      = $type && isset($liveTypes[$type]) ? $type : null;
+
+        /* Main Corridor is not a type of its own — see the note on
+           InspectionStats::base(). Choosing it from the Activity filter
+           narrows to construction regardless of what "type" carried. */
+        $corridor = $request->boolean('corridor');
+        if ($corridor) {
+            $type = 'construction';
+        }
+
+        /* One slice of the compliance mix, chosen by clicking it. A
+           stale or invented band narrows nothing rather than emptying
+           the page - see InspectionStats::BANDS. */
+        $band = $request->query('band');
+        $band = $band && isset(InspectionStats::BANDS[$band]) ? $band : null;
+
+        $filters = array_filter([
+            'type'     => $type,
+            'corridor' => $corridor ? 1 : null,
+            'band'     => $band,
+            'district' => $district,
+            'sector'   => $request->query('sector'),
+            'cell'     => $request->query('cell'),
+            'from'     => $from?->toDateString(),
+            'to'       => $to?->toDateString(),
+        ]);
+
+        return [$filters, $liveTypes, $district, $type, $periodLabel, $corridor, $band];
+    }
+
+    /**
+     * The rows behind one of the executive page's figures, fetched
+     * when a reader actually asks for them.
+     *
+     * These lists are whole - every inspection, every premises, every
+     * fine the scope holds - and a city-wide year is thousands of
+     * rows. Rendered into the page whether or not anybody opened
+     * them, three such lists took ten megabytes of markup and over a
+     * minute to build. Rendered here, the page costs nothing and the
+     * panel costs one request, once, and only the panel a reader
+     * actually opened.
+     */
+    public function executiveList(string $pane)
+    {
+        $user = auth()->user();
+        $role = $user->roles->pluck('name')->first() ?? 'Inspector';
+
+        /* The same three roles the executive dashboard itself is for.
+           A panel is the dashboard's own data; it may not become a
+           way around who the dashboard is for. */
+        abort_unless(in_array($role, ['Lord Mayor', 'Vice Mayor', 'DEA'], true), 403);
+
+        [$filters, $liveTypes] = $this->executiveScope($user);
+
+        return match ($pane) {
+            'inspections' => view('dashboard.partials.list-rows', [
+                'rows'       => ($i = $this->stats->inScope($filters))['rows'],
+                'total'      => $i['total'],
+                'noun'       => 'inspection',
+                'exportName' => 'inspections',
+                'liveTypes'  => $liveTypes,
+            ]),
+
+            'premises' => view('dashboard.partials.list-rows', [
+                'rows'       => ($p = $this->stats->premisesInScope($filters))['rows'],
+                'total'      => $p['total'],
+                'noun'       => 'premises',
+                'exportName' => 'premises',
+                'liveTypes'  => $liveTypes,
+            ]),
+
+            'fines' => view('dashboard.partials.fines-rows', [
+                'rows'  => ($f = $this->finesInScope($filters)
+                                     ->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID, Fine::PAID])
+                                     ->sortByDesc(fn ($x) => $x->confirmed_at ?? $x->proposed_at)
+                                     ->values()),
+                'total' => $f->count(),
+            ]),
+
+            default => abort(404),
+        };
     }
 
     /**
@@ -991,6 +1092,52 @@ class DashboardController extends Controller
     /* ==============================================================
        Helpers
        ============================================================== */
+
+    /**
+     * The sectors and cells a filter may offer, given what is already
+     * chosen.
+     *
+     * Neither list waits for a district. An executive who knows the
+     * sector they want should not have to remember which district it
+     * sits in first - so with no district chosen the lists are the
+     * whole city's, deduplicated by name. Two districts can hold a
+     * sector of the same name and entities record a sector as a plain
+     * name, so such a choice matches both; that is stated here rather
+     * than hidden, and is the price of not forcing the district.
+     */
+    private function locationOptions(?string $district, ?string $sector): array
+    {
+        $kigali = config('kigali');
+
+        $inScope = $district && isset($kigali[$district])
+            ? [$district => $kigali[$district]]
+            : $kigali;
+
+        $sectors = [];
+        $cells   = [];
+
+        foreach ($inScope as $sectorsOfDistrict) {
+            foreach ($sectorsOfDistrict as $name => $cellsOfSector) {
+                $sectors[$name] = true;
+
+                if ($sector && $name !== $sector) {
+                    continue;
+                }
+
+                foreach ($cellsOfSector as $cell) {
+                    $cells[$cell] = true;
+                }
+            }
+        }
+
+        $sectors = array_keys($sectors);
+        $cells   = array_keys($cells);
+
+        sort($sectors);
+        sort($cells);
+
+        return [$sectors, $cells];
+    }
 
     /** Every recordable inspection type, for a filter's own dropdown. */
     private function liveTypes(): array

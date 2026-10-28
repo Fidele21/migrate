@@ -80,6 +80,30 @@ class InspectionStats
      */
     private const COMPLIED = "((ci.is_prohibition = 0 AND ia.status = 'yes')
                             OR (ci.is_prohibition = 1 AND ia.status = 'no'))";
+
+    /**
+     * The four compliance bands, as [from, under].
+     *
+     * Stated once here because three things read them: this query, the
+     * map's own colours, and the compliance mix beside it. A band that
+     * meant 85 in one place and 84.5 in another would put a premises on
+     * the map in a colour the chart had counted elsewhere.
+     */
+    public const BANDS = [
+        'good' => [85, null],
+        'fair' => [70, 85],
+        'weak' => [50, 70],
+        'poor' => [null, 50],
+    ];
+
+    /** What each band is called, wherever one has to be named. */
+    public const BAND_LABELS = [
+        'good' => '85% and above',
+        'fair' => '70 to 84%',
+        'weak' => '50 to 69%',
+        'poor' => 'Below 50%',
+    ];
+
     /** Base query: completed, not deleted, optionally scoped. */
     private function base(array $f = [])
     {
@@ -96,6 +120,31 @@ class InspectionStats
         ] as $key => $column) {
             if (! empty($f[$key])) {
                 $q->where($column, $f[$key]);
+            }
+        }
+
+        /* Not a type of its own — a construction inspection the officer
+           also flagged as standing on a main corridor (see
+           on_main_corridor on the construction form). The dashboard's
+           "Main Corridor" filter is this flag paired with type:
+           construction, not a fourth type_code. */
+        if (! empty($f['corridor'])) {
+            $q->where('inspections.on_main_corridor', true);
+        }
+
+        /* One slice of the compliance mix, as a scope the whole page
+           shares rather than a colour the map alone hides. Within it
+           "latest" still means the latest inspection in scope, exactly
+           as it does once a period is chosen. */
+        if (! empty($f['band']) && isset(self::BANDS[$f['band']])) {
+            [$from, $under] = self::BANDS[$f['band']];
+
+            if ($from !== null) {
+                $q->where('inspections.compliance', '>=', $from);
+            }
+
+            if ($under !== null) {
+                $q->where('inspections.compliance', '<', $under);
             }
         }
 
@@ -476,22 +525,26 @@ class InspectionStats
     /**
      * Every inspection the caller's filters reach, newest first.
      *
-     * Capped, and the real total returned beside the rows. This list
-     * is rendered into a page whether or not anybody opens it, and a
-     * city-wide financial year holds thousands of visits - a dashboard
-     * built to fit one screen cannot also carry an unbounded table in
-     * its markup. Telling the caller the true total is what lets the
-     * panel say plainly what it is not showing, rather than quietly
-     * presenting 500 rows as though they were all of them.
+     * All of them by default. A list that quietly stopped at its own
+     * limit was the worse failure: a reader searching it for a UPI
+     * that happens to sit on row 600 is told there is no such
+     * premises, and believes it. The true total is still returned
+     * beside the rows so a caller that does pass a limit can say what
+     * it is holding back.
+     *
+     * The weight is real - see the panel partials, which carry one
+     * table row and one export row apiece - and the lever if a scope
+     * ever grows past what a browser will take is the period and the
+     * district on the page itself, not a silent cap in here.
      */
-    public function inScope(array $f = [], int $limit = 500): array
+    public function inScope(array $f = [], ?int $limit = null): array
     {
         $q = $this->base($f);
 
         $rows = (clone $q)->select(self::LIST_COLUMNS)
             ->orderByDesc('inspections.inspection_date')
             ->orderByDesc('inspections.id')
-            ->limit($limit)
+            ->when($limit, fn ($q, $n) => $q->limit($n))
             ->get();
 
         $this->applySitingVerdicts($rows);
@@ -510,7 +563,7 @@ class InspectionStats
      * list and the map drawn beside it can never disagree about what
      * a premises' current standing is.
      */
-    public function premisesInScope(array $f = [], int $limit = 500): array
+    public function premisesInScope(array $f = [], ?int $limit = null): array
     {
         $ids = collect($this->latestPerPremises($f))->pluck('inspection_id');
 
@@ -524,7 +577,7 @@ class InspectionStats
             ->select(self::LIST_COLUMNS)
             ->orderByDesc('inspections.inspection_date')
             ->orderByDesc('inspections.id')
-            ->limit($limit)
+            ->when($limit, fn ($q, $n) => $q->limit($n))
             ->get();
 
         $this->applySitingVerdicts($rows);

@@ -83,6 +83,18 @@ class ExecutiveDashboardTest extends TestCase
         ], $overrides));
     }
 
+    /**
+     * The rows behind one of the page's figures, as the frame fetches
+     * them. The page itself carries none of them - see
+     * DashboardController::executiveList().
+     */
+    private function panel(string $pane, array $query = []): string
+    {
+        return $this->actingAs($this->mayor())
+            ->get(route('dashboard.list', ['pane' => $pane] + $query))
+            ->assertOk()->getContent();
+    }
+
     private function fine(Entity $entity, array $overrides = []): Fine
     {
         $officer = $this->officer();
@@ -534,14 +546,17 @@ class ExecutiveDashboardTest extends TestCase
         $second = $this->inspection($this->entity(['name' => 'SECOND PLACE']),
             ['inspection_date' => now()->toDateString()]);
 
-        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+        $page = $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()->getContent();
 
-        /* The button on the tile, pointing at the panel. */
-        $this->assertStringContainsString('data-chart="list-inspections"', $html);
-        $this->assertStringContainsString('id="list-inspections"', $html);
+        /* The button on the tile, and the shell it fills. */
+        $this->assertStringContainsString('data-chart="list-inspections"', $page);
+        $this->assertStringContainsString('id="list-inspections"', $page);
+        $this->assertStringContainsString('class="offstage"', $page);
 
         /* Every inspection in scope, newest first, each openable. */
+        $html = $this->panel('inspections');
+
         $this->assertStringContainsString('FIRST PLACE', $html);
         $this->assertStringContainsString('SECOND PLACE', $html);
         $this->assertStringContainsString(route('inspection.show', $first->id), $html);
@@ -550,9 +565,6 @@ class ExecutiveDashboardTest extends TestCase
             strpos($html, 'SECOND PLACE') < strpos($html, 'FIRST PLACE'),
             'the list must run newest first'
         );
-
-        /* It sits off the page until the frame takes it. */
-        $this->assertStringContainsString('class="offstage"', $html);
     }
 
     /**
@@ -573,18 +585,16 @@ class ExecutiveDashboardTest extends TestCase
         ]);
         $this->inspection($entity, ['inspection_date' => '2026-09-14', 'type_code' => 'petrol']);
 
-        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
-            ->assertOk()->getContent();
+        $html = $this->panel('inspections');
 
         foreach (['lf-text', 'lf-activity', 'lf-district', 'lf-sector',
                   'lf-cell', 'lf-status', 'lf-from', 'lf-to', 'lf-clear'] as $control) {
             $this->assertStringContainsString($control, $html);
         }
 
-        /* One filter row per list that has one - the inspections and
-           the premises - and each stands above its own count rather
-           than under it. */
-        $this->assertSame(2, substr_count($html, 'class="list-filters"'));
+        /* One filter row, standing above the count rather than under
+           it. */
+        $this->assertSame(1, substr_count($html, 'class="list-filters"'));
         $this->assertTrue(
             strpos($html, 'class="list-filters"') < strpos($html, 'class="list-head"'),
             'the filters must render above the header they filter'
@@ -616,8 +626,7 @@ class ExecutiveDashboardTest extends TestCase
     {
         $inspection = $this->inspection($this->entity(['name' => 'GIKONDO WORKS']));
 
-        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
-            ->assertOk()->getContent();
+        $html = $this->panel('inspections');
 
         $pdf    = route('inspection.preview', $inspection->id);
         $record = route('inspection.show', $inspection->id);
@@ -650,19 +659,18 @@ class ExecutiveDashboardTest extends TestCase
             $this->inspection($this->entity(['name' => 'PLACE ' . $i]));
         }
 
-        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
-            ->assertOk()->getContent();
+        $html = $this->panel('inspections');
 
         $this->assertStringContainsString('<th class="num list-no-h">#</th>', $html);
-
-        /* Three inspections, three premises, three activities' worth
-           of rows: the counter appears on every row of every pane. */
-        $this->assertGreaterThanOrEqual(6, substr_count($html, 'class="num list-no"'));
+        $this->assertSame(3, substr_count($html, 'class="num list-no"'));
 
         /* No heading over the list: the panel says its own count, and
            a second claim about the scope was one more thing to keep
            in step. */
-        $this->assertStringNotContainsString('data-title="Inspections', $html);
+        $page = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('data-title="Inspections', $page);
     }
 
     /**
@@ -681,8 +689,7 @@ class ExecutiveDashboardTest extends TestCase
             'email'     => 'grace@kigali.rw',
         ]));
 
-        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
-            ->assertOk()->getContent();
+        $html = $this->panel('inspections');
 
         $this->assertStringContainsString('class="lf-export"', $html);
         $this->assertStringContainsString('Export to Excel', $html);
@@ -809,14 +816,17 @@ class ExecutiveDashboardTest extends TestCase
         $this->fine($proposed, ['amount' => 5000000, 'status' => Fine::PROPOSED,
                                 'reference' => 'FN-NEVER']);
 
-        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+        $page = $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()->getContent();
 
-        /* One button per card, all naming the same panel. */
-        $this->assertSame(3, substr_count($html, 'data-chart="list-fines"'));
-        $this->assertStringContainsString('<div id="list-fines" class="list-pane">', $html);
+        /* One button per card, all naming the same panel, and the
+           shell they fill. */
+        $this->assertSame(3, substr_count($page, 'data-chart="list-fines"'));
+        $this->assertStringContainsString('id="list-fines"', $page);
 
         /* The panel holds the fines the figures are made of. */
+        $html = $this->panel('fines');
+
         $this->assertStringContainsString('FN-1', $html);
         $this->assertStringContainsString('FN-2', $html);
         $this->assertStringNotContainsString('FN-NEVER', $html);
@@ -831,6 +841,7 @@ class ExecutiveDashboardTest extends TestCase
            this panel offers no activity filter - and still filters. */
         $this->assertStringContainsString('class="lf-status"', $html);
         $this->assertStringContainsString('Any settlement', $html);
+        $this->assertStringNotContainsString('class="lf-activity"', $html);
     }
 
     /**
@@ -854,12 +865,14 @@ class ExecutiveDashboardTest extends TestCase
         $this->fine($settled, ['amount' => 400000, 'amount_paid' => 400000,
                                'status' => Fine::PAID]);
 
-        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
+        $page = $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()->getContent();
 
         /* Total opens it whole; the other two open it narrowed. */
-        $this->assertStringContainsString('data-preset="status:Paid"', $html);
-        $this->assertStringContainsString('data-preset="status:Owing"', $html);
+        $this->assertStringContainsString('data-preset="status:Paid"', $page);
+        $this->assertStringContainsString('data-preset="status:Owing"', $page);
+
+        $html = $this->panel('fines');
 
         /* The two groups the settlement filter offers. */
         $this->assertStringContainsString('<option value="Paid">Money received</option>', $html);
@@ -936,8 +949,16 @@ class ExecutiveDashboardTest extends TestCase
         $this->assertSame(7, substr_count($html, 'class="chart-expand stat-open"'));
 
         foreach (['list-inspections', 'list-premises', 'list-activities'] as $pane) {
-            $this->assertStringContainsString('<div id="' . $pane . '" class="list-pane">', $html);
+            $this->assertStringContainsString('id="' . $pane . '"', $html);
             $this->assertStringContainsString('data-chart="' . $pane . '"', $html);
+        }
+
+        /* The two big ones are shells the frame fills; the
+           activities are five rows and come with the page. */
+        foreach (['inspections', 'premises'] as $pane) {
+            $this->assertStringContainsString(
+                'data-src="' . route('dashboard.list', ['pane' => $pane]), $html
+            );
         }
 
         /* Compliant is the premises list with its status filter set,
@@ -983,8 +1004,7 @@ class ExecutiveDashboardTest extends TestCase
              'decision' => [Inspection::DECISION_IMPROVEMENT_LETTER]]
         );
 
-        $html = $this->actingAs($this->mayor())->get(route('dashboard'))
-            ->assertOk()->getContent();
+        $html = $this->panel('inspections');
 
         $headers = ['Owner', 'UPI', 'Premises / project', 'Inspection date', 'Location',
                     'Inspection type', 'Zoning', 'Compliance status', 'Compliance rate',
@@ -1061,6 +1081,160 @@ class ExecutiveDashboardTest extends TestCase
     }
 
     /**
+     * A panel holds every row its figure counts, and the page holds
+     * none of them.
+     *
+     * The lists are whole - a city-wide year is thousands of rows -
+     * so carrying them in the page cost ten megabytes of markup and
+     * fourteen seconds to build, for panels most readers never open.
+     * They are fetched when a card's button is pressed instead.
+     */
+    public function test_a_panel_is_fetched_whole_and_the_page_carries_no_rows(): void
+    {
+        $officer = $this->officer();
+
+        foreach (range(1, 12) as $i) {
+            $entity = $this->entity(['name' => 'PREMISES ' . $i]);
+            $this->inspection($entity, ['inspector_id' => $officer->id]);
+            $this->fine($entity, ['reference' => 'FN-' . $i]);
+        }
+
+        $page = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        /* Three shells, each naming where its rows come from. */
+        foreach (['inspections', 'premises', 'fines'] as $pane) {
+            $this->assertStringContainsString(
+                'data-src="' . route('dashboard.list', ['pane' => $pane]), $page
+            );
+        }
+
+        /* And not one list row in the page itself - only the five
+           activities, which are short enough to carry. */
+        $this->assertLessThan(10, substr_count($page, 'class="rowclick'));
+        $this->assertStringNotContainsString('PREMISES 1<', $page);
+
+        /* Each panel answers with all of them. */
+        foreach (['inspections', 'premises', 'fines'] as $pane) {
+            $html = $this->actingAs($this->mayor())
+                ->get(route('dashboard.list', ['pane' => $pane]))
+                ->assertOk()->getContent();
+
+            $this->assertSame(
+                12, substr_count($html, 'class="rowclick'),
+                "the {$pane} panel did not return every row"
+            );
+        }
+    }
+
+    /**
+     * A panel is the executive dashboard's own data, and may not
+     * become a way around who that dashboard is for.
+     */
+    public function test_a_panel_is_closed_to_anyone_the_dashboard_is_not_for(): void
+    {
+        $this->inspection($this->entity());
+
+        $this->actingAs($this->officer())
+            ->get(route('dashboard.list', ['pane' => 'inspections']))
+            ->assertForbidden();
+
+        /* And a DEA sees their own district there, as they do
+           everywhere else on the page. */
+        $this->inspection($this->entity(['name' => 'IN GASABO', 'district' => 'Gasabo']));
+
+        $html = $this->actingAs($this->dea('KICUKIRO'))
+            ->get(route('dashboard.list', ['pane' => 'inspections']))
+            ->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('IN GASABO', $html);
+    }
+
+    /**
+     * A panel lists everything the scope holds - not the newest few
+     * hundred of it.
+     *
+     * A list that stopped at its own limit answered "no such
+     * premises" to a search for one that was simply further down,
+     * and nothing on screen said so.
+     */
+    public function test_a_panel_lists_every_row_in_scope(): void
+    {
+        foreach (range(1, 60) as $i) {
+            $this->inspection($this->entity(['name' => 'PLACE ' . $i]),
+                ['inspection_date' => now()->subDays($i)->toDateString()]);
+        }
+
+        $stats = app(\App\Services\InspectionStats::class);
+
+        /* The query holds nothing back unless a caller asks it to. */
+        $this->assertCount(60, $stats->inScope([])['rows']);
+        $this->assertCount(60, $stats->premisesInScope([])['rows']);
+        $this->assertCount(10, $stats->inScope([], 10)['rows']);
+
+        /* And the panel draws every one of them, oldest included. */
+        $rows = $this->panel('inspections');
+
+        $this->assertSame(60, substr_count($rows, 'class="rowclick'));
+        $this->assertStringContainsString('PLACE 60', $rows);
+        $this->assertStringNotContainsString('loaded, and', $rows);
+    }
+
+    /**
+     * And the page itself carries none of them.
+     *
+     * Three whole lists rendered into the dashboard were ten
+     * megabytes of markup and over a minute to build, for panels most
+     * readers never open. The page carries three empty shells and the
+     * address each one is filled from.
+     */
+    public function test_the_page_leaves_the_rows_to_the_panels(): void
+    {
+        foreach (range(1, 5) as $i) {
+            $entity = $this->entity(['name' => 'PLACE ' . $i]);
+            $this->inspection($entity);
+            $this->fine($entity);
+        }
+
+        $page = $this->actingAs($this->mayor())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        foreach (['inspections', 'premises', 'fines'] as $pane) {
+            $this->assertStringContainsString('id="list-' . $pane . '"', $page);
+            $this->assertStringContainsString(route('dashboard.list', ['pane' => $pane]), $page);
+        }
+
+        /* No table, no filter row, no export block: the three shells
+           are empty.
+
+           Two things on the page are not shells and are not meant to
+           be - the map's own payload, which names its premises for
+           their popups, and the activities list, which is five rows
+           and needs no request of its own. */
+        $this->assertStringNotContainsString('class="list-tbl"', $page);
+        $this->assertStringNotContainsString('class="lf-data"', $page);
+        $this->assertStringNotContainsString('class="list-filters"', $page);
+        $this->assertSame(0, substr_count($page, 'data-blank="1"'));
+    }
+
+    /**
+     * A panel is the dashboard's own data, and may not become a way
+     * around who that dashboard is for.
+     */
+    public function test_a_panel_is_closed_to_anyone_the_dashboard_is_closed_to(): void
+    {
+        $this->inspection($this->entity());
+
+        $this->actingAs($this->officer())
+            ->get(route('dashboard.list', ['pane' => 'inspections']))
+            ->assertForbidden();
+
+        $this->actingAs($this->mayor())
+            ->get(route('dashboard.list', ['pane' => 'inspections']))
+            ->assertOk();
+    }
+
+    /**
      * The list is capped, and says so. A table that stopped at its
      * limit without a word would read as the whole register.
      */
@@ -1071,10 +1245,18 @@ class ExecutiveDashboardTest extends TestCase
         }
 
         $stats = app(\App\Services\InspectionStats::class);
-        $list  = $stats->inScope([], 2);
 
-        $this->assertSame(3, $list['total']);
-        $this->assertCount(2, $list['rows']);
+        /* Asked for everything, which is what the panels ask for. */
+        $whole = $stats->inScope([]);
+        $this->assertSame(3, $whole['total']);
+        $this->assertCount(3, $whole['rows']);
+
+        /* A caller that does cap it is told the true total, so it can
+           say what it is holding back rather than presenting its own
+           limit as the whole register. */
+        $capped = $stats->inScope([], 2);
+        $this->assertSame(3, $capped['total']);
+        $this->assertCount(2, $capped['rows']);
     }
 
     /**

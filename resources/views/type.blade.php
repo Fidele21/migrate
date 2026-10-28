@@ -633,6 +633,11 @@ document.querySelectorAll('.scroll-up, .scroll-down').forEach(function (b) {
   var mapped = @json($mapped ?? []);
   var map = null;
 
+  /* Built from the route rather than written out: a single inspection
+     lives at /inspections/{id}, and a path typed into a string here is
+     a 404 nobody sees until they click a dot. */
+  var inspectionUrl = @json(url('/inspections'));
+
   if (window.L && document.getElementById('cok-map') && mapped.length) {
     map = L.map('cok-map', { scrollWheelZoom: false, zoomControl: true });
     if (window.CoK.addBasemaps) window.CoK.addBasemaps(map, 'Gray');
@@ -648,7 +653,7 @@ document.querySelectorAll('.scroll-up, .scroll-down').forEach(function (b) {
         .bindPopup('<b>' + p.name + '</b>' + (p.sector ? p.sector + ', ' : '') + (p.district || '') +
                    '<br>Compliance: <strong>' + pct.toFixed(1) + '%</strong><br>' + bandLabel(pct) +
                    '<br>Inspected ' + p.inspection_date +
-                   '<br><a href="/inspect/inspections/' + p.inspection_id + '">Open report</a>')
+                   '<br><a href="' + inspectionUrl + '/' + p.inspection_id + '">Open report</a>')
         .addTo(map);
       bounds.push([lat, lng]);
     });
@@ -898,7 +903,7 @@ document.querySelectorAll('.scroll-up, .scroll-down').forEach(function (b) {
       options: {
         maintainAspectRatio: false,
         onClick: function (e, hit) {
-          if (hit.length) window.location = '/inspect/inspections/' + rows[hit[0].index].id;
+          if (hit.length) window.location = inspectionUrl + '/' + rows[hit[0].index].id;
         },
         onHover: function (e, hit) {
           e.native.target.style.cursor = hit.length ? 'pointer' : 'default';

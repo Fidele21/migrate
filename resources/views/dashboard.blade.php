@@ -398,7 +398,7 @@
         (p.sector ? p.sector + ', ' : '') + (p.district || '') + '<br>' +
         'Compliance: <strong>' + pct.toFixed(1) + '%</strong><br>' +
         'Inspected ' + p.inspection_date + '<br>' +
-        '<a href="/inspect/inspections/' + p.inspection_id + '">Open report</a>'
+        '<a href="' + @json(url('/inspections')) + '/' + p.inspection_id + '">Open report</a>'
       )
       .addTo(map);
 

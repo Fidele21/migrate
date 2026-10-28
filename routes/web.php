@@ -108,6 +108,15 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::redirect('/work-plan', '/assignments');
     Route::get('/access', [ShowcaseController::class, 'index'])->name('showcase');
     Route::get('/search', [SearchController::class, 'index'])->name('entity.search');
+    /* The rows behind one of the executive dashboard's figures,
+       fetched when a reader opens that panel rather than carried by
+       the page. The lists are whole - a city-wide year is thousands
+       of rows - so the page would otherwise be built, and sent, three
+       times over for panels most readers never open. */
+    Route::get('/dashboard/list/{pane}', [DashboardController::class, 'executiveList'])
+        ->whereIn('pane', ['inspections', 'premises', 'fines'])
+        ->name('dashboard.list');
+
     Route::get('/drafts', [InspectionController::class, 'drafts'])->name('inspection.drafts');
 
     /* ---- Register ---- */
