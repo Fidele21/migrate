@@ -100,24 +100,20 @@ class MyBoxController extends Controller
 
         if (class_exists(Document::class) && \Schema::hasTable('documents')) {
 
-            $scoped = fn ($q) => $user->isCityWide()
-                ? $q
-                : $q->where('district_id', $user->district_id);
+            /* Which stages this person answers for, and the Mayors'
+               own narrower case, are stated once on the model - see
+               Document::scopeAwaitingAction(). The dashboard's Inbox
+               button counts the same query this lists, so the number
+               on the button and the rows in the box cannot disagree.
 
+               $statuses is still worked out here because the view
+               below reports it. */
             $statuses = [];
             if ($has('document.verify.district')) $statuses[] = Document::PENDING_DIRECTOR;
             if ($has('document.verify.city'))     $statuses[] = Document::PENDING_SENIOR;
             if ($has('document.approve'))         $statuses[] = Document::PENDING_CHIEF;
             if ($has('letter.reference'))         $statuses[] = Document::APPROVED;
 
-            /* The Mayors approve closure notices and nothing else, so only
-               those reach their desk for signature. Restricted to the
-               approval step alone — whatever else they are entitled to see
-               waiting on them arrives unfiltered, as it does for anyone. */
-            /* Each Mayor sees the closure that is theirs to sign, not both.
-               One permission covered the pair, so a temporary closure sat in
-               the Lord Mayor's box asking for a signature only the Vice Mayor
-               should give. */
             $closureTypes = collect([
                 'closure_permanent' => 'document.approve.closure.permanent',
                 'closure_temporary' => 'document.approve.closure.temporary',
@@ -126,20 +122,11 @@ class MyBoxController extends Controller
             $closureOnly = ! $has('document.approve') && $closureTypes !== [];
 
             if ($statuses || $closureOnly) {
-                $awaiting = $scoped(Document::with(['creator', 'inspection.entity'])->where(
-                    function ($q) use ($statuses, $closureOnly, $closureTypes) {
-                        if ($statuses) {
-                            $q->whereIn('status', $statuses);
-                        }
-
-                        if ($closureOnly) {
-                            $q->orWhere(fn ($c) => $c
-                                ->where('status', Document::PENDING_CHIEF)
-                                ->where('type', 'letter')
-                                ->whereIn('letter_type', $closureTypes));
-                        }
-                    }
-                ))->tap($onDocument)->orderBy('submitted_at')->get();
+                $awaiting = Document::with(['creator', 'inspection.entity'])
+                    ->awaitingAction($user)
+                    ->tap($onDocument)
+                    ->orderBy('submitted_at')
+                    ->get();
             }
 
             /* How many of those await by the kind of inspection behind

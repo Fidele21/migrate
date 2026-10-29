@@ -24,9 +24,12 @@ use Tests\TestCase;
  * strip the local copies down to whatever it does not already do (the
  * collapsible panel on the Overview).
  *
- * The executive dashboard once had the same problem, then dropped its
- * filter panel entirely in a later redesign - it is covered here only
- * by a guard against that panel coming back.
+ * The executive dashboard - which the Chief Inspector, the Senior
+ * Inspector and the Director now read too - went the other way: it
+ * carries a filter of its own, on purpose, because the shared script
+ * leaves Sector and Cell disabled until a district is chosen and that
+ * screen must let either be chosen on its own. It is guarded here
+ * against adopting #fpanel, which would hand it back that cascade.
  */
 class FilterBarWiringTest extends TestCase
 {
@@ -76,25 +79,30 @@ class FilterBarWiringTest extends TestCase
         $this->assertNoDuplicateFilterWiring($html);
     }
 
-    public function test_the_supervisor_overview_carries_the_chosen_sector_for_the_dropdown_to_restore(): void
+    /**
+     * A Senior Inspector reads the executive overview now, which keeps
+     * the chosen sector a different way: the option is rendered
+     * selected by the server rather than restored by a script from a
+     * data attribute. The thing that matters is unchanged - the
+     * sector survives the reload and the control says so.
+     */
+    public function test_the_overview_keeps_the_chosen_sector_in_its_own_control(): void
     {
         $html = $this->actingAs($this->seniorInspector())
             ->get(route('dashboard', ['district' => 'Kicukiro', 'sector' => 'Gatenga']))
             ->assertOk()
             ->getContent();
 
-        $this->assertStringContainsString('data-sector="Gatenga"', $html);
-        $this->assertNoDuplicateFilterWiring($html);
+        $this->assertStringContainsString('<option value="Gatenga" selected', $html);
+        $this->assertStringNotContainsString('id="fpanel"', $html);
     }
 
     /**
-     * The executive dashboard dropped its filter panel entirely - a
-     * one-screen snapshot, nothing else - so there is no dropdown left
-     * to restore, and none of the shared filter-bar script's wiring
-     * (cascading selects, date popover) applies here any more. A
-     * district/sector in the URL still reaches the controller and
-     * narrows the snapshot - see ExecutiveDashboardTest for that - this
-     * only guards against the filter panel itself coming back.
+     * The executive dashboard keeps its own filter rather than the
+     * shared one, and must go on doing so: #fpanel brings with it the
+     * cascade that leaves Sector and Cell disabled until a district is
+     * picked, which is the one thing this screen's filter exists to
+     * avoid. See DashboardController::locationOptions().
      */
     public function test_the_executive_dashboard_has_no_filter_panel(): void
     {

@@ -61,7 +61,7 @@
   }
 
   $typeShorts = array_merge($typeShorts, [
-      'petrol'      => 'Petrol',
+      'petrol'      => 'Petrol Station',
       'waste_water' => 'Wastewater',
   ]);
 
@@ -108,7 +108,7 @@
            the note on InspectionStats::base(). --}}
       <a class="{{ ($filters['corridor'] ?? null) ? 'on' : '' }}"
          href="{{ $withFilter(['type' => 'construction', 'corridor' => 1]) }}"
-         title="Construction inspections on a main corridor">Corridor</a>
+         title="Construction inspections on a main corridor">Main Corridor</a>
     </nav>
 
     <span class="of-div" aria-hidden="true"></span>
@@ -199,6 +199,31 @@
         <a class="of-clear" href="{{ route('dashboard') }}"
            title="Drop every filter">Clear <i>{{ $activeCount }}</i></a>
       @endif
+
+      {{-- The way into My Box, which is where a Chief Inspector, a
+           Senior Inspector or a Director does their actual work:
+           this page says how the city stands, that box holds what is
+           waiting on them. The topbar's own My Box button is hidden
+           on this page (see the style block), so without this the
+           three roles that now read this screen would have no way to
+           their pile from it. The count is the box's own - see
+           Document::scopeAwaitingAction(). --}}
+      @php
+        /* Each reason spelled out, so the number says what it is
+           made of rather than only that something is there. */
+        $inboxWhy = collect($inbox['reasons'])
+            ->map(fn ($n, $why) => $n . ' ' . $why)
+            ->implode(' · ');
+      @endphp
+
+      <a href="{{ route('mybox') }}" class="of-inbox {{ $inbox['total'] ? 'live' : '' }}"
+         title="{{ $inbox['total'] ? 'My Box — ' . $inboxWhy : 'My Box — nothing is waiting on you' }}">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M1.4 2.2h13.2v7.1h-3.6a2.6 2.6 0 0 1-5.2 0H1.4zM1.4 10.7h3.1a4 4 0 0 0 7 0h3.1v3.1H1.4z"/>
+        </svg>
+        <span>Inbox</span>
+        @if($inbox['total'])<i>{{ $inbox['total'] }}</i>@endif
+      </a>
 
       {{-- The four headline figures fold away behind this, and the
            choice is remembered: a reader who wants the map and the
@@ -2213,6 +2238,22 @@
   .dp-clear:hover{color:var(--esri-greenDark)}
 
   .of-right{display:flex;align-items:center;gap:8px;flex-shrink:0;margin-left:auto}
+
+  /* The way to My Box. Quiet while the box is empty and lit the
+     moment anything is waiting, so a reviewer can tell at a glance
+     without reading the number. */
+  .of-inbox{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
+            font-family:var(--f-head);font-size:11px;font-weight:700;letter-spacing:.5px;
+            text-transform:uppercase;text-decoration:none;color:var(--tertiary);
+            background:var(--esri-page);border:1px solid var(--esri-line);
+            height:22px;padding:0 7px;transition:all .15s}
+  .of-inbox svg{width:11px;height:11px;fill:currentColor;display:block}
+  .of-inbox:hover{border-color:var(--esri-green);color:var(--esri-greenDark);background:#eaf3e6}
+  .of-inbox.live{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
+  .of-inbox.live:hover{background:var(--esri-greenDark);border-color:var(--esri-greenDark);color:#fff}
+  .of-inbox i{display:inline-flex;align-items:center;justify-content:center;
+              min-width:15px;height:15px;padding:0 3px;font-style:normal;font-size:9.5px;
+              background:#fff;color:var(--esri-greenDark)}
   /* The band a slice of the mix put the page on, and the way off it. */
   .of-band{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
            font-family:var(--f-head);font-size:11px;font-weight:700;color:#fff;

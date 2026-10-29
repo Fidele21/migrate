@@ -426,6 +426,63 @@ class Document extends Model
     }
 
     /**
+     * The documents waiting on this person to act.
+     *
+     * One definition, because two screens ask it: My Box, which lists
+     * them, and the dashboard's own Inbox button, which counts them. A
+     * button reading 4 above a box holding 3 is worse than no button,
+     * and that is what two copies of this drifting apart would give.
+     *
+     * Which stage a person answers for is a matter of permission, and
+     * a district-bound account answers only for its own district. A
+     * Mayor who approves one kind of closure notice and nothing else
+     * gets exactly that kind: PENDING_CHIEF would otherwise hand them
+     * every report in the city awaiting the Chief Inspector.
+     */
+    public function scopeAwaitingAction($query, $user)
+    {
+        $has = fn (string $p) => $user->can($p);
+
+        $statuses = [];
+
+        if ($has('document.verify.district')) $statuses[] = self::PENDING_DIRECTOR;
+        if ($has('document.verify.city'))     $statuses[] = self::PENDING_SENIOR;
+        if ($has('document.approve'))         $statuses[] = self::PENDING_CHIEF;
+        if ($has('letter.reference'))         $statuses[] = self::APPROVED;
+
+        $closureTypes = collect([
+            'closure_permanent' => 'document.approve.closure.permanent',
+            'closure_temporary' => 'document.approve.closure.temporary',
+        ])->filter(fn ($permission) => $has($permission))->keys()->all();
+
+        $closureOnly = ! $has('document.approve') && $closureTypes !== [];
+
+        /* Nothing is this person's to act on. Said as a query that
+           matches nothing rather than as null, so every caller can go
+           on treating it as a query. */
+        if (! $statuses && ! $closureOnly) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $query->where(function ($q) use ($statuses, $closureOnly, $closureTypes) {
+            if ($statuses) {
+                $q->whereIn('status', $statuses);
+            }
+
+            if ($closureOnly) {
+                $q->orWhere(fn ($c) => $c
+                    ->where('status', self::PENDING_CHIEF)
+                    ->where('type', 'letter')
+                    ->whereIn('letter_type', $closureTypes));
+            }
+        });
+
+        return $user->isCityWide()
+            ? $query
+            : $query->where('district_id', $user->district_id);
+    }
+
+    /**
      * Which signature this person still owes on this report, if any.
      *
      * The single answer to that question. The inbox and the signing screen

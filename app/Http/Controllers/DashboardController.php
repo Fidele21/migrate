@@ -28,6 +28,18 @@ use Illuminate\Support\Facades\Schema;
  */
 class DashboardController extends Controller
 {
+    /**
+     * Who reads the executive overview.
+     *
+     * Stated once: index() sends these roles to it and executiveList()
+     * lets the same roles open the rows behind its figures. Kept apart,
+     * the two drifted into a dashboard whose tiles answered 403.
+     */
+    public const EXECUTIVE_ROLES = [
+        'Lord Mayor', 'Vice Mayor', 'DEA',
+        'Chief Inspector', 'Senior Inspector', 'Director of Inspection',
+    ];
+
     public function __construct(private InspectionStats $stats) {}
 
     public function index()
@@ -52,18 +64,22 @@ class DashboardController extends Controller
                User::needsPaymentConfirmation(). */
             'Assistant Recovery Officer' => $this->recovery($user, $role),
             'Administrator'    => $this->administrator($user),
-            // The Mayors and the DEA oversee rather than inspect, so they
-            // read the same dashboard as the officers they oversee: the
-            // Mayors city-wide like a Chief Inspector, the DEA within its
-            // own district like a Director.
+            // One overview for everyone who oversees rather than
+            // inspects - the Mayors and the DEA, and now the three
+            // inspection ranks above field work too. The same screen
+            // answers all six: what was done, where it stands, what is
+            // owed, and where it is. Each account's own bound scope
+            // still applies underneath it, so a Director and the DEA
+            // see their district and the rest see the city.
+            //
+            // A reviewer's own pile is not on this screen, so the
+            // dashboard carries an Inbox button to it - see $inbox in
+            // executive(). The topbar's own My Box button is hidden
+            // here (see the page's own style block), and these three
+            // roles live in that box.
             'Chief Inspector',
             'Senior Inspector',
-            'Director of Inspection'   => $this->supervisor($user, $role),
-
-            // The Mayors and the DEA answer for the city, or their own
-            // district, as a whole - what is owed, what is dangerous,
-            // and where it is - rather than the checklist detail a
-            // Director works from day to day.
+            'Director of Inspection',
             'Lord Mayor',
             'Vice Mayor',
             'DEA'              => $this->executive($user, $role),
@@ -424,6 +440,12 @@ class DashboardController extends Controller
                the chip that drops it again. */
             'bandName'      => $band ? InspectionStats::BAND_LABELS[$band] : null,
 
+            /* Everything waiting on this person, and why - see
+               inboxFor(). A Chief Inspector, Senior Inspector or
+               Director reads this screen and works out of My Box, and
+               the topbar's own way into it is hidden on this page. */
+            'inbox'         => $this->inboxFor($user),
+
             /* The filter's own two lists. Offered whether or not a
                district has been chosen - see locationOptions(). */
             'sectorOptions' => $sectorOptions,
@@ -598,10 +620,13 @@ class DashboardController extends Controller
         $user = auth()->user();
         $role = $user->roles->pluck('name')->first() ?? 'Inspector';
 
-        /* The same three roles the executive dashboard itself is for.
-           A panel is the dashboard's own data; it may not become a
-           way around who the dashboard is for. */
-        abort_unless(in_array($role, ['Lord Mayor', 'Vice Mayor', 'DEA'], true), 403);
+        /* The same roles the executive dashboard itself is for - see
+           index(). A panel is the dashboard's own data; it may not
+           become a way around who the dashboard is for, and it may
+           not fall behind that list either: a role given the
+           dashboard and refused its panels gets tiles that open an
+           error. */
+        abort_unless(in_array($role, self::EXECUTIVE_ROLES, true), 403);
 
         [$filters, $liveTypes] = $this->executiveScope($user);
 
@@ -1118,6 +1143,81 @@ class DashboardController extends Controller
     /* ==============================================================
        Helpers
        ============================================================== */
+
+    /**
+     * What is waiting on this person, and why.
+     *
+     * The topbar's own My Box button carries a badge per reason (see
+     * AppServiceProvider), but this page hides that button to keep the
+     * header clear - so the Inbox button here has to answer for all of
+     * them, or it reports nothing while the box holds work. Counting
+     * only the review pile was exactly that: an executive with two
+     * assignments outstanding saw an empty Inbox.
+     *
+     * Every reason is cheap on its own: each runs over a list that is
+     * short by its nature - what is at a review stage, what is owed a
+     * signature, what came back, what was assigned and not done.
+     */
+    private function inboxFor(User $user): array
+    {
+        $reasons = [];
+
+        if (Schema::hasTable('documents')) {
+            /* At a stage this person answers for - see
+               Document::scopeAwaitingAction(). */
+            $review = Document::awaitingAction($user)->pluck('id');
+
+            /* Owed this person's signature, which is a different
+               question from the stage a document sits at. */
+            $signing = Document::where('type', 'report')
+                ->where('signature_stage', 'pending_signatures')
+                ->whereNull('sealed_at')
+                ->with('inspection.team', 'signatures')
+                ->get()
+                ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
+                ->pluck('id');
+
+            /* A report can sit at a review stage and owe this person a
+               signature at once. It is one thing to open, so it counts
+               once - a button that double-counts is a button nobody
+               trusts twice. */
+            $documents = $review->merge($signing)->unique()->count();
+
+            if ($documents) {
+                $reasons['to review or sign'] = $documents;
+            }
+
+            $returned = Document::where('created_by', $user->id)
+                ->where('status', Document::RETURNED)
+                ->count();
+
+            if ($returned) {
+                $reasons['returned for revision'] = $returned;
+            }
+        }
+
+        if (Schema::hasTable('assignments')) {
+            $open = AssignmentController::openCountFor($user);
+
+            if ($open) {
+                $reasons['assigned and not yet done'] = $open;
+            }
+        }
+
+        if (Schema::hasTable('fine_appeals')) {
+            $appeals = \App\Models\FineAppeal::where('status', \App\Models\FineAppeal::OPEN)
+                ->whereNull('response_document_id')
+                ->get()
+                ->filter(fn ($a) => $a->mayBeDraftedBy($user))
+                ->count();
+
+            if ($appeals) {
+                $reasons['awaiting your response'] = $appeals;
+            }
+        }
+
+        return ['total' => array_sum($reasons), 'reasons' => $reasons];
+    }
 
     /**
      * The sectors and cells a filter may offer, given what is already
