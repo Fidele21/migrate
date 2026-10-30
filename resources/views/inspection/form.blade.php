@@ -30,9 +30,13 @@
           @if(count($templates ?? []) > 1)
             {{-- Replaced by the stage toggle once a choice is made, from
                  the data attributes on each checklist below. --}}
-            {{ $type['code'] === 'desk_review'
-                ? 'Choose the kind of application to load its checklist'
-                : 'Choose the status of the works to load the checklist' }}
+            @if($type['code'] === 'desk_review')
+              Choose the kind of application to load its checklist
+            @elseif(config('hygiene.chapters.' . $type['code'] . '.kinds'))
+              Choose the kind of premises to load its checklist
+            @else
+              Choose the status of the works to load the checklist
+            @endif
           @else
             @if($template)
               {{ $template->name }} &middot; version {{ $template->version }} &middot; {{ $itemCount }} items
@@ -78,6 +82,10 @@
     categories then had to overwrite.
   --}}
   @include('partials.desk-review-fields')
+
+  {{-- And for a hygiene inspection, the kind of premises: a chapter asks
+       a different set of questions of a restaurant than of a prison. --}}
+  @include('partials.hygiene-fields')
 
   {{-- ═══════════ 1. PREMISES ═══════════ --}}
   <div class="step">
@@ -241,6 +249,9 @@
     @elseif($type['code'] === 'waste_water')
       The checklist follows the type of system. A public sewer, a soak pit
       or none has no checklist of its own &mdash; record the findings below.
+    @elseif(config('hygiene.chapters.' . $type['code'] . '.kinds'))
+      Choose the kind of premises above and its checklist will appear here.
+      Changing it later keeps everything else you have entered.
     @else
       Choose the status of the works above and its checklist will appear here.
     @endif

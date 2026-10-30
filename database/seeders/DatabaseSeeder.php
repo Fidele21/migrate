@@ -48,6 +48,18 @@ class DatabaseSeeder extends Seeder
         DeskReviewChecklistSeeder::class,
         WastewaterChecklistSeeder::class,
 
+        /* Hygiene inspection, one seeder per chapter of the City of
+           Kigali hygiene instructions. HygieneChecklistSeeder is their
+           shared base and publishes nothing of its own, so it is not
+           listed: it is abstract and class_exists() would pass it to
+           call() to fail on instantiation. */
+        HygieneWasteChecklistSeeder::class,
+        HygienePublicPlacesChecklistSeeder::class,
+        HygieneFoodPlantChecklistSeeder::class,
+        HygieneIndustrialChecklistSeeder::class,
+        HygieneBuildingsChecklistSeeder::class,
+        HygieneProtectedAreasChecklistSeeder::class,
+
         /* Sanctions last. Faults reference checklist items, so the
            checklists have to be in place before the schedule that
            prices them. */

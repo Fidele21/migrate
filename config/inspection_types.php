@@ -75,9 +75,82 @@ return [
             ],
         ],
 
+        /*
+         * Hygiene Inspection — formerly Environment Protection.
+         *
+         * Renamed for what the group actually carries: the chapters of
+         * the City of Kigali hygiene instructions (No 01/09 of
+         * 15/09/2016), one inspection type each. The group key stays
+         * 'environment' so that every waste_water record written before
+         * the rename still resolves its type name.
+         *
+         * The chapters come first because they are what the group is now
+         * named for. The types below them predate the hygiene checklists:
+         * wastewater is live and has its own engineering checklist, and
+         * the rest are placeholders the unit has not yet specified. Some
+         * overlap a chapter — Solid Waste Collection against Chapter II,
+         * Wetland against Chapter IX's marshlands, Quarries against
+         * Chapter IX's quarries. Retiring the duplicates is the unit's
+         * call, not a side effect of loading the checklists, so they are
+         * left standing.
+         *
+         * Each chapter's kinds of premises and questions live in
+         * config/hygiene.php and the Hygiene*ChecklistSeeder classes.
+         */
         'environment' => [
-            'label' => 'Environment Protection',
+            'label' => 'Hygiene Inspection',
             'types' => [
+
+                /* ---- The hygiene instructions, chapter by chapter ---- */
+
+                'hyg_waste' => [
+                    'name'      => 'Waste Treatment',
+                    'short'     => 'Waste Treatment',
+                    'legacy_id' => null,
+                    'live'      => true,
+                    'blurb'     => 'Chapter II — waste collection, transportation, disposal and wastewater management.',
+                ],
+                'hyg_public_places' => [
+                    'name'      => 'Hygiene in Public Places',
+                    'short'     => 'Public Places',
+                    'legacy_id' => null,
+                    'live'      => true,
+                    'blurb'     => 'Chapter III — restaurants, lodges, bars, markets, health facilities, '
+                                 . 'salons, schools, bus stations, prisons, lavatories, saunas, pools, '
+                                 . 'petrol stations and places of worship.',
+                ],
+                'hyg_food_plant' => [
+                    'name'      => 'Hygiene in Food Processing Plants',
+                    'short'     => 'Food Processing',
+                    'legacy_id' => null,
+                    'live'      => true,
+                    'blurb'     => 'Chapter V — bakeries, butchers and fish markets, slaughterhouses, '
+                                 . 'dairy plants, milk sales centres and grinding mills.',
+                ],
+                'hyg_industrial' => [
+                    'name'      => 'Hygiene in Factories, Workshops, Garages & Car Washes',
+                    'short'     => 'Factories & Garages',
+                    'legacy_id' => null,
+                    'live'      => true,
+                    'blurb'     => 'Chapter VI — factories, carpentry workshops, car wash sites and garages.',
+                ],
+                'hyg_buildings' => [
+                    'name'      => 'Hygiene in Various Buildings',
+                    'short'     => 'Various Buildings',
+                    'legacy_id' => null,
+                    'live'      => true,
+                    'blurb'     => 'Chapter VII — residential and commercial buildings as places people occupy.',
+                ],
+                'hyg_protected_areas' => [
+                    'name'      => 'Hygiene in Protected Areas & Unconstructed Plots',
+                    'short'     => 'Protected Areas',
+                    'legacy_id' => null,
+                    'live'      => true,
+                    'blurb'     => 'Chapter IX — unconstructed plots and unfinished houses, quarries and marshlands.',
+                ],
+
+                /* ---- Predating the hygiene checklists ---- */
+
                 'waste_water' => [
                     'name'      => 'Wastewater Management Inspection',
                     'short'     => 'Wastewater',

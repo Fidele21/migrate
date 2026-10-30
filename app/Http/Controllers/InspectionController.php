@@ -87,8 +87,14 @@ class InspectionController extends Controller
         $type  = InspectionTypeController::resolve($code);
         $stage = $request->input('stage');
 
-                /* Only two categories are inspected in more than one way. */
-        if (! in_array($code, ['construction', 'desk_review', 'waste_water'], true)) {
+        /* The kinds of premises a hygiene chapter covers, each with its
+           own checklist. A chapter that covers one kind - Chapter II,
+           waste treatment - has none, and is served by the ordinary
+           single-checklist rule below. */
+        $hygieneKinds = self::hygieneKinds($code);
+
+                /* A category inspected in only one way carries no stage. */
+        if (! in_array($code, ['construction', 'desk_review', 'waste_water'], true) && ! $hygieneKinds) {
             $stage = null;
         }
         /* Construction carries both, because the officer chooses the
@@ -97,7 +103,7 @@ class InspectionController extends Controller
                 /* Construction and wastewater each carry two, because the
            officer chooses which one applies on the form and reloading
            would discard whatever had already been answered. */
-        $templates = match ($code) {
+        $templates = $hygieneKinds ? self::hygieneTemplates($code) : match ($code) {
             'construction' => [
                 'Substructure'   => ChecklistTemplate::current($code, 'substructure'),
                 'Superstructure' => ChecklistTemplate::current($code, 'superstructure'),
@@ -162,16 +168,18 @@ class InspectionController extends Controller
         $type  = InspectionTypeController::resolve($code);
         $stage = request()->input('stage');
 
-    if (! in_array($code, ['construction', 'desk_review', 'waste_water'], true)) {
+        $hygieneKinds = self::hygieneKinds($code);
+
+    if (! in_array($code, ['construction', 'desk_review', 'waste_water'], true) && ! $hygieneKinds) {
             $stage = null;
         }
 
-        
+
 
         /* A follow-up offers both stages: the works may have moved from
            substructure to superstructure since the last visit, which is
            often why the officer has returned. */
-        $templates = match ($code) {
+        $templates = $hygieneKinds ? self::hygieneTemplates($code) : match ($code) {
             'construction' => [
                 'Substructure'   => ChecklistTemplate::current($code, 'substructure'),
                 'Superstructure' => ChecklistTemplate::current($code, 'superstructure'),
@@ -326,6 +334,19 @@ class InspectionController extends Controller
                 in_array($stage, ['stp', 'septic_tank'], true),
                 422,
                 'Choose whether the system is a sewage treatment plant or a septic tank.'
+            );
+        }
+        /* A hygiene chapter that covers several kinds of premises serves
+           a checklist for each, and the kind is chosen on the form. A
+           chapter covering one kind leaves the stage null and is served
+           by its single checklist. */
+        if ($hygieneKinds = self::hygieneKinds($code)) {
+            $stage = $request->input('stage');
+
+            abort_unless(
+                in_array((string) $stage, $hygieneKinds, true),
+                422,
+                'Choose the kind of premises being inspected.'
             );
         }
 
@@ -851,6 +872,41 @@ class InspectionController extends Controller
     }
 
     /* ==============================================================
+       Hygiene chapters
+       ==============================================================
+
+       A chapter of the City of Kigali hygiene instructions is one
+       inspection type, and the kinds of premises it covers each carry
+       their own checklist in the stage column - a restaurant is not
+       judged by the questions asked of a prison.
+
+       Read from config rather than listed here, so that adding a chapter
+       or a kind is an entry in config/hygiene.php and a seeder, with no
+       change to this controller. */
+
+    /** The kinds of premises a hygiene chapter covers, or none. */
+    private static function hygieneKinds(string $code): array
+    {
+        return array_keys(config('hygiene.chapters.' . $code . '.kinds', []));
+    }
+
+    /** One published checklist per kind, keyed by the kind. */
+    private static function hygieneTemplates(string $code): array
+    {
+        return collect(self::hygieneKinds($code))
+            ->mapWithKeys(fn ($kind) => [$kind => ChecklistTemplate::current($code, $kind)])
+            ->all();
+    }
+
+    /** Every hygiene kind in every chapter, for validation. */
+    private static function allHygieneKinds(): array
+    {
+        return collect(config('hygiene.chapters', []))
+            ->flatMap(fn ($chapter) => array_keys($chapter['kinds'] ?? []))
+            ->all();
+    }
+
+    /* ==============================================================
        Validation
        ============================================================== */
     private function validated(Request $request, string $code): array
@@ -858,10 +914,14 @@ class InspectionController extends Controller
         return $request->validate([
             'name'            => ['required', 'string', 'max:200'],
             'inspection_date' => ['required', 'date', 'before_or_equal:today'],
-            /* Construction has two stages, desk review seven kinds.
-               Both live in the same column. */
-            'stage' => ['nullable', 'in:substructure,superstructure,'
-                . implode(',', array_keys(config('construction.desk_review_kinds', [])))],
+            /* Construction has two stages, desk review seven kinds, and
+               a hygiene chapter one per kind of premises it covers. They
+               all live in the same column. */
+            'stage' => ['nullable', 'in:' . implode(',', array_merge(
+                ['substructure', 'superstructure'],
+                array_keys(config('construction.desk_review_kinds', [])),
+                self::allHygieneKinds(),
+            ))],
             'owner'           => ['required', 'string', 'max:160'],
             'telephone'       => ['required', 'string', 'max:40'],
             /* Optional. Many premises have no address to give - a small
