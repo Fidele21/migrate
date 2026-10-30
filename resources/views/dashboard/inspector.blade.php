@@ -110,10 +110,31 @@
 
     <div class="fb-group">
       <label for="type">Inspection type</label>
+      {{-- Every activity that stands on its own, then each grouped one
+           under its own heading. Hygiene Inspection is the six chapters
+           of the hygiene instructions and wastewater management: all of
+           them together at the top of the group, because "my hygiene
+           work" is the question an officer asks far more often than any
+           one chapter, and each on its own under that. See
+           ActivityFilter. --}}
       <select name="type" id="type">
         <option value="">Any type</option>
-        @foreach($types as $code => $name)
+
+        @foreach($plainTypes as $code => $name)
           <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $name }}</option>
+        @endforeach
+
+        @foreach($typeGroups as $token => $group)
+          <optgroup label="{{ $group['label'] }}">
+            <option value="{{ $token }}" @selected($filters['type'] === $token)>
+              All {{ strtolower($group['label']) }}s
+            </option>
+            @foreach(\App\Services\ActivityFilter::members($token) as $code => $name)
+              @if(isset($types[$code]))
+                <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $name }}</option>
+              @endif
+            @endforeach
+          </optgroup>
         @endforeach
       </select>
     </div>

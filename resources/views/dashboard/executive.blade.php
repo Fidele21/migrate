@@ -97,10 +97,24 @@
          href="{{ $withFilter(['type' => null, 'corridor' => null]) }}"
          title="Every activity">All</a>
 
-      @foreach($liveTypes as $code => $name)
+      {{-- Every activity that stands on its own. --}}
+      @foreach($plainTypes as $code => $name)
         <a class="{{ $filters['type'] === $code && ! ($filters['corridor'] ?? null) ? 'on' : '' }}"
            href="{{ $withFilter(['type' => $code, 'corridor' => null]) }}"
            title="{{ $name }}">{{ $typeShorts[$code] ?? $name }}</a>
+      @endforeach
+
+      {{-- And one entry per grouped activity. Hygiene Inspection holds
+           every hygiene activity - the six chapters of the hygiene
+           instructions and wastewater management - and seven buttons
+           for them here would crowd out the four choices that were
+           already on this row. So the group gets one button standing
+           for all of them, and its members are offered on their own
+           row underneath once it is the one in use. --}}
+      @foreach($typeGroups as $token => $group)
+        <a class="{{ $activeGroup === $token && ! ($filters['corridor'] ?? null) ? 'on' : '' }}"
+           href="{{ $withFilter(['type' => $token, 'corridor' => null]) }}"
+           title="{{ $group['blurb'] ?? $group['label'] }}">{{ $group['short'] }}</a>
       @endforeach
 
       {{-- Not a type of its own - a construction inspection the
@@ -241,6 +255,32 @@
       <noscript><button type="submit" class="btn btn-secondary btn-sm">Apply</button></noscript>
     </div>
   </form>
+
+  {{-- The members of whichever grouped activity is in use.
+
+       Drawn only then, so the row costs nothing on the way in: a
+       reader who has not asked about hygiene is not shown seven
+       activities of it. "All" is the group itself, which is the state
+       the row appears in - so the way back out of one member is on
+       the same row as the way into the next, and neither needs the
+       whole filter cleared. --}}
+  @if($activeGroup)
+    @php $members = \App\Services\ActivityFilter::members($activeGroup); @endphp
+
+    <nav class="of-sub" aria-label="{{ $typeGroups[$activeGroup]['label'] }}">
+      <span class="of-sub-lbl">{{ $typeGroups[$activeGroup]['label'] }}</span>
+
+      <a class="{{ $filters['type'] === $activeGroup ? 'on' : '' }}"
+         href="{{ $withFilter(['type' => $activeGroup, 'corridor' => null]) }}"
+         title="{{ $typeGroups[$activeGroup]['blurb'] ?? 'All of them together' }}">All</a>
+
+      @foreach($members as $code => $name)
+        <a class="{{ $filters['type'] === $code ? 'on' : '' }}"
+           href="{{ $withFilter(['type' => $code, 'corridor' => null]) }}"
+           title="{{ $liveTypes[$code] ?? $name }}">{{ $name }}</a>
+      @endforeach
+    </nav>
+  @endif
 </div>
 
 <div class="ops-grid">
@@ -2211,6 +2251,27 @@
      looked for - the two halves of the line answer different
      questions. */
   .of-div{width:1px;height:16px;background:var(--esri-line);flex-shrink:0}
+
+  /* The chapters of a grouped activity, on a second line under the
+     first and only while that group is the one in use. Lighter than
+     the row above it - it narrows a choice already made rather than
+     making one - and it scrolls for the same reason the row above
+     does: a group of this many will not fit on a narrow screen. */
+  .of-sub{display:flex;align-items:center;gap:0;min-width:0;
+          margin:3px 0 1px;padding-top:3px;border-top:1px solid var(--esri-line);
+          overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+  .of-sub::-webkit-scrollbar{display:none}
+  .of-sub-lbl{font-family:var(--f-head);font-size:10px;font-weight:700;
+              letter-spacing:.6px;text-transform:uppercase;color:var(--esri-sub,#6b7a6b);
+              white-space:nowrap;flex-shrink:0;padding-right:8px}
+  .of-sub a{position:relative;flex-shrink:0;white-space:nowrap;text-decoration:none;
+            font-family:var(--f-head);font-size:11px;font-weight:600;
+            color:var(--esri-text);background:transparent;
+            border:1px solid transparent;padding:2px 8px;line-height:1.15;
+            transition:background .15s,color .15s,border-color .15s}
+  .of-sub a:hover{background:#eaf3e6;color:var(--esri-greenDark);
+                  border-color:var(--esri-green)}
+  .of-sub a.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
 
   .of-sel{font-family:var(--f-head);font-size:11.5px;font-weight:600;color:var(--esri-text);
           background:var(--esri-page);border:1px solid var(--esri-line);

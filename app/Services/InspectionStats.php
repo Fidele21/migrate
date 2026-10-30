@@ -118,9 +118,16 @@ class InspectionStats
             'sector'   => 'entities.sector',
             'cell'     => 'entities.cell',
         ] as $key => $column) {
-            if (! empty($f[$key])) {
-                $q->where($column, $f[$key]);
+            if (empty($f[$key])) {
+                continue;
             }
+
+            /* A list, where the Activity filter's grouped entry stands
+               for several types at once - Hygiene Inspection is all six
+               chapters of the hygiene instructions. See ActivityFilter. */
+            is_array($f[$key])
+                ? $q->whereIn($column, $f[$key])
+                : $q->where($column, $f[$key]);
         }
 
         /* Not a type of its own — a construction inspection the officer

@@ -8,6 +8,7 @@ use App\Models\Document;
 use App\Models\Fine;
 use App\Models\Inspection;
 use App\Models\User;
+use App\Services\ActivityFilter;
 use App\Services\InspectionStats;
 use App\Services\MyWork;
 use App\Support\ComplianceBand;
@@ -115,6 +116,17 @@ class DashboardController extends Controller
             'to'       => $request->query('to'),
         ]);
 
+        /* Inspection type offers the hygiene activities under one
+           grouped entry as well as singly - seven of a short list
+           belonging to one group reads as seven unrelated choices. The
+           group's token is not a type_code, so the query filters on the
+           activities it stands for while the select keeps the token
+           selected. Every other type filters on itself, as before. See
+           ActivityFilter. */
+        $scopedType = ActivityFilter::isGroup($filters['type'] ?? null)
+            ? ActivityFilter::expand($filters['type'])
+            : ($filters['type'] ?? null);
+
         /* The work this officer was on, not the work their account typed
            in - the same rule the tiles and My Box use. See
            Inspection::scopeConductedBy. */
@@ -124,7 +136,9 @@ class DashboardController extends Controller
             ->when($filters['district'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('district', $v)))
             ->when($filters['sector'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('sector', $v)))
             ->when($filters['cell'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('cell', $v)))
-            ->when($filters['type'] ?? null, fn ($q, $v) => $q->where('type_code', $v))
+            ->when($scopedType, fn ($q, $v) => is_array($v)
+                ? $q->whereIn('type_code', $v)
+                : $q->where('type_code', $v))
             ->when($filters['upi'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('upi', 'like', "%{$v}%")))
             ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('inspection_date', '>=', $v))
             ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('inspection_date', '<=', $v));
@@ -231,6 +245,11 @@ class DashboardController extends Controller
             'active'   => collect($filters)->except($user->isCityWide() ? [] : ['district'])->filter()->count(),
             'cityWide' => $user->isCityWide(),
             'types'    => $liveTypes,
+
+            /* Every hygiene activity, offered together and singly
+               under one heading in the type filter. See ActivityFilter. */
+            'typeGroups' => ActivityFilter::all(),
+            'plainTypes' => ActivityFilter::ungrouped($liveTypes),
         ]);
     }
 
@@ -434,7 +453,21 @@ class DashboardController extends Controller
                that would not draw it. */
             'periodLabel'   => $periodLabel,
             'liveTypes'     => $liveTypes,
-            'typeName'      => $corridor ? 'Main Corridor' : ($type ? $liveTypes[$type] : null),
+
+            /* The Activity row offers every hygiene activity under one
+               grouped entry, and each of them beside it once that entry
+               is the one in use. See ActivityFilter. */
+            'typeGroups'    => ActivityFilter::all(),
+            'plainTypes'    => ActivityFilter::ungrouped($liveTypes),
+            'activeGroup'   => ActivityFilter::isGroup($type)
+                                   ? $type
+                                   : ActivityFilter::groupOf($type),
+
+            /* A grouped token is not a type_code, so it is named from
+               the group rather than looked up among the types. */
+            'typeName'      => $corridor
+                                   ? 'Main Corridor'
+                                   : ($type ? ($liveTypes[$type] ?? ActivityFilter::label($type)) : null),
 
             /* The slice of the mix the page is standing on, named for
                the chip that drops it again. */
@@ -573,14 +606,29 @@ class DashboardController extends Controller
            rather than reporting an empty city. */
         $liveTypes = $this->liveTypes();
         $type      = $request->query('type');
-        $type      = $type && isset($liveTypes[$type]) ? $type : null;
+
+        /* The Activity filter carries one grouped entry - Hygiene
+           Inspection, standing for every hygiene activity at once: the
+           six chapters of the instructions and wastewater management.
+           A group token is not a type_code, so what the query filters
+           on is the list of codes it expands to, while the token itself
+           stays in the URL and decides which button is lit. Every other
+           activity is a plain type and filters on itself, exactly as
+           before. */
+        if (ActivityFilter::isGroup($type)) {
+            $scopedType = ActivityFilter::expand($type);
+        } elseif ($type && isset($liveTypes[$type])) {
+            $scopedType = $type;
+        } else {
+            $type = $scopedType = null;
+        }
 
         /* Main Corridor is not a type of its own — see the note on
            InspectionStats::base(). Choosing it from the Activity filter
            narrows to construction regardless of what "type" carried. */
         $corridor = $request->boolean('corridor');
         if ($corridor) {
-            $type = 'construction';
+            $type = $scopedType = 'construction';
         }
 
         /* One slice of the compliance mix, chosen by clicking it. A
@@ -589,8 +637,10 @@ class DashboardController extends Controller
         $band = $request->query('band');
         $band = $band && isset(InspectionStats::BANDS[$band]) ? $band : null;
 
+        /* The query's own scope carries the expanded list; the display
+           filters the view builds its links from carry the token. */
         $filters = array_filter([
-            'type'     => $type,
+            'type'     => $scopedType,
             'corridor' => $corridor ? 1 : null,
             'band'     => $band,
             'district' => $district,
