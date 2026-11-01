@@ -31,6 +31,10 @@ class UserSeeder extends Seeder
             ['Secretary',             'secretary@kigalicity.gov.rw',           null,         'Secretary'],
             ['Recovery Officer',      'recovery@kigalicity.gov.rw',            null,         'Recovery Officer'],
             ['System Administrator',  'admin@kigalicity.gov.rw',               null,         'Administrator'],
+            /* The same account management over one district - district
+               bound, as the role requires, so there is something to
+               sign in as and see the narrowing actually applied. */
+            ['Admin Gasabo',          'admin.gasabo@kigalicity.gov.rw',        'GASABO',     'District Administrator'],
         ];
 
         foreach ($people as [$name, $email, $districtCode, $role]) {

@@ -43,6 +43,8 @@ use Spatie\Permission\PermissionRegistrar;
  *     Officer                    Inspector, bound to one sector
  *   Administrator               accounts and system configuration only,
  *                                and can never sign or verify a document
+ *   District Administrator     the same account management, over the
+ *                                accounts of one district alone
  *
  * Senior roles retain the operational permissions of the roles below
  * them - a Chief Inspector may still record an inspection - but the
@@ -247,6 +249,27 @@ class RolePermissionSeeder extends Seeder
                 'user.manage', 'district.manage',
                 'inspection.view.all', 'entity.search',
                 'audit.view.all', 'checklist.view', 'checklist.publish',
+                'export.excel', 'export.pdf',
+            ],
+
+            /* The Administrator's account management, narrowed to one
+               district - the same user.manage, reaching only the
+               accounts whose district_id matches this one's, which is
+               how every other district-bound role here narrows too.
+               Three of the Administrator's permissions are deliberately
+               not repeated: district.manage and checklist.publish
+               configure the platform for the whole city, which is not a
+               district's to decide, and the city-wide view permissions
+               give way to their district counterparts. What stops this
+               role reaching past its own district is not the list -
+               user.manage cannot express an area - it is
+               UserController, which scopes every account it reads and
+               refuses to assign any role that is not bound to one
+               district. See User::administersOwnDistrictOnly(). */
+            'District Administrator' => [
+                'user.manage',
+                'inspection.view.district', 'entity.search',
+                'audit.view.district', 'checklist.view',
                 'export.excel', 'export.pdf',
             ],
         ];

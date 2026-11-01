@@ -17,10 +17,20 @@ use Spatie\Permission\Models\Role;
 /**
  * User administration.
  *
- * Restricted to holders of the user.manage permission, which only the
- * Administrator role carries. Note that an Administrator can create
- * accounts but can never sign a document - the two capabilities are
- * deliberately separated.
+ * Restricted to holders of the user.manage permission, which the
+ * Administrator and District Administrator roles carry. Note that
+ * either can create accounts but neither can ever sign a document -
+ * the two capabilities are deliberately separated.
+ *
+ * Those two roles differ only in reach, and the difference is enforced
+ * here rather than by the permission: user.manage names a capability
+ * and cannot express an area, so a District Administrator is narrowed
+ * by this controller alone. Every method that reads or changes an
+ * account goes through scopedQuery() or guardScope(), and both forms
+ * are offered only their own district and only the roles in
+ * ASSIGNABLE_BY_DISTRICT. None of it is left to the form: a
+ * district-bound administrator who posts another district's id, or a
+ * role that would reach past their district, is refused on the server.
  */
 class UserController extends Controller
 {
@@ -28,6 +38,29 @@ class UserController extends Controller
     private const DISTRICT_BOUND = [
         'Inspector', 'Director of Inspection', 'DEA',
         'District Revenue Officer', 'Sector Revenue Officer', 'Hygiene and Sanitation Officer',
+        'District Administrator',
+    ];
+
+    /**
+     * What a District Administrator may hand out.
+     *
+     * Every role here is bound to one district, so an account created
+     * by a district-bound administrator can only ever act inside the
+     * district it was pinned to. That is why this is a list rather than
+     * "anything but Administrator": Secretary, Recovery Officer and
+     * Assistant Recovery Officer are not bound to a district at all,
+     * and granting one would be a way to mint an account acting across
+     * the whole city - an escape from the very scope the role exists to
+     * impose.
+     *
+     * District Administrator is itself absent, so the role cannot
+     * reproduce. A second one for a district is the city
+     * Administrator's to create.
+     */
+    private const ASSIGNABLE_BY_DISTRICT = [
+        'Inspector', 'Director of Inspection', 'DEA',
+        'District Revenue Officer', 'Sector Revenue Officer',
+        'Hygiene and Sanitation Officer',
     ];
 
     /** Roles that operate across all districts. */
@@ -50,7 +83,16 @@ class UserController extends Controller
             'q'           => trim((string) $request->query('q', '')),
         ];
 
-        $query = User::with(['district', 'roles'])->orderBy('name');
+        $query = $this->scopedQuery()->with(['district', 'roles'])->orderBy('name');
+
+        /* A district filter means nothing to an administrator who has
+           only one district, and honouring it would be the one way to
+           ask this page for somebody else's. Pinned to their own
+           instead, so the bar reports where they are rather than
+           offering a choice scopedQuery() would refuse underneath. */
+        if (auth()->user()->administersOwnDistrictOnly()) {
+            $filters['district_id'] = (string) auth()->user()->district_id;
+        }
 
         if ($filters['role']) {
             $query->whereHas('roles', fn ($r) => $r->where('name', $filters['role']));
@@ -79,22 +121,31 @@ class UserController extends Controller
         }
 
         return view('users.index', [
-            'users'     => $query->get(),
-            'filters'   => $filters,
-            'active'    => collect($filters)->filter()->count(),
-            'roles'     => Role::orderBy('name')->pluck('name'),
-            'districts' => District::orderBy('name')->get(),
+            'users'       => $query->get(),
+            'filters'     => $filters,
+            'active'      => collect($filters)->filter()->count(),
+            'roles'       => $this->filterableRoles(),
+            'districts'   => $this->visibleDistricts(),
+            /* Set only for a district-bound administrator, where it
+               names whose accounts these are and stands in for a
+               district filter that cannot move. */
+            'ownDistrict' => auth()->user()->administersOwnDistrictOnly()
+                                 ? auth()->user()->district
+                                 : null,
         ]);
     }
 
     public function create()
     {
         return view('users.create', [
-            'roles'          => Role::orderBy('name')->pluck('name'),
-            'districts'      => District::orderBy('name')->get(),
+            'roles'          => $this->assignableRoles(),
+            'districts'      => $this->visibleDistricts(),
             'districtBound'  => self::DISTRICT_BOUND,
             'cityWide'       => self::CITY_WIDE,
             'sectorBound'    => self::SECTOR_BOUND,
+            'ownDistrict'    => auth()->user()->administersOwnDistrictOnly()
+                                    ? auth()->user()->district
+                                    : null,
         ]);
     }
 
@@ -103,7 +154,7 @@ class UserController extends Controller
         $data = $request->validate([
             'name'            => ['required', 'string', 'max:120'],
             'email'           => ['required', 'email', 'max:180', 'unique:users,email'],
-            'role'            => ['required', Rule::in(Role::pluck('name')->all())],
+            'role'            => ['required', Rule::in($this->assignableRoles())],
             'district_id'     => ['nullable', 'exists:districts,id'],
             'sector'          => ['nullable', 'string', 'max:100'],
             'employee_number' => ['nullable', 'string', 'max:40'],
@@ -142,13 +193,18 @@ class UserController extends Controller
 
     public function edit(User $user)
     {
+        $this->guardScope($user);
+
         return view('users.edit', [
             'user'          => $user->load('roles'),
-            'roles'         => Role::orderBy('name')->pluck('name'),
-            'districts'     => District::orderBy('name')->get(),
+            'roles'         => $this->assignableRoles($user),
+            'districts'     => $this->visibleDistricts(),
             'districtBound' => self::DISTRICT_BOUND,
             'cityWide'      => self::CITY_WIDE,
             'sectorBound'   => self::SECTOR_BOUND,
+            'ownDistrict'   => auth()->user()->administersOwnDistrictOnly()
+                                   ? auth()->user()->district
+                                   : null,
         ]);
     }
 
@@ -161,10 +217,12 @@ class UserController extends Controller
      */
     public function update(Request $request, User $user)
     {
+        $this->guardScope($user);
+
         $data = $request->validate([
             'name'            => ['required', 'string', 'max:120'],
             'email'           => ['required', 'email', 'max:180', Rule::unique('users', 'email')->ignore($user->id)],
-            'role'            => ['required', Rule::in(Role::pluck('name')->all())],
+            'role'            => ['required', Rule::in($this->assignableRoles($user))],
             'district_id'     => ['nullable', 'exists:districts,id'],
             'sector'          => ['nullable', 'string', 'max:100'],
             'employee_number' => ['nullable', 'string', 'max:40'],
@@ -200,6 +258,148 @@ class UserController extends Controller
             ->with('status', "{$user->name}'s account has been updated.");
     }
 
+    /* ==============================================================
+       Scope - what this administrator may see and touch
+
+       Five questions, asked once each. An Administrator gets the whole
+       city from all of them, which is what makes them a safe default:
+       adding a method here cannot narrow the city role by accident,
+       only the district-bound one.
+       ============================================================== */
+
+    /**
+     * Every account this administrator may act on at all.
+     *
+     * The single gate on reading accounts. Returning a query rather
+     * than a collection matters: index() filters and searches on top of
+     * it, so the narrowing is inside the SQL and cannot be filtered
+     * back open by a query string.
+     */
+    private function scopedQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        $own = $this->ownDistrictId();
+
+        return $own === null
+            ? User::query()
+            : User::query()->where('district_id', $own);
+    }
+
+    /**
+     * The one district this administrator is confined to, or null for
+     * a city Administrator who is confined to none.
+     *
+     * The single place the confinement is read, so the refusal below
+     * cannot be forgotten at one call site: a district-bound
+     * administrator with no district is a contradiction - District
+     * Administrator is in DISTRICT_BOUND, which makes the field
+     * required at creation - so it can only arrive as damaged data.
+     * Refused outright rather than treated as "no district", because
+     * where('district_id', null) is whereNull in Eloquent and would
+     * quietly hand over every city-wide account instead, the
+     * Administrators among them.
+     */
+    private function ownDistrictId(): ?int
+    {
+        $actor = auth()->user();
+
+        if (! $actor->administersOwnDistrictOnly()) {
+            return null;
+        }
+
+        abort_if($actor->district_id === null, 403,
+            'Your account is not assigned to a district, so it cannot manage one. Ask an Administrator to set it.');
+
+        return $actor->district_id;
+    }
+
+    /**
+     * Refuse an account this administrator has no business touching.
+     *
+     * The counterpart to scopedQuery() for the methods that arrive with
+     * a User already resolved by route binding - edit, update, toggle
+     * and resetPassword - where the model is found before any scope has
+     * been consulted.
+     */
+    private function guardScope(User $target): void
+    {
+        $own = $this->ownDistrictId();
+
+        if ($own === null) {
+            return;
+        }
+
+        abort_unless($target->district_id === $own, 403,
+            'That account belongs to another district.');
+
+        /* A peer in the same district passes the test above, which
+           would leave one District Administrator able to reset
+           another's password and sign in as them, or - because
+           ASSIGNABLE_BY_DISTRICT has no administrative role in it -
+           demote them on the next save of the edit form. Neither is a
+           district's business to do to its own oversight, so an
+           account that administers accounts is handled by the city
+           Administrator alone. Their own account still passes, so
+           correcting their own name or telephone is unaffected. */
+        abort_if($target->id !== auth()->id() && $target->can('user.manage'), 403,
+            'An administrator account can only be changed by a city Administrator.');
+    }
+
+    /**
+     * The roles this administrator may assign.
+     *
+     * $subject is the account being edited, if there is one. It is
+     * needed because a role the administrator may not hand out can
+     * still be a role the account already holds, and leaving it out of
+     * the list would make the edit form's select silently demote
+     * whoever it was opened on. Only reachable for an account that
+     * passed guardScope(), so this widens the list by exactly the role
+     * already in front of them and nothing else.
+     */
+    private function assignableRoles(?User $subject = null): array
+    {
+        if (! auth()->user()->administersOwnDistrictOnly()) {
+            return Role::orderBy('name')->pluck('name')->all();
+        }
+
+        $roles = self::ASSIGNABLE_BY_DISTRICT;
+
+        if ($subject && ($held = $subject->roles->pluck('name')->first())) {
+            $roles = array_unique(array_merge($roles, [$held]));
+        }
+
+        sort($roles);
+
+        return $roles;
+    }
+
+    /** The districts this administrator may put an account into. */
+    private function visibleDistricts()
+    {
+        $own = $this->ownDistrictId();
+
+        return $own === null
+            ? District::orderBy('name')->get()
+            : District::where('id', $own)->get();
+    }
+
+    /**
+     * The roles worth offering in the accounts list's own filter.
+     *
+     * Narrowed to what can actually appear in one district, so the
+     * filter never offers a role - Administrator, a Mayor - that would
+     * return an empty list by definition. DISTRICT_BOUND rather than
+     * ASSIGNABLE_BY_DISTRICT, because a district may well contain the
+     * District Administrator reading the page.
+     */
+    private function filterableRoles()
+    {
+        if (! auth()->user()->administersOwnDistrictOnly()) {
+            return Role::orderBy('name')->pluck('name');
+        }
+
+        return Role::whereIn('name', self::DISTRICT_BOUND)->orderBy('name')->pluck('name');
+    }
+
     /**
      * Keep role and district consistent, rather than trusting the form.
      *
@@ -207,6 +407,19 @@ class UserController extends Controller
      */
     private function applyScopeRules(array $data): array
     {
+        $actor = auth()->user();
+
+        /* The district is not a district-bound administrator's to
+           choose, so it is overwritten rather than validated: whatever
+           the form posted, the account lands in the administrator's own
+           district. Done before the checks below so a role requiring a
+           district still sees one, and safe against the city-wide
+           branch because ASSIGNABLE_BY_DISTRICT and CITY_WIDE share no
+           role - the overwrite can never be undone by it. */
+        if ($actor->administersOwnDistrictOnly()) {
+            $data['district_id'] = $actor->district_id;
+        }
+
         if (in_array($data['role'], self::DISTRICT_BOUND, true) && empty($data['district_id'])) {
             throw ValidationException::withMessages([
                 'district_id' => "A {$data['role']} must be assigned to exactly one district.",
@@ -242,6 +455,8 @@ class UserController extends Controller
     /** Deactivate rather than delete. Accounts appear in the audit trail. */
     public function toggle(User $user)
     {
+        $this->guardScope($user);
+
         if ($user->id === auth()->id()) {
             return back()->withErrors(['user' => 'You cannot deactivate your own account.']);
         }
@@ -262,6 +477,8 @@ class UserController extends Controller
     public function resetPassword(User $user)
     {
         abort_unless(auth()->user()->can('user.manage'), 403);
+
+        $this->guardScope($user);
 
         abort_if($user->id === auth()->id(), 422,
             'Change your own password from My Account rather than resetting it here.');

@@ -5,10 +5,16 @@
 
 <div class="page-head">
   <div>
-    <div class="crumb">Administrator</div>
+    <div class="crumb">{{ $role }}</div>
     <h2>Good day, {{ Str::before(auth()->user()->name, ' ') }}</h2>
-    <p>Accounts, roles and the state of the platform. This role manages access and never
-       records inspections or signs documents.</p>
+    @if($role === 'District Administrator')
+      <p>Accounts and roles for {{ auth()->user()->district?->name }}, and the state of the
+         platform. This role manages access within its own district and never records
+         inspections or signs documents.</p>
+    @else
+      <p>Accounts, roles and the state of the platform. This role manages access and never
+         records inspections or signs documents.</p>
+    @endif
   </div>
   <div class="head-actions">
     <a href="{{ route('users.create') }}" class="btn btn-success">New Account</a>

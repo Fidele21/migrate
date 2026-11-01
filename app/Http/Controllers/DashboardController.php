@@ -64,7 +64,14 @@ class DashboardController extends Controller
                on its own, not what it can see - see
                User::needsPaymentConfirmation(). */
             'Assistant Recovery Officer' => $this->recovery($user, $role),
-            'Administrator'    => $this->administrator($user),
+            /* Both account-management roles read the same screen;
+               administrator() narrows it to one district for the
+               district-bound one. Named here rather than left to fall
+               through default, which would hand an administrator an
+               Inspector's work plan - a page for a role that holds no
+               inspection permission at all. */
+            'Administrator',
+            'District Administrator' => $this->administrator($user),
             // One overview for everyone who oversees rather than
             // inspects - the Mayors and the DEA, and now the three
             // inspection ranks above field work too. The same screen
@@ -1136,7 +1143,17 @@ class DashboardController extends Controller
        ============================================================== */
     private function administrator(User $user)
     {
-        $users = User::with('roles', 'district')->get();
+        /* A District Administrator reads the same screen over its own
+           district alone - the same narrowing UserController applies to
+           the account list this page links into. Without it the figures
+           here would count accounts the list itself refuses to show,
+           and every tile would open a page whose total disagreed with
+           the one that sent them there. */
+        $ownDistrictOnly = $user->administersOwnDistrictOnly();
+
+        $users = User::with('roles', 'district')
+            ->when($ownDistrictOnly, fn ($q) => $q->where('district_id', $user->district_id))
+            ->get();
 
         /* Every figure and row on this page opens the account list
            already narrowed to it, so "14 Inspectors" is something an
@@ -1144,7 +1161,7 @@ class DashboardController extends Controller
         $link = fn (array $extra) => route('users.index', $extra);
 
         return view('dashboard.admin', [
-            'role'  => 'Administrator',
+            'role'  => $ownDistrictOnly ? 'District Administrator' : 'Administrator',
             'users' => $users,
             'summary' => [
                 'total'    => $users->count(),

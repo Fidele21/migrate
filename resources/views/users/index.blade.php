@@ -75,7 +75,10 @@
   <div class="fb-id">
     <span class="fb-crumb">Administration</span>
     <span class="fb-name">Accounts</span>
-    <span class="fb-scope">{{ $users->count() }} {{ Str::plural('account', $users->count()) }} in this selection</span>
+    <span class="fb-scope">
+      {{ $users->count() }} {{ Str::plural('account', $users->count()) }} in this selection
+      @if($ownDistrict ?? null) &middot; {{ $ownDistrict->name }} only @endif
+    </span>
   </div>
 
   <div class="fb-fields">
@@ -89,16 +92,22 @@
       </select>
     </div>
 
-    <div class="fb-group">
-      <label for="district_id">District</label>
-      <select name="district_id" id="district_id">
-        <option value="">Any district</option>
-        <option value="none" @selected(($filters['district_id'] ?? '') === 'none')>City-wide</option>
-        @foreach($districts as $d)
-          <option value="{{ $d->id }}" @selected((string) ($filters['district_id'] ?? '') === (string) $d->id)>{{ $d->name }}</option>
-        @endforeach
-      </select>
-    </div>
+    {{-- A district-bound administrator has one district and the
+         controller pins the filter to it, so a select here would be a
+         control that cannot move. The district is named in the scope
+         line above instead. --}}
+    @unless($ownDistrict ?? null)
+      <div class="fb-group">
+        <label for="district_id">District</label>
+        <select name="district_id" id="district_id">
+          <option value="">Any district</option>
+          <option value="none" @selected(($filters['district_id'] ?? '') === 'none')>City-wide</option>
+          @foreach($districts as $d)
+            <option value="{{ $d->id }}" @selected((string) ($filters['district_id'] ?? '') === (string) $d->id)>{{ $d->name }}</option>
+          @endforeach
+        </select>
+      </div>
+    @endunless
 
     <div class="fb-group">
       <label for="status">Status</label>
@@ -137,12 +146,21 @@
   <div class="stat g"><b>{{ $users->where('is_active', true)->count() }}</b><span>Active</span></div>
   <div class="stat r"><b>{{ $users->where('is_active', false)->count() }}</b><span>Deactivated</span></div>
   <div class="stat y"><b>{{ $users->where('must_change_password', true)->count() }}</b><span>Awaiting first sign-in</span></div>
-  <div class="stat t"><b>{{ $districts->count() }}</b><span>Districts</span></div>
+  @if($ownDistrict ?? null)
+    <div class="stat t"><b>{{ $ownDistrict->name }}</b><span>Your district</span></div>
+  @else
+    <div class="stat t"><b>{{ $districts->count() }}</b><span>Districts</span></div>
+  @endif
 </div>
 
 <section>
-  <h3>All accounts</h3>
-  <div class="desc">Deactivating preserves the account so it remains visible in the audit trail.</div>
+  <h3>{{ ($ownDistrict ?? null) ? $ownDistrict->name . ' accounts' : 'All accounts' }}</h3>
+  <div class="desc">Deactivating preserves the account so it remains visible in the audit trail.
+    @if($ownDistrict ?? null)
+      Accounts outside {{ $ownDistrict->name }}, and the city-wide ones, are not yours to manage
+      and are not listed.
+    @endif
+  </div>
   <div class="tbl-wrap">
     <table>
       <thead>
@@ -170,7 +188,21 @@
             <td style="font-size:12.5px;color:var(--muted)">
               {{ $u->last_login_at?->format('j M Y, H:i') ?? 'Never' }}
             </td>
+            @php
+              /* A District Administrator shares their district with any
+                 peer administrator, so the row passes the list's own
+                 scope - but UserController::guardScope() still refuses
+                 it, to keep one district administrator from resetting
+                 another's password or demoting them. Asked here too so
+                 the row offers nothing that would answer 403. */
+              $manageable = ! ($ownDistrict ?? null)
+                            || $u->id === auth()->id()
+                            || ! $u->can('user.manage');
+            @endphp
             <td class="num">
+              @unless($manageable)
+                <span style="color:var(--muted);font-size:11.5px">City Administrator only</span>
+              @else
               <a href="{{ route('users.edit', $u) }}" class="btn btn-ghost btn-sm">Edit</a>
               @if($u->id !== auth()->id())
                 <form method="post" action="{{ route('users.reset', $u) }}" style="display:inline"
@@ -187,6 +219,7 @@
               @else
                 <span style="color:var(--muted);font-size:11.5px">You</span>
               @endif
+              @endunless
             </td>
           </tr>
         @endforeach

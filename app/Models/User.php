@@ -105,6 +105,25 @@ class User extends Authenticatable
     }
 
     /**
+     * Carries user.manage, but only over the accounts of its own
+     * district - a District Administrator.
+     *
+     * A role check rather than a permission, the same shape as
+     * needsPaymentConfirmation() below: the two administrative roles
+     * share one user.manage and differ only in how far it reaches,
+     * which is held on the account as district_id. The narrowing that
+     * follows from it lives in UserController - the list it reads, the
+     * districts and roles its forms offer, and the guard on editing,
+     * resetting or deactivating an account. Asked here so that who is
+     * narrowed is answered in one place rather than by a role name
+     * spelled out at each of those call sites.
+     */
+    public function administersOwnDistrictOnly(): bool
+    {
+        return $this->hasRole('District Administrator');
+    }
+
+    /**
      * An Assistant Recovery Officer records a payment the same way a
      * Recovery Officer, District Revenue Officer or Sector Revenue
      * Officer does, but is not yet trusted to make it count on its
