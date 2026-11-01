@@ -14,6 +14,7 @@ use App\Services\MyWork;
 use App\Support\ComplianceBand;
 use App\Support\FiscalPeriod;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -515,6 +516,15 @@ class DashboardController extends Controller
                 'violations' => $dangerPetrol->values(),
             ] : null,
 
+            /* The petrol category's own panels, drawn under the
+               executive ones when the page has been narrowed to petrol
+               and nothing else - see petrolPanels(). Null for every
+               other activity and for the unnarrowed page, which is
+               what the view keys the whole section off. */
+            'petrolPanels' => $type === 'petrol'
+                                  ? $this->petrolPanels($filters, $petrol, $dangerPetrol)
+                                  : null,
+
             'danger' => [
                 'count' => $danger->count(),
                 'list'  => $danger->take(8)->values(),
@@ -571,6 +581,75 @@ class DashboardController extends Controller
 
             ],
         ]);
+    }
+
+    /**
+     * What the petrol category page shows, for the executive screen.
+     *
+     * Petrol is the one activity carrying findings no other has: a
+     * station can be sited somewhere it may never lawfully operate -
+     * a wetland, under a power line, too close to a school - and no
+     * operating score redeems that. The category page at
+     * /inspection/petrol has always answered it; this puts the same
+     * answers under the executive dashboard when petrol is the chosen
+     * activity, rather than leaving a reader to go and find a second
+     * screen.
+     *
+     * The figures are the category page's, read through the same
+     * InspectionStats methods on the same $filters, so the two screens
+     * agree. What differs is only the surround - the executive map and
+     * cards, not this page's own.
+     *
+     * $petrol and $dangerPetrol are passed in rather than resolved
+     * again: executive() has already asked for both, and petrol's
+     * latestPerPremises() is not a query worth running twice to save
+     * two arguments.
+     */
+    private function petrolPanels(array $filters, Collection $petrol, Collection $dangerPetrol): array
+    {
+        return [
+            /* What each station's visit actually decided, which for
+               petrol is not a score band: a station sited where one may
+               not operate is a permanent closure whatever it scored, and
+               that outcome is reachable no other way. tallyRows() is the
+               only counter that honours it - see ComplianceBand.
+
+               The map colours its dots from this same set and the mix
+               chart draws these same slices, so the three cannot
+               disagree about how many stations must close. */
+            'deliberation' => ComplianceBand::tallyRows(
+                $petrol,
+                fn ($r) => (float) $r->compliance,
+                fn ($r) => (bool) ($r->has_siting_violation ?? false)
+            ),
+
+            /* Worst first, as the category page orders it: the station
+               nearest to compliant is the one whose closure is hardest
+               to argue, so it reads last. */
+            'stations'  => $dangerPetrol->sortByDesc('compliance')->values(),
+            'breakdown' => $this->stats->petrolSitingBreakdown($petrol),
+
+            /* Why each one is flagged, keyed by inspection_id. The
+               list of stations facing closure has to say what is
+               wrong with each: "this station must close" without a
+               ground is not a finding anybody can act on, and it is
+               the first thing an owner will contest. */
+            'reasons'   => $this->stats->petrolSitingReasons($dangerPetrol),
+
+            /* Criteria, worst first and counted by premises - how many
+               stations failed each check, not how many times it was
+               failed. */
+            'criteria'  => collect($this->stats->criteriaByPremises($filters))
+                               ->sortByDesc('premises_failed')
+                               ->take(10)
+                               ->values(),
+
+            /* The one comparison that carries the argument: a station
+               can operate well and still be sited where it must close. */
+            'gap'       => $this->stats->sitingVsOperationsByPremises($filters, 'petrol'),
+
+            'sections'  => collect($this->stats->sectionsByPremises($filters))->take(8)->values(),
+        ];
     }
 
     /**

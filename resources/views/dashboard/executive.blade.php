@@ -300,7 +300,8 @@
       </div>
 
       <div class="stat has-open">
-        <b data-count="{{ $overview['entities'] }}">0</b><span>Premises</span>
+        <b data-count="{{ $overview['entities'] }}">0</b>
+        <span>{{ $petrolPanels ? 'Stations' : 'Premises' }}</span>
         <button type="button" class="chart-expand stat-open" data-chart="list-premises"
                 title="List every premises" aria-label="List every premises">
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -308,6 +309,24 @@
           </svg>
         </button>
       </div>
+
+      @if($petrolPanels)
+        <div class="stat r has-open">
+          <b data-count="{{ $petrolPanels['stations']->count() }}">0</b>
+          <span>For closure</span>
+          {{-- The stations behind the figure, with the ground each is
+               flagged on. The only place they are listed now - the
+               right-hand card carried a second copy of the same rows
+               with less room to say anything about them. --}}
+          <button type="button" class="chart-expand stat-open" data-chart="list-closures"
+                  title="List every station for permanent closure"
+                  aria-label="List every station for permanent closure">
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
+            </svg>
+          </button>
+        </div>
+      @endif
 
       <div class="stat g has-open">
         <b data-count="{{ $outcomes['compliant'] }}">0</b><span>Compliant</span>
@@ -356,7 +375,81 @@
            bar and no slice, and a reader finds it in the same place on
            every card. --}}
       <section class="card geo-card">
-        @if($district && count($sectors))
+        {{-- Narrowed to petrol, this slot answers the question only
+             petrol raises: on what grounds must a station close. The
+             location breakdown it otherwise holds is still reachable -
+             the map beside it is the same places - and the grounds for
+             closure are not reachable anywhere else on the screen. --}}
+        @if($petrolPanels)
+          <button type="button" class="chart-expand" data-chart="petrol-grounds"
+                  data-title="Grounds for closure, and the criteria most failed"
+                  title="Full view" aria-label="Full view">
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
+            </svg>
+          </button>
+          <h3>Why stations must close</h3>
+          {{-- The wrapper stands whether or not there is anything in
+               it: the full-view button finds its panel by this id, and
+               a button that silently did nothing on an empty scope
+               would be worse than no button at all. --}}
+          <div class="why-scroll" id="petrol-grounds">
+          @if(collect($petrolPanels['breakdown']['bars'])->sum('failed'))
+              @foreach($petrolPanels['breakdown']['bars'] as $bar)
+                <div class="why-row">
+                  <div class="why-label" title="{{ $bar['label'] }}">{{ $bar['label'] }}</div>
+                  <div class="why-track">
+                    <div class="why-fill" style="width:{{ $bar['pct'] }}%;background:{{ $bar['colour'] }}"></div>
+                  </div>
+                  <div class="why-val">
+                    <b>{{ $bar['failed'] }}</b><i>/{{ $bar['assessed'] }}</i>
+                  </div>
+                </div>
+              @endforeach
+
+              @if(array_sum($petrolPanels['breakdown']['combinations']))
+                <div class="why-combos">
+                  @foreach($petrolPanels['breakdown']['combinations'] as $n => $count)
+                    @if($count)
+                      <div class="combo">
+                        <b>{{ $count }}</b>
+                        <span>{{ $n }} {{ Str::plural('ground', $n) }}</span>
+                      </div>
+                    @endif
+                  @endforeach
+                </div>
+              @endif
+
+              {{-- Below the grounds for closure, the ordinary checks
+                   most stations fail - counted by station, so "nine
+                   stations lack an extinguisher" and not "nine
+                   answers said no". The column scrolls, so this costs
+                   the screen nothing. --}}
+              @if($petrolPanels['criteria']->count())
+                @php $worst = max(1, (int) $petrolPanels['criteria']->max('premises_failed')); @endphp
+                <h3 class="sub-h3">Criteria most failed</h3>
+                @foreach($petrolPanels['criteria'] as $c)
+                  @php $failed = (int) ($c->premises_failed ?? 0); @endphp
+                  <div class="why-row">
+                    <div class="why-label"
+                         title="{{ trim(($c->section_title ?? '') . ' — ' . ($c->label ?? ''), ' —') }}">
+                      {{ $c->label ?? '—' }}
+                    </div>
+                    <div class="why-track">
+                      <div class="why-fill" style="width:{{ round(100 * $failed / $worst) }}%;background:#E65100"></div>
+                    </div>
+                    <div class="why-val"><b>{{ $failed }}</b></div>
+                  </div>
+                @endforeach
+              @endif
+          @else
+            <div class="empty" style="padding:18px 8px">
+              <b>No siting failure</b>
+              <span>No station in scope failed a siting check.</span>
+            </div>
+          @endif
+          </div>
+        @elseif($district && count($sectors))
           <button type="button" class="chart-expand" data-chart="cSectors"
                   data-title="By sector — {{ $district }}"
                   title="Full view" aria-label="Full view">
@@ -646,21 +739,162 @@
       {{-- The mix had no full view of its own, which left it the one
            chart on the page a reader could not open - and the one
            standing in the narrowest card. --}}
-      <button type="button" class="chart-expand" data-chart="cMix"
-              data-title="Compliance mix" title="Full view" aria-label="Full view">
+      {{-- In petrol mode the frame takes the whole block - pie and
+           the readable legend beside it - rather than the canvas
+           alone, so the full view carries the numbers too. The chart
+           is registered under both ids for that reason; see
+           resizeOpenChart(). --}}
+      <button type="button" class="chart-expand"
+              data-chart="{{ $petrolPanels ? 'mix-full' : 'cMix' }}"
+              data-title="{{ $petrolPanels ? 'Deliberation status' : 'Compliance mix' }}"
+              title="Full view" aria-label="Full view">
         <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
           <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
         </svg>
       </button>
-      <h3>Compliance mix</h3>
-      <div class="chart-box donut-wrap">
-        <canvas id="cMix"></canvas>
-      </div>
+      {{-- Narrowed to petrol this is no longer a score mix: it is what
+           each visit decided, permanent closure included, which is a
+           score band's conclusion and not a score band. --}}
+      <h3>{{ $petrolPanels ? 'Deliberation status' : 'Compliance mix' }}</h3>
+
+      @if($petrolPanels)
+        @php $delibTotal = collect($petrolPanels['deliberation'])->sum('count'); @endphp
+
+        {{-- A proportional bar rather than a pie.
+             Four outcomes in a column this narrow gave a pie no radius
+             worth drawing once a legend stood beside it, and a canvas
+             fighting its own aspect ratio is what "does not fit"
+             looks like. A bar takes whatever width it is given, is
+             crisp at any size, scales into the full view without
+             being redrawn, and still answers the one question a
+             proportion chart is for - how much of the whole. --}}
+        <div class="mix-full" id="mix-full">
+          @if($delibTotal)
+            <div class="mix-bar" role="img"
+                 aria-label="Deliberation outcomes across {{ $delibTotal }} stations">
+              @foreach($petrolPanels['deliberation'] as $key => $band)
+                @if($band['count'])
+                  <span class="mb-seg" data-band="{{ $key }}"
+                        style="flex:{{ $band['count'] }};background:{{ $band['colour'] }}"
+                        title="{{ $band['label'] }} — {{ $band['count'] }} of {{ $delibTotal }}">
+                    <i>{{ $band['count'] }}</i>
+                  </span>
+                @endif
+              @endforeach
+            </div>
+          @endif
+
+          {{-- Every figure stated outright: a reader should not have to
+               hover anything to learn that nine stations must close,
+               and the colour key the map is read by should not be
+               behind a tooltip either. --}}
+          <div class="mix-key" id="mix-key">
+            @foreach($petrolPanels['deliberation'] as $key => $band)
+              <div class="mk-row{{ $band['count'] ? '' : ' mk-zero' }}" data-band="{{ $key }}"
+                   title="{{ $band['note'] }}">
+                <i class="mk-dot" style="background:{{ $band['colour'] }}"></i>
+                <span class="mk-label">{{ $band['label'] }}</span>
+                <b class="mk-n">{{ $band['count'] }}</b>
+                <span class="mk-pct">{{ $delibTotal ? round(100 * $band['count'] / $delibTotal) : 0 }}%</span>
+              </div>
+            @endforeach
+          </div>
+        </div>
+      @else
+        <div class="chart-box donut-wrap">
+          <canvas id="cMix"></canvas>
+        </div>
+      @endif
     </section>
 
+    {{-- Narrowed to petrol, this slot carries the two things the
+         closure decision rests on: how siting scores against
+         operations, and which stations are flagged. The six-month
+         trend is a figure about the whole scope, and a reader who has
+         come down to petrol is asking about particular stations. --}}
+    @if($petrolPanels)
+      <section class="card ops-trend petrol-right">
+        <button type="button" class="chart-expand" data-chart="petrol-closures"
+                data-title="Siting against operations, and the stations for closure"
+                title="Full view" aria-label="Full view">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
+          </svg>
+        </button>
+        <h3>Siting vs operations</h3>
+
+        @php
+          /* The scope these two drill through with, so the criteria
+             behind a figure are the same premises the figure counted.
+             The keys AnalysisController::filters() actually reads. */
+          $analysisQ = array_filter([
+              'district' => $filters['district'] ?? null,
+              'sector'   => $filters['sector'] ?? null,
+              'cell'     => $filters['cell'] ?? null,
+              'period'   => $filters['period'] ?? null,
+              'from'     => $filters['from'] ?? null,
+              'to'       => $filters['to'] ?? null,
+          ]);
+        @endphp
+
+        <div class="petrol-stack" id="petrol-closures">
+        {{-- Each half opens its own criteria, the way the petrol
+             category page's two gauges do - a figure a reader cannot
+             get behind is a figure they cannot act on. --}}
+        <div class="gap-pair">
+          <a class="gap-one"
+             href="{{ route('analysis.group', ['code' => 'petrol', 'group' => 'siting'] + $analysisQ) }}"
+             title="Siting &amp; Design — every criterion behind this figure">
+            <span>Siting <i class="gap-go">&rsaquo;</i></span>
+            <b>{{ $petrolPanels['gap']['siting'] }}<i>%</i></b>
+            <div class="gap-track"><div class="gap-fill siting"
+                 style="width:{{ max(0, min(100, $petrolPanels['gap']['siting'])) }}%"></div></div>
+          </a>
+          <a class="gap-one"
+             href="{{ route('analysis.group', ['code' => 'petrol', 'group' => 'operations'] + $analysisQ) }}"
+             title="Operations &amp; Equipment — every criterion behind this figure">
+            <span>Operations <i class="gap-go">&rsaquo;</i></span>
+            <b>{{ $petrolPanels['gap']['operations'] }}<i>%</i></b>
+            <div class="gap-track"><div class="gap-fill ops"
+                 style="width:{{ max(0, min(100, $petrolPanels['gap']['operations'])) }}%"></div></div>
+          </a>
+        </div>
+
+        @php
+          $spread = $petrolPanels['gap']['operations'] - $petrolPanels['gap']['siting'];
+        @endphp
+        @if($spread > 0)
+          <div class="gap-read">
+            Stations run {{ $spread }} points better than they are sited. Operations can be
+            corrected; where a station stands cannot.
+          </div>
+        @elseif($spread < 0)
+          <div class="gap-read">
+            Siting scores {{ abs($spread) }} points above operations, so what is failing here
+            is how these stations are run rather than where they stand.
+          </div>
+        @endif
+
+        {{-- The stations themselves are not listed here. They were,
+             and that was a second copy of the rows the "For closure"
+             tile now opens - in a column too narrow to say why any of
+             them is flagged. One list, with its reasons, reached from
+             the figure it belongs to. --}}
+        </div>
+      </section>
+
+    @endif
+
+    {{-- The trend stands in both views. It was given up when the
+         station list held this column; with the list moved to the
+         tile that opens it, the space is better spent on the one
+         chart showing whether enforcement is moving - and on petrol
+         it is the same question, over petrol alone. Drawn once
+         outside the branch, so the two cannot drift. --}}
     <section class="card ops-trend">
       <button type="button" class="chart-expand" data-chart="cTrend"
-              data-title="Trend — last 6 months" title="Full view" aria-label="Full view">
+              data-title="{{ $petrolPanels ? 'Petrol stations — last 6 months' : 'Trend — last 6 months' }}"
+              title="Full view" aria-label="Full view">
         <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
           <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
         </svg>
@@ -768,6 +1002,75 @@
       <div class="empty" style="padding:34px 20px"><b>No activity has work in this scope</b></div>
     @endif
   </div>
+
+  {{-- Every station facing permanent closure, with the ground each
+       is flagged on. Opened from the "For closure" tile, and the one
+       place these rows are listed: a station told to close and not
+       told why is not a finding anybody can act on, and the ground is
+       the first thing its owner will contest. Rendered with the page
+       rather than fetched, because this list is tens of rows at most
+       - unlike the inspection and premises lists beside it. --}}
+  @if($petrolPanels)
+    <div id="list-closures" class="list-pane">
+      <div class="list-head">
+        <b>{{ $petrolPanels['stations']->count() }}</b>
+        <span>{{ Str::plural('station', $petrolPanels['stations']->count()) }}
+              for permanent closure</span>
+        <span class="list-note">{{ $scopeName }}{{ $periodLabel ? ' · ' . $periodLabel : '' }}</span>
+      </div>
+
+      @if($petrolPanels['stations']->count())
+        <div class="list-wrap">
+          <table class="esri-tbl list-tbl">
+            <thead>
+              <tr>
+                <th class="num list-no-h">#</th>
+                <th>Station</th>
+                <th>UPI</th>
+                <th>District</th>
+                <th>Sector</th>
+                <th>Ground for permanent closure</th>
+                <th class="num">Compliance</th>
+                <th class="list-act"></th>
+              </tr>
+            </thead>
+            <tbody>
+              @foreach($petrolPanels['stations'] as $s)
+                <tr class="rowclick" data-href="{{ route('inspection.show', $s->inspection_id) }}">
+                  <td class="num list-no">{{ $loop->iteration }}</td>
+                  <td class="list-name"><b>{{ $s->name ?: '—' }}</b></td>
+                  <td>{{ $s->upi ?: '—' }}</td>
+                  <td>{{ $s->district ?: '—' }}</td>
+                  <td>{{ $s->sector ?: '—' }}</td>
+                  <td>
+                    @forelse($petrolPanels['reasons'][$s->inspection_id] ?? [] as $reason)
+                      <span class="ground">{{ $reason }}</span>
+                    @empty
+                      {{-- Flagged by the band check but with no ground
+                           recorded against it. Said plainly rather
+                           than left blank, because a blank reads as
+                           "none" when it means "not recorded". --}}
+                      <span class="ground-none">Not recorded</span>
+                    @endforelse
+                  </td>
+                  <td class="num">{{ round((float) $s->compliance, 1) }}%</td>
+                  <td class="list-act">
+                    <a class="row-view" href="{{ route('inspection.show', $s->inspection_id) }}"
+                       title="Open this station's inspection">Open</a>
+                  </td>
+                </tr>
+              @endforeach
+            </tbody>
+          </table>
+        </div>
+      @else
+        <div class="empty" style="padding:34px 20px">
+          <b>No station is for permanent closure</b>
+          <span>Nothing in this scope failed a siting ground.</span>
+        </div>
+      @endif
+    </div>
+  @endif
 </div>
 
 
@@ -1120,7 +1423,37 @@
   /* The four bands, stated once: the map's own colours, the legend
      panel's own rows, and the mix chart's own slices all read from
      here, so none of the three can drift from the other two. */
-  var BANDS = [
+  /* Narrowed to petrol the scale is not a score scale at all. What a
+     petrol visit decides is an enforcement outcome, and one of those
+     outcomes - permanent closure, for a station sited where none may
+     operate - is not reachable from a percentage however low. So the
+     band set is swapped rather than relabelled, and the one band that
+     is not a score range is marked as such: see ComplianceBand, which
+     both this and the server-side tally read.
+
+     Ordered by descending min, because bandIndex() below returns the
+     first band whose floor the score clears. The siting band carries
+     no min and is matched on the row instead. */
+  var PETROL_BANDS = @json((bool) $petrolPanels);
+
+  var BANDS = PETROL_BANDS ? [
+    { key: 'permanent', label: @json(\App\Support\ComplianceBand::BANDS['permanent']['label']),
+      short: @json(\App\Support\ComplianceBand::BANDS['permanent']['short']),
+      min: null, siting: true,
+      color: @json(\App\Support\ComplianceBand::BANDS['permanent']['colour']) },
+    { key: 'compliant', label: @json(\App\Support\ComplianceBand::BANDS['compliant']['label']),
+      short: @json(\App\Support\ComplianceBand::BANDS['compliant']['short']),
+      min: {{ \App\Support\ComplianceBand::BANDS['compliant']['min'] }},
+      color: @json(\App\Support\ComplianceBand::BANDS['compliant']['colour']) },
+    { key: 'improve', label: @json(\App\Support\ComplianceBand::BANDS['improve']['label']),
+      short: @json(\App\Support\ComplianceBand::BANDS['improve']['short']),
+      min: {{ \App\Support\ComplianceBand::BANDS['improve']['min'] }},
+      color: @json(\App\Support\ComplianceBand::BANDS['improve']['colour']) },
+    { key: 'temporary', label: @json(\App\Support\ComplianceBand::BANDS['temporary']['label']),
+      short: @json(\App\Support\ComplianceBand::BANDS['temporary']['short']),
+      min: -1,
+      color: @json(\App\Support\ComplianceBand::BANDS['temporary']['colour']) }
+  ] : [
     /* Two names each: the full one the tooltip and the map's own
        legend panel use, and a short one for the pie's legend, which
        stands in a column narrow enough that "85% and above   33%"
@@ -1131,8 +1464,25 @@
     { key: 'poor', label: 'Below 50%',     short: '<50%',   min: -1, color: C.danger }
   ];
 
-  function bandIndex(pct) {
-    for (var i = 0; i < BANDS.length; i++) if (pct >= BANDS[i].min) return i;
+  /* The deliberation counts for the whole scope, straight from the
+     server's own tally - the same one the tile above the map and the
+     closure list are built from. Declared here, beside the band set
+     it is ordered by, because both the pie's initial data and the
+     recount below read it. */
+  /* A siting violation is a property of the visit, not of its score,
+     so the row has to be asked and not just the percentage. Callers
+     that hold only a number still work - they simply cannot land in
+     the siting band, which is correct: a bare score never could. */
+  function bandIndex(pct, row) {
+    if (PETROL_BANDS && row && (row.has_siting_violation === true
+        || row.has_siting_violation === 1 || row.has_siting_violation === '1')) {
+      return 0;
+    }
+
+    for (var i = 0; i < BANDS.length; i++) {
+      if (BANDS[i].min !== null && pct >= BANDS[i].min) return i;
+    }
+
     return BANDS.length - 1;
   }
 
@@ -1158,6 +1508,10 @@
 
   function isBand(ix) { return bandKeys[ix] === bandNow; }
 
+  /* Petrol replaces this chart with a proportional bar in the
+     markup, so there is no canvas to find and this never runs
+     there - which is why nothing below is petrol-aware. The
+     band set above still is: the map reads it. */
   if (mixEl && mapped.length) {
     mixChart = new Chart(mixEl, {
       type: 'pie',
@@ -1234,9 +1588,20 @@
   /* Counts whatever rows it is handed - every mapped premises at first
      load, and only the drawn ones once a panel has narrowed the map. */
   function recountMix(rows) {
+    /* Narrowed to petrol this is not a summary of what is plotted, it
+       is a summary of what was decided - and a station with no
+       coordinates was still decided. Counting the markers instead
+       would drop those, leaving a bar and a legend that disagreed
+       with the tile beside them and the list below. Both are rendered
+       from the server's own tally and left alone here, so hiding a
+       colour on the map cannot rewrite the record of what was found. */
+    if (PETROL_BANDS) return;
+
     if (!mixChart) return;
+
     var counts = BANDS.map(function () { return 0; });
     rows.forEach(function (r) { counts[r.bandIx]++; });
+
     mixChart.data.datasets[0].data = counts;
     mixChart.update();
   }
@@ -1293,7 +1658,7 @@
       if (isNaN(lat) || isNaN(lng)) return;
 
       var pct     = parseFloat(p.compliance) || 0;
-      var ix      = bandIndex(pct);
+      var ix      = bandIndex(pct, p);
       var hasFine = fined.indexOf(p.entity_id) !== -1;
       var code    = p.type_code || '';
 
@@ -1356,7 +1721,7 @@
          coordinates - so the mix counts the rows themselves rather
          than sitting empty beside an empty map. */
       recountMix(recs.length ? shown : mapped.map(function (p) {
-        return { bandIx: bandIndex(parseFloat(p.compliance) || 0) };
+        return { bandIx: bandIndex(parseFloat(p.compliance) || 0, p) };
       }));
     }
 
@@ -1690,7 +2055,7 @@
   } else {
     /* No map drawn, but the mix chart still has rows to count. */
     recountMix(mapped.map(function (p) {
-      return { bandIx: bandIndex(parseFloat(p.compliance) || 0) };
+      return { bandIx: bandIndex(parseFloat(p.compliance) || 0, p) };
     }));
   }
 })();
@@ -2478,6 +2843,11 @@
        legend, where the mix is one pie and its own legend. */
     .ops-mix{flex:45;min-height:0}
     .ops-trend{flex:55;min-height:0}
+    /* Narrowed to petrol the right column holds three cards, not
+       two. The siting pair is four numbers and a line of reading, so
+       it takes its own height and leaves the rest to the pie above
+       and the trend below - which are the two that use room. */
+    .ops-right .petrol-right{flex:0 0 auto}
 
     /* One screen means the column's height is fixed and the cards
        divide it, so every chart box here has to be free to shrink -
@@ -2762,9 +3132,154 @@
   tr.rowclick:hover td{background:#eaf3e6}
   tr.late td{background:#FDECEA}
 
+  /* ═══════ Petrol stations ═══════
+     These take over the slots the location chart and the trend hold
+     otherwise, so they inherit that layout's heights and have to
+     scroll inside the card rather than grow it - the page is one
+     screen and must stay one screen. */
+
+  /* ---- Deliberation status: pie beside a legend that states every
+     figure outright, so nothing has to be hovered or clicked to be
+     read, and the map's colour key is always in view. ---- */
+  .mix-full{flex:1;display:flex;flex-direction:column;gap:7px;min-height:0}
+
+  /* The proportion, as one bar across the card. Segments are flexed
+     by their own count, so the widths are the shares and no number
+     has to be turned into a percentage to draw them. */
+  .mix-bar{display:flex;height:26px;flex:0 0 auto;overflow:hidden;
+           background:var(--esri-page)}
+  .mb-seg{display:flex;align-items:center;justify-content:center;min-width:0;
+          transition:flex-grow .3s ease}
+  .mb-seg i{font-style:normal;font-family:var(--f-head);font-size:11px;font-weight:800;
+            color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.35);padding:0 2px}
+  /* A sliver too narrow for its own figure drops it rather than
+     spilling it over the neighbouring colour. */
+  .mb-seg{container-type:inline-size}
+  @container (max-width: 22px){ .mb-seg i{display:none} }
+
+  .mix-key{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;
+           justify-content:center}
+  .mk-row{display:grid;grid-template-columns:9px 1fr auto auto;gap:6px;
+          align-items:center;padding:4px 5px;background:var(--esri-page)}
+  .mk-dot{width:9px;height:9px;border-radius:50%;display:block}
+  .mk-label{font-size:10.5px;line-height:1.2;color:var(--esri-text);min-width:0;
+            overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mk-n{font-family:var(--f-head);font-size:13px;font-weight:800;color:var(--esri-text)}
+  .mk-pct{font-family:var(--f-head);font-size:10px;font-weight:700;color:var(--tertiary);
+          min-width:3.2ch;text-align:right}
+  /* Kept in place rather than removed - the key is read against the
+     map, and a missing row would be a missing colour. */
+  .mk-zero{opacity:.45}
+
+  /* Why they close - a rate per ground, in the narrow 25% column */
+  .why-scroll{flex:1;min-height:0;overflow-y:auto}
+  .why-row{display:grid;grid-template-columns:1fr auto;gap:2px 7px;
+           align-items:center;padding:3px 0}
+  .why-label{font-size:11.5px;color:var(--esri-text);min-width:0;
+             overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .why-track{grid-column:1;height:10px;background:var(--esri-page);min-width:0}
+  .why-val{grid-column:2;grid-row:1 / span 2;text-align:right;white-space:nowrap}
+  .why-val b{font-family:var(--f-head);font-size:15px;font-weight:800;color:var(--esri-text)}
+  .why-val i{font-style:normal;font-size:10.5px;color:var(--tertiary)}
+  .why-fill{height:100%}
+
+  .why-combos{display:flex;gap:4px;flex-wrap:wrap;margin-top:9px;
+              padding-top:8px;border-top:1px solid var(--esri-line)}
+  .combo{flex:1 1 52px;background:var(--esri-page);padding:5px 6px;text-align:center}
+  .combo b{display:block;font-family:var(--f-head);font-size:16px;font-weight:800;
+           color:var(--esri-text);line-height:1.1}
+  .combo span{font-size:9.5px;color:var(--body-text);line-height:1.3;display:block}
+
+  /* The siting/operations pair, and the flagged stations under it -
+     the right-hand column when the page is narrowed to petrol. */
+  .petrol-right{overflow:hidden}
+  .sub-h3{margin:10px 0 5px;padding-top:9px;
+          border-top:1px solid var(--esri-line);flex:0 0 auto}
+  /* The card rule sets h3 to 18px; a divider heading inside one sits
+     a step below the card's own title. */
+  .card .sub-h3{font-size:13px}
+  .petrol-right h3 em{font-style:normal;font-size:13px;font-weight:700;
+                      color:#B71C1C;margin-left:5px}
+
+  .gap-pair{display:grid;gap:8px;grid-template-columns:1fr 1fr;flex:0 0 auto}
+  /* Each half is a link to its own criteria, so it has to read as
+     one: the whole tile lights, not just the word. */
+  a.gap-one{display:block;padding:6px 8px;text-decoration:none;
+            background:var(--esri-page);border-left:3px solid transparent;
+            transition:background .15s,border-color .15s}
+  a.gap-one:hover{background:#eaf3e6;border-left-color:var(--esri-green)}
+  a.gap-one:focus-visible{outline:2px solid var(--esri-green);outline-offset:1px}
+  .gap-go{font-style:normal;font-size:13px;line-height:1;color:var(--tertiary);
+          vertical-align:-1px}
+  a.gap-one:hover .gap-go{color:var(--esri-greenDark)}
+  .gap-one span{display:block;font-family:var(--f-head);font-size:10px;font-weight:700;
+                letter-spacing:.7px;text-transform:uppercase;color:var(--tertiary)}
+  .gap-one b{display:block;font-family:var(--f-head);font-size:23px;font-weight:800;
+             color:var(--esri-text);line-height:1.15}
+  .gap-one b i{font-style:normal;font-size:13px;font-weight:700;color:var(--tertiary)}
+  .gap-track{height:8px;background:var(--esri-page);margin-top:4px}
+  .gap-fill{height:100%}
+  .gap-fill.siting{background:#C62828}
+  .gap-fill.ops{background:var(--esri-green)}
+  .gap-read{margin-top:8px;font-size:11px;line-height:1.5;color:var(--body-text);flex:0 0 auto}
+
+  /* The grounds a station is flagged on, in the closure list. Pills
+     rather than a comma list: a station failing three grounds is
+     three separate findings, and each has to be countable by eye. */
+  .ground{display:inline-block;margin:1px 3px 1px 0;padding:2px 7px;
+          background:#FDECEA;color:#B71C1C;
+          font-family:var(--f-head);font-size:10.5px;font-weight:700;
+          letter-spacing:.2px;white-space:nowrap}
+  .ground-none{font-size:11px;font-style:italic;color:var(--tertiary)}
+
+  /* ---- Full view ----
+     The frame is the whole window, so these panels stop being a
+     narrow column and are laid out for the width they are given:
+     the bar lists in columns, the station list in a grid, and
+     everything at a size meant for reading rather than glancing.
+     Scoped to the frame so the small cards are untouched. */
+  .chart-modal-body #petrol-grounds,
+  .chart-modal-body #petrol-closures{max-height:none;overflow:visible}
+
+  .chart-modal-body #petrol-grounds{columns:2;column-gap:34px}
+  .chart-modal-body #petrol-grounds > *{break-inside:avoid}
+  .chart-modal-body .why-row{grid-template-columns:minmax(180px,1fr) auto;
+                             padding:5px 0}
+  .chart-modal-body .why-label{font-size:13px;white-space:normal}
+  .chart-modal-body .why-track{height:13px}
+  .chart-modal-body .why-val b{font-size:17px}
+  .chart-modal-body .sub-h3{font-size:15px;margin-top:16px}
+  .chart-modal-body .combo b{font-size:21px}
+  .chart-modal-body .combo span{font-size:11px}
+
+  .chart-modal-body .gap-pair{max-width:560px}
+  .chart-modal-body .gap-one b{font-size:34px}
+  .chart-modal-body .gap-read{font-size:13px;max-width:70ch}
+
+  /* Full view: the bar grows and the figures come up with it. The
+     same markup at a readable size - nothing is redrawn, so the full
+     view cannot disagree with the card. */
+  .chart-modal-body .mix-full{gap:22px;height:auto;max-width:1100px}
+  .chart-modal-body .mix-bar{height:72px}
+  .chart-modal-body .mb-seg i{font-size:20px}
+  .chart-modal-body .mix-key{gap:5px}
+  .chart-modal-body .mk-row{padding:11px 14px;
+                            grid-template-columns:15px 1fr auto auto;gap:12px}
+  .chart-modal-body .mk-dot{width:15px;height:15px}
+  .chart-modal-body .mk-label{font-size:16px;white-space:normal}
+  .chart-modal-body .mk-n{font-size:24px}
+  .chart-modal-body .mk-pct{font-size:14px;min-width:4.5ch}
+
+  /* The siting pair opens its criteria from the full view too. */
+  .chart-modal-body a.gap-one{padding:14px 16px}
+  .chart-modal-body .gap-one span{font-size:12px}
+
   @media(max-width:699px){
     .card{padding:18px 16px}
     .chart-box{height:230px}
+    .gap-pair{grid-template-columns:1fr 1fr}
+    .why-scroll{max-height:240px}
+    .chart-modal-body #petrol-grounds{columns:1}
   }
 
   @media print{.chart-expand,.chart-modal{display:none!important}}

@@ -23,92 +23,16 @@ class InspectionTypeController extends Controller
     public function __construct(private InspectionStats $stats) {}
 
     /**
-     * Why each currently-flagged petrol station is flagged – per-reason
-     * assessed/failed counts, and how many stations fail more than one
-     * reason at once.
+     * Why each currently-flagged petrol station is flagged.
+     *
+     * Moved to InspectionStats, which the executive dashboard reads
+     * too now that choosing Petrol Station there draws the same
+     * panels. Kept as a one-line hand-off rather than inlined at the
+     * call site below, so this page's show() reads the same as it did.
      */
     private function petrolSitingBreakdown($premises): array
     {
-        $wetlandCodes = \App\Models\Inspection::PETROL_WETLAND_ZONING_CODES;
-        $itemLabels = [
-            51 => 'Plot size',
-            55 => 'Power line clearance',
-            56 => 'Distance from sensitive areas',
-        ];
-        $itemColours = [51 => '#B71C1C', 55 => '#E65100', 56 => '#6A1B9A'];
-
-        $inspectionIds = $premises->pluck('inspection_id');
-
-        $answers = \DB::table('inspection_answers')
-            ->whereIn('inspection_id', $inspectionIds)
-            ->whereIn('item_id', [51, 55, 56])
-            ->whereIn('status', ['yes', 'no'])
-            ->select('inspection_id', 'item_id', 'status')
-            ->get()
-            ->groupBy('item_id');
-
-        $bars = [];
-        $reasonsPerStation = [];
-
-        foreach ($itemLabels as $itemId => $label) {
-            $itemAnswers = $answers->get($itemId, collect());
-            $assessed = $itemAnswers->count();
-            $failed   = $itemAnswers->where('status', 'no')->count();
-
-            foreach ($itemAnswers->where('status', 'no') as $a) {
-                $reasonsPerStation[$a->inspection_id] = ($reasonsPerStation[$a->inspection_id] ?? 0) + 1;
-            }
-
-            $bars[] = [
-                'label'    => $label,
-                'assessed' => $assessed,
-                'failed'   => $failed,
-                'rate'     => $assessed ? round(100 * $failed / $assessed) : 0,
-                'colour'   => $itemColours[$itemId],
-            ];
-        }
-
-        /* Wetland is not an inspection answer – "assessed" is every
-           petrol premises in scope, "failed" is however many are zoned
-           this way. */
-        $wetlandCount = 0;
-        foreach ($premises as $p) {
-            $entity = \App\Models\Entity::find($p->entity_id);
-            if (in_array($entity?->zoning, $wetlandCodes, true)) {
-                $wetlandCount++;
-                $reasonsPerStation[$p->inspection_id] = ($reasonsPerStation[$p->inspection_id] ?? 0) + 1;
-            }
-        }
-
-        array_unshift($bars, [
-            'label'    => 'Wetland zoning',
-            'assessed' => $premises->count(),
-            'failed'   => $wetlandCount,
-            'rate'     => $premises->count() ? round(100 * $wetlandCount / $premises->count()) : 0,
-            'colour'   => '#1565C0',
-        ]);
-
-        $max = max(1, ...array_column($bars, 'failed'));
-        foreach ($bars as &$b) {
-            $b['pct'] = round(100 * $b['failed'] / $max);
-        }
-        unset($b);
-
-        /* How many reasons each flagged station fails at once – 1
-           through 4. A station appearing here failed at least one
-           reason; it cannot fail zero, since that is what "flagged"
-           means. */
-        $combinations = [1 => 0, 2 => 0, 3 => 0, 4 => 0];
-        foreach ($reasonsPerStation as $count) {
-            if ($count >= 1 && $count <= 4) {
-                $combinations[$count]++;
-            }
-        }
-
-        return [
-            'bars'         => $bars,
-            'combinations' => $combinations,
-        ];
+        return $this->stats->petrolSitingBreakdown($premises);
     }
 
     public static function resolve(string $code): array

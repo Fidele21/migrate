@@ -330,6 +330,173 @@ class InspectionStats
         ];
     }
 
+    /**
+     * Why each flagged petrol station is flagged.
+     *
+     * Per-reason assessed/failed counts, and how many stations fail
+     * more than one reason at once. Takes the premises rows rather
+     * than filters, because every caller has already resolved them -
+     * asking for them again would run latestPerPremises() twice for
+     * one screen.
+     *
+     * Lives here rather than on a controller because two screens now
+     * draw it: the petrol category page and the executive dashboard
+     * narrowed to petrol. Stated once so the two cannot disagree on
+     * what counts as a reason to close a station.
+     */
+    /** What each siting item is called, wherever one has to be named. */
+    public const PETROL_SITING_LABELS = [
+        51 => 'Plot size',
+        55 => 'Power line clearance',
+        56 => 'Distance from sensitive areas',
+    ];
+
+    public const PETROL_WETLAND_LABEL = 'Wetland zoning';
+
+    /**
+     * Why each station is flagged, station by station.
+     *
+     * The breakdown below answers "how many fail each ground"; this
+     * answers "what is wrong with this one", which is what a list of
+     * stations facing closure has to say. Without it a reader is told
+     * a station must close and not told why, which is not a finding
+     * anybody can act on or defend.
+     *
+     * Keyed by inspection_id, each value the grounds that visit
+     * failed, in the order they are named above - wetland first,
+     * because it is a property of the place rather than of the visit.
+     */
+    public function petrolSitingReasons($premises): array
+    {
+        $premises = collect($premises);
+
+        if ($premises->isEmpty()) {
+            return [];
+        }
+
+        $failed = DB::table('inspection_answers')
+            ->whereIn('inspection_id', $premises->pluck('inspection_id'))
+            ->whereIn('item_id', array_keys(self::PETROL_SITING_LABELS))
+            ->where('status', 'no')
+            ->select('inspection_id', 'item_id')
+            ->get()
+            ->groupBy('inspection_id');
+
+        $wetlandEntities = \App\Models\Entity::whereIn('id', $premises->pluck('entity_id'))
+            ->whereIn('zoning', \App\Models\Inspection::PETROL_WETLAND_ZONING_CODES)
+            ->pluck('id')
+            ->all();
+
+        $out = [];
+
+        foreach ($premises as $p) {
+            $reasons = [];
+
+            if (in_array($p->entity_id, $wetlandEntities)) {
+                $reasons[] = self::PETROL_WETLAND_LABEL;
+            }
+
+            foreach ($failed->get($p->inspection_id, collect()) as $row) {
+                $reasons[] = self::PETROL_SITING_LABELS[$row->item_id] ?? ('Item ' . $row->item_id);
+            }
+
+            if ($reasons) {
+                $out[$p->inspection_id] = $reasons;
+            }
+        }
+
+        return $out;
+    }
+
+    public function petrolSitingBreakdown($premises): array
+    {
+        $premises = collect($premises);
+
+        $wetlandCodes = \App\Models\Inspection::PETROL_WETLAND_ZONING_CODES;
+
+        $itemLabels = self::PETROL_SITING_LABELS;
+        $itemColours = [51 => '#B71C1C', 55 => '#E65100', 56 => '#6A1B9A'];
+
+        $answers = DB::table('inspection_answers')
+            ->whereIn('inspection_id', $premises->pluck('inspection_id'))
+            ->whereIn('item_id', array_keys($itemLabels))
+            ->whereIn('status', ['yes', 'no'])
+            ->select('inspection_id', 'item_id', 'status')
+            ->get()
+            ->groupBy('item_id');
+
+        $bars = [];
+        $reasonsPerStation = [];
+
+        foreach ($itemLabels as $itemId => $label) {
+            $itemAnswers = $answers->get($itemId, collect());
+            $assessed    = $itemAnswers->count();
+            $failed      = $itemAnswers->where('status', 'no')->count();
+
+            foreach ($itemAnswers->where('status', 'no') as $a) {
+                $reasonsPerStation[$a->inspection_id] = ($reasonsPerStation[$a->inspection_id] ?? 0) + 1;
+            }
+
+            $bars[] = [
+                'label'    => $label,
+                'assessed' => $assessed,
+                'failed'   => $failed,
+                'rate'     => $assessed ? round(100 * $failed / $assessed) : 0,
+                'colour'   => $itemColours[$itemId],
+            ];
+        }
+
+        /* Wetland is not an inspection answer - "assessed" is every
+           petrol premises in scope, "failed" is however many are zoned
+           this way. One query for the lot: asked per row, this was a
+           select per premises on a page that already draws hundreds. */
+        $wetlandZoned = \App\Models\Entity::whereIn('id', $premises->pluck('entity_id'))
+            ->whereIn('zoning', $wetlandCodes)
+            ->pluck('id')
+            ->all();
+
+        $wetlandCount = 0;
+
+        foreach ($premises as $p) {
+            if (in_array($p->entity_id, $wetlandZoned)) {
+                $wetlandCount++;
+                $reasonsPerStation[$p->inspection_id] = ($reasonsPerStation[$p->inspection_id] ?? 0) + 1;
+            }
+        }
+
+        array_unshift($bars, [
+            'label'    => self::PETROL_WETLAND_LABEL,
+            'assessed' => $premises->count(),
+            'failed'   => $wetlandCount,
+            'rate'     => $premises->count() ? round(100 * $wetlandCount / $premises->count()) : 0,
+            'colour'   => '#1565C0',
+        ]);
+
+        $max = max(1, ...array_column($bars, 'failed'));
+
+        foreach ($bars as &$b) {
+            $b['pct'] = round(100 * $b['failed'] / $max);
+        }
+        unset($b);
+
+        /* How many reasons each flagged station fails at once - 1
+           through 4. A station appearing here failed at least one
+           reason; it cannot fail zero, since that is what "flagged"
+           means. */
+        $combinations = [1 => 0, 2 => 0, 3 => 0, 4 => 0];
+
+        foreach ($reasonsPerStation as $count) {
+            if ($count >= 1 && $count <= 4) {
+                $combinations[$count]++;
+            }
+        }
+
+        return [
+            'bars'         => $bars,
+            'combinations' => $combinations,
+        ];
+    }
+
     public function overview(array $f = []): array
     {
         $rows = (clone $this->base($f))
