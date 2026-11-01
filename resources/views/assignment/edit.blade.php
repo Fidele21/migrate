@@ -35,7 +35,7 @@
           <label class="fl">{{ $assignment->parent_id ? 'How many' : 'Target' }}
             @if(! $assignment->parent_id)<span style="text-transform:none;font-weight:400;letter-spacing:0">(optional)</span>@endif
           </label>
-          <input class="fi" type="number" name="quantity" min="1" max="500" @if($assignment->parent_id) required @endif
+          <input class="fi" type="number" name="quantity" min="1" @if($assignment->parent_id) required @endif
                  value="{{ old('quantity', $assignment->quantity) }}">
           @if(! $assignment->parent_id)
             <div class="hint">How many visits this covers over the period, evaluated at the end by how many are sealed.</div>

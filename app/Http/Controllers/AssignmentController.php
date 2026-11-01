@@ -189,7 +189,7 @@ class AssignmentController extends Controller
         $data = $request->validate([
             'parent_id'    => ['nullable', 'integer', 'exists:assignments,id'],
             'type_code'    => [$parent ? 'nullable' : 'required', 'string', 'max:40'],
-            'quantity'     => [$parent ? 'required' : 'nullable', 'integer', 'min:1', 'max:500'],
+            'quantity'     => [$parent ? 'required' : 'nullable', 'integer', 'min:1'],
             'single_day'   => ['nullable', 'boolean'],
             'starts_on'    => ['required', 'date'],
             'due_on'       => ['required_unless:single_day,1', 'nullable', 'date', 'after_or_equal:starts_on'],
@@ -386,7 +386,7 @@ class AssignmentController extends Controller
         $parent = $assignment->parent;
 
         $data = $request->validate([
-            'quantity'     => [$parent ? 'required' : 'nullable', 'integer', 'min:1', 'max:500'],
+            'quantity'     => [$parent ? 'required' : 'nullable', 'integer', 'min:1'],
             'single_day'   => ['nullable', 'boolean'],
             'starts_on'    => ['required', 'date'],
             'due_on'       => ['required_unless:single_day,1', 'nullable', 'date', 'after_or_equal:starts_on'],

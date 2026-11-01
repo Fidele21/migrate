@@ -93,7 +93,7 @@
         @else
           <div>
             <label class="fl">Target <span style="text-transform:none;font-weight:400;letter-spacing:0">(optional)</span></label>
-            <input class="fi" type="number" name="quantity" min="1" max="500"
+            <input class="fi" type="number" name="quantity" min="1"
                    value="{{ old('quantity', 1) }}">
             <div class="hint">How many visits this covers over the period &mdash; left at 1 for a single visit.</div>
           </div>
