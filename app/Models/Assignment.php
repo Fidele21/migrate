@@ -324,12 +324,14 @@ class Assignment extends Model
      * "Completed" alone is not finished: nothing is settled until the
      * Director has signed it, the same rule workStatus() reads the
      * work plan by.
+     *
+     * Counts the shares passed further down as well, the way done()
+     * does: a Director whose inspectors sealed their ten has met their
+     * ten. See planStanding(), where both are worked out together.
      */
     public function sealedCount(): int
     {
-        return $this->matchedInspections()
-            ->filter(fn ($i) => self::stageOf($i) === self::WORK_SEALED)
-            ->count();
+        return $this->planStanding()['sealed'];
     }
 
     public function isMet(): bool
@@ -443,15 +445,77 @@ class Assignment extends Model
      */
     public function workStatus(): string
     {
-        $inspections = $this->matchedInspections();
+        return $this->planStanding()['status'];
+    }
 
-        if ($inspections->isEmpty()) {
-            return self::WORK_PENDING;
+    /**
+     * Where this assignment stands, read in a single pass: the stage
+     * furthest behind, how many of its visits are sealed, and how many
+     * have been recorded at all.
+     *
+     * Asked for by the Work Plan, which wants all three of a row at
+     * once and would otherwise go back for the matched visits three
+     * times over - once for the status, once for the sealed count and
+     * once to see whether anything had been recorded - for every task
+     * in a quarter. workStatus() and sealedCount() are the same answer
+     * read one field at a time, so they are stated in terms of this
+     * rather than beside it.
+     *
+     * The shares passed further down are counted in, which is what
+     * done() and doneFor() have always done and what this did not: a
+     * Director who gave their whole ten to inspectors records no visit
+     * personally, so read on its own visits alone their task sat at
+     * "pending, 0 sealed" however much of it those inspectors had
+     * finished and sealed. The work was theirs to see done, not theirs
+     * to do, and the figure has to say so.
+     */
+    public function planStanding(): array
+    {
+        $visits = $this->matchedInspections();
+
+        /* toBase(): mapping an Eloquent collection keeps it one, and
+           merging plain stage strings into an Eloquent collection has
+           it ask each of them for a model key. */
+        $stages = $visits->map(fn ($i) => self::stageOf($i))->toBase();
+
+        $ownSealed = $stages->filter(fn ($s) => $s === self::WORK_SEALED)->count();
+
+        $sealed   = $ownSealed;
+        $recorded = $visits->count();
+
+        foreach ($this->children->where('status', '!=', self::CANCELLED) as $child) {
+            $below = $child->planStanding();
+
+            /* A share with nothing recorded against it yet is a piece of
+               this assignment that has not started, and counts as one -
+               otherwise a Director who gave out two shares and saw the
+               first sealed read as sealed overall while the second had
+               not been begun. */
+            $stages = $stages->merge(
+                $below['stages']->isEmpty() ? [self::WORK_PENDING] : $below['stages']
+            );
+
+            $sealed   += $below['sealed'];
+            $recorded += $below['recorded'];
         }
 
-        $stages = $inspections->map(fn ($i) => self::stageOf($i));
+        return [
+            'status'   => $stages->isEmpty()
+                ? self::WORK_PENDING
+                : $stages->sortBy(fn ($s) => self::STAGE_ORDER[$s])->first(),
+            'sealed'   => $sealed,
+            'recorded' => $recorded,
 
-        return $stages->sortBy(fn ($s) => self::STAGE_ORDER[$s])->first();
+            /* The same two figures counting only this assignment's own
+               visits, for a reader adding up a list that already has
+               the shares on it as rows of their own - see the note on
+               counting once in WorkPlanController. */
+            'ownSealed'   => $ownSealed,
+            'ownRecorded' => $visits->count(),
+
+            'stages'   => $stages,
+            'visits'   => $visits,
+        ];
     }
 
     /* ==============================================================

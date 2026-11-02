@@ -35,6 +35,7 @@ use App\Http\Controllers\SecretaryController;
 use App\Http\Controllers\ShowcaseController;
 use App\Http\Controllers\StaffPerformanceController;
 use App\Http\Controllers\UserController;
+use App\Http\Controllers\WorkPlanController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -103,9 +104,19 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/',       [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/staff',  [StaffPerformanceController::class, 'index'])->name('staff.index');
     Route::get('/staff/{inspector}/{type}', [StaffPerformanceController::class, 'show'])->name('staff.show');
-    /* The Work Plan is the Assignments list itself, not a second page -
-       this keeps the old address working for anyone who had it saved. */
-    Route::redirect('/work-plan', '/assignments');
+    /* The Work Plan: the same assignments, read by period instead of by
+       owner. The Assignments list answers "what did I give out and what
+       do I hold"; this answers "what is the city down to do this week",
+       which is the question the Mayor's office asks. Who sees how much
+       of it is User::workPlanScope(). */
+    Route::get('/work-plan', [WorkPlanController::class, 'index'])->name('workplan');
+    /* The same plan as a file - the spreadsheet the unit totals in Excel,
+       or the landscape PDF it prints for a meeting and signs off. Scope,
+       period, filters and order all come from the same query string the
+       screen uses, so what is exported is what was being read. */
+    Route::get('/work-plan/export/{format}', [WorkPlanController::class, 'export'])
+        ->whereIn('format', ['csv', 'pdf'])
+        ->name('workplan.export');
     Route::get('/access', [ShowcaseController::class, 'index'])->name('showcase');
     Route::get('/search', [SearchController::class, 'index'])->name('entity.search');
     /* The rows behind one of the executive dashboard's figures,

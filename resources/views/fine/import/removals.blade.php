@@ -68,6 +68,6 @@
   </section>
 @endif
 
-<footer>City of Kigali &mdash; Digital Inspection Platform &middot; Premises to be removed</footer>
+<footer>City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; Premises to be removed</footer>
 
 @endsection

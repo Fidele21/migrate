@@ -33,7 +33,7 @@ class CombinedReportPdf
     {
         $pdf = new \TCPDF('L', 'mm', 'A4', true, 'UTF-8');
 
-        $pdf->SetCreator('City of Kigali Digital Inspection Platform');
+        $pdf->SetCreator('City of Kigali IDMS (Inspection Data Management System)');
         $pdf->SetAuthor($seal['officer']->name ?? 'City of Kigali');
         $pdf->SetTitle($report->title ?: 'Combined inspection report');
         $pdf->SetSubject('Combined inspection report — ' . $report->subjectLabel());

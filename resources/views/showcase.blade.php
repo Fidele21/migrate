@@ -90,7 +90,7 @@
   <div class="brand">
     <div class="mark">CoK</div>
     <div>
-      <h1>Digital Inspection Platform</h1>
+      <h1>Inspection Data Management System</h1>
       <p>Rebuild &middot; Phase 1</p>
     </div>
   </div>
@@ -215,7 +215,7 @@
   </section>
 
   <footer>
-    City of Kigali &mdash; Digital Inspection Platform &middot; Rebuild in progress<br>
+    City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; Rebuild in progress<br>
     Generated {{ now()->format('j F Y, H:i') }}
   </footer>
 

@@ -187,7 +187,7 @@
 @endif
 
 <footer>
-  City of Kigali &mdash; Digital Inspection Platform &middot; {{ $role }}<br>
+  City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; {{ $role }}<br>
   Figures computed {{ now()->format('j F Y, H:i') }}
 </footer>
 

@@ -239,7 +239,7 @@ class ReportSealer
             'HOW TO VERIFY THIS REPORT',
             '=========================',
             '',
-            'City of Kigali — Digital Inspection Platform',
+            'City of Kigali — IDMS (Inspection Data Management System)',
             'Report reference : ' . ($report->reference_number ?: ('Document ' . $report->id)),
             'Sealed on        : ' . ($report->sealed_at?->format('j F Y \a\t H:i') ?: 'unknown'),
             'Sealed by        : ' . ($report->sealer?->name ?: 'unknown'),

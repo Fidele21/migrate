@@ -109,7 +109,7 @@
 </section>
 
 <footer>
-  City of Kigali &mdash; Digital Inspection Platform<br>
+  City of Kigali &mdash; IDMS (Inspection Data Management System)<br>
   Figures computed from live inspection records at {{ now()->format('j F Y, H:i') }}
 </footer>
 

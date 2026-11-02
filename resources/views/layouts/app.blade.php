@@ -461,7 +461,7 @@
 
 <nav class="sidebar" id="sidebar">
 
-  <details class="nav-group" {{ (in_array($routeName, ['dashboard','mybox','showcase','entity.search','inspection.drafts','archive.index','archive.case','profile.edit','secretary.desk'])
+  <details class="nav-group" {{ (in_array($routeName, ['dashboard','mybox','showcase','entity.search','inspection.drafts','archive.index','archive.case','profile.edit','secretary.desk','workplan'])
       || Str::startsWith($routeName, ['assignment.', 'appeal.'])) ? 'open' : '' }}>
     <summary>Overview</summary>
     <div class="nav-body">
@@ -479,6 +479,14 @@
            assignment chain at all, and found only an empty list here. --}}
       @if(auth()->user()->mayAssignWork())
         <a class="nav-link {{ str_starts_with($routeName, 'assignment.') ? 'active' : '' }}" href="{{ route('assignment.index') }}">Assign</a>
+      @endif
+      {{-- The plan the assignments add up to, read by period. Open to
+           everyone with a part in field work, which is wider than who
+           may assign it: the Mayors, the Vice Mayor and the DEA read it
+           without ever giving work out, and an Inspector reads their own
+           share of it. See User::workPlanScope(). --}}
+      @if(auth()->user()->maySeeWorkPlan())
+        <a class="nav-link {{ $routeName === 'workplan' ? 'active' : '' }}" href="{{ route('workplan') }}">Work Plan</a>
       @endif
       @can('fine.view')
         <a class="nav-link {{ str_starts_with($routeName, 'appeal.') ? 'active' : '' }}" href="{{ route('appeal.index') }}">Appeals</a>

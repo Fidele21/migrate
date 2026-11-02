@@ -104,7 +104,7 @@ class AssignmentController extends Controller
             'canAssign' => $canAssign,
             'filters'   => $filters,
             'active'    => collect($filters)->filter()->count(),
-            'types'     => $this->assignableTypes(),
+            'types'     => self::assignableTypes(),
             'districts' => \App\Models\District::orderBy('name')->get(['id', 'name']),
         ]);
     }
@@ -148,7 +148,7 @@ class AssignmentController extends Controller
         return view('assignment.create', [
             'parent'     => $parent,
             'remaining'  => $parent?->undelegatedBy($user->id),
-            'types'      => $this->assignableTypes(),
+            'types'      => self::assignableTypes(),
 
             /* A city-wide assigner reaches a Director by naming their
                district instead - see store() - so a Director is not
@@ -646,7 +646,15 @@ class AssignmentController extends Controller
         }
     }
 
-    private function assignableTypes(): array
+    /**
+     * Every inspection category work may actually be assigned in,
+     * grouped the way the configuration groups them.
+     *
+     * Public and static because the Work Plan offers the same list to
+     * filter by - the same categories, named the same way, rather than
+     * a second list that could drift from this one.
+     */
+    public static function assignableTypes(): array
     {
         $out = [];
 

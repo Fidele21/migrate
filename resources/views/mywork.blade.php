@@ -123,7 +123,7 @@
   @endif
 </section>
 
-<footer>City of Kigali &mdash; Digital Inspection Platform &middot; {{ $meta['label'] }}</footer>
+<footer>City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; {{ $meta['label'] }}</footer>
 
 @endsection
 

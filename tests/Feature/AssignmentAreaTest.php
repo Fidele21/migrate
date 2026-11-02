@@ -551,11 +551,18 @@ class AssignmentAreaTest extends TestCase
         $this->assertStringContainsString($director->name, $html);
     }
 
-    public function test_the_old_work_plan_address_redirects_to_assignments(): void
+    /**
+     * /work-plan was a redirect to the Assignments list while the two
+     * were the same thing. They are not any more - the plan is its own
+     * screen now, read by period rather than by owner - so the address
+     * answers for itself. See WorkPlanController and WorkPlanTest.
+     */
+    public function test_the_work_plan_address_opens_the_work_plan(): void
     {
         $this->actingAs($this->director())
             ->get('/work-plan')
-            ->assertRedirect('/assignments');
+            ->assertOk()
+            ->assertSee('Work Plan');
     }
 
     public function test_filtering_assignments_by_inspector_name(): void

@@ -228,7 +228,7 @@
   </div>
 </section>
 
-<footer>City of Kigali &mdash; Digital Inspection Platform &middot; User administration</footer>
+<footer>City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; User administration</footer>
 
 @endsection
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Change password &mdash; CoK Digital Inspection Platform</title>
+<title>Change password &mdash; CoK IDMS</title>
 <style>
   :root{--blue:#0033A0;--blue-l:#2B5BC4;--gold:#F2B705;--red:#C0362C;
         --ink:#12161D;--muted:#606874;--line:#E4E7EC}
@@ -44,7 +44,7 @@
 <div class="shell">
   <div class="brand">
     <div class="mark">CoK</div>
-    <div><h1>Digital Inspection Platform</h1><p>City of Kigali</p></div>
+    <div><h1>Inspection Data Management System</h1><p>City of Kigali</p></div>
   </div>
 
   <div class="card">

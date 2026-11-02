@@ -209,7 +209,11 @@
 <div class="box-kicker kicker-lead">At a glance</div>
 <div class="stats">
   @if(($assignmentCount ?? 0) > 0)
-    <a href="{{ route('assignment.index') }}" class="stat asg-stat">
+    {{-- Opens the Work Plan rather than the Assignments list: an
+         Inspector never gives work out, so what they want from here is
+         what they are down to do and when - the plan as it was planned
+         for them. --}}
+    <a href="{{ route('workplan') }}" class="stat asg-stat">
       <b>{{ $assignmentCount }}</b><span>{{ Str::plural('Assignment', $assignmentCount) }} to work</span>
     </a>
   @endif
@@ -238,7 +242,7 @@
           Nothing is in progress, but
           {{ $assignmentCount }} {{ Str::plural('assignment', $assignmentCount) }}
           {{ $assignmentCount === 1 ? 'is' : 'are' }} waiting on you.
-          <a href="{{ route('assignment.index') }}">See what was assigned</a>.
+          <a href="{{ route('workplan') }}">See your work plan</a>.
         </span>
       @else
         <b>Your box is empty</b>

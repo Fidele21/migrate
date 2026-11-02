@@ -11,6 +11,10 @@
        one has gone: drafted, team-signed, or sealed by the Director.</p>
   </div>
   <div class="head-actions">
+    {{-- The same work read the other way round: by period rather than by
+         owner, laid out day by day, and - for the City of Kigali's own
+         offices - across every district at once. --}}
+    <a href="{{ route('workplan') }}" class="btn btn-ghost">Work plan</a>
     @if($canAssign)
       <a href="{{ route('staff.index') }}" class="btn btn-ghost">Monitor</a>
       <a href="{{ route('assignment.create') }}" class="btn btn-primary">Assign work</a>

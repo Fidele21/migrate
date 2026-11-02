@@ -43,7 +43,7 @@
 </section>
 
 <footer>
-  City of Kigali &mdash; Digital Inspection Platform &middot; Development build
+  City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; Development build
 </footer>
 
 @endsection

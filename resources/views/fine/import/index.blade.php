@@ -259,7 +259,7 @@
   @endif
 </section>
 
-<footer>City of Kigali &mdash; Digital Inspection Platform &middot; Fine register</footer>
+<footer>City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; Fine register</footer>
 
 <script>
 (function () {

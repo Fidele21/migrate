@@ -169,6 +169,50 @@ class User extends Authenticatable
     }
 
     /**
+     * How far this account reads the Work Plan.
+     *
+     * 'city'     - the whole city's plan, every district, however it was
+     *              drawn up. The four City of Kigali offices - the Lord
+     *              Mayor, the Vice Mayor, the Chief Inspector and the
+     *              Senior Inspector - read the plan this way.
+     * 'district' - one district's plan: the Director of Inspection who
+     *              draws it up, and the DEA who oversees that district.
+     * 'own'      - only the work this officer takes part in: an
+     *              Inspector, or a Hygiene and Sanitation Officer.
+     * null       - no part in field work at all, and so no plan to read:
+     *              a Secretary, a Recovery Officer, an Administrator.
+     *
+     * Which of the first two an overseeing role gets is the account's
+     * own binding rather than the role name: the role says the office
+     * oversees rather than inspects, district_id says how much of the
+     * city that particular account was made to see. A Senior Inspector
+     * posted to one district reads that district, and the Director of a
+     * district reads theirs, by the same single rule.
+     */
+    public function workPlanScope(): ?string
+    {
+        $oversees = $this->hasAnyRole([
+            'Lord Mayor', 'Vice Mayor', 'Chief Inspector', 'Senior Inspector',
+            'Director of Inspection', 'DEA',
+        ]);
+
+        if ($oversees) {
+            return $this->isCityWide() ? 'city' : 'district';
+        }
+
+        if ($this->hasAnyRole(['Inspector', 'Hygiene and Sanitation Officer'])) {
+            return 'own';
+        }
+
+        return null;
+    }
+
+    public function maySeeWorkPlan(): bool
+    {
+        return $this->workPlanScope() !== null;
+    }
+
+    /**
      * Still waiting out a lockout from three wrong passwords in a row.
      * Checked before the password is even looked at - see
      * AuthController::login() - so a correct password typed into a

@@ -298,7 +298,7 @@
   @endif
 </section>
 
-<footer>City of Kigali &mdash; Digital Inspection Platform &middot; {{ $import->filename }}</footer>
+<footer>City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; {{ $import->filename }}</footer>
 
 @endsection
 

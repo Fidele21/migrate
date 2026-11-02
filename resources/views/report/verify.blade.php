@@ -63,7 +63,7 @@
 
 <header>
   <div class="inner">
-    <h1>City of Kigali — Digital Inspection Platform</h1>
+    <h1>City of Kigali — IDMS (Inspection Data Management System)</h1>
     <p>Verification of a sealed inspection report</p>
   </div>
 </header>
@@ -247,7 +247,7 @@ openssl dgst -sha256 -verify pubkey.pem \
   @endif
 
   <footer>
-    City of Kigali &mdash; Digital Inspection Platform<br>
+    City of Kigali &mdash; IDMS (Inspection Data Management System)<br>
     Checked {{ now()->format('j F Y \a\t H:i') }}. This page reports what the files show;
     it does not decide anything.
   </footer>

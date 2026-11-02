@@ -117,7 +117,7 @@
 </table>
 
 <div class="foot">
-  <span>City of Kigali &mdash; Digital Inspection Platform</span>
+  <span>City of Kigali &mdash; IDMS (Inspection Data Management System)</span>
   <span>Prepared by {{ auth()->user()->name }} &middot; {{ now()->format('j F Y, H:i') }}</span>
 </div>
 

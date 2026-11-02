@@ -188,7 +188,7 @@
   @endif
 </section>
 
-<footer>City of Kigali &mdash; Digital Inspection Platform &middot; {{ $report->title }}</footer>
+<footer>City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; {{ $report->title }}</footer>
 
 @endsection
 

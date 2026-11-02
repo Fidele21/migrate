@@ -49,7 +49,7 @@ class ReportPdf
     ): string {
         $pdf = new \TCPDF('P', 'mm', 'A4', true, 'UTF-8');
 
-        $pdf->SetCreator('City of Kigali Digital Inspection Platform');
+        $pdf->SetCreator('City of Kigali IDMS (Inspection Data Management System)');
         $pdf->SetAuthor($signer?->name ?: 'City of Kigali');
         $pdf->SetTitle('Inspection report — ' . ($inspection->entity->name ?? 'premises'));
         $pdf->SetSubject('Inspection report');
