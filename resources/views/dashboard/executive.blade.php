@@ -310,6 +310,24 @@
         </button>
       </div>
 
+      {{-- Occupied buildings: how much follow-up work was done. One
+           tile, and it counts visits - what that work moved is the
+           card below, where the three outcomes stand together and
+           each opens its own buildings. A tile counting only the ones
+           that came up would be the same question answered twice,
+           with the half that matters most left off. --}}
+      @if($followUpPanels)
+        <div class="stat t has-open">
+          <b data-count="{{ $followUpPanels['visits']->count() }}">0</b><span>Follow-ups made</span>
+          <button type="button" class="chart-expand stat-open" data-chart="list-followups"
+                  title="List every follow-up visit" aria-label="List every follow-up visit">
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
+            </svg>
+          </button>
+        </div>
+      @endif
+
       @if($petrolPanels)
         <div class="stat r has-open">
           <b data-count="{{ $petrolPanels['stations']->count() }}">0</b>
@@ -885,6 +903,100 @@
 
     @endif
 
+    {{-- Narrowed to occupied buildings, this slot answers the question
+         that activity is run for: the City writes to an owner, goes
+         back, and either something was done or it was not.
+
+         A proportional bar and its key, for the same reasons the petrol
+         mix above is drawn that way - three outcomes in a column this
+         narrow give a pie no radius worth having, and every figure is
+         stated outright rather than left behind a tooltip. Each row of
+         the key opens the buildings behind it: a count of buildings
+         that did not improve is only useful if somebody can be sent to
+         them. --}}
+    @if($followUpPanels)
+      <section class="card ops-trend fu-card">
+        <button type="button" class="chart-expand" data-chart="fu-outcome"
+                data-title="What the follow-ups achieved" title="Full view" aria-label="Full view">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
+          </svg>
+        </button>
+        <h3>After the follow-up</h3>
+
+        @php
+          $fuTotal = $followUpPanels['premises']->count();
+
+          /* Which list each row of the key opens. "Fell" and "No
+             change" are one list - a building that went backwards and
+             one that did not budge are both buildings the follow-up
+             failed to move, which is the question being asked - and
+             the list says which of the two each row is. */
+          $fuPane = [
+              'improved'  => 'list-risen',
+              'unchanged' => 'list-stalled',
+              'declined'  => 'list-stalled',
+          ];
+        @endphp
+
+        <div class="fu-stack" id="fu-outcome">
+          @if($fuTotal)
+            <div class="mix-bar" role="img"
+                 aria-label="Movement across {{ $fuTotal }} {{ Str::plural('building', $fuTotal) }} revisited">
+              @foreach($followUpPanels['mix'] as $key => $m)
+                @if($m['count'])
+                  <span class="mb-seg" data-band="{{ $key }}"
+                        style="flex:{{ $m['count'] }};background:{{ $m['colour'] }}"
+                        title="{{ $m['label'] }} — {{ $m['count'] }} of {{ $fuTotal }}">
+                    <i>{{ $m['count'] }}</i>
+                  </span>
+                @endif
+              @endforeach
+            </div>
+
+            <div class="mix-key fu-key">
+              @foreach($followUpPanels['mix'] as $key => $m)
+                <button type="button"
+                        class="mk-row chart-expand fu-open{{ $m['count'] ? '' : ' mk-zero' }}"
+                        data-chart="{{ $fuPane[$key] }}"
+                        title="{{ $m['label'] }} — list the buildings">
+                  <i class="mk-dot" style="background:{{ $m['colour'] }}"></i>
+                  <span class="mk-label">{{ $m['label'] }}</span>
+                  <b class="mk-n">{{ $m['count'] }}</b>
+                  <span class="mk-pct">{{ round(100 * $m['count'] / $fuTotal) }}%</span>
+                </button>
+              @endforeach
+            </div>
+
+            {{-- How far they moved, which is the half a count leaves
+                 out: twelve buildings "risen" is a different finding
+                 at two points than at twenty-five. The two means are
+                 kept apart on purpose - averaged together they would
+                 report that nothing happened. --}}
+            <div class="fu-read">
+              @if($followUpPanels['gained'] !== null)
+                The buildings that came up gained
+                <b>{{ $followUpPanels['gained'] }}</b> points on average.
+              @endif
+              @if($followUpPanels['lost'] !== null)
+                Those that went backwards lost
+                <b>{{ $followUpPanels['lost'] }}</b>.
+              @endif
+              @if($followUpPanels['gained'] === null && $followUpPanels['lost'] === null)
+                Every building revisited scored exactly what it scored before.
+              @endif
+            </div>
+          @else
+            <div class="empty" style="padding:24px 10px">
+              <b>No follow-up in this scope</b>
+              <span>No building here has been inspected more than once
+                    within the period chosen.</span>
+            </div>
+          @endif
+        </div>
+      </section>
+    @endif
+
     {{-- The trend stands in both views. It was given up when the
          station list held this column; with the list moved to the
          tile that opens it, the space is better spent on the one
@@ -1069,6 +1181,235 @@
           <span>Nothing in this scope failed a siting ground.</span>
         </div>
       @endif
+    </div>
+  @endif
+
+  {{-- The occupied-building follow-ups: the work done, and what it
+       moved. Three lists, because they answer three questions a
+       reader asks separately - what follow-up visits were made, which
+       buildings came up, and which did not.
+
+       Rendered with the page rather than fetched, as the closure list
+       beside them is: the figures on the card are counted from these
+       same rows, so the work of building them is already done, and
+       fetching them again would only risk a panel disagreeing with
+       the tile that opened it. --}}
+  @if($followUpPanels)
+    @php
+      $fuNote = $scopeName . ($periodLabel ? ' · ' . $periodLabel : '');
+    @endphp
+
+    {{-- Every follow-up visit, against the visit it answered. Per
+         visit and not per building: a building revisited three times
+         is three pieces of work, and this is the list that says so. --}}
+    @php
+      $fuMoves = \App\Services\InspectionStats::MOVEMENTS;
+      $fuTone  = ['improved' => 'good', 'declined' => 'poor', 'unchanged' => 'flat'];
+
+      /* The columns on screen, in the order they are on screen - see
+         the note on the premises partial's own export. */
+      $fuVisitCols = [
+          'Building', 'UPI', 'District', 'Sector',
+          'Inspection', 'Previous inspection', 'This inspection', 'Movement',
+          'Change made', 'Rest to comply',
+      ];
+      $fuVisitRows = [];
+
+      $fuTint  = fn ($text, $tone = null) => ['t' => (string) $text, 'c' => $tone];
+      $fuPair  = fn ($a, $b) => ['p' => [['t' => (string) $a], ['t' => (string) $b]]];
+      $fuStack = fn (array $lines) => ['p' => array_map(
+          fn ($l) => ['t' => $l['text'], 'c' => $l['tone'], 'k' => $l['kind']],
+          $lines
+      )];
+
+      /* The export palette's name for each direction, which is not the
+         pill class's - see the same note on the premises partial. */
+      $fuInk = ['improved' => 'good', 'declined' => 'bad', 'unchanged' => 'flat'];
+    @endphp
+
+    <div id="list-followups" class="list-pane">
+      {{-- The same filter row the inspection and premises lists carry,
+           wired by the same script: place, a free search, and the
+           movement filter standing where that list keeps its
+           compliance status. --}}
+      @if($followUpPanels['visits']->count())
+        <div class="list-filters">
+          <input type="search" class="lf-text lf-grow"
+                 placeholder="Building, UPI or owner" aria-label="Search building, UPI or owner">
+
+          <select class="lf-district" aria-label="District"><option value="">All districts</option></select>
+          <select class="lf-sector"   aria-label="Sector"><option value="">All sectors</option></select>
+          <select class="lf-cell"     aria-label="Cell"><option value="">All cells</option></select>
+
+          <select class="lf-status" aria-label="Movement at this visit">
+            <option value="">Any movement</option>
+            @foreach($fuMoves as $m)
+              <option value="{{ $m['short'] }}">{{ $m['label'] }}</option>
+            @endforeach
+          </select>
+
+          <button type="button" class="lf-clear" hidden>Clear</button>
+
+          @include('dashboard.partials.list-export', ['exportName' => 'Occupied building follow-ups status'])
+        </div>
+      @endif
+
+      <div class="list-head">
+        <b class="lf-count">{{ $followUpPanels['visits']->count() }}</b>
+        <span>follow-up {{ Str::plural('visit', $followUpPanels['visits']->count()) }}
+              to {{ $followUpPanels['premises']->count() }}
+              {{ Str::plural('building', $followUpPanels['premises']->count()) }}</span>
+        <span class="list-note">{{ $fuNote }}</span>
+      </div>
+
+      @if($followUpPanels['visits']->count())
+        <div class="list-wrap">
+          <table class="esri-tbl list-tbl">
+            <thead>
+              <tr>
+                <th class="num list-no-h">#</th>
+                <th>Building</th>
+                <th>UPI</th>
+                <th>District</th>
+                <th>Sector</th>
+                <th>Inspection</th>
+                <th class="num">Previous inspection</th>
+                <th class="num">This inspection</th>
+                <th>Movement</th>
+                <th class="list-chg-h">Change made</th>
+                <th class="list-chg-h">Rest to comply</th>
+                <th class="list-act"></th>
+              </tr>
+            </thead>
+            <tbody>
+              @foreach($followUpPanels['visits'] as $v)
+                @php
+                  $vMove = $fuMoves[$v->direction];
+                  $vPrev = \Carbon\Carbon::parse($v->baseline_date);
+                  $vOn   = \Carbon\Carbon::parse($v->date);
+
+                  $urlVisit = route('inspection.show', $v->inspection_id);
+
+                  $vPoints = ($v->delta > 0 ? '+' : '') . $v->delta;
+
+                  $fuVisitRows[$v->inspection_id] = [
+                      $v->name, $v->upi, $v->district, $v->sector,
+                      $fuPair('Inspection ' . $v->visit_number,
+                              $v->recorded ? '' : 'not filed as a follow-up'),
+                      $fuPair($v->before . '%', $vPrev->format('d M Y')),
+                      $fuPair($v->after . '%', $vOn->format('d M Y')),
+                      $fuTint($vMove['short']
+                                  . ($v->direction === 'unchanged' ? '' : ' ' . $vPoints . ' pts'),
+                              $fuInk[$v->direction]),
+                      $fuStack($v->changes['lines'] ?? []),
+                      $fuStack($v->changes['rest'] ?? []),
+                  ];
+                @endphp
+
+                <tr class="rowclick" data-href="{{ $urlVisit }}"
+                    data-id="{{ $v->inspection_id }}"
+                    data-district="{{ $v->district }}"
+                    data-sector="{{ $v->sector }}"
+                    data-cell="{{ $v->cell }}"
+                    data-status="{{ $vMove['short'] }}"
+                    data-date="{{ $vOn->toDateString() }}"
+                    data-text="{{ mb_strtolower(trim(implode(' ', array_filter([$v->name, $v->upi, $v->owner])))) }}">
+
+                  <td class="num list-no">{{ $loop->iteration }}</td>
+                  <td class="list-name"><b>{{ $v->name ?: '—' }}</b></td>
+                  <td>{{ $v->upi ?: '—' }}</td>
+                  <td>{{ $v->district ?: '—' }}</td>
+                  <td>{{ $v->sector ?: '—' }}</td>
+
+                  {{-- Which visit this was, and whether it was filed
+                       through the follow-up form or opened from the
+                       register. Both are return visits; only the
+                       first was recorded as one, and a reader
+                       checking the work should be able to see
+                       which. --}}
+                  <td>
+                    Inspection {{ $v->visit_number }}
+                    @unless($v->recorded)
+                      <i class="fu-when" title="A second visit opened from the register rather than through the follow-up form">not filed as a follow-up</i>
+                    @endunless
+                  </td>
+
+                  <td class="num">
+                    <a href="{{ route('inspection.show', $v->baseline_id) }}"
+                       title="The visit this was measured against">{{ $v->before }}%</a>
+                    <i class="fu-when">{{ $vPrev->format('j M y') }}</i>
+                  </td>
+                  <td class="num">
+                    {{ $v->after }}%
+                    <i class="fu-when">{{ $vOn->format('j M y') }}</i>
+                  </td>
+
+                  <td>
+                    <span class="pill {{ $fuTone[$v->direction] }}">
+                      {{ $vMove['short'] }}
+                      @if($v->direction !== 'unchanged')
+                        {{ ($v->delta > 0 ? '+' : '') . $v->delta }} pts
+                      @endif
+                    </span>
+                  </td>
+
+                  <td class="list-chg">
+                    @include('dashboard.partials.followup-lines', ['lines' => $v->changes['lines']])
+                  </td>
+
+                  {{-- What is left to do, which is a different
+                       question from what moved - and the one an
+                       officer asks on the way back out. --}}
+                  <td class="list-chg">
+                    @include('dashboard.partials.followup-lines', ['lines' => $v->changes['rest']])
+                  </td>
+
+                  <td class="list-act">
+                    <a class="row-view" href="{{ $urlVisit }}"
+                       title="Open this follow-up">Open</a>
+                  </td>
+                </tr>
+              @endforeach
+            </tbody>
+          </table>
+
+          <div class="empty lf-none" hidden style="padding:34px 20px">
+            <b>Nothing matches these filters</b>
+            <span>Clear one of them, or search for something else.</span>
+          </div>
+        </div>
+
+        <script type="application/json" class="lf-data">@json(['cols' => $fuVisitCols, 'rows' => $fuVisitRows])</script>
+      @else
+        <div class="empty" style="padding:34px 20px">
+          <b>No follow-up in this scope</b>
+          <span>No building here has been inspected more than once within the period chosen.</span>
+        </div>
+      @endif
+    </div>
+
+    <div id="list-risen" class="list-pane">
+      @include('dashboard.partials.followup-premises', [
+          'rows'       => $followUpPanels['risen'],
+          'caption'    => Str::plural('building', $followUpPanels['risen']->count())
+                              . ' whose compliance rose after the follow-up',
+          'note'       => $fuNote,
+          'exportName' => 'Occupied buildings risen after follow-up',
+          'emptyTitle' => 'No building has risen',
+          'emptyLine'  => 'Nothing revisited in this scope scored better than it did before.',
+      ])
+    </div>
+
+    <div id="list-stalled" class="list-pane">
+      @include('dashboard.partials.followup-premises', [
+          'rows'       => $followUpPanels['stalled'],
+          'caption'    => Str::plural('building', $followUpPanels['stalled']->count())
+                              . ' no better after the follow-up',
+          'note'       => $fuNote,
+          'exportName' => 'Occupied buildings not risen after follow-up',
+          'emptyTitle' => 'Every building revisited came up',
+          'emptyLine'  => 'None of them scored the same or worse than before.',
+      ])
     </div>
   @endif
 </div>
@@ -2107,6 +2448,15 @@
   var panes = document.querySelectorAll('.list-pane');
   if (!panes.length) return;
 
+  /* What each format arrives as, for naming the saved file. The
+     server says the same thing in its own Content-Disposition - see
+     TableExport::FORMATS - and a browser will not read that back off
+     a blob, so it is stated here too. Excel opens the CSV directly;
+     the byte-order mark the server writes is what makes it do so
+     rather than reading UTF-8 as the local codepage and mangling
+     every Rwandan name with an accent in it. */
+  var EXT = { excel: 'csv', pdf: 'pdf', word: 'docx' };
+
   /* A panel that already holds its rows is wired now; one that is
      still an empty shell is wired by the frame, once its rows have
      arrived. */
@@ -2135,7 +2485,19 @@
     var noneEl   = pane.querySelector('.lf-none');
     var clearEl  = pane.querySelector('.lf-clear');
     var exportEl = pane.querySelector('.lf-export');
+    var menuEl   = pane.querySelector('.lf-exp-menu');
+    var sayEl    = pane.querySelector('.lf-exp-say');
     var dataEl   = pane.querySelector('.lf-data');
+
+    /* The scope line beside the count, which travels with the file as
+       its own subtitle: a printed list that does not say which
+       district and which period it covers is a list nobody can file. */
+    var noteEl   = pane.querySelector('.list-note');
+
+    /* One request at a time: a PDF of two thousand rows takes a
+       moment, and three clicks would build it three times. */
+    var busy  = false;
+    var token = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
 
     /* A pane with no filter row at all - the activities, which are
        five rows and need none - is left as it stands. */
@@ -2302,58 +2664,182 @@
     };
 
     /* ---- Export ----
-       What is on screen, in the order it is on screen, as a CSV that
-       Excel opens directly. The byte-order mark is what makes it open
-       directly: without it Excel reads UTF-8 as the local codepage
-       and every Rwandan name with an accent in it arrives mangled.
+       What is on screen, in the order it is on screen, as a
+       spreadsheet, a PDF or a Word document - whichever is chosen
+       from the button.
 
        The values come from the pane's own data block rather than from
        the cells, so the file carries the whole record - case
        reference, telephone, scores, coordinates, every decision - and
-       not merely the dozen columns the screen had room for. */
+       not merely the dozen columns the screen had room for. The rows
+       are posted up and the file comes back built, because a PDF and
+       a .docx are not things a browser can write; see
+       DashboardController::exportPane(). */
     var full = null;
 
     if (dataEl) {
       try { full = JSON.parse(dataEl.textContent); } catch (e) { full = null; }
     }
 
-    function csvCell(v) {
-      v = v == null ? '' : String(v);
-      return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+    /* Said in the menu the reader is looking at rather than in a
+       dialog they have to dismiss, and cleared when they next open
+       it, so a stale complaint never greets the next attempt. */
+    function say(words) {
+      if (!sayEl) return;
+      sayEl.textContent = words || '';
+      sayEl.hidden = !words;
     }
 
-    function exportRows() {
-      if (!full) return;
-
-      var lines = [full.cols.map(csvCell).join(',')];
+    function visibleRows() {
+      var out = [];
 
       rows.forEach(function (r) {
         if (r.hidden) return;
 
         var values = full.rows[r.dataset.id];
-        if (!values) return;
-
-        lines.push(values.map(csvCell).join(','));
+        if (values) out.push(values);
       });
 
-      var blob = new Blob(['﻿' + lines.join('\r\n')],
-                          { type: 'text/csv;charset=utf-8' });
-      var url  = URL.createObjectURL(blob);
-      var a    = document.createElement('a');
-      var stem = (exportEl && exportEl.dataset.name) || 'inspections';
-
-      a.href = url;
-      a.download = stem + '-' + new Date().toISOString().slice(0, 10) + '.csv';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-
-      /* Freed on the next tick rather than immediately: some browsers
-         have not finished reading the blob when click() returns. */
-      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      return out;
     }
 
-    if (exportEl) exportEl.addEventListener('click', exportRows);
+    function send(format, btn) {
+      if (busy) return;
+
+      if (!full) {
+        say('This list carries no export data.');
+        return;
+      }
+
+      var payload = visibleRows();
+
+      if (!payload.length) { say('Nothing to export - every row is filtered out.'); return; }
+      if (payload.length > 5000) {
+        say('Too many rows for one file. Narrow the list, then export.');
+        return;
+      }
+
+      busy = true;
+      say('');
+      exportEl.classList.add('busy');
+      btn.classList.add('on');
+
+      var body = new FormData();
+      body.append('_token', token);
+      body.append('title', (exportEl.dataset.title || 'List'));
+      body.append('note', (noteEl && noteEl.textContent.trim()) || '');
+
+      full.cols.forEach(function (c) { body.append('cols[]', c == null ? '' : c); });
+
+      payload.forEach(function (values, i) {
+        values.forEach(function (v) {
+          body.append('rows[' + i + '][]', v == null ? '' : v);
+        });
+      });
+
+      fetch('{{ url('dashboard/export') }}/' + format, {
+        method: 'POST', body: body, credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+      })
+        .then(function (r) { return r.ok ? r.blob() : Promise.reject(r.status); })
+        .then(function (blob) {
+          var url = URL.createObjectURL(blob);
+          var a   = document.createElement('a');
+
+          /* The server names the file in its own header; this is the
+             fallback for a browser that will not read one back off a
+             blob, which is all of them. */
+          a.href = url;
+          a.download = (exportEl.dataset.title || 'list')
+                       .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+                     + '-' + new Date().toISOString().slice(0, 10)
+                     + '.' + (EXT[format] || 'csv');
+
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+
+          /* Freed on the next tick rather than immediately: some
+             browsers have not finished reading the blob when click()
+             returns. */
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+
+          closeMenu();
+        })
+        .catch(function () {
+          say('That file could not be built. Try again, or choose another format.');
+        })
+        .then(function () {
+          busy = false;
+          exportEl.classList.remove('busy');
+          btn.classList.remove('on');
+        });
+    }
+
+    function openMenu(open) {
+      if (!menuEl) return;
+
+      menuEl.hidden = !open;
+      exportEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+
+      if (!open) return;
+
+      say('');
+
+      /* Placed from the button, since the menu is fixed rather than
+         absolute - see the style note. Flipped above the button where
+         there is no room below it, so the formats are never off the
+         bottom of the window. */
+      var at   = exportEl.getBoundingClientRect();
+      var tall = menuEl.offsetHeight || 112;
+      var room = window.innerHeight - at.bottom;
+
+      menuEl.style.left = Math.max(6, Math.min(
+        at.right - menuEl.offsetWidth, window.innerWidth - menuEl.offsetWidth - 6
+      )) + 'px';
+
+      menuEl.style.top = (room > tall + 8 ? at.bottom + 3 : at.top - tall - 3) + 'px';
+    }
+
+    function closeMenu() { openMenu(false); }
+
+    if (exportEl && menuEl) {
+      exportEl.addEventListener('click', function (e) {
+        e.stopPropagation();
+        openMenu(menuEl.hidden);
+      });
+
+      /* A fixed menu does not travel with what it was placed against,
+         so it is put away rather than left pointing at nothing. */
+      window.addEventListener('resize', closeMenu);
+      window.addEventListener('scroll', closeMenu, true);
+
+      menuEl.querySelectorAll('[data-format]').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          send(btn.dataset.format, btn);
+        });
+      });
+
+      /* A menu left standing over the table after the reader has gone
+         back to reading it is a menu in the way. */
+      document.addEventListener('click', function (e) {
+        if (!menuEl.hidden && !pane.querySelector('.lf-exp').contains(e.target)) closeMenu();
+      });
+
+      document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Escape' || menuEl.hidden) return;
+
+        /* Escape closes the menu and nothing else. The full-view frame
+           listens for the same key on the same node, and a reader
+           putting a menu away did not ask for the panel behind it to
+           be shut as well. This listener is registered first, so
+           stopping the rest of them here is what keeps the frame
+           open. */
+        e.stopImmediatePropagation();
+        closeMenu();
+      });
+    }
 
     apply();
   }
@@ -2427,6 +2913,14 @@
     var key = btn.dataset.chart;
     var el  = document.getElementById(key);
     if (!el) return;
+
+    /* A panel can itself carry a button into another one - the
+       follow-up card's key rows open the buildings behind each
+       outcome - and the frame holds one thing at a time. Whatever is
+       in it goes home first, or it would be left in the frame with
+       nothing to put it back. */
+    if (openEl && openEl !== el) dismiss();
+    if (openEl === el) return;
 
     openEl     = el;
     openKey    = key;
@@ -3067,6 +3561,37 @@
              border:1px solid var(--esri-greenDark);transition:background .15s}
   .lf-export svg{width:12px;height:12px;fill:currentColor;display:block}
   .lf-export:hover{background:var(--esri-green)}
+  /* While the file is being built. A PDF of two thousand rows takes a
+     moment, and a button that looks idle invites a second click. */
+  .lf-export.busy{opacity:.65;cursor:progress}
+
+  /* The three formats, under the button that offers them. A
+     spreadsheet is what a case is followed up in, a PDF is what gets
+     tabled and signed off, and a Word document is what gets pasted
+     into a report - so the choice is the reader's, not ours. */
+  .lf-exp{flex:0 0 auto}
+  /* Fixed, and placed from the button's own position by the script.
+
+     Not absolute: the filter row scrolls sideways on a narrow screen,
+     which makes it a scroll container - and a container that clips one
+     axis clips the other, so a menu hanging below the row was cut off
+     at the row's own height. Fixed takes it out of that box
+     altogether, which is also what lets it hang over the table while
+     the panel is in the full-view frame. */
+  .lf-exp-menu{position:fixed;z-index:1200;min-width:142px;
+               background:var(--esri-el);border:1px solid var(--esri-line);
+               box-shadow:0 4px 14px rgba(0,0,0,.14);padding:3px}
+  .lf-exp-menu button{display:flex;align-items:center;justify-content:space-between;gap:10px;
+                      width:100%;padding:6px 9px;border:0;background:none;cursor:pointer;
+                      font-family:var(--f-head);font-size:12px;font-weight:700;
+                      color:var(--esri-text);text-align:left}
+  .lf-exp-menu button:hover{background:#eaf3e6;color:var(--esri-greenDark)}
+  .lf-exp-menu button:focus-visible{outline:2px solid var(--esri-green);outline-offset:-2px}
+  .lf-exp-menu button.on{background:var(--esri-green);color:#fff}
+  .lf-exp-menu button i{font-style:normal;font-size:10px;font-weight:600;color:var(--tertiary)}
+  .lf-exp-menu button:hover i,.lf-exp-menu button.on i{color:inherit}
+  .lf-exp-say{margin:3px;padding:6px 8px;background:#FDECEA;color:#C62828;
+              font-size:11px;line-height:1.4;max-width:200px}
 
   .list-wrap{flex:1;min-height:0;overflow:auto}
   /* Twelve columns do not fit a frame this wide at a readable size,
@@ -3232,6 +3757,90 @@
           letter-spacing:.2px;white-space:nowrap}
   .ground-none{font-size:11px;font-style:italic;color:var(--tertiary)}
 
+  /* ═══════ Occupied buildings — after the follow-up ═══════
+     The movement bar reuses the petrol mix's own bar and key, so the
+     two cards are read the same way. What is added here is that each
+     key row is itself the way into its list: a count of buildings a
+     follow-up did not move is only useful if somebody can be sent to
+     them. */
+  .fu-card{overflow:hidden}
+  .fu-stack{flex:1;display:flex;flex-direction:column;gap:8px;min-height:0}
+
+  /* A key row that opens a list. It carries .chart-expand because
+     that is what the frame binds its click to - see the script - so
+     the corner-button geometry that class otherwise sets has to be
+     undone, exactly as the map's own button stack undoes it. */
+  .fu-key .chart-expand{position:static;width:auto;height:auto;z-index:auto;
+                        text-align:left;cursor:pointer}
+  button.fu-open{border:0;border-left:3px solid transparent;font:inherit}
+  button.fu-open:hover{background:#eaf3e6;border-left-color:var(--esri-green)}
+  button.fu-open:focus-visible{outline:2px solid var(--esri-green);outline-offset:1px}
+  /* A row with nothing in it is still shown - the key is read against
+     the bar - but it is not a list worth opening. */
+  button.fu-open.mk-zero{cursor:default}
+  button.fu-open.mk-zero:hover{background:var(--esri-page);border-left-color:transparent}
+
+  .fu-read{flex:0 0 auto;font-size:11px;line-height:1.5;color:var(--body-text)}
+  .fu-read b{font-family:var(--f-head);font-size:12.5px;font-weight:800;color:var(--esri-text)}
+
+  /* The date a percentage was recorded on, under it. A before-and-
+     after pair says nothing without them: "68% then 81%" is a
+     different finding over three weeks than over two years. */
+  .fu-when{display:block;font-style:normal;font-weight:400;font-size:10px;
+           color:var(--tertiary);letter-spacing:.2px}
+  /* Not a verdict on the building - only a statement that nothing
+     moved - so its own flat grey rather than a band's colour. */
+  .pill.flat{background:#ECEFF1;color:#546E7A}
+
+  /* ---- What changed ----
+     The criteria that account for the movement, one pill each. Up and
+     down rather than tick and cross, so the cell is read the same way
+     as the movement pill beside it: the arrow says which way this
+     particular requirement went.
+
+     The column is the widest on the row and the only one holding
+     sentences, so it takes a fixed share and each pill clips to one
+     line with its full wording in the title. A cell that wrapped to
+     four lines would set the height of every row in the table. */
+  .list-chg-h{min-width:260px}
+  .list-chg{max-width:340px}
+
+  /* The line that says what happened, above the criteria it happened
+     to. This is the whole of the readability fix: an arrow left the
+     reader to work out that up meant the item now passes, and a
+     reader who has to work something out will get it wrong
+     eventually. */
+  .chg-cap{display:block;margin:5px 0 2px;padding:2px 7px;
+           font-family:var(--f-head);font-size:10px;font-weight:800;
+           letter-spacing:.5px;text-transform:uppercase}
+  .chg-cap:first-child{margin-top:0}
+  .chg-cap.fixed{background:#2E7D32;color:#fff}
+  .chg-cap.lapsed{background:#C62828;color:#fff}
+
+  .chg{display:block;max-width:100%;margin:1px 0 1px 9px;padding:2px 7px;
+       font-size:10.5px;line-height:1.45;
+       overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .chg.fixed{background:#E8F5E9;color:#2E7D32}
+  .chg.lapsed{background:#FDECEA;color:#C62828}
+  /* The rest of them, named in the tooltip rather than merely
+     counted: a "+4 more" nobody can open is a number a reader has to
+     take on trust. */
+  .chg-more{display:inline-block;margin:2px 0 0 9px;font-family:var(--f-head);
+            font-size:10px;font-weight:700;color:var(--tertiary);
+            border-bottom:1px dotted var(--esri-line);cursor:help}
+  .chg-none{font-size:11px;font-style:italic;color:var(--tertiary)}
+  /* Not a neutral note but a warning about the record: the movement
+     beside it is measured against a visit that scored nothing, so it
+     should not be read until that record is finished. Amber rather
+     than red - nothing is wrong with the building, something is
+     missing from the file. */
+  .chg-warn{display:inline-block;padding:2px 7px;font-style:normal;
+            background:#FFF3E0;color:#E65100;cursor:help;
+            font-family:var(--f-head);font-size:10.5px;font-weight:700}
+
+  .chart-modal-body .list-chg{max-width:520px}
+  .chart-modal-body .chg{font-size:12px;padding:3px 9px}
+
   /* ---- Full view ----
      The frame is the whole window, so these panels stop being a
      narrow column and are laid out for the width they are given:
@@ -3273,6 +3882,13 @@
   /* The siting pair opens its criteria from the full view too. */
   .chart-modal-body a.gap-one{padding:14px 16px}
   .chart-modal-body .gap-one span{font-size:12px}
+
+  /* The follow-up card at the size the frame gives it. Its bar and
+     key are the mix's, so they come up with the rules above; what is
+     left is the card's own stack and the sentence under it. */
+  .chart-modal-body #fu-outcome{gap:22px;height:auto;max-width:1100px}
+  .chart-modal-body .fu-read{font-size:14px;max-width:70ch}
+  .chart-modal-body .fu-read b{font-size:16px}
 
   @media(max-width:699px){
     .card{padding:18px 16px}

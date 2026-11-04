@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+{{-- For the few things a script posts without a form of its own - the
+     dashboard panels' own exports, which send up the rows the reader
+     has narrowed to. Laravel refuses a POST without it. --}}
+<meta name="csrf-token" content="{{ csrf_token() }}">
 <title>@yield('title', 'Dashboard') &mdash; CoK Inspection Data Management System</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%2334A8DB'/><text x='50' y='68' font-size='40' font-family='sans-serif' font-weight='800' fill='%23FFFFFF' text-anchor='middle'>CoK</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">

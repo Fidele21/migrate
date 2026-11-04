@@ -727,7 +727,16 @@ class ExecutiveDashboardTest extends TestCase
         $html = $this->panel('inspections');
 
         $this->assertStringContainsString('class="lf-export"', $html);
-        $this->assertStringContainsString('Export to Excel', $html);
+
+        /* Three formats from the one button now, not a spreadsheet
+           alone: a PDF is what gets tabled at a meeting and a Word
+           document is what gets pasted into a report. See
+           dashboard/partials/list-export.blade.php. */
+        $this->assertStringContainsString('class="lf-exp-menu"', $html);
+
+        foreach (['excel', 'pdf', 'word'] as $format) {
+            $this->assertStringContainsString('data-format="' . $format . '"', $html);
+        }
 
         /* The filters read the row; the export reads the pane's own
            data block, which carries the whole record rather than the

@@ -59,13 +59,7 @@
 
       <button type="button" class="lf-clear" hidden>Clear</button>
 
-      <button type="button" class="lf-export" data-name="fines">
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M7.1 1.2h1.8v7.2l2.4-2.4 1.3 1.3L8 12 3.4 7.3l1.3-1.3 2.4 2.4z"/>
-          <path d="M1.5 12.4h13v2.4h-13z"/>
-        </svg>
-        Export to Excel
-      </button>
+      @include('dashboard.partials.list-export', ['exportName' => 'Fines'])
     </div>
   @endif
 

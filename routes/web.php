@@ -128,6 +128,15 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
         ->whereIn('pane', ['inspections', 'premises', 'fines'])
         ->name('dashboard.list');
 
+    /* A panel taken away as a file - a spreadsheet, a PDF for a meeting,
+       or a Word document to paste into a report. The rows are posted up
+       from the panel as the reader had narrowed it, because a fresh
+       query here would not know what they were looking at; see
+       DashboardController::exportPane() on what that means for trust. */
+    Route::post('/dashboard/export/{format}', [DashboardController::class, 'exportPane'])
+        ->whereIn('format', ['excel', 'pdf', 'word'])
+        ->name('dashboard.export');
+
     Route::get('/drafts', [InspectionController::class, 'drafts'])->name('inspection.drafts');
 
     /* ---- Register ---- */

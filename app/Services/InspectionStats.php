@@ -1000,4 +1000,396 @@ class InspectionStats
             })
             ->all();
     }
+
+    /* ==============================================================
+       Follow-ups — whether a revisit found the faults corrected
+       ============================================================== */
+
+    /**
+     * Every return visit in scope, paired with the visit it answers.
+     *
+     * A follow-up exists to settle one question: did the premises
+     * correct what the last visit found? Nothing else on the platform
+     * answers it. Compliance per premises reports where a building
+     * stands now and is silent about where it stood before anybody
+     * wrote to its owner, and a mean over visits cannot tell a
+     * building that climbed from 40% to 70% apart from one that slid
+     * from 100% to 70%.
+     *
+     * What counts as a follow-up here is a return visit: a completed
+     * inspection of a premises that already had an earlier completed
+     * inspection under the same activity. Deliberately not
+     * visit_type = 'followup' alone - that flag is set only by the
+     * "New Follow-up" button on an inspection's own page, and a second
+     * visit recorded from the register instead is still a second visit,
+     * with the same before-and-after to report. Which of the two routes
+     * was used is kept on each row as $recorded, so a reader can still
+     * tell them apart.
+     *
+     * The baseline is the inspection the follow-up itself names
+     * (previous_inspection_id, set by that button), and failing that
+     * the latest completed inspection of the same premises and activity
+     * before it.
+     *
+     * One scoping decision worth stating: the filters apply to the
+     * follow-up, not to its baseline. The visit that found the faults
+     * is by definition earlier, and usually earlier than the quarter
+     * being read - scoping both would blank the very comparison this
+     * is for.
+     */
+    public function followUps(array $f = []): array
+    {
+        $ids = (clone $this->base($f))->pluck('inspections.id');
+
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        $rows = DB::table('inspections as f')
+            ->join('entities as e', 'e.id', '=', 'f.entity_id')
+            ->whereIn('f.id', $ids)
+            ->select(
+                'f.id as inspection_id', 'f.entity_id', 'f.type_code', 'f.compliance',
+                'f.inspection_date', 'f.inspector_name', 'f.case_reference',
+                'f.visit_number', 'f.visit_type', 'f.previous_inspection_id',
+                'e.name', 'e.upi', 'e.owner', 'e.telephone',
+                'e.district', 'e.sector', 'e.cell'
+            )
+            ->get();
+
+        if ($rows->isEmpty()) {
+            return [];
+        }
+
+        /* Every completed visit those premises have had under the same
+           activity, unscoped on purpose - see the note above. */
+        $history = DB::table('inspections')
+            ->whereIn('entity_id', $rows->pluck('entity_id')->unique()->all())
+            ->whereIn('type_code', $rows->pluck('type_code')->unique()->all())
+            ->whereNull('deleted_at')
+            ->where('status', 'completed')
+            ->select('id', 'entity_id', 'type_code', 'compliance',
+                     'inspection_date', 'visit_type', 'case_reference', 'inspector_name')
+            ->get();
+
+        $byId = $history->keyBy('id');
+
+        /* Date order within each premises, so "the visit before this
+           one" is simply the last row standing before it. */
+        $byPlace = $history
+            ->sortBy([['inspection_date', 'asc'], ['id', 'asc']])
+            ->groupBy(fn ($r) => $r->entity_id . '|' . $r->type_code);
+
+        $out = [];
+
+        foreach ($rows as $row) {
+            $prev = null;
+
+            /* What the follow-up form recorded, where it recorded one.
+               A predecessor since deleted is not in $byId, so the
+               fallback below answers for it rather than the row
+               carrying a baseline nobody can open. */
+            if ($row->previous_inspection_id && $byId->has($row->previous_inspection_id)) {
+                $prev = $byId[$row->previous_inspection_id];
+            }
+
+            if (! $prev) {
+                $prev = ($byPlace[$row->entity_id . '|' . $row->type_code] ?? collect())
+                    ->filter(fn ($r) => $r->id !== $row->inspection_id
+                        && ($r->inspection_date < $row->inspection_date
+                            || ($r->inspection_date === $row->inspection_date
+                                && $r->id < $row->inspection_id)))
+                    ->last();
+            }
+
+            /* A premises' first visit answers nothing, so it is not a
+               follow-up. */
+            if (! $prev) {
+                continue;
+            }
+
+            $after  = round((float) $row->compliance, 2);
+            $before = round((float) $prev->compliance, 2);
+            $delta  = round($after - $before, 2);
+
+            $out[] = (object) [
+                'inspection_id'  => (int) $row->inspection_id,
+                'entity_id'      => (int) $row->entity_id,
+                'type_code'      => $row->type_code,
+                'name'           => $row->name,
+                'upi'            => $row->upi,
+                'owner'          => $row->owner,
+                'telephone'      => $row->telephone,
+                'district'       => $row->district,
+                'sector'         => $row->sector,
+                'cell'           => $row->cell,
+
+                'date'           => $row->inspection_date,
+                'visit_number'   => (int) $row->visit_number,
+                'case_reference' => $row->case_reference,
+                'inspector_name' => $row->inspector_name,
+
+                /* Recorded through the follow-up form, or a second
+                   visit opened from the register. Both are return
+                   visits; only the first was filed as one. */
+                'recorded'       => $row->visit_type === 'followup',
+
+                'before'         => $before,
+                'after'          => $after,
+                'delta'          => $delta,
+                'baseline_id'    => (int) $prev->id,
+                'baseline_date'  => $prev->inspection_date,
+                'direction'      => self::movement($delta),
+            ];
+        }
+
+        /* Newest first, which is the order a reader asks for them in. */
+        usort($out, fn ($a, $b) => [$b->date, $b->inspection_id] <=> [$a->date, $a->inspection_id]);
+
+        return $out;
+    }
+
+    /**
+     * One row per premises that has been revisited: where it started
+     * and where it now stands.
+     *
+     * The visit list answers "what was done"; this answers "which
+     * buildings came up and which did not", which is a question about
+     * premises and not about visits - a building revisited three times
+     * is one building, and its movement is from the visit that found
+     * the faults to the last one recorded, not three separate steps.
+     *
+     * "Where it started" is the baseline of its earliest follow-up in
+     * scope, not the earliest inspection on record: if the page is
+     * reading this quarter, the comparison a reader is owed is against
+     * what stood before the follow-ups they are looking at.
+     *
+     * Takes the rows followUps() already built rather than asking
+     * again - the two must never disagree about what a building did.
+     */
+    public function followUpMovement(array $followUps): array
+    {
+        return collect($followUps)
+            ->groupBy(fn ($r) => $r->entity_id . '|' . $r->type_code)
+            ->map(function ($visits) {
+                $ordered = $visits->sortBy([['date', 'asc'], ['inspection_id', 'asc']])->values();
+                $first   = $ordered->first();
+                $last    = $ordered->last();
+
+                $delta = round($last->after - $first->before, 2);
+
+                return (object) [
+                    'entity_id'      => $first->entity_id,
+                    'type_code'      => $first->type_code,
+                    'name'           => $first->name,
+                    'upi'            => $first->upi,
+                    'owner'          => $first->owner,
+                    'telephone'      => $first->telephone,
+                    'district'       => $first->district,
+                    'sector'         => $first->sector,
+                    'cell'           => $first->cell,
+
+                    'follow_ups'     => $ordered->count(),
+                    'before'         => $first->before,
+                    'baseline_id'    => $first->baseline_id,
+                    'baseline_date'  => $first->baseline_date,
+
+                    'after'          => $last->after,
+                    'latest_id'      => $last->inspection_id,
+                    'latest_date'    => $last->date,
+                    'inspector_name' => $last->inspector_name,
+
+                    'delta'          => $delta,
+                    'direction'      => self::movement($delta),
+                ];
+            })
+            /* Biggest gain first, biggest loss last: the buildings that
+               responded read at the top, and the ones a letter did
+               nothing for are the bottom of the same list rather than a
+               second one. */
+            ->sortByDesc('delta')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Which way a pair of percentages moved.
+     *
+     * Compliance is held to two decimal places, so "the same score"
+     * has to be a tolerance rather than an equality - a building that
+     * scored 66.67 twice did not improve by a hundredth of a point.
+     */
+    public static function movement(float $delta): string
+    {
+        if (abs($delta) < 0.01) {
+            return 'unchanged';
+        }
+
+        return $delta > 0 ? 'improved' : 'declined';
+    }
+
+    /**
+     * Label, short form and colour for each direction, stated once.
+     *
+     * The short form is also the value the list's own movement filter
+     * matches on, so the pill in a row and the option in the select
+     * cannot drift apart - see the follow-up panes.
+     */
+    public const MOVEMENTS = [
+        'improved'  => ['label' => 'Compliance risen',   'short' => 'Risen',     'colour' => '#4CAF50'],
+        'unchanged' => ['label' => 'No change',          'short' => 'No change', 'colour' => '#90A4AE'],
+        'declined'  => ['label' => 'Compliance reduced', 'short' => 'Reduced',   'colour' => '#E74C3C'],
+    ];
+
+    /**
+     * What actually changed between two visits, criterion by criterion.
+     *
+     * A percentage says a building improved; it does not say that the
+     * extinguishers were finally fitted and the alarm panel has since
+     * stopped working. That is the sentence an officer needs before
+     * going back, and the one an owner will argue about - so the
+     * follow-up lists carry it.
+     *
+     * Takes pairs as [key => [earlier inspection id, later one]] and
+     * answers under the same keys. Both lists need it over different
+     * pairs - a visit against the visit it answers, a building against
+     * where it started - so the pairing is the caller's to decide and
+     * the comparison is done once here.
+     *
+     * Three answers come back, not one: what was put right, what was
+     * let go, and what still fails at the later visit. The third is a
+     * different question from the other two - "what moved" and "what
+     * is left to do" are not the same list, and an officer going back
+     * needs the second of them.
+     *
+     * Only scored answers are compared. "Not applicable" is not a
+     * finding that was put right or let go, and an unanswered item is
+     * not a finding at all.
+     *
+     * Items are matched by id, and where the two visits were assessed
+     * under different checklist versions - which is the ordinary
+     * consequence of editing a weight, see ChecklistTemplate - by
+     * their wording instead. A criterion whose wording also changed is
+     * left out rather than guessed at: there is no honest way to say
+     * whether a differently worded requirement is the same one.
+     */
+    public function answerChanges(array $pairs): array
+    {
+        if (! $pairs) {
+            return [];
+        }
+
+        $ids = collect($pairs)->flatten()->filter()->unique()->values();
+
+        $answers = DB::table('inspection_answers as ia')
+            ->join('checklist_items as ci', 'ci.id', '=', 'ia.item_id')
+            ->whereIn('ia.inspection_id', $ids)
+            ->whereIn('ia.status', ['yes', 'no'])
+            /* Checklist order, which is the order an inspector read
+               them in and the order a report prints them in. */
+            ->orderBy('ci.id')
+            ->select('ia.inspection_id', 'ia.item_id', 'ia.status',
+                     'ci.label', 'ci.item_code', 'ci.is_prohibition')
+            ->get()
+            ->groupBy('inspection_id');
+
+        $out = [];
+
+        foreach ($pairs as $key => [$fromId, $toId]) {
+            $before = $answers->get($fromId) ?? collect();
+            $after  = $answers->get($toId) ?? collect();
+
+            /* What still fails at the later visit - the work left to
+               do, which is a different question from what moved.
+               Taken from that visit alone, so it is answerable even
+               where there is nothing to compare against: a premises
+               whose first visit scored nothing still has a list of
+               what an officer found wrong on the second. */
+            $outstanding = $after->reject(fn ($a) => self::complied($a))
+                ->pluck('label')->values()->all();
+
+            /* Nothing scored on one side of the pair, and which side
+               is the whole of what a reader needs to know.
+
+               This is not a rare case: an inspection where every item
+               was marked "not applicable" is completed, carries forty
+               answers, and scores nothing at all - possible_score is
+               zero, so recalculate() puts compliance at zero too. A
+               follow-up then reads as a rise from 0% to whatever it
+               scored, against a visit that measured nothing. Naming
+               the empty side is what lets somebody see that, and go
+               and fix the record rather than believe the rise. */
+            if ($before->isEmpty() || $after->isEmpty()) {
+                $out[$key] = [
+                    'fixed' => [], 'lapsed' => [], 'comparable' => false,
+                    'outstanding' => $outstanding,
+                    'missing' => match (true) {
+                        $before->isEmpty() && $after->isEmpty() => 'both',
+                        $before->isEmpty()                      => 'before',
+                        default                                 => 'after',
+                    },
+                ];
+                continue;
+            }
+
+            $byId   = $before->keyBy('item_id');
+            $byWord = $before->keyBy(fn ($a) => self::wording($a->label));
+
+            $fixed = $lapsed = [];
+
+            foreach ($after as $a) {
+                $prior = $byId->get($a->item_id) ?? $byWord->get(self::wording($a->label));
+
+                if (! $prior) {
+                    continue;
+                }
+
+                $now = self::complied($a);
+
+                if (self::complied($prior) === $now) {
+                    continue;
+                }
+
+                if ($now) {
+                    $fixed[] = $a->label;
+                } else {
+                    $lapsed[] = $a->label;
+                }
+            }
+
+            $out[$key] = [
+                'fixed' => $fixed, 'lapsed' => $lapsed,
+                'outstanding' => $outstanding,
+                'comparable' => true, 'missing' => null,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Did this answer comply?
+     *
+     * The PHP side of the COMPLIED fragment above, and it has to agree
+     * with it: a prohibition item asks whether something forbidden is
+     * present, so "no" is the compliant answer.
+     */
+    private static function complied(object $answer): bool
+    {
+        return $answer->is_prohibition
+            ? $answer->status === 'no'
+            : $answer->status === 'yes';
+    }
+
+    /**
+     * A criterion's wording, as an identity.
+     *
+     * Case and spacing are presentation; the requirement is the words.
+     * Used only to pair the same criterion across two checklist
+     * versions where the item ids no longer match.
+     */
+    private static function wording(?string $label): string
+    {
+        return preg_replace('/\s+/', ' ', mb_strtolower(trim((string) $label)));
+    }
 }

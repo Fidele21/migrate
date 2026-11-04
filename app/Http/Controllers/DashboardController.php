@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Services\ActivityFilter;
 use App\Services\InspectionStats;
 use App\Services\MyWork;
+use App\Services\TableExport;
 use App\Support\ComplianceBand;
 use App\Support\FiscalPeriod;
 use Carbon\Carbon;
@@ -525,6 +526,18 @@ class DashboardController extends Controller
                                   ? $this->petrolPanels($filters, $petrol, $dangerPetrol)
                                   : null,
 
+            /* Occupied buildings, where a revisit is the whole point of
+               the exercise: the City writes to an owner and goes back
+               to see whether anything was done. Drawn when the page is
+               narrowed to that activity, the way petrol's own panels
+               are - see followUpPanels(). Nothing in it is specific to
+               buildings should another activity want the same reading;
+               it is keyed here because this is where the question is
+               asked. */
+            'followUpPanels' => $type === 'building'
+                                  ? $this->followUpPanels($filters)
+                                  : null,
+
             'danger' => [
                 'count' => $danger->count(),
                 'list'  => $danger->take(8)->values(),
@@ -653,6 +666,237 @@ class DashboardController extends Controller
     }
 
     /**
+     * What the follow-ups achieved, for the occupied-building page.
+     *
+     * The rest of the dashboard reports where premises stand. This
+     * reports whether going back changed anything - which is the only
+     * measure of whether the letters, the improvement notices and the
+     * fines are working at all. A city whose mean compliance is flat
+     * because every building is holding still is a different city from
+     * one whose mean is flat because half rose and half fell, and no
+     * figure already on this page can tell the two apart.
+     *
+     * Counted by premises, not by visit: "forty buildings improved" is
+     * a sentence about buildings, and a building revisited three times
+     * must not be three of them. The visits are still listed in full -
+     * see followUps() - because "what follow-up work was done" is a
+     * fair question with a different answer.
+     */
+    private function followUpPanels(array $filters): array
+    {
+        $visits   = collect($this->stats->followUps($filters));
+        $premises = collect($this->stats->followUpMovement($visits->all()));
+
+        /* What actually changed, criterion by criterion - the sentence
+           a percentage cannot say. Asked over two different pairings,
+           because the two lists compare different things: a visit
+           against the visit it answered, and a building against where
+           it started. Attached to the rows rather than handed to the
+           views as a second map to look things up in. */
+        $this->attachChanges($visits, fn ($v) => [$v->baseline_id, $v->inspection_id],
+                             fn ($v) => $v->inspection_id);
+
+        $this->attachChanges($premises, fn ($r) => [$r->baseline_id, $r->latest_id],
+                             fn ($r) => $r->entity_id . '|' . $r->type_code);
+
+        $byWay = $premises->groupBy('direction');
+
+        /* One entry per direction whether or not anything moved that
+           way: the bar and the key beside it are read as a whole, and a
+           missing row reads as a missing measurement rather than as a
+           zero. */
+        $mix = [];
+
+        foreach (InspectionStats::MOVEMENTS as $key => $m) {
+            $rows = $byWay[$key] ?? collect();
+
+            $mix[$key] = $m + [
+                'count' => $rows->count(),
+                /* Mean size of the move, which is the figure that says
+                   whether "rose" means a point and a half or thirty. */
+                'mean'  => $rows->count()
+                               ? round($rows->avg(fn ($r) => abs($r->delta)), 1)
+                               : null,
+            ];
+        }
+
+        $risen = ($byWay['improved'] ?? collect())->values();
+
+        /* Everything that did not rise, as one list: a building that
+           fell and one that did not budge are both buildings the
+           follow-up failed to move, and that is the question being
+           asked. Worst first, so the ones that went backwards read at
+           the top of it. */
+        $stalled = ($byWay['declined'] ?? collect())
+            ->concat($byWay['unchanged'] ?? collect())
+            ->sortBy('delta')
+            ->values();
+
+        return [
+            'visits'   => $visits,
+            'premises' => $premises,
+            'mix'      => $mix,
+            'risen'    => $risen,
+            'stalled'  => $stalled,
+
+            /* The two means, kept apart. Averaging a thirty-point gain
+               against a thirty-point fall reports nothing happened. */
+            'gained'   => $risen->count() ? round($risen->avg('delta'), 1) : null,
+            'lost'     => ($d = $byWay['declined'] ?? collect())->count()
+                              ? round(abs($d->avg('delta')), 1)
+                              : null,
+        ];
+    }
+
+    /**
+     * Hang each row's own list of changed criteria on it.
+     *
+     * $pair says which two inspections that row compares and $key under
+     * what name to find the answer again, because the two follow-up
+     * lists differ in both: one row is a visit, the other a building.
+     * One query covers whichever set it is handed - see
+     * InspectionStats::answerChanges().
+     */
+    private function attachChanges(Collection $rows, callable $pair, callable $key): void
+    {
+        if ($rows->isEmpty()) {
+            return;
+        }
+
+        $changes = $this->stats->answerChanges(
+            $rows->mapWithKeys(fn ($r) => [$key($r) => $pair($r)])->all()
+        );
+
+        foreach ($rows as $row) {
+            $c = $changes[$key($row)] ?? ['comparable' => false, 'missing' => 'both',
+                                          'fixed' => [], 'lapsed' => [], 'outstanding' => []];
+
+            /* Written out once, here, rather than once for the screen
+               and again for each file: the cell, the PDF and the Word
+               document all read these lines, so they cannot come to
+               describe the same building differently.
+
+               Two readings, because they answer two questions an
+               officer asks separately - what the follow-up moved, and
+               what is still to be done. */
+            $row->changes = $c + [
+                'lines' => $this->changeLines($c),
+                'rest'  => $this->outstandingLines($c),
+            ];
+        }
+    }
+
+    /**
+     * What is still to comply, as lines anybody can read.
+     *
+     * The other column says what moved; this says what is left, which
+     * is the question an officer asks on the way back out - and the
+     * one an owner is answering to. It is taken from the later visit
+     * alone, so it is still answerable where there was nothing to
+     * compare against: a premises whose first inspection scored
+     * nothing still has a list of what was found wrong on the second.
+     *
+     * A criterion that lapsed appears here too. It is still failing,
+     * and a list of outstanding work that left out the things that
+     * went backwards would be the wrong list to hand anybody.
+     *
+     * @return list<array{kind: string, tone: ?string, text: string}>
+     */
+    private function outstandingLines(array $changes): array
+    {
+        $labels = $changes['outstanding'] ?? [];
+
+        if (! $labels) {
+            return [[
+                'kind' => 'note', 'tone' => 'good',
+                'text' => 'Nothing outstanding - every criterion scored at the last inspection complied',
+            ]];
+        }
+
+        $lines = [[
+            'kind' => 'caption', 'tone' => 'bad',
+            'text' => 'Still to comply - ' . count($labels) . ' '
+                    . (count($labels) === 1 ? 'criterion' : 'criteria'),
+        ]];
+
+        foreach ($labels as $label) {
+            $lines[] = ['kind' => 'item', 'tone' => 'bad', 'text' => $label];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * What changed, as lines anybody can read without being told how.
+     *
+     * An arrow against a checklist question does not say what happened
+     * to it - the reader has to work out that up means the item now
+     * passes, and a reader who has to work anything out will get it
+     * wrong eventually. So each group is introduced by a line that
+     * states it outright, and the criteria follow underneath: "Put
+     * right - 3 now pass", then the three of them.
+     *
+     * Each line carries a tone rather than a colour, so the screen and
+     * the exported files colour it from one table - see
+     * TableExport::TONES.
+     *
+     * @return list<array{kind: string, tone: ?string, text: string}>
+     */
+    private function changeLines(array $changes): array
+    {
+        /* Nothing to compare, and which side is empty. Commonly an
+           inspection where every item was marked not applicable: it is
+           completed, carries a full set of answers, and scores 0%
+           because nothing was measured - so a follow-up against it
+           reads as a rise that never happened. */
+        if (! ($changes['comparable'] ?? false)) {
+            return [[
+                'kind' => 'note',
+                'tone' => 'warn',
+                'text' => match ($changes['missing'] ?? 'both') {
+                    'before' => 'Nothing to compare - the earlier visit scored nothing,'
+                              . ' so the movement is measured against a visit that measured nothing',
+                    'after'  => 'Nothing to compare - the later visit scored nothing',
+                    default  => 'Nothing to compare - neither visit scored anything',
+                },
+            ]];
+        }
+
+        if (! $changes['fixed'] && ! $changes['lapsed']) {
+            return [[
+                'kind' => 'note',
+                'tone' => null,
+                'text' => 'No criterion changed - every item scored the same answer at both visits',
+            ]];
+        }
+
+        $lines = [];
+
+        foreach ([
+            ['fixed',  'good', 'Put right', 'now passes', 'now pass'],
+            ['lapsed', 'bad',  'Lapsed',    'now fails',  'now fail'],
+        ] as [$set, $tone, $heading, $one, $many]) {
+            $labels = $changes[$set];
+
+            if (! $labels) {
+                continue;
+            }
+
+            $lines[] = [
+                'kind' => 'caption', 'tone' => $tone,
+                'text' => $heading . ' - ' . count($labels) . ' '
+                        . (count($labels) === 1 ? $one : $many),
+            ];
+
+            foreach ($labels as $label) {
+                $lines[] = ['kind' => 'item', 'tone' => $tone, 'text' => $label];
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
      * What the executive page is currently narrowed to.
      *
      * The dashboard and the panels its tiles open are two requests
@@ -771,7 +1015,7 @@ class DashboardController extends Controller
                 'rows'       => ($i = $this->stats->inScope($filters))['rows'],
                 'total'      => $i['total'],
                 'noun'       => 'inspection',
-                'exportName' => 'inspections',
+                'exportName' => 'Inspections',
                 'liveTypes'  => $liveTypes,
             ]),
 
@@ -779,7 +1023,7 @@ class DashboardController extends Controller
                 'rows'       => ($p = $this->stats->premisesInScope($filters))['rows'],
                 'total'      => $p['total'],
                 'noun'       => 'premises',
-                'exportName' => 'premises',
+                'exportName' => 'Premises',
                 'liveTypes'  => $liveTypes,
             ]),
 
@@ -793,6 +1037,128 @@ class DashboardController extends Controller
 
             default => abort(404),
         };
+    }
+
+    /**
+     * One of the dashboard's panels, as a file.
+     *
+     * The rows come up from the panel rather than out of a fresh query,
+     * and that is the point: a reader narrows a list by district and by
+     * movement, then takes away what they are looking at. A server-side
+     * re-query would not know what they had narrowed it to and would
+     * hand them a different list under the same name.
+     *
+     * Which means the rows arrive from the browser, so they are treated
+     * as what they are - text somebody posted. Nothing is looked up or
+     * trusted: the strings are written into a sheet, a table and a
+     * document, and the only thing enforced is that there are not too
+     * many of them to hold in memory. Any figure here is the reader's
+     * own copy of what the screen showed them; the record itself is
+     * still only ever read from the database, by everything else.
+     */
+    public function exportPane(\Illuminate\Http\Request $request, string $format, TableExport $export)
+    {
+        $user = $request->user();
+        $role = $user->roles->pluck('name')->first() ?? 'Inspector';
+
+        /* The same roles the panels themselves are for - see
+           executiveList(). A file is not a way round who may read the
+           figures in it. */
+        abort_unless(in_array($role, self::EXECUTIVE_ROLES, true), 403);
+        abort_unless(isset(TableExport::FORMATS[$format]), 404);
+
+        $data = $request->validate([
+            'title'  => ['required', 'string', 'max:160'],
+            'note'   => ['nullable', 'string', 'max:300'],
+            'cols'   => ['required', 'array', 'min:1', 'max:40'],
+            'cols.*' => ['nullable', 'string', 'max:120'],
+            /* Capped rather than streamed: the whole table is held in
+               memory to be written, and a reader who wants more than
+               this wants the register, not a panel. The browser is
+               told as much - see the panel script. */
+            'rows'   => ['required', 'array', 'max:5000'],
+            'rows.*' => ['array', 'max:40'],
+        ]);
+
+        /* Every cell to the one shape the three writers understand -
+           a list of lines, each with a tone or none - rather than
+           three writers each guessing at what arrived. A cell comes
+           up either as a plain string, or as {t, c} for one toned
+           line, or as {p: [{t, c}, ...]} for several: the "what
+           changed" column is a handful of criteria, each its own
+           colour, and flattening it into one string on the way out
+           would lose the distinction the column exists for. */
+        $rows = array_map(
+            fn ($row) => array_map($this->exportCell(...), array_values($row)),
+            array_values($data['rows'])
+        );
+
+        $spec     = TableExport::FORMATS[$format];
+        $contents = $export->build(
+            $format,
+            $data['title'],
+            $data['note'] ?? '',
+            array_map(fn ($c) => (string) $c, array_values($data['cols'])),
+            $rows
+        );
+
+        $stem = \Illuminate\Support\Str::slug($data['title']) . '-' . now()->format('Y-m-d');
+
+        return response($contents, 200, [
+            'Content-Type'        => $spec['mime'],
+            'Content-Disposition' => 'attachment; filename="' . $stem . '.' . $spec['extension'] . '"',
+        ]);
+    }
+
+    /**
+     * One posted cell, as the writers want it.
+     *
+     * Everything that arrives is somebody's text, so nothing here
+     * trusts it: a tone that is not one the platform has is dropped
+     * rather than passed through to be written into a document, and
+     * anything that is not a string or a list of them becomes an
+     * empty line.
+     *
+     * @return array{lines: list<array{text: string, tone: ?string, kind: string}>}
+     */
+    private function exportCell(mixed $cell): array
+    {
+        if (! is_array($cell)) {
+            return ['lines' => [['text' => $this->exportText($cell),
+                                 'tone' => null, 'kind' => 'item']]];
+        }
+
+        /* Several lines, each its own colour - the "what changed"
+           column. Capped, because a cell is a cell: a building that
+           put forty things right is a row, not a page. */
+        $parts = is_array($cell['p'] ?? null)
+            ? array_slice($cell['p'], 0, 40)
+            : [$cell];
+
+        $lines = [];
+
+        foreach ($parts as $part) {
+            $tone = is_array($part) ? ($part['c'] ?? null) : null;
+            $kind = is_array($part) ? ($part['k'] ?? null) : null;
+
+            $lines[] = [
+                'text' => $this->exportText(is_array($part) ? ($part['t'] ?? '') : $part),
+                'tone' => is_string($tone) && isset(TableExport::TONES[$tone]) ? $tone : null,
+                /* What the line is, so a file can emphasise a heading
+                   the way the screen does and leave the criteria under
+                   it plain. Anything else is read as an ordinary
+                   line. */
+                'kind' => in_array($kind, ['caption', 'note'], true) ? $kind : 'item',
+            ];
+        }
+
+        return ['lines' => $lines ?: [['text' => '', 'tone' => null, 'kind' => 'item']]];
+    }
+
+    /** A posted value as text, and anything else as nothing. */
+    private function exportText(mixed $value): string
+    {
+        return is_scalar($value) || $value === null ? (string) $value : '';
     }
 
     /**
