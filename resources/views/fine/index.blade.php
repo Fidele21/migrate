@@ -373,7 +373,7 @@
   .note.warn{border-left-color:var(--warning);background:#FFF8E5;color:#6B4A00}
   .note.warn strong{color:#8A6D00}
 
-  /* ---- Payments awaiting confirmation: closed until the card above
+  /* ---- The panel of payments not yet confirmed: closed until the card above
      is clicked, open once its #awaiting-confirmation anchor is the
      page's current target, closed again by the panel's own "Hide"
      link, which simply points at an id nothing on the page has. ---- */

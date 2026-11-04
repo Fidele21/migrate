@@ -45,6 +45,10 @@ class FineImportController extends Controller
                typed by hand rests on the schedule's own wording rather
                than whatever an officer happens to type. */
             'faults' => Fault::where('is_active', true)->orderBy('sort_order')->get(['id', 'code', 'title']),
+
+            /* How many decisions the register holds more than once, so the
+               officer is told rather than having to go looking. */
+            'duplicateCount' => $this->duplicateKeys(request()->user())->count(),
         ]);
     }
 
@@ -158,6 +162,16 @@ class FineImportController extends Controller
            them by title, the same way a sheet's own text cell is matched -
            so the exact titles of what was picked are what it is given. */
         $data['faults'] = Fault::whereIn('id', $data['faults'])->pluck('title')->implode(', ');
+
+        /* The same letter, served on the same premises, is one decision.
+           Nothing used to stop it being typed a second time: the importer
+           compared a sheet against itself and never against the register,
+           so a letter already loaded could be entered again by hand. The
+           officer is shown what is already there and has to say they mean
+           it. See check(), which is where to look before typing at all. */
+        if (! $request->boolean('record_anyway') && ($clash = $this->alreadyRecorded($data))) {
+            return back()->withErrors(['manual' => $this->clashMessage($clash)], 'manual')->withInput();
+        }
 
         try {
             $result = $importer->recordOne($data, $request->user(), [
@@ -549,6 +563,99 @@ class FineImportController extends Controller
         return redirect()->route('fine.import.index')->with('status', $message);
     }
 
+    /**
+     * Check the register before recording anything.
+     *
+     * The question an officer actually has, holding a letter, is not "what
+     * is in batch 4" but "is this one already in here" - and there was
+     * nowhere to ask it. The register was searchable one batch at a time,
+     * from inside that batch, which is no use to somebody who does not know
+     * which load a letter came in on, or whether it came in at all.
+     *
+     * So: one box, searched across every fine however it arrived - loaded
+     * from a sheet, typed in, or raised from an inspection - by letter
+     * reference, UPI, owner or telephone. What comes back says what the
+     * register holds and what is left to do with it: a proposal still wants
+     * reviewing and confirming, a confirmed fine wants nothing, and nothing
+     * found means it is safe to record.
+     *
+     * Read-only, so fine.view governs it: the Recovery Officer matching a
+     * payment to a letter has the same question. Recording from the result
+     * is still fine.confirm, and the screen only offers it to those who
+     * hold that.
+     */
+    public function check(Request $request)
+    {
+        $this->authorise('fine.view');
+
+        $term  = trim((string) $request->query('q', ''));
+        $fines = null;
+
+        if ($term !== '') {
+            $like = '%' . $term . '%';
+
+            $fines = $this->scoped(Fine::with(['entity', 'import']), $request->user())
+                ->where(fn ($w) => $w
+                    ->where('case_reference', 'like', $like)
+                    ->orWhere('reference', 'like', $like)
+                    ->orWhereHas('entity', fn ($e) => $e
+                        ->where('upi', 'like', $like)
+                        ->orWhere('name', 'like', $like)
+                        ->orWhere('owner', 'like', $like)
+                        ->orWhere('telephone', 'like', $like)))
+                /* Proposals first: those are the ones with work left in
+                   them, and the officer searched because something is to be
+                   done. */
+                ->orderByRaw("CASE WHEN status = ? THEN 0 ELSE 1 END", [Fine::PROPOSED])
+                ->orderByDesc('id')
+                ->paginate(25)
+                ->withQueryString();
+        }
+
+        return view('fine.import.check', [
+            'term'        => $term,
+            'fines'       => $fines,
+            'mayRegister' => $request->user()->can('fine.confirm'),
+        ]);
+    }
+
+    /**
+     * The same decision recorded more than once.
+     *
+     * The importer only ever compared a sheet against itself, so a register
+     * loaded twice - or a letter typed in that a sheet had already brought -
+     * passed every check there was. This is the list that lets those be
+     * found and cleaned, grouped by what makes two fines the same decision
+     * rather than by anything as crude as an identical row.
+     *
+     * Nothing is deleted here by itself. Each copy is shown for what it is,
+     * and a proposal can be removed from the group; a confirmed fine is
+     * left to be cancelled properly, with a reason, from the fine itself.
+     * See Fine::duplicateKey().
+     */
+    public function duplicates(Request $request)
+    {
+        $this->authorise('fine.view');
+
+        $keys = $this->duplicateKeys($request->user());
+
+        /* Hydrated only for the rows that turned out to be duplicates: the
+           pass above reads the whole register, and reading it a second time
+           with every premises attached would be waste. */
+        $groups = $this->scoped(Fine::with(['entity', 'import']), $request->user())
+            ->whereIn('id', $keys->flatten(1)->pluck('id'))
+            ->orderBy('id')
+            ->get()
+            ->groupBy(fn (Fine $fine) => $fine->duplicateKey())
+            ->sortByDesc(fn ($rows) => $rows->count());
+
+        return view('fine.import.duplicates', [
+            'groups' => $groups,
+            /* What cleaning the list would actually remove. */
+            'copies' => $groups->sum(fn ($rows) => $rows->count() - 1),
+        ]);
+    }
+
     /** The premises ordered demolished, across every batch. */
     public function removals()
     {
@@ -645,6 +752,81 @@ class FineImportController extends Controller
         }
 
         return Fine::CONFIRMED;
+    }
+
+    /**
+     * The fines this officer is allowed to see.
+     *
+     * The same rule FineController applies: whoever cannot see every
+     * district sees their own. A search ignoring it would answer "is this
+     * letter already recorded" with somebody else's district.
+     */
+    private function scoped($query, \App\Models\User $user)
+    {
+        if (! $user->can('inspection.view.all')) {
+            $query->where('district_id', $user->district_id);
+        }
+
+        return $query;
+    }
+
+    /**
+     * Fines grouped by the decision they record, keeping only the groups
+     * holding more than one. Read as cheaply as it can be: the key needs
+     * five columns and no relations.
+     *
+     * @return \Illuminate\Support\Collection
+     */
+    private function duplicateKeys(\App\Models\User $user): \Illuminate\Support\Collection
+    {
+        return $this->scoped(Fine::query(), $user)
+            ->get(['id', 'entity_id', 'case_reference', 'inspected_on', 'amount'])
+            ->groupBy(fn (Fine $fine) => $fine->duplicateKey())
+            ->filter(fn ($rows) => $rows->count() > 1);
+    }
+
+    /**
+     * Is this letter already recorded against this premises?
+     *
+     * The letter reference is the only thing strong enough to answer that
+     * at the moment of typing: the premises may be spelled differently and
+     * the figure may since have been corrected, but a letter reference is
+     * the city's own identifier for the decision. Where none was typed
+     * there is nothing to compare and the officer is not nagged - check()
+     * is where that case is looked at properly.
+     */
+    private function alreadyRecorded(array $data): ?Fine
+    {
+        $reference = trim((string) ($data['letter_reference'] ?? ''));
+        $upi       = trim((string) ($data['upi'] ?? ''));
+        $owner     = trim((string) ($data['owner'] ?? ''));
+
+        if ($reference === '' || ($upi === '' && $owner === '')) {
+            return null;
+        }
+
+        return Fine::with(['entity', 'import'])
+            ->where('case_reference', $reference)
+            ->where(fn ($w) => $w
+                ->when($upi !== '', fn ($q) => $q
+                    ->orWhereHas('entity', fn ($e) => $e->where('upi', $upi)))
+                ->when($owner !== '', fn ($q) => $q
+                    ->orWhereHas('entity', fn ($e) => $e->where('owner', $owner))))
+            ->first();
+    }
+
+    /** What to tell an officer who has just retyped a letter already held. */
+    private function clashMessage(Fine $fine): string
+    {
+        return 'Letter ' . $fine->case_reference . ' is already recorded against '
+             . ($fine->entity?->owner ?: $fine->entity?->name ?: 'this premises')
+             . ' - ' . ($fine->import ? 'loaded from ' . $fine->import->filename : 'recorded in the platform')
+             . ', ' . number_format((float) $fine->amount) . ' RWF, '
+             . str_replace('_', ' ', $fine->status) . '. '
+             . ($fine->status === Fine::PROPOSED
+                 ? 'Open it from Check the register and confirm it there, rather than recording it twice. '
+                 : 'Nothing more is needed for it. ')
+             . 'If this really is a second fine on the same letter, tick "Record it anyway" and submit again.';
     }
 
     private function authorise(string $permission = 'fine.confirm'): void

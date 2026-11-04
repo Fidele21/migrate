@@ -280,6 +280,13 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     /* One premises, typed instead of uploaded - the same act, so the same
        permission governs it. See FineImportController::storeManual(). */
     Route::post('/fines-import/manual',  [FineImportController::class, 'storeManual'])->name('fine.import.manual');
+    /* Looking before recording: one search across the whole register, by
+       letter reference, UPI or owner, whichever batch a fine came in on.
+       Read-only, so fine.view governs it rather than fine.confirm - see
+       FineImportController::check(). Both must be declared before the
+       /{import} route below, or the batch binding swallows the word. */
+    Route::get('/fines-import/check',      [FineImportController::class, 'check'])->name('fine.import.check');
+    Route::get('/fines-import/duplicates', [FineImportController::class, 'duplicates'])->name('fine.import.duplicates');
     Route::get('/fines-import/removals', [FineImportController::class, 'removals'])->name('fine.import.removals');
     Route::get('/fines-import/{import}', [FineImportController::class, 'show'])->name('fine.import.show');
     Route::post('/fines-import/{import}/confirm-all', [FineImportController::class, 'confirmAll'])->name('fine.import.confirmAll');

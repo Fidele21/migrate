@@ -48,6 +48,7 @@ class Fine extends Model
     }
 
     public function entity(): BelongsTo     { return $this->belongsTo(Entity::class); }
+    public function import(): BelongsTo     { return $this->belongsTo(FineImport::class, 'import_id'); }
     public function inspection(): BelongsTo { return $this->belongsTo(Inspection::class); }
     public function document(): BelongsTo   { return $this->belongsTo(Document::class); }
     public function proposer(): BelongsTo   { return $this->belongsTo(User::class, 'proposed_by'); }
@@ -61,6 +62,35 @@ class Fine extends Model
     public function appeals(): HasMany
     {
         return $this->hasMany(FineAppeal::class)->orderByDesc('filed_on');
+    }
+
+    /**
+     * What makes two fines the same enforcement decision.
+     *
+     * The same rule FineImporter::fingerprint() applies inside a single
+     * sheet, applied here across the whole register - because the importer
+     * only ever compared a file against itself. Load the same register
+     * twice, or type in a letter somebody else already loaded, and nothing
+     * noticed. This is what the duplicate list groups by.
+     *
+     * One letter served on one premises is one decision, however many rows
+     * record it. Where no letter reference was kept there is nothing to
+     * group by, so the premises, the visit and the figure stand in for it -
+     * without that fallback every unreferenced fine would collapse into one.
+     */
+    public function duplicateKey(): string
+    {
+        $reference = \App\Services\FineImporter::flatten($this->case_reference);
+
+        if ($reference !== '') {
+            return 'ref|' . $reference . '|' . $this->entity_id;
+        }
+
+        return implode('|', [
+            'row', $this->entity_id,
+            $this->inspected_on?->toDateString() ?? '',
+            number_format((float) $this->amount, 2, '.', ''),
+        ]);
     }
 
     public function outstanding(): float

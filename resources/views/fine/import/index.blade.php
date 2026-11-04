@@ -25,6 +25,44 @@
   </div>
 @endif
 
+{{--
+  Look before recording.
+
+  Placed above both ways of recording a fine because it is the step that
+  comes before either of them: the register holds seventeen hundred letters
+  and nothing used to tell an officer whether the one in their hand was
+  among them. One letter served on one premises is one fine, however many
+  sheets carry it. See FineImportController::check().
+--}}
+<section class="ck-panel">
+  <h3>Check before you record</h3>
+  <div class="desc">Search every fine the platform holds &mdash; whichever register it came
+    in on, or typed in, or raised from an inspection. You are told whether the letter is
+    already recorded and whether it has been confirmed, so the same fine is not charged
+    to a business twice.</div>
+
+  <form method="get" action="{{ route('fine.import.check') }}">
+    <div class="ck-row">
+      <input class="ck-input" type="search" name="q"
+             placeholder="Letter reference, UPI, owner's name or telephone">
+      <button type="submit" class="btn btn-primary">Check the register</button>
+    </div>
+  </form>
+
+  @if($duplicateCount > 0)
+    <div class="ck-dup">
+      <div>
+        <b>{{ number_format($duplicateCount) }}
+           {{ \Illuminate\Support\Str::plural('letter', $duplicateCount) }}
+           recorded more than once</b>
+        <span>The same decision held twice charges a business twice. Open the list to see
+              each group and remove the extra copies.</span>
+      </div>
+      <a href="{{ route('fine.import.duplicates') }}" class="btn btn-ghost">Clean duplicates</a>
+    </div>
+  @endif
+</section>
+
 <section>
   <h3>Upload a register</h3>
   <div class="desc">A CSV or an Excel file with the register's own column headings —
@@ -71,7 +109,16 @@
   Open by default when the 'manual' error bag is not empty, so a failed
   submission reopens showing the problem rather than snapping shut on it.
 --}}
-<section id="manual-form" @if(! $errors->manual->any()) style="display:none" @endif>
+@php
+  /* Arrived from "nothing recorded for X - record this premises". What was
+     searched for is put where it belongs: a reference with letters in it is
+     an owner's name, one without is a UPI or a letter reference. */
+  $prefill    = trim((string) request('prefill'));
+  $prefillUpi = $prefill !== '' && ! preg_match('/[a-z]/i', $prefill);
+@endphp
+
+<section id="manual-form"
+         @if(! $errors->manual->any() && $prefill === '') style="display:none" @endif>
   <h3>Record one premises</h3>
   <div class="desc">For a single fine that does not belong in a spreadsheet of its own.
     Checked the same way a row from the register is: matched against the sanction
@@ -113,12 +160,14 @@
       </div>
       <div>
         <label class="fl">UPI</label>
-        <input class="fi" type="text" name="upi" maxlength="60" value="{{ old('upi') }}"
+        <input class="fi" type="text" name="upi" maxlength="60"
+               value="{{ old('upi', $prefillUpi ? $prefill : '') }}"
                placeholder="Leave blank if unknown and the owner's name is given">
       </div>
       <div>
         <label class="fl">Name of owner</label>
-        <input class="fi" type="text" name="owner" maxlength="160" value="{{ old('owner') }}">
+        <input class="fi" type="text" name="owner" maxlength="160"
+               value="{{ old('owner', $prefillUpi ? '' : $prefill) }}">
       </div>
       <div>
         <label class="fl">Phone number</label>
@@ -191,6 +240,17 @@
           can be confirmed.</div>
       </div>
     </div>
+
+    {{-- Shown only once the server has said the letter is already held.
+         A standing checkbox would be ticked out of habit, which is the
+         opposite of what it is for. --}}
+    @if($errors->manual->any())
+      <label class="ck-anyway">
+        <input type="checkbox" name="record_anyway" value="1" @checked(old('record_anyway'))>
+        <span>Record it anyway &mdash; this is a second fine on the same letter, not a repeat
+              of one already recorded.</span>
+      </label>
+    @endif
 
     <div style="margin-top:18px;display:flex;gap:10px">
       <button type="submit" class="btn btn-success">Record the Fine</button>
@@ -330,6 +390,21 @@
       font-size:14px;font-family:inherit;background:#fff;color:var(--ink)}
   .fi:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,51,160,.11)}
   .hint{font-size:11.5px;color:var(--muted);margin-top:5px}
+
+  .ck-panel{border-left:3px solid var(--blue)}
+  .ck-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .ck-input{flex:1;min-width:250px;padding:13px 15px;border:1px solid #D3D8E0;border-radius:8px;
+            font-size:15px;font-family:inherit;background:#fff;color:var(--ink)}
+  .ck-input:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,51,160,.11)}
+  .ck-dup{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;
+          margin-top:16px;padding:14px 16px;background:#FFF8E6;border-left:4px solid var(--warning);
+          border-radius:0 6px 6px 0}
+  .ck-dup b{display:block;font-size:13.5px;color:#8A6100}
+  .ck-dup span{font-size:12px;color:var(--muted)}
+  .ck-anyway{display:flex;gap:9px;align-items:flex-start;margin-top:18px;padding:12px 14px;
+             background:#FDECEA;border-left:4px solid var(--danger);font-size:12.5px;max-width:70ch}
+  .ck-anyway input{margin-top:2px}
+
   .link-danger{color:var(--danger);text-decoration:none;font-size:11.5px;font-weight:700;
                letter-spacing:.05em;text-transform:uppercase;margin-left:10px}
   .link-danger:hover{text-decoration:underline}

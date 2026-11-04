@@ -829,7 +829,7 @@ class FineImporter
        ============================================================== */
 
     /** Lowercased, punctuation and spacing removed, for loose comparison. */
-    private function flatten(?string $value): string
+    public static function flatten(?string $value): string
     {
         $value = mb_strtolower(trim((string) $value));
         $value = preg_replace('/[^a-z0-9]+/u', ' ', $value) ?? '';
