@@ -115,6 +115,8 @@ class Inspection extends Model
         'observations',
         'recommendations',
         'decision',
+        'original_decision',
+        'decision_appeal_id',
         'owner_recommendations',
         'owner_rep_name',
         'earned_score',
@@ -198,6 +200,7 @@ class Inspection extends Model
                not one. Stored as JSON; nothing downstream reads the
                column directly, only through this cast. */
             'decision'          => 'array',
+            'original_decision' => 'array',
             'permit_expiry'     => 'date',
             'has_physical_plan' => 'boolean',
             'on_main_corridor' => 'boolean',
@@ -387,10 +390,76 @@ class Inspection extends Model
      */
     public function applyAppealDecision(FineAppeal $appeal): void
     {
-        if (! empty($appeal->proposed_decision)) {
-            $this->decision = $appeal->proposed_decision;
-            $this->save();
+        if (empty($appeal->proposed_decision)) {
+            return;
         }
+
+        /* What the sealed report states, kept before it is replaced.
+           Kept only the first time: the signed PDF says what it has
+           always said however many appeals follow it, so a second
+           appeal amends the current decision without rewriting what the
+           report is on record as stating.
+
+           The seal itself is never reopened. A report is an account of
+           what was found on a date, not a running balance, and its
+           signature covers bytes that re-rendering would invalidate.
+           The amendment travels alongside it instead - see
+           decisionAmendmentNote(), which every fresh rendering prints. */
+        if ($this->original_decision === null) {
+            $this->original_decision = $this->decisions();
+        }
+
+        $this->decision           = $appeal->proposed_decision;
+        $this->decision_appeal_id = $appeal->id;
+        $this->save();
+    }
+
+    /** Whether an appeal has changed the decision the sealed report states. */
+    public function decisionAmendedOnAppeal(): bool
+    {
+        return $this->decision_appeal_id !== null && $this->original_decision !== null;
+    }
+
+    /**
+     * The decision as the sealed report states it.
+     *
+     * @return array<int, string>
+     */
+    public function originalDecisions(): array
+    {
+        return collect((array) $this->original_decision)
+            ->filter(fn ($d) => isset(self::DECISIONS[$d]))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The line a reader needs when a fresh rendering disagrees with the
+     * signed report in their hand.
+     *
+     * Printed wherever the decision is drawn from the database - the
+     * report preview, the Word and PDF exports, the inspection screen -
+     * because the sealed file itself cannot be changed to say it, and a
+     * reader with no way to account for the difference is entitled to
+     * assume the worse explanation.
+     */
+    public function decisionAmendmentNote(): ?string
+    {
+        if (! $this->decisionAmendedOnAppeal()) {
+            return null;
+        }
+
+        $was = collect($this->originalDecisions())
+            ->map(fn ($d) => self::DECISIONS[$d]['label'])
+            ->implode(', ');
+
+        $appeal = $this->decision_appeal_id;
+        $sealed = $this->report()?->sealed_at?->format('j F Y');
+
+        return 'Amended on appeal #' . $appeal . '. '
+            . ($sealed ? "The report sealed {$sealed} states " : 'The sealed report states ')
+            . ($was !== '' ? $was : 'no decision')
+            . ', which stands as the account of what was found on the day of the visit.';
     }
 
     public function band(): array

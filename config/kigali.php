@@ -14,7 +14,7 @@
 return [
 
     'Gasabo' => [
-        'Bumbogo'    => ['Kinyaga', 'Musave', 'Mvuzo', 'Ngara', 'Nkuzuzu', 'Rwampara'],
+        'Bumbogo'    => ['Kinyaga', 'Musave', 'Mvuzo', 'Ngara', 'Nkuzuzu', 'Nyabikenke','Nyagasozi'],
         'Gatsata'    => ['Karuruma', 'Nyamabuye', 'Nyamugari'],
         'Gikomero'   => ['Gasagara', 'Gicaca', 'Kibara', 'Munini', 'Murambi'],
         'Gisozi'     => ['Musezero', 'Ruhango'],

@@ -44,7 +44,7 @@
 <div class="tbl-wrap">
   <table>
     <thead>
-      <tr><th>Filed</th><th>Premises</th><th>Appellant</th><th>Fine</th><th>Status</th><th>Recorded by</th><th></th></tr>
+      <tr><th>Filed</th><th>Premises</th><th>Appellant</th><th>Fine</th><th>Status</th><th>Finding</th><th>Recorded by</th><th></th></tr>
     </thead>
     <tbody>
       @foreach($appeals as $a)
@@ -54,6 +54,15 @@
           <td>{{ $a->appellant_name ?: '—' }}</td>
           <td class="num">{{ number_format((float) $a->fine->amount) }}</td>
           <td><span class="pill {{ $a->status === 'responded' ? 'good' : 'weak' }}">{{ Str::headline($a->status) }}</span></td>
+          {{-- What the Director found, which is not the same question as
+               how far through the workflow the appeal has got. --}}
+          <td>
+            @if($a->outcome)
+              <span class="pill {{ $a->outcomeTone() }}">{{ $a->outcomeLabel() }}</span>
+            @else
+              <span style="color:var(--tertiary)">&mdash;</span>
+            @endif
+          </td>
           <td style="font-size:12.5px">{{ $a->recorder?->name ?: '—' }}</td>
           <td><a href="{{ route('appeal.show', $a) }}">Open</a></td>
         </tr>

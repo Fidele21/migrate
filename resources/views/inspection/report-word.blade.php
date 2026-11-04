@@ -611,6 +611,11 @@
   <div class="prose">{{ collect($inspection->decisions())
         ->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['label'])
         ->implode(', ') }}</div>
+  {{-- As in the PDF: the sealed report states the original decision and
+       is not re-signed, so a fresh rendering says what changed it. --}}
+  @if($inspection->decisionAmendedOnAppeal())
+    <div class="prose"><i>{{ $inspection->decisionAmendmentNote() }}</i></div>
+  @endif
 @endif
 
 @if(count($history) > 1)

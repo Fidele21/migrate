@@ -296,6 +296,38 @@ class Fine extends Model
             : false;
     }
 
+    /**
+     * Whether an appeal may still be filed against this fine.
+     *
+     * Two conditions, and the second is the unit's rule rather than a
+     * technical one. A fine whose letter was never signed has stated
+     * nothing to appeal against. A fine the owner has begun paying has
+     * been answered in the way that settles it - paying is accepting the
+     * figure, and what remains open to that owner is the recovery
+     * officers' own discretion, not an appeal that would reopen a sum
+     * already part-collected.
+     *
+     * Nothing else closes the route. A fine standing alongside a closure
+     * or a removal order is appealable exactly like any other, so long as
+     * no money has come in against it.
+     */
+    public function isAppealable(): bool
+    {
+        if (! $this->letterSigned()) {
+            return false;
+        }
+
+        /* Any payment at all, confirmed or still waiting on a Recovery
+           Officer - entering one is the act that counts here, and a
+           payment pending review is still an owner who has begun to pay. */
+        if ((float) $this->amount_paid > 0 || $this->payments()->exists()) {
+            return false;
+        }
+
+        return ! in_array($this->status,
+            [self::PAID, self::PART_PAID, self::WAIVED, self::CANCELLED], true);
+    }
+
     /** The reason a fine was reduced or waived, where it was. */
     public function wasAdjusted(): bool
     {
@@ -329,5 +361,26 @@ class Fine extends Model
             'adjusted_at'     => now(),
             'adjust_reason'   => "Appeal #{$appeal->id}: {$appeal->proposal_reason}",
         ])->save();
+
+        /* A fine lifted altogether is not a fine of nought francs still
+           sitting in the arrears list waiting to be chased. WAIVED is
+           what the register already means by that, and statusTone()
+           already reads it as nothing owed. */
+        if ((float) $appeal->proposed_amount <= 0.0) {
+            $this->forceFill(['status' => self::WAIVED, 'settled_at' => now()])->save();
+
+            return;
+        }
+
+        /* A reduction can land below what has already been received -
+           Fine::isAppealable() forbids an appeal once payment has begun,
+           but not a payment recorded while one was already open. The
+           status then has to be read again against the new figure, or a
+           fine now settled in full stays part_paid for good.
+           Only where money has actually come in: a reduction must never
+           quietly confirm a fine that is still only proposed. */
+        if ($this->payments()->whereNotNull('confirmed_at')->exists()) {
+            $this->refreshSettlement();
+        }
     }
 }

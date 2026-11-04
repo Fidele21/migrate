@@ -22,11 +22,46 @@ class FineAppeal extends Model
     public const RESPONDED = 'responded';
     public const WITHDRAWN = 'withdrawn';
 
+    /**
+     * What the Director found.
+     *
+     * Recorded, not inferred. Whether a figure moved is a separate
+     * question from whether the appeal was allowed: a fine can be
+     * correct to the franc and the appeal still deserve an answer
+     * saying so, and an appeal allowed in part is not the same letter
+     * to receive as one allowed outright. The response letter's wording
+     * follows from this - see config('letters.appeal_bodies') - and the
+     * arithmetic is checked against it rather than standing in for it.
+     */
+    public const UPHELD        = 'upheld';
+    public const PARTLY_UPHELD = 'partly_upheld';
+    public const REJECTED      = 'rejected';
+
+    public const OUTCOMES = [
+        self::UPHELD => [
+            'label' => 'Allowed',
+            'tone'  => 'good',
+            'hint'  => 'The appeal succeeds: the fine is reduced or waived, or the '
+                     . 'decision itself changes.',
+        ],
+        self::PARTLY_UPHELD => [
+            'label' => 'Allowed in part',
+            'tone'  => 'fair',
+            'hint'  => 'Some grounds succeed and others do not. Part of the fine stands.',
+        ],
+        self::REJECTED => [
+            'label' => 'Refused',
+            'tone'  => 'weak',
+            'hint'  => 'The grounds do not succeed. The fine and the decision stand '
+                     . 'exactly as served - and the owner is still written to and told so.',
+        ],
+    ];
+
     protected $fillable = [
         'fine_id', 'district_id', 'appellant_name', 'appellant_contact',
         'grounds', 'filed_on',
         'evidence_path', 'evidence_name', 'evidence_uploaded_at', 'evidence_uploaded_by',
-        'recorded_by', 'recorded_at', 'status',
+        'recorded_by', 'recorded_at', 'status', 'outcome',
         'response_document_id', 'proposed_amount', 'proposed_decision',
         'proposal_reason', 'applied_at',
     ];
@@ -56,6 +91,28 @@ class FineAppeal extends Model
     public function proposesChange(): bool
     {
         return $this->proposed_amount !== null || ! empty($this->proposed_decision);
+    }
+
+    /** Whether the appeal succeeded, in whole or in part. */
+    public function wasAllowed(): bool
+    {
+        return in_array($this->outcome, [self::UPHELD, self::PARTLY_UPHELD], true);
+    }
+
+    /** Whether the fine is being lifted altogether rather than reduced. */
+    public function waivesTheFine(): bool
+    {
+        return $this->proposed_amount !== null && (float) $this->proposed_amount <= 0.0;
+    }
+
+    public function outcomeLabel(): string
+    {
+        return self::OUTCOMES[$this->outcome]['label'] ?? '—';
+    }
+
+    public function outcomeTone(): string
+    {
+        return self::OUTCOMES[$this->outcome]['tone'] ?? 'na';
     }
 
     /**

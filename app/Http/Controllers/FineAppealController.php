@@ -18,6 +18,10 @@ use Illuminate\Support\Facades\Storage;
  * for an appeal that reaches the City directly. Nothing here decides
  * anything - that is the response letter's part, drafted by the
  * district's Director of Inspection alone.
+ *
+ * An appeal reaches this screen only while the fine is still open to one:
+ * the letter signed, and nothing paid against it yet. See
+ * Fine::isAppealable().
  */
 class FineAppealController extends Controller
 {
@@ -144,5 +148,12 @@ class FineAppealController extends Controller
         abort_unless($fine->letterSigned(), 422,
             'An appeal can only be recorded once the enforcement letter has been '
             . 'signed and served.');
+
+        /* And only while the figure is still being disputed rather than
+           paid. See Fine::isAppealable() for why paying closes the route. */
+        abort_unless($fine->isAppealable(), 422,
+            'Payment has already been recorded against this fine, so it is no longer '
+            . 'open to appeal. An owner who has begun paying has accepted the figure; '
+            . 'anything beyond that is for the recovery officers to weigh.');
     }
 }

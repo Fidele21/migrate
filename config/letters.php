@@ -281,6 +281,91 @@ return [
     ],
 
     /* ----------------------------------------------------------
+       The response to an appeal, by what the Director found.
+
+       Not clauses, and not reached through 'bodies': an appeal response
+       is assembled once, when the Director starts it, and stored as that
+       letter's own body - which they then edit, export to Word, and
+       import back like any other. See AppealResponseController.
+
+       Three forms, because an appeal allowed, allowed in part, and
+       refused are three different letters to receive. Which one is used
+       follows from the outcome the Director recorded, never from the
+       arithmetic: a fine that was correct all along is still an appeal
+       that was answered.
+
+       :revision is the one sentence the platform computes - what the
+       figure or the decision actually became - because it must agree
+       with what applyOutcome() will write and cannot be left to be
+       retyped. Every other marker is an ordinary letter fact and
+       resolves at render like the rest.
+
+       The opening paragraph carries the unit's own note that this
+       standard wording has not yet been approved by the Chief Inspector.
+       It is stripped from what prints and raised as a caution on the
+       drafting and review screens (see LetterText::PENDING). Delete the
+       bracket once the unit has settled the Kinyarwanda - that deletion
+       is the approval.
+       ---------------------------------------------------------- */
+    'appeal_bodies' => [
+
+        'upheld' => [
+            "[UMWANDIKO NTIWEMEJWE] Twakiriye ubujurire bwanyu bwo ku wa :appeal_date "
+                . "bujyanye n'ihazabu ryabahawe hashingiwe ku bugenzuzi bwakorewe "
+                . "ikigo cyanyu (:premises) giherereye mu kibanza gifite UPI: :upi, "
+                . "bwakozwe ku wa :inspection_date;",
+
+            "Dushingiye ku mpamvu mwatanze no ku bimenyetso byaherekeje ubujurire "
+                . "bwanyu, twongeye gusuzuma ibyagaragajwe mu bugenzuzi;",
+
+            "Tubamenyesha ko ubujurire bwanyu bwemewe. :revision",
+
+            "Ibisabwa bisigaye byose bikomeza kubahirizwa nkuko bikubiye mu ibaruwa "
+                . "mwandikiwe;",
+
+            "Tuboneyeho kubashimira uruhare runini mudahwema kutugaragariza "
+                . "mu iterambere ry'Umujyi wa Kigali;",
+        ],
+
+        'partly_upheld' => [
+            "[UMWANDIKO NTIWEMEJWE] Twakiriye ubujurire bwanyu bwo ku wa :appeal_date "
+                . "bujyanye n'ihazabu ryabahawe hashingiwe ku bugenzuzi bwakorewe "
+                . "ikigo cyanyu (:premises) giherereye mu kibanza gifite UPI: :upi, "
+                . "bwakozwe ku wa :inspection_date;",
+
+            "Dushingiye ku mpamvu mwatanze no ku bimenyetso byaherekeje ubujurire "
+                . "bwanyu, twongeye gusuzuma ibyagaragajwe mu bugenzuzi;",
+
+            "Tubamenyesha ko ubujurire bwanyu bwemewe igice. :revision",
+
+            "Ibisabwa bisigaye byose bikomeza kubahirizwa nkuko bikubiye mu ibaruwa "
+                . "mwandikiwe;",
+
+            "Tuboneyeho kubashimira uruhare runini mudahwema kutugaragariza "
+                . "mu iterambere ry'Umujyi wa Kigali;",
+        ],
+
+        'rejected' => [
+            "[UMWANDIKO NTIWEMEJWE] Twakiriye ubujurire bwanyu bwo ku wa :appeal_date "
+                . "bujyanye n'ihazabu ryabahawe hashingiwe ku bugenzuzi bwakorewe "
+                . "ikigo cyanyu (:premises) giherereye mu kibanza gifite UPI: :upi, "
+                . "bwakozwe ku wa :inspection_date;",
+
+            "Dushingiye ku mpamvu mwatanze no ku bimenyetso byaherekeje ubujurire "
+                . "bwanyu, twongeye gusuzuma ibyagaragajwe mu bugenzuzi;",
+
+            "Tubamenyesha ko ubujurire bwanyu butemewe, kandi ko ibyagaragajwe "
+                . "mu bugenzuzi bikomeza kuba uko byanditswe. :revision",
+
+            "Ibisabwa byose bikomeza kubahirizwa nkuko bikubiye mu ibaruwa "
+                . "mwandikiwe;",
+
+            "Tuboneyeho kubashimira uruhare runini mudahwema kutugaragariza "
+                . "mu iterambere ry'Umujyi wa Kigali;",
+        ],
+    ],
+
+    /* ----------------------------------------------------------
        The body a letter takes for a particular inspection type.
 
        A letter type declares a default sequence under 'types'; an entry

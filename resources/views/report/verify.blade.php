@@ -147,6 +147,27 @@
             <td>{{ $report->inspection->inspection_date?->format('j F Y') ?? '—' }}</td></tr>
       @endif
       <tr><th>Sealed</th><td>{{ $report->sealed_at?->format('j F Y \a\t H:i') ?? '—' }}</td></tr>
+      {{-- The one thing a holder of this file cannot learn from the file:
+           that the decision it states was later amended on appeal. The
+           seal is not reopened for it - a report is the account of what
+           was found on the day, and its signature covers these bytes -
+           so the amendment is published here instead. The appeal itself
+           is not linked: this page is reachable by anyone holding the
+           document, and the appellant's own papers are not theirs. --}}
+      @if($report->inspection?->decisionAmendedOnAppeal())
+        <tr><th>Amended</th>
+            <td>
+              Decision amended on appeal after sealing. This report states
+              {{ collect($report->inspection->originalDecisions())
+                  ->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['label'])
+                  ->implode(', ') ?: 'no decision' }},
+              which stands as the account of the visit. The decision now on
+              record is
+              {{ collect($report->inspection->decisions())
+                  ->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['label'])
+                  ->implode(', ') ?: 'none' }}.
+            </td></tr>
+      @endif
       <tr><th>Sealed by</th><td>{{ $report->sealer?->name ?? '—' }}</td></tr>
       <tr><th>Size</th><td>{{ number_format((int) $report->sealed_bytes) }} bytes</td></tr>
       <tr><th>SHA-256 of the file</th><td class="mono">{{ $report->sealed_file_hash }}</td></tr>

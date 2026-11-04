@@ -561,6 +561,12 @@
   <p>{{ collect($inspection->decisions())
         ->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['label'])
         ->implode(', ') }}</p>
+  {{-- A rendering made after an appeal amended the decision would
+       otherwise contradict the sealed report, which still states the
+       original and cannot be re-signed to say anything else. --}}
+  @if($inspection->decisionAmendedOnAppeal())
+    <p><i>{{ $inspection->decisionAmendmentNote() }}</i></p>
+  @endif
 @endif
 
 @if($inspection->owner_recommendations)

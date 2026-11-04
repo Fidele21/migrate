@@ -191,6 +191,7 @@ class FineAppealTest extends TestCase
 
         $this->actingAs($director)
             ->post(route('appeal.response.store', $appeal), [
+                'outcome'         => FineAppeal::PARTLY_UPHELD,
                 'proposed_amount' => 300000,
                 'proposal_reason' => 'Partial authorisation found on file.',
             ])
@@ -199,6 +200,7 @@ class FineAppealTest extends TestCase
         $appeal->refresh();
         $this->assertNotNull($appeal->response_document_id);
         $this->assertSame('300000.00', $appeal->proposed_amount);
+        $this->assertSame(FineAppeal::PARTLY_UPHELD, $appeal->outcome);
 
         $this->assertDatabaseHas('documents', [
             'id' => $appeal->response_document_id, 'type' => 'appeal_response', 'status' => Document::DRAFT,
@@ -219,6 +221,7 @@ class FineAppealTest extends TestCase
         $director = $this->officer('Director of Inspection');
 
         $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'         => FineAppeal::UPHELD,
             'proposed_amount' => 300000,
         ]);
         $appeal->refresh();
@@ -245,6 +248,7 @@ class FineAppealTest extends TestCase
 
         $this->actingAs($this->officer('Director of Inspection'))
             ->post(route('appeal.response.store', $appeal), [
+                'outcome'         => FineAppeal::UPHELD,
                 'proposed_amount' => (float) $fine->amount + 1,
             ])
             ->assertSessionHasErrors('proposed_amount');
@@ -257,6 +261,7 @@ class FineAppealTest extends TestCase
 
         $director = $this->officer('Director of Inspection');
         $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'         => FineAppeal::PARTLY_UPHELD,
             'proposed_amount' => 200000,
             'proposal_reason' => 'Reduced on review.',
         ]);
@@ -298,6 +303,7 @@ class FineAppealTest extends TestCase
 
         $this->actingAs($this->officer('Director of Inspection'))
             ->post(route('appeal.response.store', $appeal), [
+                'outcome'         => FineAppeal::PARTLY_UPHELD,
                 'kept_fault_ids'  => [$kept->id],
                 'proposal_reason' => 'The second fault was already corrected before the visit.',
             ])
@@ -326,6 +332,7 @@ class FineAppealTest extends TestCase
 
         $this->actingAs($this->officer('Director of Inspection'))
             ->post(route('appeal.response.store', $appeal), [
+                'outcome'         => FineAppeal::PARTLY_UPHELD,
                 'kept_fault_ids'  => [$fine->inspection->faults->first()->id],
                 'added_fault_ids' => [$catalogueB->id],
                 'proposal_reason' => 'The visit also missed an obstruction of the right of way.',
@@ -347,7 +354,10 @@ class FineAppealTest extends TestCase
         $appeal = $this->fileAppeal($fine);
 
         $this->actingAs($this->officer('Director of Inspection'))
-            ->post(route('appeal.response.store', $appeal), ['added_fault_ids' => [$catalogueA->id]])
+            ->post(route('appeal.response.store', $appeal), [
+                'outcome'         => FineAppeal::UPHELD,
+                'added_fault_ids' => [$catalogueA->id],
+            ])
             ->assertStatus(422);
     }
 
@@ -359,10 +369,14 @@ class FineAppealTest extends TestCase
         $allIds = $fine->inspection->faults->pluck('id')->all();
 
         $this->actingAs($this->officer('Director of Inspection'))
-            ->post(route('appeal.response.store', $appeal), ['kept_fault_ids' => $allIds])
+            ->post(route('appeal.response.store', $appeal), [
+                'outcome'        => FineAppeal::REJECTED,
+                'kept_fault_ids' => $allIds,
+            ])
             ->assertRedirect();
 
         $this->assertNull($appeal->fresh()->proposed_amount);
+        $this->assertSame(FineAppeal::REJECTED, $appeal->fresh()->outcome);
     }
 
     /** A free-typed amount is refused once there is something to check or uncheck instead. */
@@ -372,7 +386,10 @@ class FineAppealTest extends TestCase
         $appeal = $this->fileAppeal($fine);
 
         $this->actingAs($this->officer('Director of Inspection'))
-            ->post(route('appeal.response.store', $appeal), ['proposed_amount' => 100000])
+            ->post(route('appeal.response.store', $appeal), [
+                'outcome'         => FineAppeal::UPHELD,
+                'proposed_amount' => 100000,
+            ])
             ->assertSessionHasErrors('proposed_amount');
     }
 
@@ -387,6 +404,7 @@ class FineAppealTest extends TestCase
         $director = $this->officer('Director of Inspection');
 
         $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'         => FineAppeal::UPHELD,
             'proposed_amount' => 300000,
         ]);
         $document = $appeal->fresh()->responseDocument;
@@ -420,6 +438,7 @@ class FineAppealTest extends TestCase
         $director = $this->officer('Director of Inspection');
 
         $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'         => FineAppeal::UPHELD,
             'proposed_amount' => 300000,
         ]);
         $document = $appeal->fresh()->responseDocument;
@@ -440,6 +459,234 @@ class FineAppealTest extends TestCase
             ->assertRedirect(route('letter.docx', $document));
 
         $this->actingAs($director)->get(route('letter.docx', $document))->assertOk();
+    }
+
+    /* ==============================================================
+       What the Director found, and the form the letter takes from it
+       ============================================================== */
+
+    public function test_the_outcome_must_be_recorded(): void
+    {
+        $fine   = $this->signedFine();
+        $appeal = $this->fileAppeal($fine);
+
+        $this->actingAs($this->officer('Director of Inspection'))
+            ->post(route('appeal.response.store', $appeal), ['proposed_amount' => 300000])
+            ->assertSessionHasErrors('outcome');
+
+        $this->assertNull($appeal->fresh()->response_document_id);
+    }
+
+    /** A refusal that nonetheless reduces the fine is a letter at odds with its own register. */
+    public function test_a_refused_appeal_may_not_reduce_the_fine(): void
+    {
+        $fine   = $this->signedFine();
+        $appeal = $this->fileAppeal($fine);
+
+        $this->actingAs($this->officer('Director of Inspection'))
+            ->post(route('appeal.response.store', $appeal), [
+                'outcome'         => FineAppeal::REJECTED,
+                'proposed_amount' => 200000,
+            ])
+            ->assertStatus(422);
+    }
+
+    /** Nor the reverse: an appeal allowed has to allow something. */
+    public function test_an_allowed_appeal_must_change_something(): void
+    {
+        $fine   = $this->signedFine();
+        $appeal = $this->fileAppeal($fine);
+
+        $this->actingAs($this->officer('Director of Inspection'))
+            ->post(route('appeal.response.store', $appeal), ['outcome' => FineAppeal::UPHELD])
+            ->assertStatus(422);
+    }
+
+    /**
+     * A refused appeal is still answered in writing, and still goes up
+     * the chain for signature - the owner appealed and is owed the
+     * finding, not silence.
+     */
+    public function test_a_refused_appeal_still_produces_a_letter_and_leaves_the_fine_alone(): void
+    {
+        $fine     = $this->signedFine();
+        $appeal   = $this->fileAppeal($fine);
+        $director = $this->officer('Director of Inspection');
+
+        $this->actingAs($director)
+            ->post(route('appeal.response.store', $appeal), [
+                'outcome'         => FineAppeal::REJECTED,
+                'proposal_reason' => 'The authorisation produced post-dates the visit.',
+            ])
+            ->assertRedirect();
+
+        $appeal   = $appeal->fresh();
+        $document = $appeal->responseDocument;
+
+        $this->assertNotNull($document);
+        $this->assertSame('appeal_response', $document->type);
+        $this->assertStringContainsString('butemewe', $document->letter_body);
+
+        $appeal->applyOutcome($this->officer('Chief Inspector'));
+
+        $this->assertSame(FineAppeal::RESPONDED, $appeal->fresh()->status);
+        $this->assertSame(500000.0, (float) $fine->fresh()->amount,
+            'a refusal leaves the figure exactly as it was served');
+        $this->assertSame(Fine::CONFIRMED, $fine->fresh()->status);
+    }
+
+    /** The draft is the unit's standard form for that outcome, not an empty box. */
+    public function test_the_draft_comes_from_the_standard_form_for_the_outcome(): void
+    {
+        $fine     = $this->signedFine();
+        $appeal   = $this->fileAppeal($fine);
+        $director = $this->officer('Director of Inspection');
+
+        $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'         => FineAppeal::UPHELD,
+            'proposed_amount' => 200000,
+        ]);
+
+        $body = $appeal->fresh()->responseDocument->letter_body;
+
+        $this->assertStringContainsString('bwemewe', $body);
+
+        /* The computed sentence: the figure the register will carry once
+           this letter is approved, and the one it was served at. */
+        $this->assertStringContainsString('200,000', $body);
+        $this->assertStringContainsString('500,000', $body);
+
+        /* And the unit's own note that the Chief Inspector has not
+           approved this standard wording yet. */
+        $this->assertStringContainsString('UMWANDIKO NTIWEMEJWE', $body);
+    }
+
+    /** A fine lifted altogether leaves the arrears list rather than sitting in it at nought. */
+    public function test_waiving_the_fine_outright_marks_it_waived(): void
+    {
+        $fine     = $this->signedFine();
+        $appeal   = $this->fileAppeal($fine);
+        $director = $this->officer('Director of Inspection');
+
+        $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'         => FineAppeal::UPHELD,
+            'proposed_amount' => 0,
+            'proposal_reason' => 'The works were authorised throughout.',
+        ]);
+
+        $appeal = $appeal->fresh();
+        $this->assertTrue($appeal->waivesTheFine());
+
+        $appeal->applyOutcome($this->officer('Chief Inspector'));
+
+        $fine = $fine->fresh();
+        $this->assertSame(Fine::WAIVED, $fine->status);
+        $this->assertSame(0.0, (float) $fine->amount);
+        $this->assertSame(500000.0, (float) $fine->original_amount);
+    }
+
+    /* ==============================================================
+       Paying closes the route
+       ============================================================== */
+
+    public function test_a_fine_already_being_paid_is_no_longer_open_to_appeal(): void
+    {
+        $fine = $this->signedFine();
+
+        $fine->payments()->create([
+            'amount' => 100000, 'paid_on' => now()->toDateString(),
+            'recorded_by' => $fine->proposed_by,
+        ]);
+        $fine->refresh();
+
+        $this->assertFalse($fine->isAppealable());
+
+        $secretary = $this->officer('Secretary');
+
+        $this->actingAs($secretary)
+            ->get(route('fine.appeal.create', $fine))
+            ->assertStatus(422);
+
+        $this->actingAs($secretary)
+            ->post(route('fine.appeal.store', $fine), [
+                'grounds'  => 'The works had in fact been authorised before the visit.',
+                'filed_on' => now()->toDateString(),
+            ])
+            ->assertStatus(422);
+
+        $this->assertDatabaseCount('fine_appeals', 0);
+    }
+
+    /** A fine carrying other measures but no payment is appealable like any other. */
+    public function test_an_unpaid_fine_is_appealable_whatever_else_was_ordered(): void
+    {
+        $fine = $this->signedFine();
+        $fine->inspection->forceFill(['decision' => ['temporary_closure']])->save();
+
+        $this->assertTrue($fine->fresh()->isAppealable());
+
+        $this->fileAppeal($fine);
+
+        $this->assertDatabaseCount('fine_appeals', 1);
+    }
+
+    /* ==============================================================
+       The sealed report keeps saying what was found on the day
+       ============================================================== */
+
+    public function test_an_amended_decision_keeps_what_the_sealed_report_states(): void
+    {
+        $fine     = $this->signedFine();
+        $fine->inspection->forceFill(['decision' => ['permanent_closure']])->save();
+        $appeal   = $this->fileAppeal($fine);
+        $director = $this->officer('Director of Inspection');
+
+        $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'           => FineAppeal::PARTLY_UPHELD,
+            'proposed_decision' => ['temporary_closure'],
+            'proposal_reason'   => 'Closure to stand only until the works are corrected.',
+        ]);
+
+        $appeal = $appeal->fresh();
+        $appeal->applyOutcome($this->officer('Chief Inspector'));
+
+        $inspection = $fine->inspection->fresh();
+
+        $this->assertSame(['temporary_closure'], $inspection->decisions());
+        $this->assertSame(['permanent_closure'], $inspection->originalDecisions());
+        $this->assertTrue($inspection->decisionAmendedOnAppeal());
+        $this->assertStringContainsString('Permanent closure', $inspection->decisionAmendmentNote());
+    }
+
+    /** A second appeal amends the current decision without rewriting what the report states. */
+    public function test_the_sealed_reports_own_decision_is_recorded_once_and_kept(): void
+    {
+        $fine = $this->signedFine();
+        $fine->inspection->forceFill(['decision' => ['permanent_closure']])->save();
+
+        $first = FineAppeal::create([
+            'fine_id' => $fine->id, 'district_id' => $fine->district_id,
+            'grounds' => 'First appeal.', 'filed_on' => now()->toDateString(),
+            'recorded_by' => $fine->proposed_by, 'status' => FineAppeal::OPEN,
+            'outcome' => FineAppeal::PARTLY_UPHELD, 'proposed_decision' => ['temporary_closure'],
+        ]);
+
+        $fine->inspection->applyAppealDecision($first);
+
+        $second = FineAppeal::create([
+            'fine_id' => $fine->id, 'district_id' => $fine->district_id,
+            'grounds' => 'Second appeal.', 'filed_on' => now()->toDateString(),
+            'recorded_by' => $fine->proposed_by, 'status' => FineAppeal::OPEN,
+            'outcome' => FineAppeal::UPHELD, 'proposed_decision' => ['improvement'],
+        ]);
+
+        $fine->inspection->fresh()->applyAppealDecision($second);
+
+        $inspection = $fine->inspection->fresh();
+
+        $this->assertSame(['improvement'], $inspection->decisions());
+        $this->assertSame(['permanent_closure'], $inspection->originalDecisions(),
+            'the signed report says what it has always said, however many appeals follow');
     }
 
     /**
@@ -577,7 +824,10 @@ class FineAppealTest extends TestCase
         $director = $this->officer('Director of Inspection');
 
         $this->actingAs($director)
-            ->post(route('appeal.response.store', $appeal), ['proposed_amount' => 300000])
+            ->post(route('appeal.response.store', $appeal), [
+                'outcome'         => FineAppeal::UPHELD,
+                'proposed_amount' => 300000,
+            ])
             ->assertSessionHasNoErrors();
 
         $html = $this->actingAs($director)->get(route('dashboard'))->assertOk()->getContent();

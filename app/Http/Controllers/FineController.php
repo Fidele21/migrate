@@ -268,7 +268,7 @@ class FineController extends Controller
             'canConfirm' => $user->can('fine.confirm') && $fine->status === Fine::PROPOSED,
             'canAdjust'  => $user->can('fine.adjust')  && $fine->isAdjustable(),
             'canRecord'  => $user->can('fine.payment.update') && $fine->isPayable(),
-            'canAppeal'  => $user->can('fine.appeal.record') && $fine->letterSigned(),
+            'canAppeal'  => $user->can('fine.appeal.record') && $fine->isAppealable(),
 
             /* A Recovery Officer's two extra powers over any payment on
                this fine, whoever recorded it - see confirmPayment() and

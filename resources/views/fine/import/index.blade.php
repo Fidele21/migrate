@@ -201,8 +201,10 @@
 
 <section>
   <h3>Registers loaded</h3>
-  <div class="desc">A batch stays here for good, so an imported fine can always be traced
-    back to the file it came from.</div>
+  <div class="desc">A batch stays here so an imported fine can always be traced back to the
+    file it came from. One loaded in error &mdash; the wrong sheet, or the same sheet twice
+    &mdash; can be deleted whole, with the fines it created, unless somebody has paid
+    against it or appealed one of them.</div>
 
   @if($batches->isEmpty())
     <div class="empty" style="padding:30px">
@@ -250,6 +252,9 @@
                 <a href="{{ route('fine.import.show', $batch) }}" class="btn btn-ghost btn-sm">
                   {{ $batch->proposed_count ? 'Review' : 'Open' }}
                 </a>
+                {{-- The delete form itself lives on the batch's own page, where
+                     the officer can see what would go. This only points at it. --}}
+                <a href="{{ route('fine.import.show', $batch) }}#delete" class="link-danger">Delete</a>
               </td>
             </tr>
           @endforeach
@@ -325,5 +330,8 @@
       font-size:14px;font-family:inherit;background:#fff;color:var(--ink)}
   .fi:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,51,160,.11)}
   .hint{font-size:11.5px;color:var(--muted);margin-top:5px}
+  .link-danger{color:var(--danger);text-decoration:none;font-size:11.5px;font-weight:700;
+               letter-spacing:.05em;text-transform:uppercase;margin-left:10px}
+  .link-danger:hover{text-decoration:underline}
 </style>
 @endpush

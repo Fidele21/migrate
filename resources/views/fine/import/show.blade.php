@@ -298,6 +298,71 @@
   @endif
 </section>
 
+{{--
+  Deleting the whole register.
+
+  For the sheet loaded in error - the wrong file, or the same file loaded a
+  second time once its Fines column had been filled in. Removing hundreds of
+  rows one at a time is not a correction, it is an afternoon, which is why
+  the batch was recorded in the first place.
+
+  Hidden behind a link, a reason and the word DELETE: what goes with it is
+  every fine the load created. Where money has been taken or an appeal filed,
+  the form is not offered at all and the screen says why.
+--}}
+<section id="delete">
+  <h3>Delete this register</h3>
+  <div class="desc">For a file loaded in error &mdash; the wrong sheet, or the same sheet
+    loaded twice. Everything the load created goes with it: the
+    {{ number_format($totals['all']) }}
+    {{ \Illuminate\Support\Str::plural('fine', $totals['all']) }} and their scanned
+    letters, the premises it entered that nothing else refers to, and the uploaded
+    file itself.</div>
+
+  @if($deleteBlocked)
+    <div class="note" style="border-left-color:var(--danger)">
+      <strong>This register can no longer be deleted whole</strong>
+      {{ $deleteBlocked }}
+    </div>
+  @else
+    <button type="button" class="link-danger" id="del-link"
+            onclick="document.getElementById('del-batch').style.display='block';this.style.display='none'">
+      Delete this register
+    </button>
+
+    <div id="del-batch" class="del-box" style="display:none">
+      <form method="post" action="{{ route('fine.import.destroy', $import) }}">
+        @csrf
+        @method('DELETE')
+        <b>Delete {{ $import->filename }} and everything it loaded</b>
+        <p>
+          {{ number_format($totals['all']) }}
+          {{ \Illuminate\Support\Str::plural('fine', $totals['all']) }} will be removed
+          for good, with any scanned letters attached to them.
+          @if($totals['confirmed'] > 0)
+            {{ number_format($totals['confirmed']) }} of them
+            {{ $totals['confirmed'] === 1 ? 'has' : 'have' }} been confirmed and
+            {{ $totals['confirmed'] === 1 ? 'is' : 'are' }} owed now &mdash; deleting the
+            register writes {{ $totals['confirmed'] === 1 ? 'that debt' : 'those debts' }}
+            off entirely.
+          @endif
+          This cannot be undone. Your name and the reason you give are recorded in the log.
+        </p>
+        <div class="del-row">
+          <input type="text" name="reason" required maxlength="300"
+                 placeholder="Reason &mdash; e.g. loaded twice, the first time with no figures">
+          <input type="text" name="confirm" required placeholder="Type DELETE">
+          <button type="submit" class="btn btn-danger">Delete the register</button>
+          <button type="button" class="btn btn-ghost"
+                  onclick="document.getElementById('del-batch').style.display='none';document.getElementById('del-link').style.display=''">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  @endif
+</section>
+
 <footer>City of Kigali &mdash; IDMS (Inspection Data Management System) &middot; {{ $import->filename }}</footer>
 
 @endsection
@@ -323,5 +388,17 @@
   .tsm{padding:7px 13px;border:1px solid var(--line);border-radius:999px;font-size:12.5px;
        color:var(--ink);text-decoration:none;background:#fff}
   .tsm.on{background:var(--blue);color:#fff;border-color:var(--blue)}
+
+  .link-danger{background:none;border:0;color:var(--danger);cursor:pointer;padding:0;
+               font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+  .link-danger:hover{text-decoration:underline}
+  .del-box{margin-top:14px;padding:16px 18px;background:#FDECEA;border-left:4px solid var(--danger)}
+  .del-box b{color:var(--danger);display:block;margin-bottom:4px}
+  .del-box p{font-size:12.5px;margin-bottom:12px}
+  .del-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .del-row input{flex:1;min-width:150px;padding:7px 9px;border:1px solid #D3D8E0;border-radius:6px;
+                 font-size:13px;font-family:inherit;background:#fff;color:var(--ink)}
+  .btn-danger{background:var(--danger);color:#fff}
+  .btn-danger:hover{background:#C62828}
 </style>
 @endpush

@@ -11,7 +11,12 @@
 
 <div class="page-head">
   <div>
-    <div class="crumb">Enforcement &middot; Appeal &middot; {{ Str::headline($appeal->status) }}</div>
+    <div class="crumb">
+      Enforcement &middot; Appeal &middot; {{ Str::headline($appeal->status) }}
+      @if($appeal->outcome)
+        &middot; {{ $appeal->outcomeLabel() }}
+      @endif
+    </div>
     <h2>{{ $fine->entity->name }}</h2>
     <p>
       @if($e->upi)UPI {{ $e->upi }} &middot; @endif
@@ -61,6 +66,62 @@
     <h3>Response</h3>
     @if($appeal->responseDocument)
       <div class="desc">Drafted {{ $appeal->responseDocument->created_at->format('j M Y') }}</div>
+
+      @if($appeal->outcome)
+        <table style="margin-bottom:14px">
+          <tbody>
+            <tr>
+              <td class="k">Finding</td>
+              <td>
+                <span class="pill {{ $appeal->outcomeTone() }}">{{ $appeal->outcomeLabel() }}</span>
+              </td>
+            </tr>
+            @if($appeal->proposesChange())
+              <tr>
+                <td class="k">{{ $appeal->status === \App\Models\FineAppeal::RESPONDED ? 'Applied' : 'Proposed' }}</td>
+                <td>
+                  @if($appeal->proposed_amount !== null)
+                    @if($appeal->waivesTheFine())
+                      Fine waived in full
+                    @else
+                      {{ number_format((float) $appeal->proposed_amount) }} RWF
+                    @endif
+                    {{-- The figure the letter was served at, which the fine
+                         itself no longer shows once the outcome is applied. --}}
+                    <span class="small" style="color:var(--tertiary)">
+                      &middot; was {{ number_format((float) ($fine->original_amount ?? $fine->amount)) }} RWF
+                    </span>
+                    <br>
+                  @endif
+                  @if(! empty($appeal->proposed_decision))
+                    Decision
+                    &rarr;
+                    {{ collect($appeal->proposed_decision)
+                        ->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['label'] ?? $d)
+                        ->implode(', ') }}
+                    {{-- The sealed report is not reopened for this; it keeps
+                         stating what was found on the day. See
+                         Inspection::decisionAmendmentNote(). --}}
+                    <br>
+                    <span class="small" style="color:var(--tertiary)">
+                      The sealed report still states the original decision, as the
+                      account of the visit itself.
+                    </span>
+                  @endif
+                </td>
+              </tr>
+            @else
+              <tr>
+                <td class="k">Effect</td>
+                <td>The fine and the decision stand as served.</td>
+              </tr>
+            @endif
+            @if($appeal->proposal_reason)
+              <tr><td class="k">Reason</td><td style="white-space:pre-wrap">{{ $appeal->proposal_reason }}</td></tr>
+            @endif
+          </tbody>
+        </table>
+      @endif
       <div class="empty" style="padding:30px">
         <b>{{ Str::headline($appeal->responseDocument->status) }}</b>
         <span>

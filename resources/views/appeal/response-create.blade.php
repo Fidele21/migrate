@@ -55,6 +55,28 @@
       @csrf
       <div style="display:grid;gap:16px">
 
+        {{-- Asked first, because the letter's whole form follows from it
+             and because a refusal is answered in writing exactly as an
+             allowance is - the owner who appealed is written to either
+             way, over the Chief Inspector's signature. --}}
+        <div>
+          <label>What you found</label>
+          <div style="display:grid;gap:8px;margin-top:4px">
+            @foreach($outcomes as $code => $o)
+              <label style="display:flex;align-items:flex-start;gap:10px;padding:10px 12px;
+                             border:1px solid var(--border);font-family:var(--f-body);
+                             font-size:13.5px;font-weight:400;text-transform:none;letter-spacing:0">
+                <input type="radio" name="outcome" value="{{ $code }}" required
+                       @checked(old('outcome') === $code) style="margin-top:3px">
+                <span style="flex:1">
+                  <b style="font-weight:600">{{ $o['label'] }}</b><br>
+                  <span style="color:var(--tertiary);font-size:12.5px">{{ $o['hint'] }}</span>
+                </span>
+              </label>
+            @endforeach
+          </div>
+        </div>
+
         @if(! $hasSchedule)
           {{-- No schedule to check faults against - a fine typed by hand or
                loaded from the paper register, against an inspection type

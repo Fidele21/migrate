@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Entity;
 use App\Models\Fault;
 use App\Models\Fine;
 use App\Models\FineImport;
 use App\Services\FineImporter;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
@@ -86,8 +89,14 @@ class FineImportController extends Controller
             return back()->withErrors(['file' => $e->getMessage()]);
         }
 
-        /* basename() of a stored path is not the name the officer recognises. */
-        $batch->update(['filename' => $file->getClientOriginalName()]);
+        /* basename() of a stored path is not the name the officer recognises.
+           The stored path is kept alongside it so the file can be deleted with
+           the batch it created - it names owners and what they were accused of,
+           and has no business outliving the rows it produced. */
+        $batch->update([
+            'filename'    => $file->getClientOriginalName(),
+            'stored_path' => $stored,
+        ]);
 
         return redirect()->route('fine.import.show', $batch)
             ->with('status', $batch->fines_created . ' fines proposed from '
@@ -223,6 +232,10 @@ class FineImportController extends Controller
                 'owed'      => (float) $import->fines()->whereNot('status', Fine::PROPOSED)->sum('amount'),
                 'paid'      => (float) $import->fines()->sum('amount_paid'),
             ],
+            /* Null where the whole batch may still be deleted. The screen
+               says which it is rather than offering a button that refuses:
+               see FineImport::cannotBeDeletedBecause(). */
+            'deleteBlocked' => $import->cannotBeDeletedBecause(),
         ]);
     }
 
@@ -420,6 +433,120 @@ class FineImportController extends Controller
         $fine->delete();
 
         return back()->with('status', 'Proposal removed.');
+    }
+
+    /**
+     * Delete a whole register that should never have been loaded.
+     *
+     * The register was loaded twice - once with its Fines column empty, once
+     * with the figures - and the wrong load has to go whole. Removing it row
+     * by row is not a recovery plan, which is why the batch was recorded in
+     * the first place: see create_fine_imports.
+     *
+     * What goes: every fine the load created, confirmed or not, with its
+     * scanned letter; the premises the load invented, but only those it
+     * invented and only while nothing else refers to them; and the uploaded
+     * spreadsheet itself, which names owners and their parcels and should
+     * not outlive the rows it produced.
+     *
+     * What does not: a batch anybody has paid against or appealed. Money
+     * received and a case answered are not an import's to erase, so those
+     * batches stay and the bad rows in them are cancelled one at a time.
+     * See FineImport::cannotBeDeletedBecause().
+     *
+     * Typed to confirm, with a reason, the way an inspection is deleted:
+     * seventeen hundred rows must not go on a mis-click.
+     */
+    public function destroy(Request $request, FineImport $import)
+    {
+        $this->authorise();
+
+        $data = $request->validate([
+            'reason'  => ['required', 'string', 'max:300'],
+            'confirm' => ['required', 'in:DELETE'],
+        ], [
+            'reason.required' => 'Say why this register is being deleted.',
+            'confirm.in'      => 'Type DELETE to confirm that the whole register should be removed.',
+        ]);
+
+        if ($blocked = $import->cannotBeDeletedBecause()) {
+            return back()->withErrors(['reason' => $blocked]);
+        }
+
+        /* Trashed rows included: a proposal already removed one at a time is
+           still this batch's, and leaving it behind would leave a fine whose
+           batch is gone - and an entity that cannot be cleaned up, since the
+           database still holds the reference. */
+        $fines = $import->fines()->withTrashed()->get(['id', 'entity_id', 'evidence_path']);
+
+        $letters = $fines->pluck('evidence_path')->filter()->unique()->all();
+        $file    = $import->stored_path;
+
+        $removedEntities = DB::transaction(function () use ($import, $fines) {
+            Fine::withTrashed()->where('import_id', $import->id)->forceDelete();
+
+            $removed = 0;
+
+            /* Chunked because a register runs to hundreds of rows and this is
+               a whereIn over the premises they named. */
+            foreach ($fines->pluck('entity_id')->unique()->filter()->chunk(500) as $ids) {
+                /* The premises this load invented, now holding nothing.
+                   Created no earlier than the load itself, so a building the
+                   city already knew about - inspected, fined before, entered
+                   by an officer - is never swept up with the sheet that
+                   mentioned it. A soft-deleted fine counts as a reference:
+                   the row is still there and its foreign key still points
+                   at the entity. */
+                $orphans = Entity::whereIn('id', $ids)
+                    ->where('created_at', '>=', $import->created_at)
+                    ->whereDoesntHave('fines', fn ($q) => $q->withTrashed())
+                    ->whereDoesntHave('inspections')
+                    ->get();
+
+                $orphans->each->delete();
+
+                $removed += $orphans->count();
+            }
+
+            $import->delete();
+
+            return $removed;
+        });
+
+        /* Files last: a deleted file cannot be rolled back, so nothing is
+           removed from the disk until the rows are certainly gone. */
+        foreach ($letters as $letter) {
+            Storage::disk('local')->delete($letter);
+        }
+
+        if ($file) {
+            Storage::disk('local')->delete($file);
+        }
+
+        $message = 'Register "' . $import->filename . '" deleted, with '
+                 . number_format($fines->count()) . ' '
+                 . \Illuminate\Support\Str::plural('fine', $fines->count()) . '.';
+
+        if ($removedEntities > 0) {
+            $message .= ' ' . number_format($removedEntities) . ' premises it had created '
+                      . ($removedEntities === 1 ? 'was' : 'were') . ' removed with it.';
+        }
+
+        /* The reason cannot be recorded against the batch - the batch is what
+           went. So it goes to the log, with who did it and what it cost, which
+           is the only place left that outlives the rows. */
+        Log::notice('Fine register deleted', [
+            'batch'    => $import->id,
+            'filename' => $import->filename,
+            'fines'    => $fines->count(),
+            'premises' => $removedEntities,
+            'by'       => $request->user()->id,
+            'reason'   => $data['reason'],
+        ]);
+
+        $message .= ' Your name and the reason are recorded in the log.';
+
+        return redirect()->route('fine.import.index')->with('status', $message);
     }
 
     /** The premises ordered demolished, across every batch. */

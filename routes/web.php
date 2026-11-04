@@ -283,6 +283,11 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/fines-import/removals', [FineImportController::class, 'removals'])->name('fine.import.removals');
     Route::get('/fines-import/{import}', [FineImportController::class, 'show'])->name('fine.import.show');
     Route::post('/fines-import/{import}/confirm-all', [FineImportController::class, 'confirmAll'])->name('fine.import.confirmAll');
+    /* A register loaded in error, removed whole - the fines it created, the
+       premises it invented and the uploaded sheet itself. Refused once
+       anybody has paid against it or appealed one of its fines.
+       See FineImportController::destroy(). */
+    Route::delete('/fines-import/{import}',           [FineImportController::class, 'destroy'])->name('fine.import.destroy');
     Route::put('/fines-import/fines/{fine}',          [FineImportController::class, 'updateFine'])->name('fine.import.fine.update');
     Route::post('/fines-import/fines/{fine}/confirm', [FineImportController::class, 'confirmFine'])->name('fine.import.fine.confirm');
     /* Attaching the missing letter to a fine, confirmed or not - distinct

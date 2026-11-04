@@ -358,8 +358,14 @@
       <span>
         @if($canAppeal)
           Nothing has been raised against this fine yet.
+        @elseif(! $fine->letterSigned())
+          The letter has not been signed and served yet, so there is nothing stated
+          to appeal against.
+        @elseif($fine->payments()->exists())
+          Payment has been recorded against this fine, so it is no longer open to
+          appeal. Anything beyond that is for the recovery officers to weigh.
         @else
-          Either nothing has been raised, or the letter has not yet been signed and served.
+          Either nothing has been raised, or this fine is no longer open to appeal.
         @endif
       </span>
     </div>
