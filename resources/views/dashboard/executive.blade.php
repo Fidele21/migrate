@@ -2724,22 +2724,31 @@
       exportEl.classList.add('busy');
       btn.classList.add('on');
 
-      var body = new FormData();
-      body.append('_token', token);
-      body.append('title', (exportEl.dataset.title || 'List'));
-      body.append('note', (noteEl && noteEl.textContent.trim()) || '');
+      /* Sent as JSON, not as a form.
 
-      full.cols.forEach(function (c) { body.append('cols[]', c == null ? '' : c); });
-
-      payload.forEach(function (values, i) {
-        values.forEach(function (v) {
-          body.append('rows[' + i + '][]', v == null ? '' : v);
-        });
-      });
-
+         A cell is not a string - it is a line, or a stack of lines,
+         each with its own colour, which is how "put right" and "still
+         to comply" keep their green and red all the way into the PDF.
+         FormData has no idea of that: append() calls String() on
+         whatever it is given, so every one of those cells arrived at
+         the server as the literal text "[object Object]" and that is
+         what was printed. JSON carries the shape; Laravel reads a
+         JSON body into the request exactly as it reads a form. */
       fetch('{{ url('dashboard/export') }}/' + format, {
-        method: 'POST', body: body, credentials: 'same-origin',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+          'X-CSRF-TOKEN': token
+        },
+        body: JSON.stringify({
+          title: exportEl.dataset.title || 'List',
+          note:  (noteEl && noteEl.textContent.trim()) || '',
+          cols:  full.cols,
+          rows:  payload
+        })
       })
         .then(function (r) { return r.ok ? r.blob() : Promise.reject(r.status); })
         .then(function (blob) {
@@ -3829,6 +3838,11 @@
             font-size:10px;font-weight:700;color:var(--tertiary);
             border-bottom:1px dotted var(--esri-line);cursor:help}
   .chg-none{font-size:11px;font-style:italic;color:var(--tertiary)}
+  /* Nothing outstanding - a finding in its own right, and the one a
+     reader scanning the "Rest to comply" column is looking for. */
+  .chg-clear{display:inline-block;padding:2px 7px;font-style:normal;
+             background:#E8F5E9;color:#2E7D32;
+             font-family:var(--f-head);font-size:10.5px;font-weight:700}
   /* Not a neutral note but a warning about the record: the movement
      beside it is measured against a visit that scored nothing, so it
      should not be read until that record is finished. Amber rather

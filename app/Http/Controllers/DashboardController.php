@@ -1152,6 +1152,12 @@ class DashboardController extends Controller
             ];
         }
 
+        /* A blank line among real ones is a blank line in the file -
+           the "Inspection 2" cell carries a second line only where
+           there is something to say on it. One empty cell stays
+           empty, which is a cell and not a blank line. */
+        $lines = array_values(array_filter($lines, fn ($l) => $l['text'] !== '')) ?: $lines;
+
         return ['lines' => $lines ?: [['text' => '', 'tone' => null, 'kind' => 'item']]];
     }
 

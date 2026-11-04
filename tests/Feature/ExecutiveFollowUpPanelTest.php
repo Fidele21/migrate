@@ -562,6 +562,107 @@ class ExecutiveFollowUpPanelTest extends TestCase
         $this->assertStringContainsString('chg-none chg-warn', $html);
     }
 
+    /**
+     * What is left to do, beside what moved.
+     *
+     * "What changed" and "what is still wrong" are two questions, and
+     * the second is the one an officer asks on the way back out. A
+     * criterion that lapsed belongs in both: it is still failing, and
+     * a list of outstanding work that left out the things that went
+     * backwards would be the wrong list to hand anybody.
+     */
+    public function test_the_rest_to_comply_column_lists_what_still_fails(): void
+    {
+        [$extinguishers, $alarm] = $this->buildingChecklist();
+
+        [, $first, $second] = $this->revisited('HALF DONE', 50, 50);
+
+        $this->answer($first, $extinguishers, 'no');
+        $this->answer($first, $alarm, 'yes');
+
+        /* The extinguishers went in; the alarm panel has since
+           stopped working. One put right, one lapsed - and the
+           lapsed one is what is still to comply. */
+        $this->answer($second, $extinguishers, 'yes');
+        $this->answer($second, $alarm, 'no');
+
+        $changes = app(\App\Services\InspectionStats::class)->answerChanges([
+            'one' => [$first->id, $second->id],
+        ]);
+
+        $this->assertSame(
+            ['Is a fire alarm system with a control panel installed and functional?'],
+            $changes['one']['outstanding']
+        );
+
+        $html = $this->dashboard(['type' => 'building']);
+
+        $this->assertStringContainsString('Rest to comply', $html);
+        $this->assertStringContainsString('Still to comply - 1 criterion', $html);
+    }
+
+    /** A building with nothing left failing says so, rather than blankly. */
+    public function test_a_building_with_nothing_outstanding_says_so(): void
+    {
+        [$extinguishers] = $this->buildingChecklist();
+
+        [, $first, $second] = $this->revisited('ALL DONE', 50, 100);
+
+        $this->answer($first, $extinguishers, 'no');
+        $this->answer($second, $extinguishers, 'yes');
+
+        $this->assertStringContainsString(
+            'Nothing outstanding - every criterion scored at the last inspection complied',
+            $this->dashboard(['type' => 'building'])
+        );
+    }
+
+    /**
+     * What is outstanding is read off the later inspection alone, so
+     * it is still answerable where there is nothing to compare
+     * against - a building whose first inspection scored nothing still
+     * has a list of what was found wrong on the second.
+     */
+    public function test_outstanding_work_is_listed_even_with_no_baseline_to_compare(): void
+    {
+        [$extinguishers] = $this->buildingChecklist();
+
+        [, $first, $second] = $this->revisited('NOTHING ASSESSED FIRST', 0, 48);
+
+        $this->answer($first, $extinguishers, 'na');
+        $this->answer($second, $extinguishers, 'no');
+
+        $changes = app(\App\Services\InspectionStats::class)->answerChanges([
+            'one' => [$first->id, $second->id],
+        ]);
+
+        $this->assertFalse($changes['one']['comparable']);
+        $this->assertSame(
+            ['Are fire extinguishers provided at every 15m on each floor?'],
+            $changes['one']['outstanding']
+        );
+    }
+
+    /** The headings an officer reads, not the ones a developer wrote. */
+    public function test_the_columns_are_named_in_inspection_terms(): void
+    {
+        $this->revisited('NAMED COLUMNS', 50, 70);
+
+        $html = $this->dashboard(['type' => 'building']);
+
+        foreach (['<th>Inspection</th>', 'Previous inspection', 'This inspection',
+                  'Change made', 'Rest to comply', 'Before follow-up',
+                  'Last inspection'] as $heading) {
+            $this->assertStringContainsString($heading, $html, "missing heading {$heading}");
+        }
+
+        /* "Visit" is gone from the headings and from the cell under
+           them - an inspection is what the City calls it. */
+        $this->assertStringNotContainsString('<th>Visit</th>', $html);
+        $this->assertStringNotContainsString('<th>What changed</th>', $html);
+        $this->assertStringContainsString('Inspection 2', $html);
+    }
+
     /* ---------------- Taking a list away ---------------- */
 
     /**
@@ -588,8 +689,9 @@ class ExecutiveFollowUpPanelTest extends TestCase
         /* The visit list's own columns, as the export block states
            them, in order. */
         $this->assertStringContainsString(
-            '"cols":["Building","UPI","District","Sector","Visit","Previous",'
-                . '"This visit","Movement","What changed"]',
+            '"cols":["Building","UPI","District","Sector","Inspection",'
+                . '"Previous inspection","This inspection","Movement",'
+                . '"Change made","Rest to comply"]',
             $html
         );
 
@@ -597,7 +699,8 @@ class ExecutiveFollowUpPanelTest extends TestCase
            must say so. */
         $this->assertStringContainsString(
             '"cols":["Building","UPI","District","Sector","Follow-ups",'
-                . '"Before","Now","Movement","What changed"]',
+                . '"Before follow-up","Last inspection","Movement",'
+                . '"Change made","Rest to comply"]',
             $html
         );
     }
@@ -732,19 +835,77 @@ class ExecutiveFollowUpPanelTest extends TestCase
         $this->assertStringStartsWith('PK', $docx);
     }
 
+    /**
+     * A4, and the clock the City reads.
+     *
+     * These files are printed, filed and tabled at meetings, and A4 is
+     * the paper the unit has - so the table is made to fit the paper
+     * rather than the paper found to fit the table. The time is
+     * Kigali's: the application reckons in UTC, and a report printed
+     * at four in the afternoon that says two is one somebody will
+     * argue with.
+     */
+    public function test_the_pdf_is_a4_and_prints_kigali_time(): void
+    {
+        $wide = [
+            'title' => 'Occupied building follow-ups status',
+            'cols'  => ['Building', 'UPI', 'District', 'Sector', 'Inspection',
+                        'Previous inspection', 'This inspection', 'Movement',
+                        'Change made', 'Rest to comply'],
+            'rows'  => [array_fill(0, 10, 'A rather long cell of text, as these columns hold')],
+        ];
+
+        $pdf = $this->actingAs($this->mayor())
+            ->post(route('dashboard.export', 'pdf'), $wide)
+            ->assertOk()->getContent();
+
+        /* A4 landscape is 842 x 595 points. TCPDF writes the page box
+           into the file, so ten columns still landing on A4 is a thing
+           the file itself can be asked. */
+        $this->assertMatchesRegularExpression(
+            '/MediaBox\s*\[[^\]]*\s841\.89\d*\s+595\.27\d*\s*\]/',
+            $pdf,
+            'the page is not A4 landscape'
+        );
+
+        $kigali = now()->setTimezone(\App\Services\TableExport::ZONE);
+
+        $docx = $this->actingAs($this->mayor())
+            ->post(route('dashboard.export', 'word'), $wide)
+            ->assertOk()->getContent();
+
+        $file = tempnam(sys_get_temp_dir(), 'cok-test-');
+        file_put_contents($file, $docx);
+
+        $zip = new \ZipArchive();
+        $zip->open($file);
+        $document = $zip->getFromName('word/document.xml');
+        $zip->close();
+        @unlink($file);
+
+        $this->assertStringContainsString(
+            'Printed ' . $kigali->format('j F Y, H:i') . ' Kigali time',
+            $document
+        );
+
+        /* A4 landscape in twips, as whole numbers - a fraction here is
+           what Word refuses to open. */
+        $this->assertStringContainsString('<w:pgSz w:orient="landscape" w:w="16838" w:h="11906"/>', $document);
+    }
+
     /** The filename carries the list's own name and the day. */
     public function test_the_export_is_named_for_the_list_and_the_day(): void
     {
         $this->actingAs($this->mayor())
             ->post(route('dashboard.export', 'excel'), [
-                'title' => 'Buildings risen after follow-up',
+                'title' => 'Occupied buildings risen after follow-up',
                 'cols'  => ['Building'],
                 'rows'  => [['KIGALI HEIGHTS']],
             ])
             ->assertOk()
             ->assertHeader(
                 'Content-Disposition',
-                'attachment; filename="buildings-risen-after-follow-up-'
+                'attachment; filename="occupied-buildings-risen-after-follow-up-'
                     . now()->format('Y-m-d') . '.csv"'
             );
     }

@@ -128,5 +128,11 @@
 
 <div class="foot">
   City of Kigali Inspection Data Management System &middot;
-  printed {{ $printedAt->format('j F Y, H:i') }} Kigali time@if($officer) by {{ $officer }}@endif
+  {{-- Built as one string rather than with a conditional after the
+       word "time". Blade only recognises a directive where a word
+       does not run straight into it; glued to the end of a word it is
+       left as plain text, and the directive that would have closed it
+       then arrives with nothing to close. BladeTemplatesCompileTest
+       guards the whole of resources/views against it. --}}
+  printed {{ $printedAt->format('j F Y, H:i') }} Kigali time{{ $officer ? ' by ' . $officer : '' }}
 </div>
