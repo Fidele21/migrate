@@ -89,6 +89,23 @@
       @endforeach
     </select>
 
+    {{-- When the follow-up was made. A row carries two dates and this
+         narrows on the later one - the inspection that did the
+         checking - because "which follow-ups were made in October" is
+         the question somebody asks of this list, not "which ones
+         answered an October visit".
+
+         The page's own period filter above reloads and changes what
+         the figures count; this narrows the rows already here, so a
+         reader can pick a fortnight out of the quarter without
+         losing the panel they are reading. --}}
+    <span class="lf-dates" title="Narrow to follow-ups made between these dates">
+      <span>Recent</span>
+      <input type="date" class="lf-from" aria-label="Recent inspection on or after">
+      <span>to</span>
+      <input type="date" class="lf-to" aria-label="Recent inspection on or before">
+    </span>
+
     <button type="button" class="lf-clear" hidden>Clear</button>
 
     @include('dashboard.partials.list-export', ['exportName' => $exportName])

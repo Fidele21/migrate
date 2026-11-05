@@ -1098,6 +1098,43 @@ class ExecutiveFollowUpPanelTest extends TestCase
             ->assertSessionHasErrors('rows');
     }
 
+    /**
+     * When the follow-up was made, as a filter on the rows already on
+     * the page.
+     *
+     * The page's own period filter above reloads and changes what the
+     * figures count; this narrows what is in front of the reader, so
+     * they can pick a fortnight out of a quarter without losing the
+     * panel. It runs on the same script every other list's date pair
+     * does - what was missing was only the pair itself.
+     *
+     * A row carries two dates, and this one narrows on the later: the
+     * inspection that did the checking, which is what "made in
+     * October" means.
+     */
+    public function test_the_lists_offer_a_date_filter_on_the_follow_up(): void
+    {
+        $this->revisited('DATED BLOCK', 50, 70);
+
+        $html = $this->dashboard(['type' => 'building']);
+
+        $this->assertStringContainsString('class="lf-from"', $html);
+        $this->assertStringContainsString('class="lf-to"', $html);
+        $this->assertStringContainsString('aria-label="Recent inspection on or after"', $html);
+        $this->assertStringContainsString('aria-label="Recent inspection on or before"', $html);
+
+        /* The script narrows on data-date, so each row has to carry
+           the date the filter claims to be about - the later
+           inspection's, not the one it answered. */
+        $this->assertStringContainsString('data-date="2026-05-18"', $html);
+        $this->assertStringNotContainsString('data-date="2026-02-10"', $html);
+
+        /* One pair per list, and all three lists have one. */
+        $this->revisited('SLIPPED BACK', 80, 55);
+
+        $this->assertSame(3, substr_count($this->dashboard(['type' => 'building']), 'class="lf-from"'));
+    }
+
     /** The place filter still applies, as it does to every other figure. */
     public function test_the_district_filter_narrows_the_follow_ups(): void
     {
