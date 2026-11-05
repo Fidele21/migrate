@@ -12,6 +12,7 @@ use App\Services\ActivityFilter;
 use App\Services\InspectionStats;
 use App\Services\MyWork;
 use App\Services\TableExport;
+use App\Services\TypeSummary;
 use App\Support\ComplianceBand;
 use App\Support\Finding;
 use App\Support\FiscalPeriod;
@@ -44,7 +45,10 @@ class DashboardController extends Controller
         'Chief Inspector', 'Senior Inspector', 'Director of Inspection',
     ];
 
-    public function __construct(private InspectionStats $stats) {}
+    public function __construct(
+        private InspectionStats $stats,
+        private TypeSummary $summary,
+    ) {}
 
     public function index()
     {
@@ -498,6 +502,18 @@ class DashboardController extends Controller
             'distribution' => $type ? $this->stats->distribution($filters) : [],
             'districts'    => $user->isCityWide() ? $this->stats->byDistrict($filters) : [],
             'byType'       => $byType,
+
+            /* The Summary: each inspection type read through its own
+               named findings rather than through the measures every
+               type shares. One table per type that has columns
+               declared for it - construction so far - and only for
+               those the scope still holds. See TypeSummary. */
+            'summaries'    => collect(TypeSummary::inScope($filters['type'] ?? null))
+                                  ->map(fn ($code) => $this->summary->table($filters, $code))
+                                  ->filter()
+                                  ->values()
+                                  ->all(),
+
             'failures'     => $type ? $this->stats->topFailures($filters, 6) : [],
             'records'      => $this->stats->lowestScoring($filters, 8),
 
@@ -1125,6 +1141,33 @@ class DashboardController extends Controller
                 'exportName' => 'Premises',
                 'liveTypes'  => $liveTypes,
             ]),
+
+            /* One column of one Summary table - the visits behind
+               "Expired Permit", say. Which column is asked for in the
+               query string rather than in the path, because the panel
+               is one shell the page re-points at whichever figure was
+               clicked; see the Summary card's own script.
+
+               An unknown type or column is a 404 and not an empty
+               list: a figure that opens nothing is a bug, and saying
+               so is how it gets found. */
+            'summary' => (function () use ($filters, $liveTypes) {
+                $code   = request()->query('for', '');
+                $column = request()->query('col', '');
+
+                abort_unless(TypeSummary::columnLabel($code, $column) !== null, 404);
+
+                $set = $this->summary->rows($filters, $code, $column);
+
+                return view('dashboard.partials.list-rows', [
+                    'rows'       => $set['rows'],
+                    'total'      => $set['total'],
+                    'noun'       => 'inspection',
+                    'exportName' => TypeSummary::TABLES[$code]['label']
+                                        . ' — ' . TypeSummary::columnLabel($code, $column),
+                    'liveTypes'  => $liveTypes,
+                ]);
+            })(),
 
             'fines' => view('dashboard.partials.fines-rows', [
                 'rows'  => ($f = $this->finesInScope($filters)

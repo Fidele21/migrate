@@ -150,7 +150,7 @@ class ExecutiveDashboardTest extends TestCase
            average of the two checklists. The percentage tile is the one
            tile carrying a "%" suffix, so its absence is the claim. */
         $this->assertStringNotContainsString('data-suffix="%"', $html);
-        $this->assertStringContainsString('<span>Activities with work</span>', $html);
+        $this->assertStringContainsString('<span>The Summary</span>', $html);
     }
 
     /** Choosing one activity narrows the whole page, mean included. */
@@ -986,19 +986,19 @@ class ExecutiveDashboardTest extends TestCase
         $html = $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()->getContent();
 
-        /* Inspections, Premises, Compliant and Activities with work
-           at the top, and the three fine cards under the map - every
-           figure on the page opens its own rows through the same
-           button in the same corner. */
+        /* Inspections, Premises, Compliant and The Summary at the
+           top, and the three fine cards under the map - every figure
+           on the page opens its own rows through the same button in
+           the same corner. */
         $this->assertSame(7, substr_count($html, 'class="chart-expand stat-open"'));
 
-        foreach (['list-inspections', 'list-premises', 'list-activities'] as $pane) {
+        foreach (['list-inspections', 'list-premises', 'list-summary'] as $pane) {
             $this->assertStringContainsString('id="' . $pane . '"', $html);
             $this->assertStringContainsString('data-chart="' . $pane . '"', $html);
         }
 
-        /* The two big ones are shells the frame fills; the
-           activities are five rows and come with the page. */
+        /* The two big ones are shells the frame fills; the Summary
+           is a handful of figures and comes with the page. */
         foreach (['inspections', 'premises'] as $pane) {
             $this->assertStringContainsString(
                 'data-src="' . route('dashboard.list', ['pane' => $pane]), $html

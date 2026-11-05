@@ -760,6 +760,54 @@ class InspectionStats
     }
 
     /**
+     * The same list again, for a set of inspections already decided
+     * on elsewhere.
+     *
+     * The Summary works out which visits fall under each of its
+     * columns itself — that is a question about recorded faults and
+     * decisions, not about scope — and then owes the reader the rows
+     * behind the figure. Handing the ids here is what lets it draw
+     * them in the same panel, with the same columns and the same
+     * export, as every other list on the page.
+     */
+    public function listByIds(array $ids): array
+    {
+        if (! $ids) {
+            return ['total' => 0, 'rows' => []];
+        }
+
+        $rows = Inspection::query()
+            ->join('entities', 'entities.id', '=', 'inspections.entity_id')
+            ->whereIn('inspections.id', $ids)
+            ->select(self::LIST_COLUMNS)
+            ->orderByDesc('inspections.inspection_date')
+            ->orderByDesc('inspections.id')
+            ->get();
+
+        $this->applySitingVerdicts($rows);
+
+        return ['total' => count($ids), 'rows' => $rows->all()];
+    }
+
+    /**
+     * The bare facts the Summary counts its columns from: one row per
+     * inspection in scope, carrying its id, its recorded decision and
+     * its score.
+     *
+     * Three columns rather than the twenty-odd a list row needs,
+     * because nothing is displayed from these — they are counted, and
+     * a city-wide year of construction is thousands of them. Which
+     * type is asked for overrides whatever the scope already carried,
+     * so a Summary table is always the type it is headed with.
+     */
+    public function verdictsInScope(array $f, string $code)
+    {
+        return $this->base(array_merge($f, ['type' => $code]))
+            ->select('inspections.id', 'inspections.decision', 'inspections.compliance')
+            ->get();
+    }
+
+    /**
      * Everything a list row shows and everything its export writes.
      *
      * Wider than the table needs on purpose: a spreadsheet is where

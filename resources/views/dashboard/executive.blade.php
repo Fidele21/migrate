@@ -373,18 +373,28 @@
           </svg>
           </button>
         </div>
-      @else
-        <div class="stat y has-open">
-          <b data-count="{{ $liveWithWork->count() }}">0</b><span>Activities with work</span>
-          <button type="button" class="chart-expand stat-open" data-chart="list-activities"
-                  title="List the activities with work"
-                  aria-label="List the activities with work">
-          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
-          </svg>
-          </button>
-        </div>
       @endif
+
+      {{-- The Summary. Where every other tile here is one figure, this
+           one opens a panel of them: each inspection type read through
+           its own named findings - sites on an expired permit, sites
+           with no insurance - rather than through the measures every
+           type has in common. See TypeSummary.
+
+           The tile keeps the figure it has always carried, which is
+           how many activities the scope holds any work for at all -
+           the one number that says whether the panel behind it has
+           anything in it before a reader opens it. --}}
+      <div class="stat y has-open">
+        <b data-count="{{ $liveWithWork->count() }}">0</b><span>The Summary</span>
+        <button type="button" class="chart-expand stat-open" data-chart="list-summary"
+                data-title="The Summary — each inspection type on its own terms"
+                title="Open the Summary" aria-label="Open the Summary">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
+        </svg>
+        </button>
+      </div>
     </div>
 
     <div class="ops-lower">
@@ -1069,16 +1079,83 @@
   <div id="list-fines" class="list-pane"
        data-src="{{ route('dashboard.list', ['pane' => 'fines'] + $paneScope) }}"></div>
 
-  {{-- The activities, which need no filters: there are five of them
-       and a reader takes them in at a glance. Each row narrows the
-       whole page to that activity, the way a bar on the chart below
-       does. --}}
-  <div id="list-activities" class="list-pane">
+  {{-- ═══════ The Summary ═══════
+       Each inspection type on its own terms, above the row every type
+       gets in common.
+
+       A construction visit is not judged by a mean: the unit asks how
+       many sites are building on an expired permit, how many never
+       called for the foundation inspection, how many carry no
+       insurance at all. Those are named findings - faults from the
+       administrative sanctions schedule - and TypeSummary declares
+       which of them each type's table counts. Types with no table of
+       their own yet still appear below, in the activities list, and
+       gain one by an entry in TypeSummary::TABLES.
+
+       Every figure is a link. A count nobody can open is a count
+       nobody can act on, and these are counts the unit works from:
+       "thirty-one without permit" has to become thirty-one addresses
+       to visit. Each one re-points the shell below it at its own rows
+       and opens it. --}}
+  <div id="list-summary" class="list-pane">
     <div class="list-head">
       <b>{{ $liveWithWork->count() }}</b>
       <span>{{ \Illuminate\Support\Str::plural('activity', $liveWithWork->count()) }} with work in this scope</span>
-      <span class="list-note">of {{ count($byType) }} offered</span>
+      <span class="list-note">{{ $scopeName }}{{ $periodLabel ? ' · ' . $periodLabel : '' }}</span>
     </div>
+
+    @foreach($summaries as $table)
+      <div class="sum-block">
+        <h4 class="sum-h">{{ $table['label'] }}</h4>
+
+        @if($table['total'])
+          <div class="list-wrap sum-wrap">
+            <table class="esri-tbl sum-tbl">
+              <thead>
+                <tr>
+                  @foreach($table['columns'] as $col)
+                    <th class="num sum-{{ $col['tone'] }}" title="{{ $col['note'] ?? '' }}">
+                      {{ $col['label'] }}
+                    </th>
+                  @endforeach
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  @foreach($table['columns'] as $col)
+                    <td class="num sum-cell sum-{{ $col['tone'] }}">
+                      {{-- Nothing found is not a list worth opening, so
+                           a zero is printed rather than offered as a
+                           link that would open an empty panel. --}}
+                      @if($col['count'])
+                        <button type="button" class="chart-expand sum-num"
+                                data-chart="list-summary-col"
+                                data-src="{{ route('dashboard.list', ['pane' => 'summary', 'for' => $table['code'], 'col' => $col['key']] + $paneScope) }}"
+                                data-title="{{ $table['label'] }} — {{ $col['label'] }}"
+                                title="{{ $col['note'] ?? 'List these inspections' }}">{{ number_format($col['count']) }}</button>
+                      @else
+                        <span class="sum-nil">0</span>
+                      @endif
+                    </td>
+                  @endforeach
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        @else
+          <div class="empty" style="padding:18px 8px">
+            <b>No {{ strtolower($table['label']) }} inspection in this scope</b>
+            <span>Widen the district or the period to see any.</span>
+          </div>
+        @endif
+      </div>
+    @endforeach
+
+    {{-- The activities, which need no filters: there are five of them
+         and a reader takes them in at a glance. Each row narrows the
+         whole page to that activity, the way a bar on the chart below
+         does. --}}
+    <h4 class="sum-h">Every activity</h4>
 
     @if($liveWithWork->count())
       <div class="list-wrap">
@@ -1114,6 +1191,14 @@
       <div class="empty" style="padding:34px 20px"><b>No activity has work in this scope</b></div>
     @endif
   </div>
+
+  {{-- The rows behind whichever Summary figure was clicked. One shell
+       for all of them rather than one per column: eleven columns
+       across however many types would be eleven empty panels on the
+       page, each with its own request waiting to happen, where a
+       reader opens one. The figure names its own rows and the frame
+       fetches them - see the note on data-src in the modal script. --}}
+  <div id="list-summary-col" class="list-pane"></div>
 
   {{-- Every station facing permanent closure, with the ground each
        is flagged on. Opened from the "For closure" tile, and the one
@@ -2761,14 +2846,29 @@
        in it goes home first, or it would be left in the frame with
        nothing to put it back. */
     if (openEl && openEl !== el) dismiss();
-    if (openEl === el) return;
+
+    /* One panel serving several figures: the Summary's numbers each
+       name their own rows, and the shell they share is re-pointed
+       before it is opened. Re-pointed means re-fetched, so the
+       "fetched once" mark comes off with it - otherwise the second
+       figure a reader clicked would show the first one's list. The
+       numbers sit inside another panel, so this has to run even when
+       the shell is already the open one. */
+    if (btn.dataset.src && btn.dataset.src !== el.dataset.src) {
+      el.dataset.src    = btn.dataset.src;
+      el.dataset.loaded = '';
+      el.innerHTML      = '';
+    }
+
+    title.textContent = btn.dataset.title || '';
+
+    if (openEl === el) { load(el, btn.dataset.preset || ''); return; }
 
     openEl     = el;
     openKey    = key;
     homeParent = el.parentElement;
     homeNext   = el.nextSibling;
 
-    title.textContent = btn.dataset.title || '';
     body.appendChild(el);
     modal.classList.add('on');
 
@@ -3467,6 +3567,52 @@
             color:var(--esri-greenDark);border:1px solid var(--esri-line);background:var(--esri-el);
             transition:all .15s}
   .row-view:hover{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
+
+  /* ═══════ The Summary ═══════
+     One table per inspection type, each a single row of figures under
+     its own named columns. Unlike every other list on this page it is
+     read across rather than down, so the panel scrolls as a whole and
+     each table scrolls sideways within it - eleven named findings do
+     not fit a frame at a size anybody can read, and shrinking them
+     until they do is how a figure stops being checked.
+
+     The colour says what kind of figure it is, not how large: the
+     scope itself and what complied in green, what did not in red,
+     each named finding in the amber the unit's own sheet uses. */
+  #list-summary{overflow:auto}
+  .sum-block{margin-bottom:18px}
+  .sum-h{margin:0 0 6px;font-family:var(--f-head);font-size:13.5px;font-weight:800;
+         letter-spacing:.3px;color:var(--esri-text)}
+  .sum-wrap{flex:0 0 auto;overflow-x:auto;overflow-y:hidden}
+  .sum-tbl{border-collapse:collapse;width:100%}
+  .sum-tbl th{text-align:center;vertical-align:bottom;max-width:118px;
+              white-space:normal;line-height:1.3}
+  .sum-cell{text-align:center;padding:0;border:1px solid var(--esri-line)}
+
+  /* The figure is the control. A number drawn as text and a number
+     that opens its rows must not look alike, so the whole cell is the
+     target and it says so on hover. */
+  .sum-num{position:static;width:100%;height:100%;min-height:46px;z-index:auto;
+           display:flex;align-items:center;justify-content:center;
+           border:0;background:none;cursor:pointer;
+           font-family:var(--f-head);font-size:20px;font-weight:800;
+           font-variant-numeric:tabular-nums;color:var(--esri-text);
+           text-decoration:underline;text-decoration-color:rgba(0,0,0,.22);
+           text-underline-offset:3px;transition:background .15s}
+  .sum-num:hover{background:rgba(0,0,0,.08);border-color:transparent;
+                 color:var(--esri-text);text-decoration-color:currentColor}
+  .sum-num:focus-visible{outline:2px solid var(--esri-greenDark);outline-offset:-2px}
+  .sum-nil{display:flex;align-items:center;justify-content:center;min-height:46px;
+           font-family:var(--f-head);font-size:20px;font-weight:700;color:var(--tertiary)}
+
+  .sum-tbl th.sum-total{background:#2E9E5B;color:#fff;border-bottom-color:#1E7A43}
+  .sum-tbl td.sum-total{background:#DFF3E6}
+  .sum-tbl th.sum-good{background:#8BC34A;color:#1B3A12;border-bottom-color:#6FA536}
+  .sum-tbl td.sum-good{background:#EDF6E2}
+  .sum-tbl th.sum-plain{background:#F0A92B;color:#3A2606;border-bottom-color:#D08E14}
+  .sum-tbl td.sum-plain{background:#FDF1DC}
+  .sum-tbl th.sum-bad{background:#D9534F;color:#fff;border-bottom-color:#B7322E}
+  .sum-tbl td.sum-bad{background:#FBE4E3}
 
   /* The two verdict columns, as pills - the same tones the rest of
      the platform gives a band. */
