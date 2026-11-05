@@ -2990,19 +2990,43 @@
     var EXT = { excel: 'csv', pdf: 'pdf', word: 'docx' };
     var token = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
 
-    btn.addEventListener('click', function (e) {
-      e.stopPropagation();
-      var open = menu.hidden;
+    function openMenu(open) {
       menu.hidden = !open;
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+
+      if (!open) return;
+
+      say.hidden = true;
+
+      /* Placed from the button, because the menu is fixed rather than
+         absolute: the filter row scrolls sideways and so clips its own
+         children, which would cut a menu hanging below it off at the
+         row's height. Flipped above the button where there is no room
+         under it. */
+      var at   = btn.getBoundingClientRect();
+      var tall = menu.offsetHeight || 112;
+      var room = window.innerHeight - at.bottom;
+
+      menu.style.left = Math.max(6, Math.min(
+        at.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 6
+      )) + 'px';
+
+      menu.style.top = (room > tall + 8 ? at.bottom + 3 : at.top - tall - 3) + 'px';
+    }
+
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      openMenu(menu.hidden);
     });
 
     document.addEventListener('click', function (e) {
-      if (!wrap.contains(e.target)) {
-        menu.hidden = true;
-        btn.setAttribute('aria-expanded', 'false');
-      }
+      if (!wrap.contains(e.target)) openMenu(false);
     });
+
+    /* A fixed menu does not travel with what it was placed against,
+       so it is put away rather than left pointing at nothing. */
+    if (pane) pane.addEventListener('scroll', function () { openMenu(false); }, true);
+    window.addEventListener('resize', function () { openMenu(false); });
 
     /* Each table on the panel as one section: its heading, its column
        titles, and a row per place with the figures as plain numbers.
@@ -3094,8 +3118,7 @@
             a.remove();
             URL.revokeObjectURL(url);
 
-            menu.hidden = true;
-            btn.setAttribute('aria-expanded', 'false');
+            openMenu(false);
           })
           .catch(function () {
             say.hidden = false;
@@ -3747,23 +3770,38 @@
   .sum-panel{display:flex;flex-direction:column;gap:2px}
   .sum-panel.is-busy,.list-pane.is-busy{opacity:.45;pointer-events:none}
 
-  /* ---- The filter row ---- */
+  /* ---- The filter row ----
+     One row, and it stays one row: on a narrow screen it scrolls
+     sideways rather than stacking, exactly as every list panel's own
+     filter row does. A row that wrapped to three lines would push the
+     tables down the panel and move the controls under the cursor
+     every time the window changed width. */
   .sum-filters{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:6px;
-        flex-wrap:wrap;padding:8px 2px 9px;margin-bottom:6px;
+        flex-wrap:nowrap;overflow-x:auto;padding:8px 2px 9px;margin-bottom:6px;
         background:var(--esri-el);border-bottom:1px solid var(--esri-line)}
+  .sum-filters>*{flex:0 0 auto}
   .sum-filters .sf-c{height:28px;padding:0 7px;border:1px solid var(--esri-line);
         background:var(--white);color:var(--esri-text);
         font-family:var(--f-body);font-size:12px}
+  /* Capped so that one long activity name - "Hygiene in Factories,
+     Workshops, Garages & Car Washes" - cannot take the width the
+     other five controls need. */
+  .sum-filters select.sf-c{max-width:150px}
+  .sum-filters input[type="date"].sf-c{width:124px}
   .sum-filters .sf-c:focus{outline:2px solid var(--esri-green);outline-offset:-1px}
-  .sf-date{display:flex;align-items:center;gap:4px;
+  .sf-date{display:flex;align-items:center;gap:4px;white-space:nowrap;
         font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.7px;
         text-transform:uppercase;color:var(--tertiary)}
   .sf-clear{height:28px;padding:0 10px;border:1px solid var(--esri-line);background:var(--white);
         font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.7px;
-        text-transform:uppercase;color:var(--tertiary);cursor:pointer}
+        text-transform:uppercase;color:var(--tertiary);cursor:pointer;white-space:nowrap}
   .sf-clear:hover{color:var(--esri-greenDark);border-color:var(--esri-green)}
-  .sf-scope{margin-left:auto;font-size:11px;color:var(--tertiary);white-space:nowrap}
-  .sum-filters .lf-exp{position:relative}
+  /* The scope line gives up its width first: it repeats what the
+     controls beside it already say, so it is the one thing on the row
+     that can be shortened rather than scrolled to. */
+  .sf-scope{flex:0 1 auto;min-width:0;margin-left:auto;padding-left:4px;
+        font-size:11px;color:var(--tertiary);
+        white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
   /* ---- Every activity ---- */
   .sum-h{display:flex;align-items:baseline;gap:9px;margin:14px 0 7px;
