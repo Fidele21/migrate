@@ -113,6 +113,48 @@ class TableExport
         };
     }
 
+    /**
+     * The City's arms and the document's own title, at the top of the
+     * page.
+     *
+     * The same four lines the PDF carries, in the same order, because
+     * the two are the same document in two formats: a Director who
+     * prints the PDF for a meeting and mails the Word file to a
+     * colleague should be sending one thing, not two. A Word file
+     * arriving with no arms on it reads as a working note rather than
+     * as the City's own paper.
+     *
+     * Where the artwork is missing the text stands on its own; see
+     * Branding, which answers null rather than handing back a path
+     * nothing is at.
+     */
+    private function letterhead($section, string $title, string $note): void
+    {
+        $centre = ['alignment' => Jc::CENTER];
+
+        if ($banner = Branding::letterheadPath()) {
+            $section->addImage($banner, ['width' => 420, 'alignment' => Jc::CENTER]);
+        } elseif ($mark = Branding::logoPath()) {
+            $section->addImage($mark, ['width' => 52, 'alignment' => Jc::CENTER]);
+        }
+
+        $section->addText('REPUBLIC OF RWANDA',
+            ['bold' => true, 'size' => 9, 'color' => '606874'], $centre);
+        $section->addText('CITY OF KIGALI',
+            ['bold' => true, 'size' => 15, 'color' => '34A8DB'], $centre);
+        $section->addText('Inspection Unit',
+            ['size' => 10, 'color' => '606874'], $centre + ['spaceAfter' => 160]);
+
+        $section->addText($title,
+            ['bold' => true, 'size' => 14, 'color' => '34A8DB'],
+            $centre + ['spaceAfter' => $note === '' ? 160 : 40]);
+
+        if ($note !== '') {
+            $section->addText($note, ['size' => 9, 'color' => '606874'],
+                $centre + ['spaceAfter' => 160]);
+        }
+    }
+
     /** Now, in Kigali - the only clock these documents are read on. */
     private function printedAt(): \Illuminate\Support\Carbon
     {
@@ -224,6 +266,7 @@ class TableExport
         $pdf->AddPage();
         $pdf->writeHTML(view('exports.table-pdf', [
             'title'     => $title,
+            'note'      => $note,
             'cols'      => $cols,
             'rows'      => $rows,
             'shares'    => $this->shares($cols, $rows),
@@ -302,11 +345,7 @@ class TableExport
             'marginLeft'   => self::MARGIN, 'marginRight'  => self::MARGIN,
         ]);
 
-        $section->addText($title, ['bold' => true, 'size' => 13], ['spaceAfter' => 60]);
-
-        if ($note !== '') {
-            $section->addText($note, ['size' => 9, 'color' => '555555'], ['spaceAfter' => 160]);
-        }
+        $this->letterhead($section, $title, $note);
 
         $table = $section->addTable([
             'borderSize' => 6, 'borderColor' => 'CCCCCC', 'cellMargin' => 40,
@@ -353,23 +392,29 @@ class TableExport
                        are not, exactly as on screen. Bolding every line
                        of a cell holding seven of them makes a block
                        nobody reads. */
-                    $bold = ($line['kind'] ?? 'item') !== 'item' || count($lines) === 1;
+                    $kind = $line['kind'] ?? 'item';
+                    $bold = $kind === 'caption' || count($lines) === 1;
 
+                    /* A label line - "UPI: 1/02/03/04/777" - is set a
+                       shade down and in grey, so the cell that names
+                       the premises reads as a record card rather than
+                       as six sentences. */
                     $target->addText((string) $line['text'], array_filter([
-                        'size'  => $size,
-                        'color' => $tone['ink'] ?? null,
-                        'bold'  => $bold && $tone !== null,
-                    ]));
+                        'size'  => $kind === 'field' ? $size - 0.5 : $size,
+                        'color' => $tone['ink'] ?? ($kind === 'field' ? '555555' : null),
+                        'bold'  => $bold,
+                    ]), ['spaceAfter' => $kind === 'caption' ? 40 : 0]);
                 }
             }
         }
 
         $section->addTextBreak();
         $section->addText(
-            'Printed ' . $this->printedAt()->format('j F Y, H:i') . ' Kigali time'
+            'City of Kigali Inspection Data Management System  -  printed '
+                . $this->printedAt()->format('j F Y, H:i') . ' Kigali time'
                 . (auth()->user() ? ' by ' . auth()->user()->name : ''),
             ['size' => 8, 'color' => '777777'],
-            ['alignment' => Jc::END]
+            ['alignment' => Jc::CENTER]
         );
 
         $file = tempnam(sys_get_temp_dir(), 'cok-table-');

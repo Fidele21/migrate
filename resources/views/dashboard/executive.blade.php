@@ -1196,200 +1196,32 @@
        the tile that opened it. --}}
   @if($followUpPanels)
     @php
-      $fuNote = $scopeName . ($periodLabel ? ' · ' . $periodLabel : '');
+      /* The scope line, which travels with the file as its own
+         subtitle: a printed list that does not say which period it
+         covers is a list nobody can file. */
+      $fuNote = 'Period: ' . $followUpPanels['period']
+              . ($district ? ' - ' . $district . ' District' : '');
     @endphp
 
-    {{-- Every follow-up visit, against the visit it answered. Per
-         visit and not per building: a building revisited three times
-         is three pieces of work, and this is the list that says so. --}}
-    @php
-      $fuMoves = \App\Services\InspectionStats::MOVEMENTS;
-      $fuTone  = ['improved' => 'good', 'declined' => 'poor', 'unchanged' => 'flat'];
-
-      /* The columns on screen, in the order they are on screen - see
-         the note on the premises partial's own export. */
-      $fuVisitCols = [
-          'Building', 'UPI', 'District', 'Sector',
-          'Inspection', 'Previous inspection', 'This inspection', 'Movement',
-          'Change made', 'Rest to comply',
-      ];
-      $fuVisitRows = [];
-
-      $fuTint  = fn ($text, $tone = null) => ['t' => (string) $text, 'c' => $tone];
-      $fuPair  = fn ($a, $b) => ['p' => [['t' => (string) $a], ['t' => (string) $b]]];
-      $fuStack = fn (array $lines) => ['p' => array_map(
-          fn ($l) => ['t' => $l['text'], 'c' => $l['tone'], 'k' => $l['kind']],
-          $lines
-      )];
-
-      /* The export palette's name for each direction, which is not the
-         pill class's - see the same note on the premises partial. */
-      $fuInk = ['improved' => 'good', 'declined' => 'bad', 'unchanged' => 'flat'];
-    @endphp
-
+    {{-- Every follow-up inspection, against the one it answered. Per
+         inspection and not per building: a building revisited three
+         times is three pieces of work, and this is the list that says
+         so. --}}
     <div id="list-followups" class="list-pane">
-      {{-- The same filter row the inspection and premises lists carry,
-           wired by the same script: place, a free search, and the
-           movement filter standing where that list keeps its
-           compliance status. --}}
-      @if($followUpPanels['visits']->count())
-        <div class="list-filters">
-          <input type="search" class="lf-text lf-grow"
-                 placeholder="Building, UPI or owner" aria-label="Search building, UPI or owner">
-
-          <select class="lf-district" aria-label="District"><option value="">All districts</option></select>
-          <select class="lf-sector"   aria-label="Sector"><option value="">All sectors</option></select>
-          <select class="lf-cell"     aria-label="Cell"><option value="">All cells</option></select>
-
-          <select class="lf-status" aria-label="Movement at this visit">
-            <option value="">Any movement</option>
-            @foreach($fuMoves as $m)
-              <option value="{{ $m['short'] }}">{{ $m['label'] }}</option>
-            @endforeach
-          </select>
-
-          <button type="button" class="lf-clear" hidden>Clear</button>
-
-          @include('dashboard.partials.list-export', ['exportName' => 'Occupied building follow-ups status'])
-        </div>
-      @endif
-
-      <div class="list-head">
-        <b class="lf-count">{{ $followUpPanels['visits']->count() }}</b>
-        <span>follow-up {{ Str::plural('visit', $followUpPanels['visits']->count()) }}
-              to {{ $followUpPanels['premises']->count() }}
-              {{ Str::plural('building', $followUpPanels['premises']->count()) }}</span>
-        <span class="list-note">{{ $fuNote }}</span>
-      </div>
-
-      @if($followUpPanels['visits']->count())
-        <div class="list-wrap">
-          <table class="esri-tbl list-tbl">
-            <thead>
-              <tr>
-                <th class="num list-no-h">#</th>
-                <th>Building</th>
-                <th>UPI</th>
-                <th>District</th>
-                <th>Sector</th>
-                <th>Inspection</th>
-                <th class="num">Previous inspection</th>
-                <th class="num">This inspection</th>
-                <th>Movement</th>
-                <th class="list-chg-h">Change made</th>
-                <th class="list-chg-h">Rest to comply</th>
-                <th class="list-act"></th>
-              </tr>
-            </thead>
-            <tbody>
-              @foreach($followUpPanels['visits'] as $v)
-                @php
-                  $vMove = $fuMoves[$v->direction];
-                  $vPrev = \Carbon\Carbon::parse($v->baseline_date);
-                  $vOn   = \Carbon\Carbon::parse($v->date);
-
-                  $urlVisit = route('inspection.show', $v->inspection_id);
-
-                  $vPoints = ($v->delta > 0 ? '+' : '') . $v->delta;
-
-                  $fuVisitRows[$v->inspection_id] = [
-                      $v->name, $v->upi, $v->district, $v->sector,
-                      $fuPair('Inspection ' . $v->visit_number,
-                              $v->recorded ? '' : 'not filed as a follow-up'),
-                      $fuPair($v->before . '%', $vPrev->format('d M Y')),
-                      $fuPair($v->after . '%', $vOn->format('d M Y')),
-                      $fuTint($vMove['short']
-                                  . ($v->direction === 'unchanged' ? '' : ' ' . $vPoints . ' pts'),
-                              $fuInk[$v->direction]),
-                      $fuStack($v->changes['lines'] ?? []),
-                      $fuStack($v->changes['rest'] ?? []),
-                  ];
-                @endphp
-
-                <tr class="rowclick" data-href="{{ $urlVisit }}"
-                    data-id="{{ $v->inspection_id }}"
-                    data-district="{{ $v->district }}"
-                    data-sector="{{ $v->sector }}"
-                    data-cell="{{ $v->cell }}"
-                    data-status="{{ $vMove['short'] }}"
-                    data-date="{{ $vOn->toDateString() }}"
-                    data-text="{{ mb_strtolower(trim(implode(' ', array_filter([$v->name, $v->upi, $v->owner])))) }}">
-
-                  <td class="num list-no">{{ $loop->iteration }}</td>
-                  <td class="list-name"><b>{{ $v->name ?: '—' }}</b></td>
-                  <td>{{ $v->upi ?: '—' }}</td>
-                  <td>{{ $v->district ?: '—' }}</td>
-                  <td>{{ $v->sector ?: '—' }}</td>
-
-                  {{-- Which visit this was, and whether it was filed
-                       through the follow-up form or opened from the
-                       register. Both are return visits; only the
-                       first was recorded as one, and a reader
-                       checking the work should be able to see
-                       which. --}}
-                  <td>
-                    Inspection {{ $v->visit_number }}
-                    @unless($v->recorded)
-                      <i class="fu-when" title="A second visit opened from the register rather than through the follow-up form">not filed as a follow-up</i>
-                    @endunless
-                  </td>
-
-                  <td class="num">
-                    <a href="{{ route('inspection.show', $v->baseline_id) }}"
-                       title="The visit this was measured against">{{ $v->before }}%</a>
-                    <i class="fu-when">{{ $vPrev->format('j M y') }}</i>
-                  </td>
-                  <td class="num">
-                    {{ $v->after }}%
-                    <i class="fu-when">{{ $vOn->format('j M y') }}</i>
-                  </td>
-
-                  <td>
-                    <span class="pill {{ $fuTone[$v->direction] }}">
-                      {{ $vMove['short'] }}
-                      @if($v->direction !== 'unchanged')
-                        {{ ($v->delta > 0 ? '+' : '') . $v->delta }} pts
-                      @endif
-                    </span>
-                  </td>
-
-                  <td class="list-chg">
-                    @include('dashboard.partials.followup-lines', ['lines' => $v->changes['lines']])
-                  </td>
-
-                  {{-- What is left to do, which is a different
-                       question from what moved - and the one an
-                       officer asks on the way back out. --}}
-                  <td class="list-chg">
-                    @include('dashboard.partials.followup-lines', ['lines' => $v->changes['rest']])
-                  </td>
-
-                  <td class="list-act">
-                    <a class="row-view" href="{{ $urlVisit }}"
-                       title="Open this follow-up">Open</a>
-                  </td>
-                </tr>
-              @endforeach
-            </tbody>
-          </table>
-
-          <div class="empty lf-none" hidden style="padding:34px 20px">
-            <b>Nothing matches these filters</b>
-            <span>Clear one of them, or search for something else.</span>
-          </div>
-        </div>
-
-        <script type="application/json" class="lf-data">@json(['cols' => $fuVisitCols, 'rows' => $fuVisitRows])</script>
-      @else
-        <div class="empty" style="padding:34px 20px">
-          <b>No follow-up in this scope</b>
-          <span>No building here has been inspected more than once within the period chosen.</span>
-        </div>
-      @endif
+      @include('dashboard.partials.followup-rows', [
+          'rows'       => $followUpPanels['visits'],
+          'caption'    => 'follow-up ' . Str::plural('inspection', $followUpPanels['visits']->count())
+                              . ' to ' . $followUpPanels['premises']->count() . ' '
+                              . Str::plural('building', $followUpPanels['premises']->count()),
+          'note'       => $fuNote,
+          'exportName' => 'Occupied building follow-ups status',
+          'emptyTitle' => 'No follow-up in this scope',
+          'emptyLine'  => 'No building here has been inspected more than once within the period chosen.',
+      ])
     </div>
 
     <div id="list-risen" class="list-pane">
-      @include('dashboard.partials.followup-premises', [
+      @include('dashboard.partials.followup-rows', [
           'rows'       => $followUpPanels['risen'],
           'caption'    => Str::plural('building', $followUpPanels['risen']->count())
                               . ' whose compliance rose after the follow-up',
@@ -1401,7 +1233,7 @@
     </div>
 
     <div id="list-stalled" class="list-pane">
-      @include('dashboard.partials.followup-premises', [
+      @include('dashboard.partials.followup-rows', [
           'rows'       => $followUpPanels['stalled'],
           'caption'    => Str::plural('building', $followUpPanels['stalled']->count())
                               . ' no better after the follow-up',
@@ -3812,7 +3644,39 @@
      line with its full wording in the title. A cell that wrapped to
      four lines would set the height of every row in the table. */
   .list-chg-h{min-width:260px}
-  .list-chg{max-width:340px}
+  .list-chg{max-width:340px;vertical-align:top}
+
+  /* ---- The six-column follow-up table ----
+     Four columns held one word each - building, UPI, district,
+     sector - beside two holding whole paragraphs, which on a printed
+     page is a table nobody can read. Everything naming the premises
+     is one cell now, laid out as a record card. */
+  .fu-tbl td{vertical-align:top}
+  .fu-ent-h{min-width:200px}
+  .fu-score-h{min-width:92px}
+  .fu-move-h{min-width:110px}
+
+  .fu-ent{max-width:240px}
+  .fu-f{display:block;font-size:11.5px;line-height:1.35;margin:1px 0;
+        color:var(--esri-text)}
+  .fu-f i{display:block;font-style:normal;font-size:9.5px;font-weight:700;
+          letter-spacing:.4px;text-transform:uppercase;color:var(--tertiary)}
+  /* The premises' own name is what a reader looks for first. */
+  .fu-f-name{font-family:var(--f-head);font-size:13px;font-weight:800;
+             margin:3px 0}
+  .fu-f em{display:block;font-style:normal}
+
+  /* The two scores, each over the date it was recorded on. */
+  .fu-score{white-space:nowrap;font-variant-numeric:tabular-nums}
+  .fu-score a,.fu-score b{font-family:var(--f-head);font-size:15px;font-weight:800;
+                          color:var(--esri-text);text-decoration:none}
+  .fu-score a:hover{color:var(--esri-greenDark);text-decoration:underline}
+
+  /* Tinted the way the exported cell is, so the screen and the file
+     are read the same way. */
+  .fu-move.good{background:#F3FAF3}
+  .fu-move.poor{background:#FDF4F3}
+  .fu-move.flat{background:#F6F7F8}
 
   /* The line that says what happened, above the criteria it happened
      to. This is the whole of the readability fix: an arrow left the
@@ -3826,17 +3690,15 @@
   .chg-cap.fixed{background:#2E7D32;color:#fff}
   .chg-cap.lapsed{background:#C62828;color:#fff}
 
-  .chg{display:block;max-width:100%;margin:1px 0 1px 9px;padding:2px 7px;
-       font-size:10.5px;line-height:1.45;
-       overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  /* Wrapped, not clipped. These are numbered findings an officer
+     works from, and one cut off at the column edge is one nobody can
+     act on - so the cell grows and the row with it. The hanging
+     indent keeps the wrapped half clear of its own number. */
+  .chg{display:block;max-width:100%;margin:1px 0 1px 9px;
+       padding:2px 7px 2px 17px;text-indent:-10px;
+       font-size:10.5px;line-height:1.45;white-space:normal}
   .chg.fixed{background:#E8F5E9;color:#2E7D32}
   .chg.lapsed{background:#FDECEA;color:#C62828}
-  /* The rest of them, named in the tooltip rather than merely
-     counted: a "+4 more" nobody can open is a number a reader has to
-     take on trust. */
-  .chg-more{display:inline-block;margin:2px 0 0 9px;font-family:var(--f-head);
-            font-size:10px;font-weight:700;color:var(--tertiary);
-            border-bottom:1px dotted var(--esri-line);cursor:help}
   .chg-none{font-size:11px;font-style:italic;color:var(--tertiary)}
   /* Nothing outstanding - a finding in its own right, and the one a
      reader scanning the "Rest to comply" column is looking for. */

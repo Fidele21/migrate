@@ -14,15 +14,16 @@
   TableExport::shares()), which is what lets ten columns sit on one
   sheet with the two that hold sentences still readable.
 
-  Neither the scope line nor a row count is printed. They repeated what
-  the reader had just been looking at and cost two lines off the top of
-  every page; the scope travels in the file's own properties instead.
+  No row count is printed - it repeated what the reader had just been
+  looking at and cost a line off the top of every page. The period does
+  stand under the title: a printed list that does not say what dates it
+  covers is a list nobody can file.
 
   TCPDF's HTML is a small subset - no flexbox, no grid, no
   border-collapse. Layout is tables with width attributes and the few
   properties it honours.
 
-  Expects: $title, $cols, $rows, $shares, $tones, $printedAt, $officer.
+  Expects: $title, $note, $cols, $rows, $shares, $tones, $printedAt, $officer.
 
   A cell is a list of lines, each with an optional tone - the same
   green and red the screen gives a movement and a corrected criterion.
@@ -51,6 +52,7 @@
   .ref  { text-align: center; font-size: 8pt; color: #606874; }
   th    { background-color: #f2f4f7; font-weight: bold; color: #606874; }
   .sn   { text-align: center; color: #606874; }
+  .fld  { color: #606874; }
   .foot { font-size: 6.5pt; color: #606874; text-align: center; }
 </style>
 
@@ -65,7 +67,11 @@
 <div class="city">CITY OF KIGALI</div>
 <div class="unit">Inspection Unit</div>
 
-<h1>{{ mb_strtoupper($title) }}</h1>
+<h1>{{ $title }}</h1>
+
+@if($note !== '')
+  <div class="ref">{{ $note }}</div>
+@endif
 
 @if(! count($rows))
   <div class="ref">This list is empty.</div>
@@ -111,6 +117,14 @@
                   {{ $line['text'] }}
                 @endif
               </font>
+            @elseif(($line['kind'] ?? 'item') === 'field')
+              {{-- A label line - "UPI: 1/02/03/04/777" - a shade down
+                   and in grey, so the cell that names the premises
+                   reads as a record card rather than as six
+                   sentences. --}}
+              <span class="fld">{{ $line['text'] }}</span>
+            @elseif(($line['kind'] ?? 'item') === 'caption')
+              <b>{{ $line['text'] }}</b>
             @else
               {{ $line['text'] }}
             @endif

@@ -55,6 +55,35 @@ class Branding
     }
 
     /**
+     * The mark as a file on this machine.
+     *
+     * For writers that open the image themselves rather than taking it
+     * inline - PhpWord reads a path, where TCPDF is happy with base64.
+     * Null where the file is gone, so a caller can head its document
+     * with text alone rather than a broken frame.
+     */
+    public static function logoPath(bool $small = false): ?string
+    {
+        $path = public_path($small ? self::LOGO_SM : self::LOGO);
+
+        return is_file($path) ? $path : null;
+    }
+
+    /** The wide letterhead artwork as a file, on the same reasoning. */
+    public static function letterheadPath(): ?string
+    {
+        $disk = \Illuminate\Support\Facades\Storage::disk('public');
+
+        if (! $disk->exists('branding/letterhead.png') || $disk->size('branding/letterhead.png') > 2_000_000) {
+            return null;
+        }
+
+        $path = $disk->path('branding/letterhead.png');
+
+        return is_file($path) ? $path : null;
+    }
+
+    /**
      * A signer's mark, as a URL on screen and embedded in a document.
      *
      * The same reasoning as the City's own logo: a path to this server is

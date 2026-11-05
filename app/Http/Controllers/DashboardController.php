@@ -13,6 +13,7 @@ use App\Services\InspectionStats;
 use App\Services\MyWork;
 use App\Services\TableExport;
 use App\Support\ComplianceBand;
+use App\Support\Finding;
 use App\Support\FiscalPeriod;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
@@ -535,7 +536,7 @@ class DashboardController extends Controller
                it is keyed here because this is where the question is
                asked. */
             'followUpPanels' => $type === 'building'
-                                  ? $this->followUpPanels($filters)
+                                  ? $this->followUpPanels($filters, $periodLabel)
                                   : null,
 
             'danger' => [
@@ -682,7 +683,7 @@ class DashboardController extends Controller
      * see followUps() - because "what follow-up work was done" is a
      * fair question with a different answer.
      */
-    private function followUpPanels(array $filters): array
+    private function followUpPanels(array $filters, string $periodLabel): array
     {
         $visits   = collect($this->stats->followUps($filters));
         $premises = collect($this->stats->followUpMovement($visits->all()));
@@ -698,6 +699,17 @@ class DashboardController extends Controller
 
         $this->attachChanges($premises, fn ($r) => [$r->baseline_id, $r->latest_id],
                              fn ($r) => $r->entity_id . '|' . $r->type_code);
+
+        /* "From 1 July 2026 to 4 November 2026", which is what a
+           reader needs on a printed page - the filter's own label
+           where the dates are a named period rather than a range. */
+        $period = match (true) {
+            ! empty($filters['from']) && ! empty($filters['to']) =>
+                'From ' . $this->day($filters['from']) . ' to ' . $this->day($filters['to']),
+            ! empty($filters['from']) => 'From ' . $this->day($filters['from']),
+            ! empty($filters['to'])   => 'Up to ' . $this->day($filters['to']),
+            default                   => $periodLabel ?: 'All time',
+        };
 
         $byWay = $premises->groupBy('direction');
 
@@ -733,11 +745,22 @@ class DashboardController extends Controller
             ->values();
 
         return [
-            'visits'   => $visits,
+            /* Three lists, one shape. They differ only in which rows
+               they hold - every follow-up visit, the buildings that
+               came up, the buildings that did not - so they are drawn
+               by one partial and exported through one set of columns.
+               See listRow(). */
+            'visits'   => $visits->map(fn ($v) => $this->listRow($v, true))->values(),
+            'risen'    => $risen->map(fn ($r) => $this->listRow($r, false))->values(),
+            'stalled'  => $stalled->map(fn ($r) => $this->listRow($r, false))->values(),
+
             'premises' => $premises,
             'mix'      => $mix,
-            'risen'    => $risen,
-            'stalled'  => $stalled,
+
+            /* Named on the document itself, because a printed list
+               that does not say what period it covers is a list
+               nobody can file. */
+            'period'   => $period,
 
             /* The two means, kept apart. Averaging a thirty-point gain
                against a thirty-point fall reports nothing happened. */
@@ -745,6 +768,72 @@ class DashboardController extends Controller
             'lost'     => ($d = $byWay['declined'] ?? collect())->count()
                               ? round(abs($d->avg('delta')), 1)
                               : null,
+        ];
+    }
+
+    /** A date as a reader writes it. */
+    private function day(?string $date): string
+    {
+        return $date ? Carbon::parse($date)->format('j F Y') : '';
+    }
+
+    /**
+     * One row of a follow-up list, in the shape all three of them
+     * share.
+     *
+     * The lists were eleven columns wide, four of which held one word
+     * each - building, UPI, district, sector - and two of which held
+     * whole paragraphs. Printed, that is a page nobody can read. So
+     * everything identifying the premises is gathered into one cell
+     * and the six that remain are the six a reader actually works
+     * from: who and where, where it stood, where it stands, which way
+     * it moved, what was done, and what is left.
+     *
+     * $perVisit says which kind of row this is. A visit knows its own
+     * number and compares against the visit it answered; a building
+     * counts how many times it has been seen and compares against
+     * where it started. Everything past that is the same, which is
+     * why one partial draws all three lists and one set of columns
+     * exports them.
+     */
+    private function listRow(object $r, bool $perVisit): object
+    {
+        return (object) [
+            /* What the panel's filters and its export key rows by. A
+               visit is identified by its inspection, a building by
+               itself. */
+            'key'       => $perVisit ? $r->inspection_id : $r->entity_id,
+            'open_id'   => $perVisit ? $r->inspection_id : $r->latest_id,
+
+            'name'      => $r->name,
+            'upi'       => $r->upi,
+            'owner'     => $r->owner,
+            'telephone' => $r->telephone,
+            'district'  => $r->district,
+            'sector'    => $r->sector,
+            'cell'      => $r->cell,
+
+            /* How many times this premises has been inspected. On a
+               visit row that is the number of the visit itself; on a
+               building row, the follow-ups plus the one they answer. */
+            'frequency' => $perVisit ? (int) $r->visit_number : (int) $r->follow_ups + 1,
+
+            /* Recorded through the follow-up form, or opened from the
+               register - a visit row's own note, and nothing a
+               building row can say. */
+            'recorded'  => $perVisit ? (bool) $r->recorded : null,
+
+            'before_id'   => $r->baseline_id,
+            'before'      => $r->before,
+            'before_date' => $r->baseline_date,
+
+            'after'       => $r->after,
+            'after_date'  => $perVisit ? $r->date : $r->latest_date,
+
+            'direction'   => $r->direction,
+            'delta'       => $r->delta,
+
+            'changes'     => $r->changes,
         ];
     }
 
@@ -819,8 +908,11 @@ class DashboardController extends Controller
                     . (count($labels) === 1 ? 'criterion' : 'criteria'),
         ]];
 
-        foreach ($labels as $label) {
-            $lines[] = ['kind' => 'item', 'tone' => 'bad', 'text' => $label];
+        foreach (array_values($labels) as $i => $label) {
+            $lines[] = [
+                'kind' => 'item', 'tone' => 'bad',
+                'text' => ($i + 1) . '. ' . Finding::pending($label),
+            ];
         }
 
         return $lines;
@@ -872,10 +964,14 @@ class DashboardController extends Controller
 
         $lines = [];
 
+        /* What was put right is said as a statement of what is now
+           there; what lapsed is said as the work it has become. Both
+           read as findings rather than as the questions an inspector
+           was asked on the day - see App\Support\Finding. */
         foreach ([
-            ['fixed',  'good', 'Put right', 'now passes', 'now pass'],
-            ['lapsed', 'bad',  'Lapsed',    'now fails',  'now fail'],
-        ] as [$set, $tone, $heading, $one, $many]) {
+            ['fixed',  'good', 'Put right', 'now passes', 'now pass', 'met'],
+            ['lapsed', 'bad',  'Lapsed',    'now fails',  'now fail', 'pending'],
+        ] as [$set, $tone, $heading, $one, $many, $voice]) {
             $labels = $changes[$set];
 
             if (! $labels) {
@@ -888,8 +984,11 @@ class DashboardController extends Controller
                         . (count($labels) === 1 ? $one : $many),
             ];
 
-            foreach ($labels as $label) {
-                $lines[] = ['kind' => 'item', 'tone' => $tone, 'text' => $label];
+            foreach (array_values($labels) as $i => $label) {
+                $lines[] = [
+                    'kind' => 'item', 'tone' => $tone,
+                    'text' => ($i + 1) . '. ' . Finding::$voice($label),
+                ];
             }
         }
 
@@ -1148,7 +1247,7 @@ class DashboardController extends Controller
                    the way the screen does and leave the criteria under
                    it plain. Anything else is read as an ordinary
                    line. */
-                'kind' => in_array($kind, ['caption', 'note'], true) ? $kind : 'item',
+                'kind' => in_array($kind, ['caption', 'note', 'field'], true) ? $kind : 'item',
             ];
         }
 

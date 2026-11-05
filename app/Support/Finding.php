@@ -8,8 +8,8 @@ namespace App\Support;
  * The checklists are written as questions, because that is what an
  * inspector answers on the day: "Are fire extinguishers provided at
  * every 15m on each floor?" - yes or no. But a question is not a
- * finding, and a follow-up report full of questions makes a reader do
- * the work of turning each one into what was actually found.
+ * finding, and a follow-up report full of questions makes its reader
+ * do the work of turning each one into what was actually found.
  *
  * So each question is said two ways:
  *
@@ -17,61 +17,66 @@ namespace App\Support;
  *   pending() "To provide fire extinguishers at every 15m on each floor"
  *
  * Nothing is invented. The words are the checklist's own, re-ordered -
- * the auxiliary moved where a statement wants it, or the state word
- * turned back into the verb that would bring it about. Where the
- * wording does not fit either shape, the requirement is given as it
- * stands rather than mangled into a sentence it does not support: a
- * report that quietly rewrites what an inspector was asked is worse
- * than one that reads a little stiffly.
+ * the auxiliary moved where a statement wants it, or the state the
+ * question asks about turned back into the verb that would bring it
+ * about. Where the wording supports neither shape the requirement is
+ * given as it stands rather than forced into a sentence it does not
+ * fit: a report that quietly rewrites what an inspector was asked is
+ * worse than one that reads a little stiffly.
  */
 final class Finding
 {
     /**
      * The auxiliaries a checklist question opens with, and the word a
      * statement of it uses instead.
+     *
+     * Does/Do/Did carry nothing into a statement - "Does the elevator
+     * stop" becomes "the elevator stops", which is a conjugation, and
+     * conjugating by guesswork is how a report ends up saying
+     * something nobody wrote. Those fall back to the requirement.
      */
     private const AUXILIARIES = [
         'are' => 'are', 'is' => 'is', 'was' => 'was', 'were' => 'were',
-        'has' => 'has', 'have' => 'have', 'does' => null, 'do' => null,
-        'did' => null, 'can' => null, 'should' => null,
+        'has' => 'has', 'have' => 'have',
+        'does' => null, 'do' => null, 'did' => null,
+        'can' => null, 'should' => null, 'must' => null,
     ];
 
     /**
-     * The state a requirement asks about, and the verb that brings it
-     * about.
+     * The state a requirement asks about, and what to do about it.
      *
-     * Every one of these is a word the City's own checklists use. A
-     * state not listed here is not guessed at - see the class note.
+     * `verb` alone is an action and takes the subject straight after
+     * it - "to provide fire extinguishers". A `after` beside it makes
+     * the state a condition, which wraps the subject instead - "to
+     * make the facility accessible" - because "to make accessible the
+     * facility" is not English.
+     *
+     * Every entry is a word the City's own checklists use. A state not
+     * listed here is not guessed at; see the class note.
      */
     private const STATES = [
-        'provided'    => 'provide',
-        'available'   => 'provide',
-        'installed'   => 'install',
-        'displayed'   => 'display',
-        'equipped'    => 'equip',
-        'stored'      => 'store',
-        'fitted'      => 'fit',
-        'mounted'     => 'mount',
-        'separated'   => 'separate',
-        'tested'      => 'test',
-        'inspected'   => 'inspect',
-        'recorded'    => 'record',
-        'maintained'  => 'maintain',
-        'serviced'    => 'service',
-        'marked'      => 'mark',
-        'protected'   => 'protect',
-        'functional'  => 'put into working order',
-        'operational' => 'put into working order',
-        'accessible'  => 'make accessible',
-        'adequate'    => 'make adequate',
-    ];
+        'provided'    => ['verb' => 'provide'],
+        'available'   => ['verb' => 'provide'],
+        'installed'   => ['verb' => 'install'],
+        'displayed'   => ['verb' => 'display'],
+        'equipped'    => ['verb' => 'equip'],
+        'stored'      => ['verb' => 'store'],
+        'fitted'      => ['verb' => 'fit'],
+        'mounted'     => ['verb' => 'mount'],
+        'separated'   => ['verb' => 'separate'],
+        'tested'      => ['verb' => 'test'],
+        'inspected'   => ['verb' => 'inspect'],
+        'recorded'    => ['verb' => 'record'],
+        'maintained'  => ['verb' => 'maintain'],
+        'serviced'    => ['verb' => 'service'],
+        'marked'      => ['verb' => 'mark'],
+        'protected'   => ['verb' => 'protect'],
 
-    /**
-     * States written as more than one word, longest first so the
-     * longer of two overlapping phrases wins.
-     */
-    private const PHRASES = [
-        'in place' => 'put in place',
+        'in place'    => ['verb' => 'put',  'after' => 'in place'],
+        'functional'  => ['verb' => 'put',  'after' => 'into working order'],
+        'operational' => ['verb' => 'put',  'after' => 'into working order'],
+        'accessible'  => ['verb' => 'make', 'after' => 'accessible'],
+        'adequate'    => ['verb' => 'make', 'after' => 'adequate'],
     ];
 
     /** The requirement as met: a plain statement of what is there. */
@@ -79,22 +84,13 @@ final class Finding
     {
         $parsed = self::parse($label);
 
-        if (! $parsed) {
+        if (! $parsed || $parsed['auxiliary'] === null) {
             return self::requirement($label);
         }
 
-        [$aux, $subject, $adverb, $predicate, $tail] = $parsed;
-
-        /* Does/Do carry no word into a statement, and the verb after
-           them would have to be conjugated to follow one. Left as the
-           requirement rather than conjugated by guesswork. */
-        if ($aux === null) {
-            return self::requirement($label);
-        }
-
-        return self::sentence(implode(' ', array_filter(
-            [$subject, $aux, $adverb, $predicate, $tail]
-        )));
+        return self::sentence(implode(' ', array_filter([
+            $parsed['subject'], $parsed['auxiliary'], $parsed['predicate'], $parsed['tail'],
+        ])));
     }
 
     /** The requirement as outstanding: what has to be done about it. */
@@ -102,19 +98,38 @@ final class Finding
     {
         $parsed = self::parse($label);
 
-        if (! $parsed) {
-            return 'To ensure ' . self::lower(self::requirement($label));
+        if (! $parsed || $parsed['auxiliary'] === null || ! $parsed['states']) {
+            /* Named rather than rephrased. "To ensure the elevator
+               stop accurately" is not English, and "to ensure
+               adequate ventilation to ensure indoor air quality"
+               says ensure twice - so where the wording will not
+               carry an action, the requirement is simply marked as
+               outstanding and given as it stands. */
+            return 'Still required - ' . self::lower(self::requirement($label));
         }
 
-        [$aux, $subject, $adverb, $predicate, $tail, $verb] = $parsed;
+        /* Several states in one requirement - "available and
+           displayed" - are several things to do, and naming only the
+           first of them would hand somebody half the job. */
+        $actions = array_values(array_filter(
+            $parsed['states'], fn ($s) => ! isset(self::STATES[$s]['after'])
+        ));
 
-        if ($aux === null || $verb === null) {
-            return 'To ensure ' . self::lower(self::requirement($label));
-        }
+        $chosen = $actions ?: [$parsed['states'][0]];
 
-        return self::sentence(implode(' ', array_filter(
-            ['To', $adverb, $verb, $subject, $tail]
+        $verbs = array_values(array_unique(array_map(
+            fn ($s) => self::STATES[$s]['verb'], $chosen
         )));
+
+        /* A condition wraps its subject rather than following the
+           verb; an action does not. Where both are in play the
+           actions have been taken above, so only one shape applies. */
+        $after = $actions ? null : (self::STATES[$chosen[0]]['after'] ?? null);
+
+        return self::sentence(implode(' ', array_filter([
+            'To', $parsed['adverb'], self::join($verbs),
+            $parsed['subject'], $after, $parsed['tail'],
+        ])));
     }
 
     /**
@@ -127,10 +142,7 @@ final class Finding
      */
     public static function requirement(string $label): string
     {
-        $text = trim(rtrim(trim($label), '?'));
-        $text = preg_replace('/\s+/', ' ', $text);
-
-        $words = explode(' ', $text);
+        $words = self::words($label);
 
         if ($words && array_key_exists(mb_strtolower($words[0]), self::AUXILIARIES)) {
             array_shift($words);
@@ -146,135 +158,244 @@ final class Finding
     }
 
     /**
-     * Pull the question apart into the pieces a statement needs.
+     * The question, as words, with every question mark taken out.
      *
-     * @return array{0: ?string, 1: string, 2: ?string, 3: string, 4: string, 5: ?string}|null
-     *         [auxiliary, subject, adverb, predicate, tail, verb]
+     * Not only the one at the end: the City's own checklists carry
+     * them mid-line - "...installed? (Dry sprinkler powder Aerosol)" -
+     * and a statement with a question mark in the middle of it reads
+     * as a mistake.
+     *
+     * @return list<string>
+     */
+    private static function words(string $label): array
+    {
+        $text = preg_replace('/\s+/', ' ', trim(str_replace('?', '', $label)));
+
+        return $text === '' ? [] : explode(' ', $text);
+    }
+
+    /**
+     * Pull the question into the pieces a statement needs.
+     *
+     * @return array{auxiliary: ?string, subject: string, adverb: ?string,
+     *               predicate: string, tail: string, states: list<string>}|null
      */
     private static function parse(string $label): ?array
     {
-        $text = trim(rtrim(trim($label), '?'));
-        $text = preg_replace('/\s+/', ' ', $text);
+        $words = self::words($label);
 
-        if ($text === '') {
+        if (! $words) {
             return null;
         }
 
-        $words = explode(' ', $text);
         $first = mb_strtolower($words[0]);
 
         if (! array_key_exists($first, self::AUXILIARIES)) {
             return null;
         }
 
-        $aux = self::AUXILIARIES[$first];
+        $auxiliary = self::AUXILIARIES[$first];
         array_shift($words);
 
         if ($words && mb_strtolower($words[0]) === 'there') {
             array_shift($words);
         }
 
-        /* Where the predicate begins. Searched from the right: in "a
-           fire water pump operating at 8-15 bar available" the pump's
-           own description carries a state word of its own, and the
-           requirement is the last one. */
-        $at = self::predicateStart($words);
+        $before = count($words);
 
-        if ($at === null || $at < 1) {
-            return null;
-        }
+        /* A state word can turn up inside the tail as easily as in the
+           requirement - "mounted in an accessible location" - and
+           splitting there leaves a subject ending in "an", which is
+           not a subject. So a split is checked before it is used, and
+           where it will not stand the search carries on leftwards for
+           the next one. The last candidate having been rejected, the
+           requirement is given as it stands. */
+        while (($run = self::predicate($words, $before)) !== null) {
+            $before = $run['to'];
 
-        /* An adverb belongs with the predicate, not the subject:
-           "emergency exit routes and signs clearly provided" is
-           "... are clearly provided", never "... clearly are
-           provided". */
-        $adverb = null;
+            if ($run['from'] < 1) {
+                return null;
+            }
 
-        if ($at >= 2 && str_ends_with(mb_strtolower($words[$at - 1]), 'ly')) {
-            $adverb = $words[$at - 1];
-            --$at;
-        }
+            /* An adverb belongs with the predicate, not the subject:
+               "emergency exit routes and signs clearly provided" is
+               "... are clearly provided", never "... clearly are
+               provided". */
+            $adverb = null;
+            $from   = $run['from'];
 
-        if ($at < 1) {
-            return null;
-        }
+            if ($from >= 2 && self::isAdverb($words[$from - 1])) {
+                $adverb = $words[$from - 1];
+                --$from;
+            }
 
-        $subject    = implode(' ', array_slice($words, 0, $at));
-        $predicate  = implode(' ', array_slice($words, $at + ($adverb ? 1 : 0)));
-        $head       = self::state($words[$at + ($adverb ? 1 : 0)] ?? '');
+            if ($from < 1) {
+                return null;
+            }
 
-        /* Everything after the predicate run - "at every 15m on each
-           floor", which a statement keeps where it is and an action
-           carries along behind its object. */
-        [$predicate, $tail] = self::splitTail(
-            array_slice($words, $at + ($adverb ? 1 : 0))
-        );
+            $subject = array_slice($words, 0, $from);
 
-        return [$aux, $subject, $adverb, $predicate, $tail, $head ? self::STATES[$head] ?? null : null];
-    }
-
-    /**
-     * Index of the word the predicate starts at, searching from the
-     * right and then stepping back over any "installed and tested"
-     * run of states joined to it.
-     */
-    private static function predicateStart(array $words): ?int
-    {
-        for ($i = count($words) - 1; $i >= 1; --$i) {
-            if (! self::state($words[$i])) {
+            /* A subject ending in "and", "the" or "with" is the middle
+               of a phrase, not the thing being asked about. */
+            if (self::isFunctionWord(end($subject))) {
                 continue;
             }
 
-            /* "installed and functional", "available and displayed" -
-               one requirement in two words, so the predicate starts at
-               the first of them. */
-            while ($i >= 3
-                   && in_array(mb_strtolower(trim($words[$i - 1], ',')), ['and', 'or'], true)
-                   && self::state($words[$i - 2])) {
-                $i -= 2;
+            /* A tail ending on a state of its own is a second
+               requirement the run did not reach - "inspected every six
+               months and properly recorded". An action built from the
+               first half alone would trail the second half behind it
+               ungrammatically, so the whole is left to the fallback.
+               A state in the middle of a tail is only describing
+               something there - "in an accessible location" - and is
+               no reason to give up a good split. */
+            $tail = array_slice($words, $run['to'] + 1);
+
+            if ($tail && self::stateAt($tail, count($tail) - 1)) {
+                continue;
             }
 
-            return $i;
+            return self::pieces($auxiliary, $subject, $adverb, $words, $from, $run);
+        }
+
+        return null;
+    }
+
+    /** @return array{auxiliary: ?string, subject: string, adverb: ?string,
+     *                predicate: string, tail: string, states: list<string>} */
+    private static function pieces(?string $auxiliary, array $subject, ?string $adverb,
+                                   array $words, int $from, array $run): array
+    {
+        return [
+            'auxiliary' => $auxiliary,
+            'subject'   => implode(' ', $subject),
+            'adverb'    => $adverb,
+            'predicate' => implode(' ', array_slice($words, $from, $run['to'] - $from + 1)),
+            'tail'      => implode(' ', array_slice($words, $run['to'] + 1)),
+            'states'    => $run['states'],
+        ];
+    }
+
+    /**
+     * Where the predicate runs from and to, and the states in it.
+     *
+     * Searched from the right, because a subject can carry a state
+     * word of its own: in "a fire water pump operating at 8-15 bar
+     * available" the pump's description is not the requirement, the
+     * last word is. From there it steps back over any "available and
+     * adequately equipped" run joined to it, so the whole of what is
+     * being asked travels together.
+     *
+     * @param  int  $before  search only to the left of this index
+     * @return array{from: int, to: int, states: list<string>}|null
+     */
+    private static function predicate(array $words, int $before): ?array
+    {
+        for ($to = min(count($words), $before) - 1; $to >= 1; --$to) {
+            $state = self::stateAt($words, $to);
+
+            if (! $state) {
+                continue;
+            }
+
+            $from   = $state['from'];
+            $states = [$state['key']];
+
+            /* Left over adverbs and conjunctions, picking up any
+               further state joined on. */
+            $at = $from - 1;
+
+            while ($at >= 1) {
+                if (self::isAdverb($words[$at]) || self::isJoin($words[$at])) {
+                    --$at;
+                    continue;
+                }
+
+                $earlier = self::stateAt($words, $at);
+
+                if (! $earlier || $earlier['from'] < 1) {
+                    break;
+                }
+
+                array_unshift($states, $earlier['key']);
+                $from = $earlier['from'];
+                $at   = $from - 1;
+            }
+
+            return ['from' => $from, 'to' => $to, 'states' => $states];
         }
 
         return null;
     }
 
     /**
-     * The predicate, and whatever follows it.
+     * The state ending at this word, if there is one.
      *
-     * The predicate is the run of state words and the conjunctions
-     * between them; everything past it qualifies the requirement -
-     * where, how many, to what standard - and travels with it.
+     * Two words wide where the state is written as two - "in place" -
+     * so the pair is recognised before its last word is taken for a
+     * state on its own.
+     *
+     * @return array{key: string, from: int}|null
      */
-    private static function splitTail(array $words): array
+    private static function stateAt(array $words, int $at): ?array
     {
-        $end = 0;
+        if ($at >= 1) {
+            $pair = self::plain($words[$at - 1]) . ' ' . self::plain($words[$at]);
 
-        foreach ($words as $i => $word) {
-            $plain = mb_strtolower(trim($word, ','));
-
-            if (self::state($word) || in_array($plain, ['and', 'or'], true)
-                || str_ends_with($plain, 'ly')) {
-                $end = $i + 1;
-                continue;
+            if (isset(self::STATES[$pair])) {
+                return ['key' => $pair, 'from' => $at - 1];
             }
-
-            break;
         }
 
-        return [
-            implode(' ', array_slice($words, 0, $end ?: 1)),
-            implode(' ', array_slice($words, $end ?: 1)),
-        ];
+        $word = self::plain($words[$at]);
+
+        return isset(self::STATES[$word]) ? ['key' => $word, 'from' => $at] : null;
     }
 
-    /** The state this word names, if it names one. */
-    private static function state(string $word): ?string
+    private static function isAdverb(string $word): bool
     {
-        $plain = mb_strtolower(trim($word, " \t\n\r\0\x0B,.;:()"));
+        $plain = self::plain($word);
 
-        return isset(self::STATES[$plain]) ? $plain : null;
+        return str_ends_with($plain, 'ly') && ! isset(self::STATES[$plain]);
+    }
+
+    /**
+     * A word a subject cannot end on.
+     *
+     * Articles, prepositions and conjunctions all join one part of a
+     * phrase to the next, so a "subject" ending in one is a phrase cut
+     * in half rather than the thing being asked about.
+     */
+    private static function isFunctionWord(string $word): bool
+    {
+        return in_array(self::plain($word), [
+            'a', 'an', 'the', 'and', 'or', 'of', 'in', 'on', 'at', 'to', 'for',
+            'with', 'from', 'within', 'by', 'into', 'is', 'are', 'be', 'that',
+            'this', 'these', 'those', 'its', 'their', 'every', 'each', 'per', '&',
+        ], true);
+    }
+
+    private static function isJoin(string $word): bool
+    {
+        return in_array(self::plain($word), ['and', 'or'], true);
+    }
+
+    /** A word with its punctuation off, for looking up. */
+    private static function plain(string $word): string
+    {
+        return mb_strtolower(trim($word, " \t\n\r\0\x0B,.;:()"));
+    }
+
+    /** "provide", "provide and display", "install, test and record". */
+    private static function join(array $words): string
+    {
+        if (count($words) <= 1) {
+            return (string) ($words[0] ?? '');
+        }
+
+        $last = array_pop($words);
+
+        return implode(', ', $words) . ' and ' . $last;
     }
 
     /** First letter up, the rest as written - these carry acronyms. */

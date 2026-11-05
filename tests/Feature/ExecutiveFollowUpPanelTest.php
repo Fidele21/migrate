@@ -154,7 +154,7 @@ class ExecutiveFollowUpPanelTest extends TestCase
         /* The movement itself, stated: a count of buildings that rose
            says nothing about whether they rose by a point or by
            twenty-six. */
-        $this->assertStringContainsString('+26 pts', $html);
+        $this->assertStringContainsString('Risen by 26%', $html);
         $this->assertStringContainsString('Every building revisited came up', $html);
     }
 
@@ -166,7 +166,7 @@ class ExecutiveFollowUpPanelTest extends TestCase
 
         $this->assertStringContainsString('SLIPPING TOWER', $html);
         $this->assertStringContainsString('no better after the follow-up', $html);
-        $this->assertStringContainsString('-27 pts', $html);
+        $this->assertStringContainsString('Reduced by 27%', $html);
         $this->assertStringContainsString('No building has risen', $html);
     }
 
@@ -334,7 +334,7 @@ class ExecutiveFollowUpPanelTest extends TestCase
      * A building checklist with two criteria, so a follow-up has
      * something to have put right and something to have let go.
      */
-    private function buildingChecklist(): array
+    private function buildingChecklist(int $count = 2): array
     {
         $templateId = DB::table('checklist_templates')->insertGetId([
             'type_code' => 'building', 'stage' => null, 'name' => 'Building checklist',
@@ -348,10 +348,18 @@ class ExecutiveFollowUpPanelTest extends TestCase
 
         $items = [];
 
-        foreach ([
+        /* The City's own wording, so the findings these turn into are
+           the ones an officer will actually read - see
+           App\Support\Finding. */
+        $labels = array_slice([
             'Are fire extinguishers provided at every 15m on each floor?',
             'Is a fire alarm system with a control panel installed and functional?',
-        ] as $i => $label) {
+            'Are water hose reels provided?',
+            'Are dust vases with shovels provided?',
+            'Is the facility accessible to fire and rescue services?',
+        ], 0, $count);
+
+        foreach ($labels as $i => $label) {
             $items[] = DB::table('checklist_items')->insertGetId([
                 'section_id' => $sectionId,
                 'item_code' => '2.' . ($i + 1), 'label' => $label, 'max_score' => 10,
@@ -392,7 +400,7 @@ class ExecutiveFollowUpPanelTest extends TestCase
 
         $html = $this->dashboard(['type' => 'building']);
 
-        $this->assertStringContainsString('What changed', $html);
+        $this->assertStringContainsString('Change made', $html);
 
         /* Each group says outright what happened to the criteria under
            it. An arrow alone left the reader to work out that up meant
@@ -401,17 +409,54 @@ class ExecutiveFollowUpPanelTest extends TestCase
         $this->assertStringContainsString('Put right - 1 now passes', $html);
         $this->assertStringContainsString('Lapsed - 1 now fails', $html);
 
-        /* Told apart by their own class too, not only by the words -
-           the colour is what a reader scanning the column reads
-           first. */
+        /* And each finding is said as a finding, not as the question
+           the inspector was asked: what is now there, and what has to
+           be done about what is not. Numbered, because the reader is
+           working through a list. */
         $this->assertMatchesRegularExpression(
-            '/class="chg fixed"[^>]*>\s*Are fire extinguishers provided/',
+            '/class="chg fixed">1\. Fire extinguishers are provided at every 15m on each floor</',
             $html
         );
         $this->assertMatchesRegularExpression(
-            '/class="chg lapsed"[^>]*>\s*Is a fire alarm system/',
+            '/class="chg lapsed">1\. To install a fire alarm system with a control panel</',
             $html
         );
+
+        /* The question mark itself is gone from the column - it is a
+           report of what was found, not a form. */
+        $this->assertStringNotContainsString('Are fire extinguishers provided', $html);
+    }
+
+    /**
+     * Every finding, not the first three.
+     *
+     * The column was capped with the rest behind a tooltip, and a
+     * tooltip is not somewhere an officer can read a list of
+     * outstanding work off - half the point of the column is knowing
+     * how much of it there is.
+     */
+    public function test_every_finding_is_listed_and_numbered(): void
+    {
+        $items = $this->buildingChecklist(5);
+
+        [, $first, $second] = $this->revisited('LONG LIST', 10, 20);
+
+        foreach ($items as $item) {
+            $this->answer($first, $item, 'no');
+            $this->answer($second, $item, 'no');
+        }
+
+        $html = $this->dashboard(['type' => 'building']);
+
+        $this->assertStringContainsString('Still to comply - 5 criteria', $html);
+
+        for ($n = 1; $n <= 5; $n++) {
+            $this->assertStringContainsString('>' . $n . '. ', $html, "item {$n} is missing");
+        }
+
+        /* Nothing is hidden behind a count any more. */
+        $this->assertStringNotContainsString('chg-more', $html);
+        $this->assertStringNotContainsString('and 2 more', $html);
     }
 
     /**
@@ -509,9 +554,9 @@ class ExecutiveFollowUpPanelTest extends TestCase
         $this->assertStringContainsString('class="lf-cell"', $html);
 
         /* The movement filter stands where the inspection list keeps
-           its compliance status, so it answers to the same script. */
-        $this->assertStringContainsString('aria-label="Movement after the follow-up"', $html);
-        $this->assertStringContainsString('aria-label="Movement at this visit"', $html);
+           its compliance status, so it answers to the same script. One
+           label now, because one partial draws all three lists. */
+        $this->assertStringContainsString('aria-label="Compliance change"', $html);
 
         foreach (\App\Services\InspectionStats::MOVEMENTS as $m) {
             $this->assertStringContainsString(
@@ -643,24 +688,81 @@ class ExecutiveFollowUpPanelTest extends TestCase
         );
     }
 
-    /** The headings an officer reads, not the ones a developer wrote. */
-    public function test_the_columns_are_named_in_inspection_terms(): void
+    /**
+     * Six columns, named the way an officer reads them.
+     *
+     * There were eleven, four of which held a single word each -
+     * building, UPI, district, sector - beside two holding whole
+     * paragraphs. Printed, that is a table nobody can read; everything
+     * naming the premises is one cell now.
+     */
+    public function test_the_lists_carry_the_six_columns_of_the_report(): void
     {
         $this->revisited('NAMED COLUMNS', 50, 70);
 
         $html = $this->dashboard(['type' => 'building']);
 
-        foreach (['<th>Inspection</th>', 'Previous inspection', 'This inspection',
-                  'Change made', 'Rest to comply', 'Before follow-up',
-                  'Last inspection'] as $heading) {
+        foreach (['Entity Information', 'Previous Inspection', 'Recent Inspection',
+                  'Compliance Change', 'Change made',
+                  'Outstanding Recommendations'] as $heading) {
             $this->assertStringContainsString($heading, $html, "missing heading {$heading}");
         }
 
-        /* "Visit" is gone from the headings and from the cell under
-           them - an inspection is what the City calls it. */
-        $this->assertStringNotContainsString('<th>Visit</th>', $html);
-        $this->assertStringNotContainsString('<th>What changed</th>', $html);
-        $this->assertStringContainsString('Inspection 2', $html);
+        /* The premises' own cell, as a record card. */
+        foreach (['Owner name', 'Premise name', 'UPI', 'District', 'Sector',
+                  'Inspection frequency number'] as $field) {
+            $this->assertStringContainsString($field, $html, "missing field {$field}");
+        }
+
+        /* The columns that were split out are gone as columns. */
+        foreach (['<th>Visit</th>', '<th>What changed</th>', '<th>Building</th>',
+                  '<th>UPI</th>', '<th>Rest to comply</th>'] as $gone) {
+            $this->assertStringNotContainsString($gone, $html, "{$gone} should be gone");
+        }
+    }
+
+    /**
+     * How many times the premises has been inspected, on the cell that
+     * names it: the number of this visit on a per-inspection row, and
+     * the whole count on a per-building one.
+     */
+    public function test_the_inspection_frequency_counts_the_visits(): void
+    {
+        $entity = $this->building('THRICE SEEN');
+        $first  = $this->visit($entity, 40, '2026-01-12');
+
+        $second = $this->visit($entity, 55, '2026-03-12', [
+            'visit_type' => 'followup', 'visit_number' => 2,
+            'previous_inspection_id' => $first->id,
+        ]);
+
+        $this->visit($entity, 81, '2026-06-20', [
+            'visit_type' => 'followup', 'visit_number' => 3,
+            'previous_inspection_id' => $second->id,
+        ]);
+
+        $html = $this->dashboard(['type' => 'building']);
+
+        /* Two follow-ups and the inspection they answer. */
+        $this->assertStringContainsString('Inspection frequency number</i>3', $html);
+    }
+
+    /**
+     * The period the list covers, on the document and on the panel.
+     *
+     * A printed list that does not say what dates it covers is a list
+     * nobody can file.
+     */
+    public function test_the_period_is_named_on_the_list(): void
+    {
+        $this->revisited('DATED LIST', 50, 70);
+
+        $html = $this->dashboard([
+            'type' => 'building', 'period' => 'custom',
+            'from' => '2026-01-01', 'to' => '2026-06-30',
+        ]);
+
+        $this->assertStringContainsString('Period: From 1 January 2026 to 30 June 2026', $html);
     }
 
     /* ---------------- Taking a list away ---------------- */
@@ -679,7 +781,10 @@ class ExecutiveFollowUpPanelTest extends TestCase
      */
     public function test_the_export_carries_the_columns_the_list_shows(): void
     {
+        /* One of each, so none of the three lists is empty - an empty
+           list draws its own notice and no export block at all. */
         $this->revisited('NO OFFICER COLUMN', 50, 70);
+        $this->revisited('SLIPPED BACK', 80, 55);
 
         $html = $this->dashboard(['type' => 'building']);
 
@@ -688,20 +793,12 @@ class ExecutiveFollowUpPanelTest extends TestCase
 
         /* The visit list's own columns, as the export block states
            them, in order. */
-        $this->assertStringContainsString(
-            '"cols":["Building","UPI","District","Sector","Inspection",'
-                . '"Previous inspection","This inspection","Movement",'
-                . '"Change made","Rest to comply"]',
-            $html
-        );
-
-        /* And the premises lists', which differ by two columns and
-           must say so. */
-        $this->assertStringContainsString(
-            '"cols":["Building","UPI","District","Sector","Follow-ups",'
-                . '"Before follow-up","Last inspection","Movement",'
-                . '"Change made","Rest to comply"]',
-            $html
+        $this->assertSame(
+            3,
+            substr_count($html,
+                '"cols":["Entity Information","Previous Inspection","Recent Inspection",'
+                    . '"Compliance Change","Change made","Outstanding Recommendations"]'),
+            'all three lists should export the same six columns'
         );
     }
 
@@ -728,7 +825,7 @@ class ExecutiveFollowUpPanelTest extends TestCase
         $html = $this->dashboard(['type' => 'building']);
 
         /* The movement cell, as one toned line. */
-        $this->assertStringContainsString('{"t":"Risen +25 pts","c":"good"}', $html);
+        $this->assertStringContainsString('{"t":"Risen by 25%","c":"good"}', $html);
 
         /* And the changed criteria, each its own, under a caption that
            says what happened to them. */
@@ -884,13 +981,79 @@ class ExecutiveFollowUpPanelTest extends TestCase
         @unlink($file);
 
         $this->assertStringContainsString(
-            'Printed ' . $kigali->format('j F Y, H:i') . ' Kigali time',
+            'printed ' . $kigali->format('j F Y, H:i') . ' Kigali time',
             $document
         );
+
+        /* And the City's own arms at the top of it, so a Word file
+           mailed to a colleague is the City's paper and not a working
+           note. */
+        $this->assertStringContainsString('CITY OF KIGALI', $document);
+        $this->assertStringContainsString('<v:imagedata', $document);
 
         /* A4 landscape in twips, as whole numbers - a fraction here is
            what Word refuses to open. */
         $this->assertStringContainsString('<w:pgSz w:orient="landscape" w:w="16838" w:h="11906"/>', $document);
+    }
+
+    /**
+     * The panel posts JSON, and the cells arrive with their shape.
+     *
+     * This is the bug the exported file showed as a page of "[object
+     * Object]": the rows were sent as a form, and FormData calls
+     * String() on whatever it is handed - so every cell that was a
+     * toned line, or a stack of them, arrived as that literal text.
+     * Posted as JSON they keep their shape, which is the only way the
+     * green and the red reach the PDF at all.
+     *
+     * Asserted through postJson rather than post, because that is the
+     * difference the bug lived in: the earlier tests posted PHP arrays
+     * and never saw it.
+     */
+    public function test_structured_cells_survive_the_browser_s_own_json_post(): void
+    {
+        $csv = $this->actingAs($this->mayor())
+            ->postJson(route('dashboard.export', 'excel'), [
+                'title' => 'Occupied building follow-ups status',
+                'cols'  => ['Building', 'Movement', 'Rest to comply'],
+                'rows'  => [[
+                    'KIGALI HEIGHTS',
+                    ['t' => 'Risen +35 pts', 'c' => 'good'],
+                    ['p' => [
+                        ['t' => 'Still to comply - 2 criteria', 'c' => 'bad', 'k' => 'caption'],
+                        ['t' => '1. To provide water hose reels', 'c' => 'bad', 'k' => 'item'],
+                        ['t' => '2. To install a sprinkler system', 'c' => 'bad', 'k' => 'item'],
+                    ]],
+                ]],
+            ])
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringNotContainsString('[object Object]', $csv);
+        $this->assertStringContainsString('Risen +35 pts', $csv);
+        $this->assertStringContainsString('1. To provide water hose reels', $csv);
+        $this->assertStringContainsString('2. To install a sprinkler system', $csv);
+
+        /* And the colour reaches the document that can carry it. */
+        $docx = $this->actingAs($this->mayor())
+            ->postJson(route('dashboard.export', 'word'), [
+                'title' => 'Occupied building follow-ups status',
+                'cols'  => ['Building', 'Movement'],
+                'rows'  => [['KIGALI HEIGHTS', ['t' => 'Risen +35 pts', 'c' => 'good']]],
+            ])
+            ->assertOk()->getContent();
+
+        $file = tempnam(sys_get_temp_dir(), 'cok-test-');
+        file_put_contents($file, $docx);
+
+        $zip = new \ZipArchive();
+        $zip->open($file);
+        $document = $zip->getFromName('word/document.xml');
+        $zip->close();
+        @unlink($file);
+
+        $this->assertStringNotContainsString('[object Object]', $document);
+        $this->assertStringContainsString('w:fill="E8F5E9"', $document);
     }
 
     /** The filename carries the list's own name and the day. */
