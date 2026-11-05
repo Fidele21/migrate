@@ -1080,117 +1080,18 @@
        data-src="{{ route('dashboard.list', ['pane' => 'fines'] + $paneScope) }}"></div>
 
   {{-- ═══════ The Summary ═══════
-       Each inspection type on its own terms, above the row every type
-       gets in common.
+       The unit's own summary sheet: a card per activity, then one
+       table per inspection type, each read through its own named
+       findings and broken down by place.
 
-       A construction visit is not judged by a mean: the unit asks how
-       many sites are building on an expired permit, how many never
-       called for the foundation inspection, how many carry no
-       insurance at all. Those are named findings - faults from the
-       administrative sanctions schedule - and TypeSummary declares
-       which of them each type's table counts. Types with no table of
-       their own yet still appear below, in the activities list, and
-       gain one by an entry in TypeSummary::TABLES.
-
-       Every figure is a link. A count nobody can open is a count
-       nobody can act on, and these are counts the unit works from:
-       "thirty-one without permit" has to become thirty-one addresses
-       to visit. Each one re-points the shell below it at its own rows
-       and opens it. --}}
-  <div id="list-summary" class="list-pane">
-    <div class="list-head">
-      <b>{{ $liveWithWork->count() }}</b>
-      <span>{{ \Illuminate\Support\Str::plural('activity', $liveWithWork->count()) }} with work in this scope</span>
-      <span class="list-note">{{ $scopeName }}{{ $periodLabel ? ' · ' . $periodLabel : '' }}</span>
-    </div>
-
-    @foreach($summaries as $table)
-      <div class="sum-block">
-        <h4 class="sum-h">{{ $table['label'] }}</h4>
-
-        @if($table['total'])
-          <div class="list-wrap sum-wrap">
-            <table class="esri-tbl sum-tbl">
-              <thead>
-                <tr>
-                  @foreach($table['columns'] as $col)
-                    <th class="num sum-{{ $col['tone'] }}" title="{{ $col['note'] ?? '' }}">
-                      {{ $col['label'] }}
-                    </th>
-                  @endforeach
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  @foreach($table['columns'] as $col)
-                    <td class="num sum-cell sum-{{ $col['tone'] }}">
-                      {{-- Nothing found is not a list worth opening, so
-                           a zero is printed rather than offered as a
-                           link that would open an empty panel. --}}
-                      @if($col['count'])
-                        <button type="button" class="chart-expand sum-num"
-                                data-chart="list-summary-col"
-                                data-src="{{ route('dashboard.list', ['pane' => 'summary', 'for' => $table['code'], 'col' => $col['key']] + $paneScope) }}"
-                                data-title="{{ $table['label'] }} — {{ $col['label'] }}"
-                                title="{{ $col['note'] ?? 'List these inspections' }}">{{ number_format($col['count']) }}</button>
-                      @else
-                        <span class="sum-nil">0</span>
-                      @endif
-                    </td>
-                  @endforeach
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        @else
-          <div class="empty" style="padding:18px 8px">
-            <b>No {{ strtolower($table['label']) }} inspection in this scope</b>
-            <span>Widen the district or the period to see any.</span>
-          </div>
-        @endif
-      </div>
-    @endforeach
-
-    {{-- The activities, which need no filters: there are five of them
-         and a reader takes them in at a glance. Each row narrows the
-         whole page to that activity, the way a bar on the chart below
-         does. --}}
-    <h4 class="sum-h">Every activity</h4>
-
-    @if($liveWithWork->count())
-      <div class="list-wrap">
-        <table class="esri-tbl list-tbl list-tbl-sm">
-          <thead>
-            <tr>
-              <th class="num list-no-h">#</th>
-              <th>Inspection type</th>
-              <th class="num">Premises seen</th>
-              <th class="num">Mean compliance</th>
-              <th class="num">Below half</th>
-              <th class="list-act"></th>
-            </tr>
-          </thead>
-          <tbody>
-            @foreach($liveWithWork as $t)
-              <tr class="rowclick" data-href="{{ $withFilter(['type' => $t['code']]) }}">
-                <td class="num list-no">{{ $loop->iteration }}</td>
-                <td class="list-name"><b>{{ $t['name'] }}</b></td>
-                <td class="num">{{ number_format($t['premises']) }}</td>
-                <td class="num">{{ $t['compliance'] !== null ? $t['compliance'] . '%' : '—' }}</td>
-                <td class="num">{{ number_format($t['danger']) }}</td>
-                <td class="list-act">
-                  <a class="row-view" href="{{ $withFilter(['type' => $t['code']]) }}"
-                     title="Narrow the whole page to this activity">Open</a>
-                </td>
-              </tr>
-            @endforeach
-          </tbody>
-        </table>
-      </div>
-    @else
-      <div class="empty" style="padding:34px 20px"><b>No activity has work in this scope</b></div>
-    @endif
-  </div>
+       An empty shell here, filled on the first click. The panel is
+       five tables of eleven columns over however many places, and it
+       carries filters of its own that re-fetch it - so it is built
+       when a reader asks for it and rebuilt when they narrow it,
+       rather than drawn into every page load for a panel most
+       readers never open. See dashboard/partials/summary-panel. --}}
+  <div id="list-summary" class="list-pane"
+       data-src="{{ route('dashboard.list', ['pane' => 'summary-panel'] + $paneScope) }}"></div>
 
   {{-- The rows behind whichever Summary figure was clicked. One shell
        for all of them rather than one per column: eleven columns
@@ -2906,6 +2807,12 @@
         if (window.__wireListPane) window.__wireListPane(el);
         if (window.__wireRowClicks) window.__wireRowClicks(el);
 
+        /* A fetched panel may itself hold figures that open further
+           panels - the Summary's do - and those buttons were not on
+           the page when the click handlers were bound. */
+        wireExpanders(el);
+        if (window.__wireSummary) window.__wireSummary(el);
+
         settle();
       })
       .catch(function () {
@@ -2927,12 +2834,52 @@
     openKey = null;
   }
 
-  document.querySelectorAll('.chart-expand').forEach(function (btn) {
-    btn.addEventListener('click', function (e) {
-      e.stopPropagation();
-      open(btn);
+  /* Bound once per button, wherever it came from: the page's own, and
+     any that arrive later inside a fetched panel. The mark is what
+     keeps a panel re-fetched three times from binding its figures
+     three times over. */
+  function wireExpanders(root) {
+    (root || document).querySelectorAll('.chart-expand').forEach(function (btn) {
+      if (btn.dataset.wired) return;
+      btn.dataset.wired = '1';
+
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        open(btn);
+      });
     });
-  });
+  }
+
+  wireExpanders(document);
+  window.__wireExpanders = wireExpanders;
+
+  /* Replacing a panel's contents in place - the Summary does it on
+     every filter change - and rewiring whatever arrived. The panel
+     stays where it is, which matters: it is sitting inside the modal
+     frame at the time, and re-fetching it through load() would have
+     to put it back first. */
+  window.__refetchPane = function (pane, url) {
+    pane.dataset.src    = url;
+    pane.dataset.loaded = '1';
+    pane.classList.add('is-busy');
+
+    fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); })
+      .then(function (html) {
+        pane.innerHTML = html;
+        pane.classList.remove('is-busy');
+        wireExpanders(pane);
+        if (window.__wireListPane)  window.__wireListPane(pane);
+        if (window.__wireRowClicks) window.__wireRowClicks(pane);
+        if (window.__wireSummary)   window.__wireSummary(pane);
+      })
+      .catch(function () {
+        pane.classList.remove('is-busy');
+        pane.innerHTML = '<div class="empty" style="padding:34px 20px">'
+                       + '<b>That could not be loaded</b>'
+                       + '<span>Close this and try again.</span></div>';
+      });
+  };
 
   closeBtn.addEventListener('click', dismiss);
   modal.addEventListener('click', function (e) { if (e.target === modal) dismiss(); });
@@ -2946,6 +2893,221 @@
   window.addEventListener('resize', function () {
     if (modal.classList.contains('on')) resizeOpenChart();
   });
+})();
+
+/* ═══════ The Summary's own controls ═══════
+   The panel carries filters, a row of activity cards and an export,
+   and all three work the same way: they settle on a scope and ask the
+   server for the panel again under it.
+
+   They have to. Narrowing five tables of eleven columns cannot be done
+   in the browser from the figures already drawn - a count is not a set,
+   and there is nothing on the page to re-count. Every other list on
+   this page filters in place because it holds its own rows; this one
+   holds totals, so it goes back for them.
+
+   Run against whatever has just arrived, because the panel replaces
+   its own contents and the controls inside it are new each time. */
+(function () {
+  window.__wireSummary = function (root) {
+    var panel = root.querySelector ? root.querySelector('.sum-panel') : null;
+    if (!panel) return;
+
+    var pane = root.closest ? (root.closest('.list-pane') || root) : root;
+    var form = panel.querySelector('.sum-filters');
+    if (!form) return;
+
+    /* The scope the panel was read under, as the filters state it.
+       Empty values are dropped rather than sent blank: a stale
+       "sector=" in the query string is a sector nobody chose. */
+    function scopeFrom(overrides) {
+      var q = new URLSearchParams();
+
+      Array.prototype.forEach.call(form.elements, function (el) {
+        if (!el.name || el.type === 'submit' || el.type === 'button') return;
+        if (el.value !== '' && el.value != null) q.set(el.name, el.value);
+      });
+
+      Object.keys(overrides || {}).forEach(function (k) {
+        if (overrides[k] === null || overrides[k] === '') q.delete(k);
+        else q.set(k, overrides[k]);
+      });
+
+      /* Two dates and nothing between them is not a range - the
+         period marker only means anything alongside one. */
+      if (!q.get('from') && !q.get('to')) q.delete('period');
+
+      return q;
+    }
+
+    function reload(overrides) {
+      var q = scopeFrom(overrides);
+      window.__refetchPane(pane, form.dataset.src + (q.toString() ? '?' + q : ''));
+    }
+
+    form.addEventListener('change', function (e) {
+      if (e.target.classList.contains('sf-c')) reload();
+    });
+
+    form.addEventListener('submit', function (e) { e.preventDefault(); });
+
+    var clear = panel.querySelector('.sf-clear');
+    if (clear) {
+      clear.addEventListener('click', function () {
+        window.__refetchPane(pane, form.dataset.src);
+      });
+    }
+
+    /* A card narrows the Summary to its activity, and the card
+       already chosen clears it again - so a reader is never stuck in
+       one activity with no way back but the Clear button. A card
+       reading zero narrows to nothing and is left inert. */
+    panel.querySelectorAll('.sum-card').forEach(function (card) {
+      if (card.classList.contains('nil')) return;
+
+      card.addEventListener('click', function () {
+        reload({ type: card.classList.contains('on') ? '' : card.dataset.type });
+      });
+    });
+
+    wireExport(panel, pane);
+  };
+
+  /* ---- The Summary as a file ----
+     Every table at once, each under its own heading, read off the
+     screen rather than queried again - so the file and the panel can
+     never disagree about what was being looked at. The server takes
+     these as sections; see DashboardController::exportPane(). */
+  function wireExport(panel, pane) {
+    var wrap = panel.querySelector('.lf-exp');
+    if (!wrap) return;
+
+    var btn  = wrap.querySelector('.lf-export');
+    var menu = wrap.querySelector('.lf-exp-menu');
+    var say  = wrap.querySelector('.lf-exp-say');
+    var busy = false;
+
+    var EXT = { excel: 'csv', pdf: 'pdf', word: 'docx' };
+    var token = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = menu.hidden;
+      menu.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+
+    document.addEventListener('click', function (e) {
+      if (!wrap.contains(e.target)) {
+        menu.hidden = true;
+        btn.setAttribute('aria-expanded', 'false');
+      }
+    });
+
+    /* Each table on the panel as one section: its heading, its column
+       titles, and a row per place with the figures as plain numbers.
+       The tone travels with the cell so the file carries the same
+       green and red the screen does. */
+    function sections() {
+      return Array.prototype.map.call(panel.querySelectorAll('.sum-block'), function (block) {
+        var table = block.querySelector('table');
+        if (!table) return null;
+
+        var heading = (block.querySelector('.sum-h') || {}).childNodes;
+        var name    = heading && heading.length ? heading[0].textContent.trim() : '';
+
+        var cols = Array.prototype.map.call(
+            table.querySelectorAll('thead th'),
+            function (th) { return th.textContent.trim(); });
+
+        var rows = Array.prototype.map.call(table.querySelectorAll('tbody tr'), function (tr) {
+          return Array.prototype.map.call(tr.children, function (cell) {
+            var text = cell.textContent.trim();
+            var tone = cell.classList.contains('sum-good') ? 'good'
+                     : cell.classList.contains('sum-bad')  ? 'bad'
+                     : cell.classList.contains('sum-warn') ? 'warn'
+                     : null;
+
+            return tone ? { t: text, c: tone } : text;
+          });
+        });
+
+        return { heading: name, cols: cols, rows: rows };
+      }).filter(Boolean);
+    }
+
+    menu.querySelectorAll('button[data-format]').forEach(function (choice) {
+      choice.addEventListener('click', function () {
+        if (busy) return;
+
+        var blocks = sections();
+
+        if (!blocks.length) {
+          say.hidden = false;
+          say.textContent = 'There is nothing in this summary to export.';
+          return;
+        }
+
+        busy = true;
+        say.hidden = true;
+        choice.classList.add('on');
+
+        var format = choice.dataset.format;
+        var body   = new FormData();
+
+        body.append('_token', token);
+        body.append('title', btn.dataset.title || 'Inspection Summary');
+        body.append('note', panel.dataset.scope || '');
+
+        blocks.forEach(function (s, i) {
+          body.append('sections[' + i + '][heading]', s.heading);
+
+          s.cols.forEach(function (c, j) {
+            body.append('sections[' + i + '][cols][' + j + ']', c);
+          });
+
+          s.rows.forEach(function (row, r) {
+            row.forEach(function (cell, c) {
+              var key = 'sections[' + i + '][rows][' + r + '][' + c + ']';
+              if (typeof cell === 'string') body.append(key, cell);
+              else {
+                body.append(key + '[t]', cell.t);
+                body.append(key + '[c]', cell.c);
+              }
+            });
+          });
+        });
+
+        fetch('{{ route('dashboard.export', ['format' => 'FORMAT']) }}'.replace('FORMAT', format),
+              { method: 'POST', body: body })
+          .then(function (r) { return r.ok ? r.blob() : Promise.reject(r.status); })
+          .then(function (blob) {
+            var url = URL.createObjectURL(blob);
+            var a   = document.createElement('a');
+
+            a.href = url;
+            a.download = (btn.dataset.title || 'summary').toLowerCase().replace(/[^a-z0-9]+/g, '-')
+                       + '-' + new Date().toISOString().slice(0, 10) + '.' + (EXT[format] || 'csv');
+
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+
+            menu.hidden = true;
+            btn.setAttribute('aria-expanded', 'false');
+          })
+          .catch(function () {
+            say.hidden = false;
+            say.textContent = 'That file could not be built. Try a narrower scope.';
+          })
+          .finally(function () {
+            busy = false;
+            choice.classList.remove('on');
+          });
+      });
+    });
+  }
 })();
 </script>
 @endsection
@@ -3569,50 +3731,128 @@
   .row-view:hover{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
 
   /* ═══════ The Summary ═══════
-     One table per inspection type, each a single row of figures under
-     its own named columns. Unlike every other list on this page it is
-     read across rather than down, so the panel scrolls as a whole and
-     each table scrolls sideways within it - eleven named findings do
-     not fit a frame at a size anybody can read, and shrinking them
-     until they do is how a figure stops being checked.
+     The unit's own summary sheet. Unlike every other list on this page
+     it is read across as well as down, and it is five tables rather
+     than one - so the panel scrolls as a whole and each table scrolls
+     sideways within it. Eleven named findings do not fit a frame at a
+     size anybody can read, and shrinking them until they do is how a
+     figure stops being checked.
 
-     The colour says what kind of figure it is, not how large: the
-     scope itself and what complied in green, what did not in red,
-     each named finding in the amber the unit's own sheet uses. */
-  #list-summary{overflow:auto}
-  .sum-block{margin-bottom:18px}
-  .sum-h{margin:0 0 6px;font-family:var(--f-head);font-size:13.5px;font-weight:800;
-         letter-spacing:.3px;color:var(--esri-text)}
-  .sum-wrap{flex:0 0 auto;overflow-x:auto;overflow-y:hidden}
-  .sum-tbl{border-collapse:collapse;width:100%}
-  .sum-tbl th{text-align:center;vertical-align:bottom;max-width:118px;
-              white-space:normal;line-height:1.3}
-  .sum-cell{text-align:center;padding:0;border:1px solid var(--esri-line)}
+     The colour says what kind of figure a column holds, not how large
+     it is: the scope itself and what complied in green, what did not
+     in red, what stands between them in amber, each named finding in
+     the gold the unit's own sheet uses, and a plain population count
+     in grey. */
+  #list-summary{overflow:auto;padding:0 2px 10px}
+  .sum-panel{display:flex;flex-direction:column;gap:2px}
+  .sum-panel.is-busy,.list-pane.is-busy{opacity:.45;pointer-events:none}
+
+  /* ---- The filter row ---- */
+  .sum-filters{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:6px;
+        flex-wrap:wrap;padding:8px 2px 9px;margin-bottom:6px;
+        background:var(--esri-el);border-bottom:1px solid var(--esri-line)}
+  .sum-filters .sf-c{height:28px;padding:0 7px;border:1px solid var(--esri-line);
+        background:var(--white);color:var(--esri-text);
+        font-family:var(--f-body);font-size:12px}
+  .sum-filters .sf-c:focus{outline:2px solid var(--esri-green);outline-offset:-1px}
+  .sf-date{display:flex;align-items:center;gap:4px;
+        font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.7px;
+        text-transform:uppercase;color:var(--tertiary)}
+  .sf-clear{height:28px;padding:0 10px;border:1px solid var(--esri-line);background:var(--white);
+        font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.7px;
+        text-transform:uppercase;color:var(--tertiary);cursor:pointer}
+  .sf-clear:hover{color:var(--esri-greenDark);border-color:var(--esri-green)}
+  .sf-scope{margin-left:auto;font-size:11px;color:var(--tertiary);white-space:nowrap}
+  .sum-filters .lf-exp{position:relative}
+
+  /* ---- Every activity ---- */
+  .sum-h{display:flex;align-items:baseline;gap:9px;margin:14px 0 7px;
+         font-family:var(--f-head);font-size:14px;font-weight:800;letter-spacing:.2px;
+         color:var(--esri-text)}
+  .sum-h i{font-style:normal;font-size:11px;font-weight:700;color:var(--tertiary)}
+
+  .sum-cards{display:grid;gap:6px;grid-template-columns:repeat(auto-fill,minmax(132px,1fr))}
+  .sum-card{display:flex;flex-direction:column;gap:2px;padding:9px 11px;text-align:left;
+        border:1px solid var(--esri-line);background:var(--white);cursor:pointer;
+        transition:border-color .15s,background .15s}
+  .sum-card b{font-family:var(--f-head);font-size:26px;font-weight:700;line-height:1;
+              color:var(--esri-text);font-variant-numeric:tabular-nums}
+  .sum-card span{font-family:var(--f-head);font-size:10.5px;font-weight:700;letter-spacing:.3px;
+                 color:var(--tertiary);line-height:1.3}
+  .sum-card:hover{border-color:var(--esri-green);background:#eaf3e6}
+  .sum-card.on{border-color:var(--esri-greenDark);background:#dceed6;box-shadow:inset 0 -3px 0 var(--esri-greenDark)}
+  /* Nothing in scope: still shown, so a reader can see the question
+     was asked, but it narrows to nothing and does not pretend to be a
+     control. */
+  .sum-card.nil{cursor:default;opacity:.5}
+  .sum-card.nil:hover{border-color:var(--esri-line);background:var(--white)}
+
+  /* ---- A table ---- */
+  .sum-block{margin-bottom:6px}
+  .sum-wrap{overflow-x:auto;border:1px solid var(--esri-line);background:var(--white)}
+  .sum-tbl{border-collapse:collapse;width:100%;font-size:12px}
+  .sum-tbl th{padding:6px 8px;text-align:center;vertical-align:bottom;
+              font-family:var(--f-head);font-size:10.5px;font-weight:800;letter-spacing:.2px;
+              line-height:1.3;white-space:normal;min-width:76px;max-width:118px}
+  .sum-tbl td{border:1px solid var(--esri-line)}
+
+  /* The place column: the one thing read down rather than across, so
+     it stays put while the findings scroll under the cursor. */
+  .sum-tbl th.sum-place,.sum-tbl td.sum-place{position:sticky;left:0;z-index:2;
+        min-width:124px;max-width:160px;text-align:left;white-space:nowrap;
+        background:#e4eee1;border-right:2px solid var(--esri-green)}
+  .sum-tbl tbody th.sum-place{padding:6px 10px;font-size:11.5px;font-weight:700;
+        color:var(--esri-text)}
+  .sum-tbl thead th.sum-place{z-index:3}
+
+  /* "All" above the places it is made of, and set apart: it is the
+     line a reader quotes, and a total that looks like one more
+     district gets read as one more district. */
+  .sum-tbl tr.sum-all td,.sum-tbl tr.sum-all th{border-bottom:2px solid var(--esri-green)}
+  .sum-tbl tr.sum-all .sum-num{font-size:21px}
+  .sum-tbl tr.sum-all th.sum-place{background:#d5e7d0}
 
   /* The figure is the control. A number drawn as text and a number
      that opens its rows must not look alike, so the whole cell is the
      target and it says so on hover. */
-  .sum-num{position:static;width:100%;height:100%;min-height:46px;z-index:auto;
-           display:flex;align-items:center;justify-content:center;
+  .sum-cell{padding:0;text-align:center}
+  .sum-num{position:static;width:100%;height:100%;min-height:34px;z-index:auto;
+           display:flex;align-items:center;justify-content:center;padding:4px 6px;
            border:0;background:none;cursor:pointer;
-           font-family:var(--f-head);font-size:20px;font-weight:800;
+           font-family:var(--f-head);font-size:16px;font-weight:700;
            font-variant-numeric:tabular-nums;color:var(--esri-text);
-           text-decoration:underline;text-decoration-color:rgba(0,0,0,.22);
+           text-decoration:underline;text-decoration-color:rgba(0,0,0,.2);
            text-underline-offset:3px;transition:background .15s}
-  .sum-num:hover{background:rgba(0,0,0,.08);border-color:transparent;
+  .sum-num:hover{background:rgba(0,0,0,.09);border-color:transparent;
                  color:var(--esri-text);text-decoration-color:currentColor}
   .sum-num:focus-visible{outline:2px solid var(--esri-greenDark);outline-offset:-2px}
-  .sum-nil{display:flex;align-items:center;justify-content:center;min-height:46px;
-           font-family:var(--f-head);font-size:20px;font-weight:700;color:var(--tertiary)}
+  .sum-nil{display:flex;align-items:center;justify-content:center;min-height:34px;
+           font-family:var(--f-head);font-size:15px;font-weight:600;color:#b4b8b4}
 
-  .sum-tbl th.sum-total{background:#2E9E5B;color:#fff;border-bottom-color:#1E7A43}
+  .sum-tbl th.sum-total{background:#2E9E5B;color:#fff}
   .sum-tbl td.sum-total{background:#DFF3E6}
-  .sum-tbl th.sum-good{background:#8BC34A;color:#1B3A12;border-bottom-color:#6FA536}
+  .sum-tbl th.sum-good{background:#8BC34A;color:#1B3A12}
   .sum-tbl td.sum-good{background:#EDF6E2}
-  .sum-tbl th.sum-plain{background:#F0A92B;color:#3A2606;border-bottom-color:#D08E14}
-  .sum-tbl td.sum-plain{background:#FDF1DC}
-  .sum-tbl th.sum-bad{background:#D9534F;color:#fff;border-bottom-color:#B7322E}
+  .sum-tbl th.sum-warn{background:#F0A92B;color:#3A2606}
+  .sum-tbl td.sum-warn{background:#FDF1DC}
+  .sum-tbl th.sum-bad{background:#D9534F;color:#fff}
   .sum-tbl td.sum-bad{background:#FBE4E3}
+  .sum-tbl th.sum-plain{background:#E8C34A;color:#3A2E06}
+  .sum-tbl td.sum-plain{background:#FBF4DD}
+  /* A population count, not a finding - grey, so it is never read as
+     one more thing gone wrong. */
+  .sum-tbl th.sum-flat{background:#8C9A91;color:#fff}
+  .sum-tbl td.sum-flat{background:#EDF0EE}
+
+  .sum-empty{padding:22px 16px;border:1px solid var(--esri-line);background:var(--white);
+             text-align:center}
+  .sum-empty b{display:block;font-family:var(--f-head);font-size:13px;color:var(--esri-text)}
+  .sum-empty span{display:block;margin-top:3px;font-size:11.5px;color:var(--tertiary)}
+
+  @media (max-width:760px){
+    .sf-scope{display:none}
+    .sum-filters{gap:5px}
+  }
 
   /* The two verdict columns, as pills - the same tones the rest of
      the platform gives a band. */

@@ -106,11 +106,53 @@ class TableExport
      */
     public function build(string $format, string $title, string $note, array $cols, array $rows): string
     {
+        return $this->buildSections($format, $title, $note, [
+            ['heading' => null, 'cols' => $cols, 'rows' => $rows],
+        ]);
+    }
+
+    /**
+     * Several tables in one file, each under its own heading.
+     *
+     * The Summary is five tables, not one: ongoing construction, then
+     * occupied buildings, then petrol stations, each with its own
+     * columns. A reader taking it to a meeting wants the sheet they
+     * were looking at, not five downloads to collate by hand — and the
+     * tables cannot simply be stacked, because no two of them have the
+     * same columns.
+     *
+     * So each section carries its own headers, and the writers set each
+     * one as its own table. A single-table export is one section with no
+     * heading, which is what build() above hands in — there is one path
+     * through here, not two.
+     *
+     * @param  list<array{heading: ?string, cols: list<string>, rows: list<list<array{lines: list<array{text: string, tone: ?string, kind: string}>}>>}>  $sections
+     */
+    public function buildSections(string $format, string $title, string $note, array $sections): string
+    {
+        $sections = array_values(array_filter($sections, fn ($s) => ! empty($s['cols'])));
+
+        if (! $sections) {
+            $sections = [['heading' => null, 'cols' => ['—'], 'rows' => []]];
+        }
+
         return match ($format) {
-            'pdf'  => $this->pdf($title, $note, $cols, $rows),
-            'word' => $this->word($title, $note, $cols, $rows),
-            default => $this->csv($title, $note, $cols, $rows),
+            'pdf'  => $this->pdf($title, $note, $sections),
+            'word' => $this->word($title, $note, $sections),
+            default => $this->csv($title, $note, $sections),
         };
+    }
+
+    /**
+     * The widest a section gets, which is what decides the type size
+     * for the whole file.
+     *
+     * One size throughout rather than one per table: five tables set at
+     * five different sizes read as five documents stapled together.
+     */
+    private function widest(array $sections): int
+    {
+        return max(array_map(fn ($s) => count($s['cols']), $sections));
     }
 
     /**
@@ -212,21 +254,34 @@ class TableExport
      * wrapped cell, so nothing is run together into one unreadable
      * string.
      */
-    private function csv(string $title, string $note, array $cols, array $rows): string
+    private function csv(string $title, string $note, array $sections): string
     {
         $out = fopen('php://temp', 'r+');
 
         fwrite($out, "\xEF\xBB\xBF");
 
         fputcsv($out, [$title, $note]);
-        fputcsv($out, []);
-        fputcsv($out, $cols);
 
-        foreach ($rows as $row) {
-            fputcsv($out, array_map(
-                fn ($cell) => implode("\n", array_column($cell['lines'], 'text')),
-                $row
-            ));
+        foreach ($sections as $section) {
+            /* A blank line before each table, and its heading on a
+               line of its own. Excel reads the result as one sheet of
+               several blocks, which is how a reader works through it -
+               rather than as one table whose columns change halfway
+               down. */
+            fputcsv($out, []);
+
+            if ($section['heading']) {
+                fputcsv($out, [$section['heading']]);
+            }
+
+            fputcsv($out, $section['cols']);
+
+            foreach ($section['rows'] as $row) {
+                fputcsv($out, array_map(
+                    fn ($cell) => implode("\n", array_column($cell['lines'], 'text')),
+                    $row
+                ));
+            }
         }
 
         rewind($out);
@@ -246,7 +301,7 @@ class TableExport
      * the file's own properties, where it is there for anybody who
      * asks the file what it covers.
      */
-    private function pdf(string $title, string $note, array $cols, array $rows): string
+    private function pdf(string $title, string $note, array $sections): string
     {
         $pdf = new \TCPDF('L', 'mm', 'A4', true, 'UTF-8');
 
@@ -261,15 +316,21 @@ class TableExport
         $pdf->SetMargins(8, 8, 8);
         $pdf->SetAutoPageBreak(true, 10);
         $pdf->setCellHeightRatio(1.15);
-        $pdf->SetFont('dejavusans', '', $this->size(count($cols)));
+        $pdf->SetFont('dejavusans', '', $this->size($this->widest($sections)));
+
+        /* Each section keeps its own column widths - the shares are
+           worked out from what is in that table, and a building table
+           laid out to a construction table's proportions would waste
+           half the page on a column holding three characters. */
+        $sections = array_map(fn ($s) => $s + [
+            'shares' => $this->shares($s['cols'], $s['rows']),
+        ], $sections);
 
         $pdf->AddPage();
         $pdf->writeHTML(view('exports.table-pdf', [
             'title'     => $title,
             'note'      => $note,
-            'cols'      => $cols,
-            'rows'      => $rows,
-            'shares'    => $this->shares($cols, $rows),
+            'sections'  => $sections,
             'tones'     => self::TONES,
             'printedAt' => $this->printedAt(),
             'officer'   => auth()->user()?->name,
@@ -314,23 +375,14 @@ class TableExport
      *    with no width at all, which leaves the table with no grid to
      *    lay itself out against.
      */
-    private function word(string $title, string $note, array $cols, array $rows): string
+    private function word(string $title, string $note, array $sections): string
     {
-        $size = $this->size(count($cols));
+        $size = $this->size($this->widest($sections));
 
         $escaping = Settings::isOutputEscapingEnabled();
         Settings::setOutputEscapingEnabled(true);
 
-        /* Each column as wide as what is in it, out of the printable
-           width - the same shares the PDF uses, so the two documents
-           lay the table out the same way. Integers, for the same
-           reason the page size is: a width is a whole number of
-           twips. */
-        $usable  = self::PAGE['w'] - 2 * self::MARGIN;
-        $widths  = array_map(
-            fn ($share) => max(400, (int) round($usable * $share / 100)),
-            $this->shares($cols, $rows)
-        );
+        $usable = self::PAGE['w'] - 2 * self::MARGIN;
 
         $word = new PhpWord();
         $word->getSettings()->setThemeFontLang(new Language(Language::EN_GB));
@@ -347,63 +399,92 @@ class TableExport
 
         $this->letterhead($section, $title, $note);
 
-        $table = $section->addTable([
-            'borderSize' => 6, 'borderColor' => 'CCCCCC', 'cellMargin' => 40,
-            'width'      => 5000, 'unit' => TblWidth::PERCENT,
-            'layout'     => TableStyle::LAYOUT_FIXED,
-        ]);
+        foreach ($sections as $n => $block) {
+            $cols = $block['cols'];
+            $rows = $block['rows'];
 
-        /* The header row again at the top of every page: a table
-           running to four pages whose columns are named only on the
-           first is a table nobody can read past page one. */
-        $table->addRow(null, ['tblHeader' => true]);
+            /* Each column as wide as what is in it, out of the
+               printable width - the same shares the PDF uses, so the
+               two documents lay the table out the same way. Integers,
+               for the same reason the page size is: a width is a whole
+               number of twips. Worked out per table, because five
+               tables laid out to one set of proportions would waste
+               half the page on whichever has the shortest cells. */
+            $widths = array_map(
+                fn ($share) => max(400, (int) round($usable * $share / 100)),
+                $this->shares($cols, $rows)
+            );
 
-        foreach ($cols as $i => $col) {
-            $table->addCell($widths[$i], ['bgColor' => 'EFEFEF'])
-                ->addText((string) $col, ['bold' => true, 'size' => $size]);
-        }
+            if ($block['heading']) {
+                /* Space above every heading but the first, which
+                   already has the letterhead above it. */
+                if ($n > 0) {
+                    $section->addTextBreak();
+                }
 
-        foreach ($rows as $row) {
-            $table->addRow();
+                $section->addText((string) $block['heading'],
+                    ['bold' => true, 'size' => $size + 2, 'color' => '1F3D2B'],
+                    ['spaceAfter' => 80]);
+            }
 
-            /* Padded to the header's width rather than trusted to
-               match it: a short row would otherwise shift every cell
-               after it one column to the left. */
-            $cells = array_pad(array_slice($row, 0, count($cols)), count($cols), ['lines' => []]);
+            $table = $section->addTable([
+                'borderSize' => 6, 'borderColor' => 'CCCCCC', 'cellMargin' => 40,
+                'width'      => 5000, 'unit' => TblWidth::PERCENT,
+                'layout'     => TableStyle::LAYOUT_FIXED,
+            ]);
 
-            foreach ($cells as $i => $cell) {
-                $lines = $cell['lines'] ?: [['text' => '', 'tone' => null]];
+            /* The header row again at the top of every page: a table
+               running to four pages whose columns are named only on the
+               first is a table nobody can read past page one. */
+            $table->addRow(null, ['tblHeader' => true]);
 
-                /* A cell shaded only where the whole of it is one
-                   toned line - a movement, a status. Where several
-                   lines each carry their own tone, the shading would
-                   have to pick one of them and would be saying
-                   something the cell does not. */
-                $fill = count($lines) === 1 && isset(self::TONES[$lines[0]['tone'] ?? ''])
-                    ? self::TONES[$lines[0]['tone']]['fill']
-                    : null;
+            foreach ($cols as $i => $col) {
+                $table->addCell($widths[$i], ['bgColor' => 'EFEFEF'])
+                    ->addText((string) $col, ['bold' => true, 'size' => $size]);
+            }
 
-                $target = $table->addCell($widths[$i], $fill ? ['bgColor' => $fill] : null);
+            foreach ($rows as $row) {
+                $table->addRow();
 
-                foreach ($lines as $line) {
-                    $tone = self::TONES[$line['tone'] ?? ''] ?? null;
+                /* Padded to the header's width rather than trusted to
+                   match it: a short row would otherwise shift every cell
+                   after it one column to the left. */
+                $cells = array_pad(array_slice($row, 0, count($cols)), count($cols), ['lines' => []]);
 
-                    /* A heading is emphasised and the criteria under it
-                       are not, exactly as on screen. Bolding every line
-                       of a cell holding seven of them makes a block
-                       nobody reads. */
-                    $kind = $line['kind'] ?? 'item';
-                    $bold = $kind === 'caption' || count($lines) === 1;
+                foreach ($cells as $i => $cell) {
+                    $lines = $cell['lines'] ?: [['text' => '', 'tone' => null]];
 
-                    /* A label line - "UPI: 1/02/03/04/777" - is set a
-                       shade down and in grey, so the cell that names
-                       the premises reads as a record card rather than
-                       as six sentences. */
-                    $target->addText((string) $line['text'], array_filter([
-                        'size'  => $kind === 'field' ? $size - 0.5 : $size,
-                        'color' => $tone['ink'] ?? ($kind === 'field' ? '555555' : null),
-                        'bold'  => $bold,
-                    ]), ['spaceAfter' => $kind === 'caption' ? 40 : 0]);
+                    /* A cell shaded only where the whole of it is one
+                       toned line - a movement, a status. Where several
+                       lines each carry their own tone, the shading would
+                       have to pick one of them and would be saying
+                       something the cell does not. */
+                    $fill = count($lines) === 1 && isset(self::TONES[$lines[0]['tone'] ?? ''])
+                        ? self::TONES[$lines[0]['tone']]['fill']
+                        : null;
+
+                    $target = $table->addCell($widths[$i], $fill ? ['bgColor' => $fill] : null);
+
+                    foreach ($lines as $line) {
+                        $tone = self::TONES[$line['tone'] ?? ''] ?? null;
+
+                        /* A heading is emphasised and the criteria under it
+                           are not, exactly as on screen. Bolding every line
+                           of a cell holding seven of them makes a block
+                           nobody reads. */
+                        $kind = $line['kind'] ?? 'item';
+                        $bold = $kind === 'caption' || count($lines) === 1;
+
+                        /* A label line - "UPI: 1/02/03/04/777" - is set a
+                           shade down and in grey, so the cell that names
+                           the premises reads as a record card rather than
+                           as six sentences. */
+                        $target->addText((string) $line['text'], array_filter([
+                            'size'  => $kind === 'field' ? $size - 0.5 : $size,
+                            'color' => $tone['ink'] ?? ($kind === 'field' ? '555555' : null),
+                            'bold'  => $bold,
+                        ]), ['spaceAfter' => $kind === 'caption' ? 40 : 0]);
+                    }
                 }
             }
         }

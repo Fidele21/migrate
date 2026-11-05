@@ -4,128 +4,130 @@ namespace App\Services;
 
 use App\Models\Inspection;
 use App\Support\ComplianceBand;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * The Summary — one row of figures per inspection type.
+ * The Summary — each inspection type read through its own named
+ * findings, broken down by place.
  *
- * The executive dashboard's other panels read every activity through
- * the same few measures: visits made, mean compliance, how many sit
- * below half. That is as far as a measure shared by all of them can
- * go, and it is not what the unit asks of a construction visit. There
- * the questions are named ones — how many sites are building on an
- * expired permit, how many never asked for the foundation inspection,
- * how many carry no insurance — and each is a count somebody has to be
- * able to open and work from.
+ * The dashboard's other panels read every activity through the measures
+ * all of them share: visits made, mean compliance, how many sit below
+ * half. That is as far as a shared measure can go, and it is not what
+ * the unit asks of a visit. There the questions are named ones — how
+ * many sites are building on an expired permit, how many buildings have
+ * no lightning arrester, how many stations sit on too small a plot —
+ * and each is a count somebody has to be able to open and work from.
  *
- * So each type gets its own columns, declared below, and nothing else
- * in this class knows what construction's columns are. Adding the next
- * type is an entry in TABLES; there is no second place to change.
+ * So each type gets its own columns, declared in TABLES below, and
+ * nothing else in this class knows what any of them are. Adding a type,
+ * or a column to one, is an entry there and nowhere else.
  *
- * Where the figures come from
- * ---------------------------
- * Three of them are the inspection's own verdict: Comply is
- * Inspection::isCompliant() exactly — the team's decision where they
- * recorded one, the score where they did not — and Not Comply is its
- * complement, so the two always add to the total and a visit is never
- * in both. Removal is the recorded decision.
+ * The shape is the unit's own summary sheet: one table per inspection
+ * type, a row per place, a column per finding.
  *
- * The rest are faults: named contraventions from the administrative
- * sanctions schedule in the Urban Planning Code, recorded against the
- * inspection by code (see FaultScheduleSeeder). A fault is not a
- * checklist answer — "Construction permit valid and not expired"
- * scored 0 of 6 is a mark, while fault 10 is the City stating that
- * works continued after the permit expired. Only the second is a
- * finding the unit can act on, so only the second is counted here.
+ * Where a figure comes from
+ * -------------------------
+ * A column declares one of three sources, and may declare more than
+ * one — a premises flagged by either is counted once.
  *
- * A column may stand for several faults where the unit reads them as
- * one question: "Without permit" is the three ways work can start
- * without one, and a site flagged with two of them is one site, not
- * two.
+ *  'verdict'  The inspection's own standing. 'comply' is
+ *             Inspection::isCompliant() exactly — the team's recorded
+ *             decision where they made one, the score where they did
+ *             not — so this panel and the inspection record can never
+ *             disagree about a single visit.
  *
- * The columns overlap on purpose and are not meant to add up. A site
- * on an expired permit with no insurance is counted under both, and
- * under Not Comply as well. Only Comply and Not Comply partition the
- * total.
+ *  'faults'   Named contraventions from the administrative sanctions
+ *             schedule in the Urban Planning Code, recorded against the
+ *             inspection by code (see FaultScheduleSeeder). A fault is
+ *             not a checklist answer: "Construction permit valid and
+ *             not expired" scored 0 of 6 is a mark, while fault 10 is
+ *             the City stating that works continued after the permit
+ *             expired.
+ *
+ *  'items'    Checklist questions the premises failed, by item code.
+ *             Most of the building and petrol columns can only come
+ *             from here — there is no fault in the schedule for a
+ *             missing lightning arrester, and the checklist asks about
+ *             one directly.
+ *
+ *  'present'  Checklist questions that were answered at all rather than
+ *             marked not applicable. This counts a property of the
+ *             premises, not a failing — whether it has a lift.
+ *
+ * Only the verdict columns partition a table. The named findings
+ * overlap on purpose and are not meant to add up: a site on an expired
+ * permit with no insurance is counted under both, and under Not Comply
+ * as well.
  */
 class TypeSummary
 {
     public function __construct(private InspectionStats $stats) {}
 
-    /* Counted from the inspection's own verdict rather than from a
-       fault. Named here so the declarations below read as what they
-       are instead of as a bare string. */
-    private const BY_VERDICT = 'verdict';
-
     /**
      * The tables the Summary draws, in the order it draws them.
      *
+     * Taken from the unit's own Summary sheet. Two of them are the one
+     * construction type read at its two stages — substructure work is
+     * finished and buried before superstructure begins, so the two are
+     * never assessed on one visit and never belong in one table.
+     *
      * Fault codes are the schedule's own, as FaultScheduleSeeder
-     * publishes them — '10' is "Continuing construction after building
-     * permit expiry". They are matched on the code and not on the
-     * title, so the unit may reword a fault without silently emptying
-     * a column here.
+     * publishes them. Item codes are the checklist's own, as each type's
+     * seeder publishes them. Both are matched on the code and not on the
+     * wording, so the unit may reword a fault or a question without
+     * silently emptying a column here.
      */
     public const TABLES = [
 
-        'construction' => [
-            'label'   => 'Ongoing construction',
+        'construction_super' => [
+            'label' => 'Ongoing construction (Superstructure)',
+            'type'  => 'construction',
+            'stage' => 'superstructure',
             'columns' => [
-
-                /* The scope itself, which is what every other column
-                   here is a part of. */
-                'total' => [
-                    'label' => 'Total Inspection',
-                    'tone'  => 'total',
-                    'test'  => self::BY_VERDICT,
-                    'note'  => 'Every construction inspection in this scope.',
-                ],
-
-                'comply' => [
-                    'label' => 'Comply',
-                    'tone'  => 'good',
-                    'test'  => self::BY_VERDICT,
-                    'note'  => 'Judged compliant — the team\'s own decision where they '
-                             . 'recorded one, the score where they did not.',
-                ],
+                'total'      => ['label' => 'Total Inspection', 'tone' => 'total', 'verdict' => 'all'],
+                'comply'     => ['label' => 'Comply',     'tone' => 'good', 'verdict' => 'comply'],
+                'not_comply' => ['label' => 'Non Comply', 'tone' => 'bad',  'verdict' => 'not_comply'],
 
                 'expired_permit' => [
                     'label'  => 'Expired Permit',
                     'faults' => ['10'],
                     'note'   => 'Works continued after the building permit expired.',
                 ],
-
                 'without_permit' => [
-                    'label'  => 'Without permit',
                     /* 1 and 2 are a new development started without one,
                        complying and not complying; 3 is rehabilitation
                        started without one. A site flagged with two of
                        them is still one site. */
+                    'label'  => 'Without permit',
                     'faults' => ['1', '2', '3'],
                     'note'   => 'Development started without a building permit.',
                 ],
-
                 'without_foundation' => [
                     'label'  => 'Without foundation Inspection',
                     'faults' => ['4'],
                     'note'   => 'Built on without requesting the mandatory foundation inspection.',
                 ],
-
                 'deviation' => [
                     'label'  => 'Deviation',
                     'faults' => ['13'],
+                    'items'  => ['1.4'],
                     'note'   => 'The works do not follow the approved building plans.',
                 ],
-
                 'no_insurance' => [
-                    'label'  => 'No Insurance',
                     /* 16 is the site uninsured while building, 17 the
                        premises uninsured once in use. Both are "no
                        insurance" to the reader of this row. */
+                    'label'  => 'No Insurance',
                     'faults' => ['16', '17'],
+                    'items'  => ['8.4'],
                     'note'   => 'No insurance in force for the works or for the premises in use.',
                 ],
 
+                /* The Summary sheet leaves this column's heading blank.
+                   Named from the unit's own first sketch of this table,
+                   where "without occupation permits" stood in exactly
+                   this position, between insurance and contractor. */
                 'without_occupation' => [
                     'label'  => 'Without occupation permit',
                     'faults' => ['5'],
@@ -133,44 +135,230 @@ class TypeSummary
                 ],
 
                 'without_contractor' => [
-                    'label'  => 'Without contractor or supervisor',
                     /* 8 is no certified architect or engineer, 9 no
-                       contractor and supervisor — the same gap in who
+                       contractor and supervisor - the same gap in who
                        is answerable for the works. */
+                    'label'  => 'Without contractor or supervisor',
                     'faults' => ['8', '9'],
+                    'items'  => ['8.2', '8.3'],
                     'note'   => 'No registered contractor, supervisor or certified professional on the works.',
                 ],
-
                 'removal' => [
-                    'label' => 'Removal (full or partial)',
-                    'tone'  => 'bad',
-                    'test'  => self::BY_VERDICT,
-                    'note'  => 'The team decided the structure or works must be removed.',
+                    'label'   => 'Removal (full or partially)',
+                    'tone'    => 'bad',
+                    'verdict' => 'removal',
+                    'note'    => 'The team decided the structure or works must be removed.',
                 ],
+            ],
+        ],
 
+        'building' => [
+            'label' => 'Occupied Building',
+            'type'  => 'building',
+            'stage' => null,
+            'columns' => [
+                'total'      => ['label' => 'Total Inspection', 'tone' => 'total', 'verdict' => 'all'],
+                'comply'     => ['label' => 'Comply',     'tone' => 'good', 'verdict' => 'comply'],
+                'not_comply' => ['label' => 'Non Comply', 'tone' => 'bad',  'verdict' => 'not_comply'],
+
+                'without_occupation' => [
+                    'label'  => 'Without occupation permit',
+                    'faults' => ['5'],
+                    'items'  => ['1.2'],
+                    'note'   => 'No valid occupation permit held.',
+                ],
+                'no_electrical_cert' => [
+                    'label' => 'No Electrical Certificate',
+                    'items' => ['3.1'],
+                    'note'  => 'No certificate that the electrical installation meets the applicable norms.',
+                ],
+                'no_lightning' => [
+                    'label' => 'No Lightning Arrester',
+                    'items' => ['3.2'],
+                    'note'  => 'No lightning protection installed, or none tested in the last six months.',
+                ],
+                'fire_safety' => [
+                    /* Both sources: fault 14 is the City's formal
+                       finding, the section 2 questions are what the
+                       inspector saw. A building caught by either is
+                       counted, once. */
+                    'label'  => 'Incompliance with fire safety',
+                    'faults' => ['14'],
+                    'items'  => ['2.1', '2.2', '2.3', '2.4', '2.5', '2.6', '2.7', '2.8', '2.9',
+                                 '2.10', '2.11', '2.12', '2.13', '2.14', '2.15', '2.16', '2.20', '2.21'],
+                    'note'   => 'Fire-safety equipment, signage or access not in compliance.',
+                ],
+                'security' => [
+                    'label'  => 'Incompliance with security',
+                    'faults' => ['15'],
+                    'items'  => ['2.18', '2.19', '2.22'],
+                    'note'   => 'CCTV, screening or trained security staff not in compliance.',
+                ],
+                'no_insurance' => [
+                    'label'  => 'No Insurance',
+                    'faults' => ['17', '16'],
+                    'items'  => ['1.3'],
+                    'note'   => 'No valid building insurance in place.',
+                ],
+                'with_elevator' => [
+                    /* Not a failing - a property of the building. The
+                       lift questions are answered where there is a lift
+                       and marked not applicable where there is not, so
+                       "answered at all" is the question "does this
+                       building have one". */
+                    'label'   => 'With Elevator',
+                    'tone'    => 'flat',
+                    'present' => ['3.5', '3.6', '3.7', '3.8', '3.9'],
+                    'note'    => 'The building has a lift - the lift questions were answered rather than '
+                               . 'marked not applicable.',
+                ],
+                'pwd' => [
+                    'label' => 'Incompliance PWDs facilities',
+                    'items' => ['2.17'],
+                    'note'  => 'PWD facilities, signs or accessible pathways not adequately provided.',
+                ],
+            ],
+        ],
+
+        'petrol' => [
+            'label' => 'Petrol Station',
+            'type'  => 'petrol',
+            'stage' => null,
+            'columns' => [
+                'total'      => ['label' => 'Total Inspection', 'tone' => 'total', 'verdict' => 'all'],
+                'comply'     => ['label' => 'Comply',     'tone' => 'good', 'verdict' => 'comply'],
+                'not_comply' => ['label' => 'Non Comply', 'tone' => 'bad',  'verdict' => 'not_comply'],
+
+                'without_occupation' => [
+                    'label'  => 'Without occupation permit',
+                    'faults' => ['5'],
+                    'items'  => ['occupation_permit_p'],
+                    'note'   => 'No occupation permit held.',
+                ],
+                'no_electrical_cert' => [
+                    'label' => 'No Electrical Certificate',
+                    'items' => ['certified_electrician'],
+                    'note'  => 'Electrical installation not carried out by a certified practitioner.',
+                ],
+                'no_lightning' => [
+                    'label' => 'No Lightning Arrester',
+                    'items' => ['lightning_protection'],
+                    'note'  => 'No lightning protection system installed.',
+                ],
+                'fire_safety' => [
+                    'label'  => 'Incompliance with fire safety',
+                    'faults' => ['14'],
+                    'items'  => ['fire_hydrant_45', 'extinguishers_set', 'hose_reel_functional',
+                                 'dry_sand_shovels', 'smoke_detectors_p', 'fire_alarm_p',
+                                 'evacuation_plan_p', 'assembly_point', 'emergency_hotline',
+                                 'water_reserve_30', 'water_pump_8bar', 'first_aid_kit_p'],
+                    'note'   => 'Firefighting equipment, water reserve or evacuation provision not in compliance.',
+                ],
+                'security' => [
+                    'label'  => 'Incompliance with security',
+                    'faults' => ['15'],
+                    'items'  => ['cctv_camera_p', 'trained_security_staff'],
+                    'note'   => 'CCTV or trained security staff not in compliance.',
+                ],
+                'no_insurance' => [
+                    'label'  => 'No Insurance',
+                    'faults' => ['17', '16'],
+                    'items'  => ['valid_insurance'],
+                    'note'   => 'No valid insurance held.',
+                ],
+                'plot_size' => [
+                    'label' => 'Incompliance with plot size',
+                    'items' => ['plot_size_compliant'],
+                    'note'  => 'Plot below the minimum area the regulations set for the facility.',
+                ],
+                'pwd' => [
+                    /* The petrol checklist asks about PWD provision
+                       inside its sanitary facilities question - a
+                       designated toilet for persons with disabilities -
+                       and nowhere else. */
+                    'label' => 'Incompliance PWDs facilities',
+                    'items' => ['sanitary_facilities'],
+                    'note'  => 'Sanitary facilities, including the designated PWD toilet, not provided as required.',
+                ],
+            ],
+        ],
+
+        'desk_review' => [
+            'label' => 'Desk Review',
+            'type'  => 'desk_review',
+            'stage' => null,
+            'columns' => [
+                'total'      => ['label' => 'Total Inspection', 'tone' => 'total', 'verdict' => 'all'],
+                'comply'     => ['label' => 'Comply',     'tone' => 'good', 'verdict' => 'comply'],
+                'not_comply' => ['label' => 'Non Comply', 'tone' => 'bad',  'verdict' => 'not_comply'],
+            ],
+        ],
+
+        'construction_sub' => [
+            'label' => 'Foundation Inspection (Substructure)',
+            'type'  => 'construction',
+            'stage' => 'substructure',
+            'columns' => [
+                'total'   => ['label' => 'Total Inspection', 'tone' => 'total', 'verdict' => 'all'],
+                'comply'  => ['label' => 'Comply',  'tone' => 'good', 'verdict' => 'comply'],
+
+                /* The one table the unit reads three ways rather than
+                   two. Nothing in the platform records "partially", so
+                   it is taken from the score against the thresholds the
+                   rest of the platform already enforces - see
+                   ComplianceBand. Which makes this table's Non Comply
+                   narrower than the others': there it is everything
+                   short of compliant, here it is only what fell below
+                   half. The three still add to the total. */
+                'partial' => [
+                    'label'   => 'Partially Comply',
+                    'tone'    => 'warn',
+                    'verdict' => 'partial',
+                    'note'    => 'Scored between 50% and 98% - corrective action required, '
+                               . 'but not work that falls below half.',
+                ],
                 'not_comply' => [
-                    'label' => 'Not Comply',
-                    'tone'  => 'bad',
-                    'test'  => self::BY_VERDICT,
-                    'note'  => 'Everything the scope holds that is not judged compliant.',
+                    'label'   => 'Non Comply',
+                    'tone'    => 'bad',
+                    'verdict' => 'partial_not_comply',
+                    'note'    => 'Scored below half, or decided for removal, suspension or closure.',
                 ],
             ],
         ],
     ];
 
-    /** Whether a type has a summary of its own declared. */
-    public static function has(?string $code): bool
+    /**
+     * The place each table is broken down by, which follows how far the
+     * page has already been narrowed.
+     *
+     * City-wide the rows are districts; inside one district they are its
+     * sectors; inside one sector, its cells. A reader who has narrowed
+     * to Gasabo is not asking to be shown Gasabo on one line - they are
+     * asking what is happening inside it.
+     */
+    public static function level(array $filters): array
     {
-        return $code !== null && isset(self::TABLES[$code]);
+        return match (true) {
+            ! empty($filters['cell'])     => ['cell',     'Cell'],
+            ! empty($filters['sector'])   => ['cell',     'Cell'],
+            ! empty($filters['district']) => ['sector',   'Sector'],
+            default                       => ['district', 'District'],
+        };
+    }
+
+    /** Whether a table is declared under this key. */
+    public static function has(?string $key): bool
+    {
+        return $key !== null && isset(self::TABLES[$key]);
     }
 
     /**
-     * The types to summarise under the scope being read.
+     * The tables to draw under the scope being read.
      *
-     * Narrowed to one activity, the Summary shows that one and only if
-     * it has columns declared; unnarrowed, it shows every type that
-     * does. A grouped token — Hygiene Inspection standing for its six
-     * chapters — reaches here as the list of codes it expands to, and
+     * Narrowed to an activity, only the tables of that activity are
+     * drawn - both construction stages where construction is the one
+     * chosen. A grouped token (Hygiene Inspection standing for its six
+     * chapters) reaches here as the list of codes it expands to, and
      * is treated as the several types it is.
      */
     public static function inScope(string|array|null $type): array
@@ -179,128 +367,313 @@ class TypeSummary
             return array_keys(self::TABLES);
         }
 
-        return array_values(array_intersect(
-            array_keys(self::TABLES),
-            (array) $type
+        $types = (array) $type;
+
+        return array_keys(array_filter(
+            self::TABLES,
+            fn (array $t) => in_array($t['type'], $types, true)
         ));
     }
 
-    /**
-     * Every column of one type's table, with its figure.
-     *
-     * Returns null for a type with nothing declared, so a caller can
-     * ask about any code without checking first.
-     */
-    public function table(array $filters, string $code): ?array
+    /** A column's full title, for the panel it opens and the file it exports. */
+    public static function columnLabel(string $key, string $column): ?string
     {
-        if (! self::has($code)) {
+        return self::TABLES[$key]['columns'][$column]['label'] ?? null;
+    }
+
+    /** A table's own title. */
+    public static function tableLabel(string $key): ?string
+    {
+        return self::TABLES[$key]['label'] ?? null;
+    }
+
+    /**
+     * One table: a row per place, a figure per column, every figure
+     * carrying the rows behind it.
+     *
+     * Returns null for a key with nothing declared, so a caller may ask
+     * about any of them without checking first.
+     */
+    public function table(array $filters, string $key): ?array
+    {
+        if (! self::has($key)) {
             return null;
         }
 
-        $ids = $this->partition($filters, $code);
+        $spec            = self::TABLES[$key];
+        [$level, $title] = self::level($filters);
+
+        $marked = $this->mark($filters, $key);
+
+        /* Every place the scope actually holds, in alphabetical order,
+           with "All" above them as the line the reader reads first.
+           A place with no inspection in scope is not drawn: a table of
+           thirty empty sector rows hides the three that matter. */
+        $places = $marked->pluck($level)
+            ->map(fn ($p) => $p ?: 'Not recorded')
+            ->unique()->sort()->values();
+
+        $rows = collect([null])->concat($places)
+            ->map(fn ($place) => $this->row($spec, $marked, $level, $place))
+            ->all();
 
         return [
-            'code'    => $code,
-            'label'   => self::TABLES[$code]['label'],
-            'total'   => count($ids['total']),
-            'columns' => collect(self::TABLES[$code]['columns'])
-                ->map(fn (array $col, string $key) => $col + [
-                    'key'   => $key,
-                    'tone'  => $col['tone'] ?? 'plain',
-                    'count' => count($ids[$key]),
+            'key'        => $key,
+            'label'      => $spec['label'],
+            'level'      => $level,
+            'levelLabel' => $title,
+            'total'      => $marked->count(),
+            'columns'    => collect($spec['columns'])
+                ->map(fn (array $col, string $name) => $col + [
+                    'name' => $name,
+                    'tone' => $col['tone'] ?? 'plain',
                 ])
-                ->values()
-                ->all(),
+                ->values()->all(),
+            'rows'       => $rows,
         ];
+    }
+
+    /** Every table the scope holds, drawn in declaration order. */
+    public function tables(array $filters, ?array $keys = null): array
+    {
+        return collect($keys ?? self::inScope($filters['type'] ?? null))
+            ->map(fn ($key) => $this->table($filters, $key))
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * A plain count per activity, for the cards above the tables.
+     *
+     * Every live activity is offered, including those with no table of
+     * their own and those with nothing in scope: a card reading zero is
+     * the answer to "how much hygiene work was done this quarter", and
+     * leaving it out makes the reader wonder whether it was asked.
+     */
+    public function cards(array $filters, array $liveTypes): array
+    {
+        $counts = $this->stats->countsByType($filters);
+
+        return collect($liveTypes)
+            ->map(fn ($name, $code) => [
+                'code'  => $code,
+                'name'  => $name,
+                'count' => (int) ($counts[$code] ?? 0),
+                /* Which table this card belongs to, where it has one -
+                   the card is then a way into it. Construction has two,
+                   and the card opens the first. */
+                'table' => collect(self::TABLES)
+                    ->search(fn ($t) => $t['type'] === $code) ?: null,
+            ])
+            ->sortByDesc('count')
+            ->values()
+            ->all();
     }
 
     /**
      * One column's inspections, as the list panel draws them.
      *
-     * Read through the same partition() the figure was counted from,
-     * so a number and the list it opens can never disagree — which is
-     * the whole reason the figure is a link at all.
+     * Read through the same marking the figure was counted from, so a
+     * number and the list it opens can never disagree - which is the
+     * whole reason the figure is a link at all. `$place` narrows it to
+     * one row of the table; null is the "All" row.
      */
-    public function rows(array $filters, string $code, string $column): array
+    public function rows(array $filters, string $key, string $column, ?string $place = null): array
     {
-        if (! isset(self::TABLES[$code]['columns'][$column])) {
+        if (! isset(self::TABLES[$key]['columns'][$column])) {
             return ['total' => 0, 'rows' => []];
         }
 
-        return $this->stats->listByIds($this->partition($filters, $code)[$column]);
+        [$level] = self::level($filters);
+
+        $ids = $this->mark($filters, $key)
+            ->filter(fn ($r) => $this->inRow($r, $level, $place) && ! empty($r->in[$column]))
+            ->pluck('id')
+            ->all();
+
+        return $this->stats->listByIds($ids);
     }
 
-    /** A column's full title, for the panel it opens. */
-    public static function columnLabel(string $code, string $column): ?string
-    {
-        return self::TABLES[$code]['columns'][$column]['label'] ?? null;
-    }
+    /* ==============================================================
+       Working the figures out
+       ============================================================== */
 
     /**
-     * Which inspections fall under each column, worked out once.
+     * Every inspection the table covers, each marked with the columns
+     * it falls under.
      *
-     * Two queries, whatever the number of columns: the scope's own
-     * verdicts, and the faults recorded across it. The columns are
-     * then sorted out in memory, because a column is a question about
-     * a set of fault codes and asking that eleven times over in SQL
-     * would be eleven round trips for an answer already in hand.
+     * Three queries at most, whatever the number of columns: the
+     * scope's own verdicts, the faults recorded across it, and the
+     * checklist answers behind it. The columns are then sorted out in
+     * memory, because a column is a question about a set of codes and
+     * asking that twelve times over in SQL would be twelve round trips
+     * for an answer already in hand.
      */
-    private function partition(array $filters, string $code): array
+    private function mark(array $filters, string $key): Collection
     {
-        $rows = $this->stats->verdictsInScope($filters, $code);
+        $spec = self::TABLES[$key];
+        $cols = $spec['columns'];
 
-        $faults = $rows->isEmpty() ? collect() : DB::table('inspection_faults')
-            ->join('faults', 'faults.id', '=', 'inspection_faults.fault_id')
-            ->whereIn('inspection_faults.inspection_id', $rows->pluck('id'))
-            ->select('inspection_faults.inspection_id', 'faults.code')
-            ->get()
-            ->groupBy('inspection_id')
-            ->map(fn ($g) => $g->pluck('code')->all());
+        $rows = $this->stats->verdictsInScope($filters, $spec['type'], $spec['stage']);
 
-        $out = array_fill_keys(array_keys(self::TABLES[$code]['columns']), []);
+        if ($rows->isEmpty()) {
+            return $rows;
+        }
+
+        $ids    = $rows->pluck('id');
+        $faults = $this->needs($cols, 'faults') ? $this->faultsHeld($ids) : collect();
+        $failed = $this->needs($cols, 'items')   ? $this->answers($spec['type'], $ids, 'failed')  : collect();
+        $asked  = $this->needs($cols, 'present') ? $this->answers($spec['type'], $ids, 'present') : collect();
 
         foreach ($rows as $row) {
             $decisions = $this->decisionsOf($row);
-            $held      = $faults[$row->id] ?? [];
+            $score     = (float) $row->compliance;
 
             /* Compliant must stand alone - it means nothing else
                applies - which is exactly what Inspection::isCompliant()
-               says, read here off the raw row. Construction is never
-               petrol, so no siting question arises. */
+               says, read here off the raw row. */
             $comply = $decisions
                 ? $decisions === [Inspection::DECISION_COMPLIANT]
-                : ComplianceBand::isCompliant((float) $row->compliance);
+                : ComplianceBand::isCompliant($score);
 
-            foreach (self::TABLES[$code]['columns'] as $key => $col) {
-                $in = match (true) {
-                    isset($col['faults']) => (bool) array_intersect($col['faults'], $held),
-                    $key === 'total'      => true,
-                    $key === 'comply'     => $comply,
-                    $key === 'not_comply' => ! $comply,
-                    $key === 'removal'    => in_array(Inspection::DECISION_REMOVAL, $decisions, true),
-                    default               => false,
+            /* The three-way split, for the one table that asks for it.
+               A decision for removal, suspension or closure is the
+               bottom band whatever the mark; otherwise the score
+               decides, against the platform's own thresholds. */
+            $severe = (bool) array_intersect($decisions, [
+                Inspection::DECISION_REMOVAL,
+                Inspection::DECISION_TEMPORARY_CLOSURE,
+                Inspection::DECISION_PERMANENT_CLOSURE,
+            ]);
+
+            $held = [
+                'faults'  => $faults[$row->id] ?? [],
+                'items'   => $failed[$row->id] ?? [],
+                'present' => $asked[$row->id] ?? [],
+            ];
+
+            $in = [];
+
+            foreach ($cols as $name => $col) {
+                $in[$name] = match ($col['verdict'] ?? null) {
+                    'all'        => true,
+                    'comply'     => $comply,
+                    'not_comply' => ! $comply,
+                    'partial'    => ! $comply && ! $severe && $score >= 50,
+                    'partial_not_comply' => ! $comply && ($severe || $score < 50),
+                    'removal'    => in_array(Inspection::DECISION_REMOVAL, $decisions, true),
+
+                    /* A named finding: flagged by any of the sources
+                       the column declares, and counted once however
+                       many of them caught it. */
+                    default => (bool) (
+                        array_intersect($col['faults']  ?? [], $held['faults'])
+                        ?: array_intersect($col['items']   ?? [], $held['items'])
+                        ?: array_intersect($col['present'] ?? [], $held['present'])
+                    ),
                 };
-
-                if ($in) {
-                    $out[$key][] = $row->id;
-                }
             }
+
+            $row->in = $in;
         }
 
-        return $out;
+        return $rows;
+    }
+
+    /** Whether any column of this table reads a given source. */
+    private function needs(array $columns, string $source): bool
+    {
+        return collect($columns)->contains(fn ($col) => ! empty($col[$source]));
+    }
+
+    /** One row of a table: its place, and a figure per column. */
+    private function row(array $spec, Collection $marked, string $level, ?string $place): array
+    {
+        $here = $marked->filter(fn ($r) => $this->inRow($r, $level, $place));
+
+        return [
+            'place'   => $place,
+            'label'   => $place ?? 'All',
+            'isAll'   => $place === null,
+            'figures' => collect($spec['columns'])
+                ->map(fn (array $col, string $name) => [
+                    'name'  => $name,
+                    'count' => $here->filter(fn ($r) => ! empty($r->in[$name]))->count(),
+                    'tone'  => $col['tone'] ?? 'plain',
+                ])
+                ->values()->all(),
+        ];
+    }
+
+    /** Whether one inspection belongs on a given row; null is "All". */
+    private function inRow(object $row, string $level, ?string $place): bool
+    {
+        return $place === null || ($row->{$level} ?: 'Not recorded') === $place;
+    }
+
+    /** Fault codes recorded against each inspection in a set. */
+    private function faultsHeld(Collection $ids): Collection
+    {
+        return DB::table('inspection_faults')
+            ->join('faults', 'faults.id', '=', 'inspection_faults.fault_id')
+            ->whereIn('inspection_faults.inspection_id', $ids)
+            ->select('inspection_faults.inspection_id', 'faults.code')
+            ->get()
+            ->groupBy('inspection_id')
+            ->map(fn ($g) => $g->pluck('code')->unique()->all());
+    }
+
+    /**
+     * Checklist item codes each inspection failed, or was asked at all.
+     *
+     * Resolved by item code within the type's own templates rather than
+     * by the item's database id: a checklist is re-seeded as it is
+     * revised, which gives every question a new id while its code and
+     * its meaning stay put. Matching on the id would quietly empty a
+     * column the next time a checklist is published.
+     *
+     * 'failed'  the question was answered no.
+     * 'present' the question was answered either way - that is, it was
+     *           not marked not applicable, and not left blank.
+     */
+    private function answers(string $type, Collection $ids, string $mode): Collection
+    {
+        $items = DB::table('checklist_items')
+            ->join('checklist_sections', 'checklist_sections.id', '=', 'checklist_items.section_id')
+            ->join('checklist_templates', 'checklist_templates.id', '=', 'checklist_sections.template_id')
+            ->where('checklist_templates.type_code', $type)
+            ->pluck('checklist_items.item_code', 'checklist_items.id');
+
+        if ($items->isEmpty()) {
+            return collect();
+        }
+
+        return DB::table('inspection_answers')
+            ->whereIn('inspection_id', $ids)
+            ->whereIn('item_id', $items->keys())
+            ->when($mode === 'failed',
+                fn ($q) => $q->where('status', 'no'),
+                fn ($q) => $q->whereIn('status', ['yes', 'no']))
+            ->select('inspection_id', 'item_id')
+            ->get()
+            ->groupBy('inspection_id')
+            ->map(fn ($g) => $g->pluck('item_id')
+                               ->map(fn ($id) => $items[$id] ?? null)
+                               ->filter()->unique()->all());
     }
 
     /**
      * The decision codes recorded against one inspection.
      *
-     * Inspection::decisions() itself, kept to three lines rather than
-     * called, because these rows carry three columns and not an
-     * inspection's worth of them — see verdictsInScope(). The cast
-     * has already decoded the column; a string is accepted too, so
-     * this still reads a row fetched any other way.
+     * Inspection::decisions() itself, kept to a few lines rather than
+     * called, because these rows carry a handful of columns and not an
+     * inspection's worth of them - see verdictsInScope(). The cast has
+     * already decoded the column; a raw string is accepted too, so this
+     * still reads a row fetched any other way.
      *
      * Anything that is not a decision the platform knows is dropped,
-     * exactly as decisions() drops it — a stale code must not quietly
+     * exactly as decisions() drops it - a stale code must not quietly
      * count as a verdict.
      */
     private function decisionsOf(object $row): array

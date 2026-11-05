@@ -503,17 +503,6 @@ class DashboardController extends Controller
             'districts'    => $user->isCityWide() ? $this->stats->byDistrict($filters) : [],
             'byType'       => $byType,
 
-            /* The Summary: each inspection type read through its own
-               named findings rather than through the measures every
-               type shares. One table per type that has columns
-               declared for it - construction so far - and only for
-               those the scope still holds. See TypeSummary. */
-            'summaries'    => collect(TypeSummary::inScope($filters['type'] ?? null))
-                                  ->map(fn ($code) => $this->summary->table($filters, $code))
-                                  ->filter()
-                                  ->values()
-                                  ->all(),
-
             'failures'     => $type ? $this->stats->topFailures($filters, 6) : [],
             'records'      => $this->stats->lowestScoring($filters, 8),
 
@@ -1142,29 +1131,61 @@ class DashboardController extends Controller
                 'liveTypes'  => $liveTypes,
             ]),
 
-            /* One column of one Summary table - the visits behind
-               "Expired Permit", say. Which column is asked for in the
-               query string rather than in the path, because the panel
-               is one shell the page re-points at whichever figure was
-               clicked; see the Summary card's own script.
+            /* The Summary itself: the cards, the filter row and every
+               table under it.
 
-               An unknown type or column is a 404 and not an empty
+               Fetched rather than drawn with the page, and re-fetched
+               whenever its own filters change - which is what lets the
+               panel carry filters at all. Narrowing five tables of
+               eleven columns each cannot be done in the browser from
+               the figures already rendered: a count is not a set, and
+               there is nothing on the page to re-count. So the panel
+               asks again, and because executiveScope() reads the query
+               string the same way the page itself does, the filter row
+               needs no plumbing of its own - it sends the same
+               parameters the page's own filter sends. */
+            'summary-panel' => view('dashboard.partials.summary-panel', [
+                'cards'       => $this->summary->cards($filters, $liveTypes),
+                'tables'      => $this->summary->tables($filters),
+                'level'       => TypeSummary::level($filters)[1],
+                'filters'     => $this->summaryFilters(),
+                'liveTypes'   => $liveTypes,
+                'districts'   => District::orderBy('name')->pluck('name')->all(),
+                'places'      => $this->locationOptions(
+                                     $filters['district'] ?? null,
+                                     request()->query('sector')
+                                 ),
+                'cityWide'    => $user->isCityWide(),
+                'scopeName'   => ($filters['district'] ?? null) ?: 'All districts',
+                'periodLabel' => $this->executiveScope($user)[4],
+            ]),
+
+            /* One figure of one Summary table - the visits behind
+               "Expired Permit" in Gasabo, say. Which table, column and
+               row are asked for in the query string rather than in the
+               path, because the panel is one shell the page re-points
+               at whichever figure was clicked; see the Summary's own
+               script.
+
+               An unknown table or column is a 404 and not an empty
                list: a figure that opens nothing is a bug, and saying
                so is how it gets found. */
             'summary' => (function () use ($filters, $liveTypes) {
-                $code   = request()->query('for', '');
+                $key    = request()->query('for', '');
                 $column = request()->query('col', '');
+                $place  = request()->query('place') ?: null;
 
-                abort_unless(TypeSummary::columnLabel($code, $column) !== null, 404);
+                abort_unless(TypeSummary::columnLabel($key, $column) !== null, 404);
 
-                $set = $this->summary->rows($filters, $code, $column);
+                $set = $this->summary->rows($filters, $key, $column, $place);
 
                 return view('dashboard.partials.list-rows', [
                     'rows'       => $set['rows'],
                     'total'      => $set['total'],
                     'noun'       => 'inspection',
-                    'exportName' => TypeSummary::TABLES[$code]['label']
-                                        . ' — ' . TypeSummary::columnLabel($code, $column),
+                    'exportName' => TypeSummary::tableLabel($key)
+                                        . ' - ' . TypeSummary::columnLabel($key, $column)
+                                        . ($place ? ' - ' . $place : ''),
                     'liveTypes'  => $liveTypes,
                 ]);
             })(),
@@ -1179,6 +1200,30 @@ class DashboardController extends Controller
 
             default => abort(404),
         };
+    }
+
+    /**
+     * What the Summary's own filter row should show as chosen.
+     *
+     * Read straight off the query string rather than out of the
+     * resolved scope, because the two are not the same thing: the
+     * resolved scope has already expanded a grouped activity into its
+     * member codes and substituted a bound officer's own district for
+     * one they did not choose. The row has to show what was picked, or
+     * a reader cannot tell what to clear.
+     */
+    private function summaryFilters(): array
+    {
+        $request = request();
+
+        return [
+            'type'     => $request->query('type'),
+            'district' => $request->query('district'),
+            'sector'   => $request->query('sector'),
+            'cell'     => $request->query('cell'),
+            'from'     => $request->query('from'),
+            'to'       => $request->query('to'),
+        ];
     }
 
     /**
@@ -1209,18 +1254,37 @@ class DashboardController extends Controller
         abort_unless(in_array($role, self::EXECUTIVE_ROLES, true), 403);
         abort_unless(isset(TableExport::FORMATS[$format]), 404);
 
+        /* One table, or several under their own headings. A list panel
+           posts the first shape and the Summary the second - it is five
+           tables and no two of them share a set of columns, so they
+           cannot be stacked into one. Both arrive as sections below, so
+           there is one path through here rather than two. */
         $data = $request->validate([
             'title'  => ['required', 'string', 'max:160'],
             'note'   => ['nullable', 'string', 'max:300'],
-            'cols'   => ['required', 'array', 'min:1', 'max:40'],
+
+            'cols'   => ['required_without:sections', 'array', 'min:1', 'max:40'],
             'cols.*' => ['nullable', 'string', 'max:120'],
             /* Capped rather than streamed: the whole table is held in
                memory to be written, and a reader who wants more than
                this wants the register, not a panel. The browser is
                told as much - see the panel script. */
-            'rows'   => ['required', 'array', 'max:5000'],
+            'rows'   => ['required_without:sections', 'array', 'max:5000'],
             'rows.*' => ['array', 'max:40'],
+
+            'sections'           => ['required_without:cols', 'array', 'max:12'],
+            'sections.*.heading' => ['nullable', 'string', 'max:160'],
+            'sections.*.cols'    => ['required', 'array', 'min:1', 'max:40'],
+            'sections.*.cols.*'  => ['nullable', 'string', 'max:120'],
+            'sections.*.rows'    => ['present', 'array', 'max:5000'],
+            'sections.*.rows.*'  => ['array', 'max:40'],
         ]);
+
+        $posted = $data['sections'] ?? [[
+            'heading' => null,
+            'cols'    => $data['cols'],
+            'rows'    => $data['rows'],
+        ]];
 
         /* Every cell to the one shape the three writers understand -
            a list of lines, each with a tone or none - rather than
@@ -1230,18 +1294,21 @@ class DashboardController extends Controller
            changed" column is a handful of criteria, each its own
            colour, and flattening it into one string on the way out
            would lose the distinction the column exists for. */
-        $rows = array_map(
-            fn ($row) => array_map($this->exportCell(...), array_values($row)),
-            array_values($data['rows'])
-        );
+        $sections = array_map(fn (array $s) => [
+            'heading' => $s['heading'] ?? null,
+            'cols'    => array_map(fn ($c) => (string) $c, array_values($s['cols'])),
+            'rows'    => array_map(
+                fn ($row) => array_map($this->exportCell(...), array_values($row)),
+                array_values($s['rows'] ?? [])
+            ),
+        ], array_values($posted));
 
         $spec     = TableExport::FORMATS[$format];
-        $contents = $export->build(
+        $contents = $export->buildSections(
             $format,
             $data['title'],
             $data['note'] ?? '',
-            array_map(fn ($c) => (string) $c, array_values($data['cols'])),
-            $rows
+            $sections
         );
 
         $stem = \Illuminate\Support\Str::slug($data['title']) . '-' . now()->format('Y-m-d');

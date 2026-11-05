@@ -791,20 +791,53 @@ class InspectionStats
 
     /**
      * The bare facts the Summary counts its columns from: one row per
-     * inspection in scope, carrying its id, its recorded decision and
-     * its score.
+     * inspection in scope, carrying its id, its recorded decision, its
+     * score and where it stands.
      *
-     * Three columns rather than the twenty-odd a list row needs,
-     * because nothing is displayed from these — they are counted, and
-     * a city-wide year of construction is thousands of them. Which
-     * type is asked for overrides whatever the scope already carried,
-     * so a Summary table is always the type it is headed with.
+     * Six columns rather than the twenty-odd a list row needs, because
+     * nothing here is displayed - these are counted and grouped, and a
+     * city-wide year is thousands of them. Which type is asked for
+     * overrides whatever the scope already carried, so a Summary table
+     * is always the type it is headed with.
+     *
+     * The stage narrows construction to one of its two checklists.
+     * Substructure work is finished and buried before superstructure
+     * begins, so a visit is one or the other and never both, and the
+     * unit reads the two as separate tables. Null asks for every stage,
+     * which is every other type: they have only one.
      */
-    public function verdictsInScope(array $f, string $code)
+    public function verdictsInScope(array $f, string $code, ?string $stage = null)
     {
         return $this->base(array_merge($f, ['type' => $code]))
-            ->select('inspections.id', 'inspections.decision', 'inspections.compliance')
+            ->when($stage, fn ($q, $s) => $q->where('inspections.stage', $s))
+            ->select(
+                'inspections.id', 'inspections.decision', 'inspections.compliance',
+                'entities.district', 'entities.sector', 'entities.cell'
+            )
             ->get();
+    }
+
+    /**
+     * How many inspections the scope holds of each activity.
+     *
+     * One query for every card above the Summary, rather than one query
+     * per card: the figure is a plain count of visits, and counting
+     * eleven activities separately is eleven round trips for a single
+     * GROUP BY. Activities with nothing in scope are simply absent -
+     * the caller zero-fills from its own list of what is offered, so a
+     * card can read zero rather than disappear.
+     */
+    public function countsByType(array $f = []): array
+    {
+        /* The type narrowing is dropped on purpose: the cards are the
+           reader's way back out to the other activities, and a row of
+           cards that only ever showed the one already chosen would be
+           a row of one card. */
+        return $this->base(array_diff_key($f, ['type' => null]))
+            ->selectRaw('inspections.type_code, COUNT(*) AS n')
+            ->groupBy('inspections.type_code')
+            ->pluck('n', 'type_code')
+            ->all();
     }
 
     /**

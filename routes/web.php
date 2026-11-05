@@ -125,7 +125,7 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
        of rows - so the page would otherwise be built, and sent, three
        times over for panels most readers never open. */
     Route::get('/dashboard/list/{pane}', [DashboardController::class, 'executiveList'])
-        ->whereIn('pane', ['inspections', 'premises', 'fines', 'summary'])
+        ->whereIn('pane', ['inspections', 'premises', 'fines', 'summary', 'summary-panel'])
         ->name('dashboard.list');
 
     /* A panel taken away as a file - a spreadsheet, a PDF for a meeting,
