@@ -108,16 +108,27 @@
          second way in would let an officer raise a duplicate. --}}
 
     {{--
-      A letter states findings; the sealed report evidences them.
+      A letter states findings; the report evidences them.
 
       The rule is asked of the inspection rather than spelled out here, so
       the button and the controller behind it cannot disagree - they did,
-      and the controller was the looser of the two. It now also covers the
-      Director of Inspection, who may write a letter for their district,
-      and closes once a letter has been served.
+      and the controller was the looser of the two. It covers the Director
+      of Inspection, who may write a letter for their district, closes
+      once a letter has been served, and opens on the signatures of the
+      officers who attended rather than on the Director's seal: the letter
+      travels up with the report, which cannot seal without it.
     --}}
     @if($inspection->letterMayBeDraftedBy(auth()->user()))
       <a href="{{ route('letter.create', $inspection) }}" class="btn btn-primary">Draft Letter</a>
+    @elseif($inspection->letterIsRequired() && ! $inspection->reportSignedByTeam()
+            && ! $inspection->activeLetter()
+            && ($mine || auth()->user()->can('report.approve')))
+      {{-- Said rather than left as an absent button: the letter opens on
+           the team's signatures now, not the Director's, and the officers
+           waiting for it should know which signature they are waiting on. --}}
+      <span class="pill" title="The letter is drafted once every officer who attended has signed">
+        Letter opens once the team has signed
+      </span>
     @elseif($served = $inspection->servedLetter())
       <span class="pill good" title="Served {{ $served->dispatched_at?->format('j F Y') }}">
         Letter served
@@ -163,9 +174,25 @@
 @if($report && $inspection->status === 'completed')
   @php
     $progress = $report->signature_stage ? $report->signatureProgress() : null;
-    $canSign  = $report->awaitingSignatureFrom(auth()->user());
+    $owedStage = $report->signatureOwedBy(auth()->user());
+    $canSign   = $owedStage !== null;
     $mayBin   = ! $sealed && ! $report->signatures()->exists()
                 && ($mine || auth()->user()->can('document.approve'));
+
+    /* The letter the report has to travel with, and why it is not here
+       yet. Asked of the inspection so this screen and the signature that
+       would seal cannot answer differently - see
+       Inspection::sealRefusal(). Shown to whoever would seal, and to the
+       team once they have finished signing, which is when the letter is
+       the only thing outstanding.
+
+       The sign form is withheld where it applies: offering a Director the
+       button, taking their certificate password and then refusing is a
+       worse way to say the letter is missing. */
+    $wouldSeal   = in_array($owedStage, \App\Models\Document::APPROVAL_STAGES, true);
+    $sealRefusal = $sealed ? null : $inspection->sealRefusal();
+    $showRefusal = $sealRefusal && ($wouldSeal || $report->teamHasSigned());
+    $pendingLetter = $sealRefusal ? $inspection->accompanyingLetter() : null;
   @endphp
 
   <section class="sign-panel {{ $sealed ? 'sealed' : '' }}">
@@ -223,7 +250,14 @@
             @endif
           @elseif($report->signature_stage === 'pending_signatures')
             Each officer who attended signs, then the Director of Inspection.
-            No letter can be transmitted until it is sealed.
+            @if($inspection->letterIsRequired())
+              The letter is drawn up once the officers have signed, and goes to the
+              Director with the report: the report is not sealed without it.
+            @else
+              The inspection was found compliant, so no letter accompanies it and the
+              report is sealed on its own.
+            @endif
+            No letter can be transmitted until the report is sealed.
           @else
             Submit it for signature when the findings are settled. Editing stops at that point.
           @endif
@@ -287,7 +321,26 @@
       </div>
     @endif
 
-    @if($canSign)
+    @if($showRefusal)
+      <div class="sp-verify" style="border-left:3px solid var(--warning)">
+        <strong>{{ $wouldSeal ? 'The report cannot be sealed yet' : 'The letter is still outstanding' }}</strong>
+        <span>{{ $sealRefusal }}</span>
+
+        @if($pendingLetter)
+          <span style="margin-top:6px;display:block">
+            <a href="{{ route('letter.show', $pendingLetter) }}">
+              Open the letter &middot; {{ Str::headline($pendingLetter->status) }}
+            </a>
+          </span>
+        @elseif($inspection->letterMayBeDraftedBy(auth()->user()))
+          <span style="margin-top:6px;display:block">
+            <a href="{{ route('letter.create', $inspection) }}">Draft the letter now</a>
+          </span>
+        @endif
+      </div>
+    @endif
+
+    @if($canSign && ! ($wouldSeal && $sealRefusal))
       @php $signingCert = auth()->user()->activeCertificate(); @endphp
 
       <form method="post" action="{{ route('report.sign', $report) }}" class="sign-form">

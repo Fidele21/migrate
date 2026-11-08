@@ -96,6 +96,18 @@
       @switch($letter->status)
         @case(\App\Models\Document::PENDING_DIRECTOR)
           Verify the findings and the wording, then send to the CoK office.
+          @if(! $inspection->hasSealedReport())
+            {{-- The report arrives here unsealed on purpose: the letter is
+                 drafted on the team's signatures so that the Director sees
+                 both together. Sealing the report is the Director's own
+                 act, and it is what lets this letter go further - see
+                 LetterWorkflowController::assertReportIsSealed(). --}}
+            <strong style="display:block;margin-top:6px">
+              The report is not sealed yet. Sign it on the
+              <a href="{{ route('inspection.show', $inspection) }}">inspection page</a>
+              first &mdash; the letter cannot be passed on until it is.
+            </strong>
+          @endif
           @break
         @case(\App\Models\Document::PENDING_SENIOR)
           Verify centrally before it reaches the Chief Inspector for signature.

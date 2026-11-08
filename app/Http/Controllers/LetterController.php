@@ -74,17 +74,21 @@ class LetterController extends Controller
      * Three rules, asked in one place because create() and store() were
      * asking two of them separately and could have drifted apart.
      *
-     * The inspection must be completed. A letter cites findings; a draft
-     * inspection has none that anybody has stood behind.
+     * The inspection must be completed, and not found compliant - a
+     * compliant finding requires nothing of the owner, so there is no
+     * letter to draft and its report seals alone.
+     *
+     * Its report must carry the signatures of the officers who conducted
+     * the visit. It used to have to be sealed, which put the Director's
+     * signature before the letter and so made every letter wait on it;
+     * the letter is now written on the team's own signatures and goes to
+     * the Director alongside the report, which cannot seal without it.
      *
      * The officers who conducted it may write it - which is the ordinary
-     * case - and so may the Director of Inspection for their district,
-     * once the report has been signed. The Director could not before: they
-     * hold the right to draft but were refused for not having been on the
-     * visit, so a letter nobody on the team got round to writing could not
-     * be written at all. The signed report is what makes it theirs to
-     * write: it is the moment the findings stop being one officer's
-     * account and become the City's.
+     * case - and so may the Director of Inspection for their district.
+     * The Director could not before: they hold the right to draft but
+     * were refused for not having been on the visit, so a letter nobody
+     * on the team got round to writing could not be written at all.
      *
      * And no second letter stands against the same inspection. What was
      * served was served, and a letter still being drafted or reviewed is
@@ -114,9 +118,15 @@ class LetterController extends Controller
         abort_unless($inspection->status === Inspection::COMPLETED, 422,
             'A letter can only be drafted from a completed inspection.');
 
-        abort_unless($inspection->reportIsSigned(), 422,
-            'A letter states findings and the signed report is what evidences '
-            . 'them, so the report for this inspection has to be signed first.');
+        abort_if(! $inspection->letterIsRequired(), 422,
+            'This inspection was found compliant, so there is nothing to require of '
+            . 'the owner and no letter to write. Its report is sealed on its own.');
+
+        abort_unless($inspection->reportSignedByTeam(), 422,
+            'A letter states findings and the report is what evidences them, so every '
+            . 'officer who conducted this inspection has to sign the report first. The '
+            . "Director's signature is not needed to start the letter - the letter goes "
+            . 'up with the report, and the report cannot be sealed without it.');
 
         if ($served = $inspection->servedLetter()) {
             abort(422, 'A ' . LetterTemplates::typeName((string) $served->letter_type)

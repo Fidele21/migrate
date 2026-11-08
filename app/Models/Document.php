@@ -426,6 +426,98 @@ class Document extends Model
     }
 
     /**
+     * The accounts of officers on the visit who have not yet signed.
+     *
+     * Resolved through the team's account link, which is why that link
+     * matters: an unlinked row names somebody the platform cannot
+     * address, so it can neither count them as outstanding nor ask them
+     * to sign.
+     *
+     * Held here rather than on the controller that asks it, because
+     * three things now ask the same question: the signing screen, the
+     * notifier that chases whoever is outstanding, and teamHasSigned()
+     * below - which decides whether a letter may be drafted yet.
+     *
+     * @return \Illuminate\Support\Collection<int, int>
+     */
+    public function outstandingSignerIds($excluding = null): \Illuminate\Support\Collection
+    {
+        $inspection = $this->inspection;
+
+        if (! $inspection) {
+            return collect();
+        }
+
+        $signed = $this->signatures()->pluck('signer_id');
+
+        if ($excluding) {
+            $signed = $signed->push($excluding->id);
+        }
+
+        $linked = $inspection->team()->whereNotNull('user_id')->pluck('user_id');
+
+        $ids = $linked->reject(fn ($id) => $signed->contains($id))->values();
+
+        /* The recorder counts only where there is no team to read - a
+           draft saved before anybody was named, or a record made before
+           the team became a list of accounts. Pushing them in regardless
+           would hold a report open for an officer deliberately left off
+           the team, because recording an inspection is not conducting
+           one. */
+        if ($linked->isEmpty()
+            && $inspection->inspector_id
+            && ! $signed->contains($inspection->inspector_id)) {
+            $ids->push($inspection->inspector_id);
+        }
+
+        return $ids->unique()->values();
+    }
+
+    /**
+     * Has every officer who conducted the inspection signed?
+     *
+     * What the letter is now drafted on - see
+     * Inspection::reportSignedByTeam(). The Director's approval is not
+     * part of it.
+     *
+     * At least one signature has to exist for this to be true. An
+     * inspection with no team linked to any account and no recorder has
+     * nobody outstanding, which is not the same as everybody having
+     * signed, and a letter must not be openable on a report nobody has
+     * put their name to.
+     *
+     * With one exception, which is why this is not simply "nobody is
+     * outstanding": where the only officer left to sign is the Director
+     * who was on the visit, their single signature serves both roles and
+     * seals the report (STAGE_BOTH). They cannot be asked to hold it back
+     * until the letter arrives while the letter waits on them having
+     * signed - a Director inspecting alone would deadlock, with neither
+     * document able to move. The letter opens for them before their
+     * signature, which is the whole point of it: they write it, and then
+     * seal the report with it in front of them.
+     */
+    public function teamHasSigned(): bool
+    {
+        if ($this->type !== 'report') {
+            return false;
+        }
+
+        /* A sealed report cannot have sealed without them. */
+        if ($this->sealed_at) {
+            return true;
+        }
+
+        $outstanding = $this->outstandingSignerIds();
+
+        if ($outstanding->isEmpty()) {
+            return $this->signatures()->exists();
+        }
+
+        return User::whereIn('id', $outstanding)->get()
+            ->every(fn (User $u) => $this->signatureOwedBy($u) === self::STAGE_BOTH);
+    }
+
+    /**
      * The documents waiting on this person to act.
      *
      * One definition, because two screens ask it: My Box, which lists

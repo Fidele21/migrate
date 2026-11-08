@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\Document;
 use App\Models\DocumentTransition;
 use App\Models\Inspection;
+use App\Models\User;
 use App\Services\LetterFile;
 use App\Services\LetterTemplates;
 use App\Services\LetterText;
+use App\Services\SignatureNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -23,6 +25,12 @@ use Illuminate\Validation\ValidationException;
  * Every movement is written to document_transitions, which is insert
  * only. The letter always carries its inspection report, so a reviewer
  * sees the findings the letter rests on rather than the letter alone.
+ *
+ * The Director sees both unsigned. A letter is drafted once the officers
+ * who conducted the inspection have signed their report, not once the
+ * Director has sealed it, so the two reach that desk together: the
+ * Director seals the report and verifies the letter raised on it. The
+ * seal is what lets the letter go further - see assertReportIsSealed().
  */
 class LetterWorkflowController extends Controller
 {
@@ -45,28 +53,58 @@ class LetterWorkflowController extends Controller
         ]);
     }
 
-    /** Send a draft to the district Director. */
+    /** Send a draft to the district Director, with its report. */
     public function submit(Request $request, Document $letter)
     {
         $this->authorise($letter, Document::PENDING_DIRECTOR);
         $this->assertHasWording($letter);
 
-        $this->move($letter, Document::PENDING_DIRECTOR, $request->input('comment'));
+        $report = $this->reportFor($letter);
 
         /* A letter states findings; the report evidences them. Sending
-           one without the other asks the recipient to accept an assertion
-           without its basis. */
-        $report = Document::where('inspection_id', $letter->inspection_id)
-            ->where('type', 'report')
-            ->latest('id')->first();
+           one without the other asks the recipient to accept an
+           assertion without its basis.
 
-        abort_unless($report && $report->isSealed(), 422,
-            'The inspection report must be signed by the team and the Director before this letter can be transmitted.');
+           What is asked for is the team's signatures, not the seal. The
+           seal used to be required here, which is no longer possible:
+           the report cannot seal until this letter has reached the
+           Director (Inspection::sealRefusal()), so requiring the seal
+           before the letter could be sent would leave each waiting on
+           the other and neither able to move. The seal is asked for one
+           step later instead - when the letter leaves the Director's
+           desk, see advance() - which keeps the rule that nothing is
+           transmitted on an unsealed report.
 
-        abort_unless($report->sealIntact(), 422,
-            'The report has changed since it was signed. It must be re-signed before transmission.');
+           Asked before the move, not after. It used to be checked after
+           the letter had already been moved and the transition written,
+           so a refusal left the letter sitting at the Director with a
+           422 on the screen. */
+        if ($letter->type === 'letter' && $letter->inspection_id) {
+            abort_unless($report, 422,
+                'This letter has no inspection report behind it. A letter states findings '
+                . 'and the report is what evidences them, so one has to be drawn up and '
+                . 'signed before the letter is sent on.');
+
+            abort_unless($report->teamHasSigned(), 422,
+                'Every officer who conducted this inspection must sign the report before '
+                . 'the letter is sent on. The two travel together: the Director seals the '
+                . 'report and verifies the letter it carries.');
+        }
+
+        $this->move($letter, Document::PENDING_DIRECTOR, $request->input('comment'));
+
+        /* The Director was not told when the team finished signing,
+           because they could not seal without this letter. They are told
+           now that both are on their desk. */
+        if ($report && ! $report->isSealed()) {
+            app(SignatureNotifier::class)->afterSigning(
+                $report, auth()->user(), collect(), $this->approvers($report)
+            );
+        }
+
         return redirect()->route('letter.show', $letter)
-            ->with('status', 'Letter submitted to the Director of Inspection for verification.');
+            ->with('status', 'Letter submitted to the Director of Inspection for verification, '
+                . 'with the report it rests on.');
     }
 
     /** Verify and pass to the next stage. */
@@ -81,6 +119,15 @@ class LetterWorkflowController extends Controller
         }
 
         $this->authorise($letter, $next);
+
+        /* Leaving the Director's desk. This is where the seal is now
+           asked for: the Director has the report and the letter in front
+           of them, and passing the letter on without having sealed the
+           report would send it up the chain resting on findings the City
+           has not adopted. */
+        if ($next === Document::PENDING_SENIOR) {
+            $this->assertReportIsSealed($letter);
+        }
 
         // The Chief Inspector's approval is a signature, not merely a move.
         if ($next === Document::APPROVED) {
@@ -109,6 +156,7 @@ class LetterWorkflowController extends Controller
     {
         $this->authorise($letter, Document::APPROVED);
         $this->assertHasWording($letter);
+        $this->assertReportIsSealed($letter);
 
         DB::transaction(function () use ($letter, $request) {
             $this->move($letter, Document::APPROVED, $request->input('comment'), false);
@@ -198,6 +246,60 @@ class LetterWorkflowController extends Controller
             'This letter has no wording yet - nothing has been written and saved, and there is no '
             . 'approved form to fill for this inspection type. Write the letter, or import a Word '
             . 'file, before sending it on.');
+    }
+
+    /**
+     * The report this letter rests on, if it rests on one.
+     *
+     * An appeal response carries the inspection of the fine it answers
+     * but is not raised from its findings, so it is not held to them;
+     * only an enforcement letter is.
+     */
+    private function reportFor(Document $letter): ?Document
+    {
+        if ($letter->type !== 'letter' || ! $letter->inspection_id) {
+            return null;
+        }
+
+        return Document::where('inspection_id', $letter->inspection_id)
+            ->where('type', 'report')
+            ->latest('id')
+            ->first();
+    }
+
+    /**
+     * Nothing is transmitted on a report the City has not closed.
+     *
+     * Asked where the letter leaves the Director and again at approval,
+     * which are the two points past which it is no longer in the hands
+     * of anybody who can seal the report.
+     */
+    private function assertReportIsSealed(Document $letter): void
+    {
+        $report = $this->reportFor($letter);
+
+        if (! $report) {
+            return;
+        }
+
+        abort_unless($report->isSealed(), 422,
+            'The inspection report has not been sealed. The Director signs the report and '
+            . 'verifies this letter together - seal the report on the inspection page, then '
+            . 'send the letter on.');
+
+        abort_unless($report->sealIntact(), 422,
+            'The report has changed since it was signed. It must be re-signed before this '
+            . 'letter goes any further.');
+    }
+
+    /** Those who may seal this report once the officers have signed. */
+    private function approvers(Document $report): \Illuminate\Support\Collection
+    {
+        return User::where('is_active', true)
+            ->get()
+            ->filter(fn (User $u) => $u->can('report.approve')
+                                     && $u->coversDistrict($report->district_id))
+            ->values();
     }
 
     /** The stage this letter would move to next. */

@@ -32,12 +32,29 @@ class Inspection extends Model
      * off the score - asked for after their own recommendations, on
      * the same form.
      *
-     * Five, not the four ComplianceBand reaches by percentage: a
+     * More than the four ComplianceBand reaches by percentage: a
      * score-based "Improvement notice and fine" was always one band,
      * because a mark alone cannot say whether a fine follows an
      * improvement notice or not. The team now says which.
+     *
+     * One of them is recorded on every completed inspection - the
+     * decision is what settles whether a letter is owed at all, so an
+     * inspection cannot be completed without one. See
+     * InspectionController::validated() and letterIsRequired().
      */
     public const DECISION_COMPLIANT          = 'compliant';
+
+    /**
+     * Not compliant, with nothing further named.
+     *
+     * The team found the requirements unmet and says so, without the
+     * finding itself carrying a particular sanction - either because
+     * what follows is stated in the letter, or because one of the codes
+     * below is chosen alongside it. Every code except Compliant may be
+     * combined with it: "incompliant and a fine" is one decision stated
+     * in two parts, which is how the unit writes it.
+     */
+    public const DECISION_INCOMPLIANT        = 'incompliant';
     public const DECISION_IMPROVEMENT_LETTER = 'improvement';
     public const DECISION_FINE               = 'fine';
     public const DECISION_REMOVAL            = 'removal';
@@ -49,6 +66,11 @@ class Inspection extends Model
         self::DECISION_COMPLIANT => [
             'label' => 'Compliant', 'short' => 'Compliant', 'colour' => '#4CAF50', 'tone' => 'good',
             'note'  => 'Decided by the inspection team: no action required.',
+        ],
+        self::DECISION_INCOMPLIANT => [
+            'label' => 'Incompliant', 'short' => 'Incompliant', 'colour' => '#E57373', 'tone' => 'weak',
+            'note'  => 'Decided by the inspection team: the requirements are not met. '
+                     . 'What is required is stated in the letter the report travels with.',
         ],
         self::DECISION_IMPROVEMENT_LETTER => [
             'label' => 'Improvement letter', 'short' => 'Improvement', 'colour' => '#64B5F6', 'tone' => 'fair',
@@ -83,6 +105,11 @@ class Inspection extends Model
      */
     public const DECISION_SEVERITY = [
         self::DECISION_COMPLIANT,
+        /* Least severe of the findings that are not compliant: it says
+           the requirements are unmet and no more, so where a specific
+           sanction is chosen alongside it that sanction is the headline
+           - "incompliant and removal" bands as a removal. */
+        self::DECISION_INCOMPLIANT,
         self::DECISION_IMPROVEMENT_LETTER,
         self::DECISION_FINE,
         self::DECISION_REMOVAL,
@@ -653,13 +680,30 @@ class Inspection extends Model
         return $this->documents()->where('type', 'report')->latest('id')->first();
     }
 
-    /** Has the Director closed this inspection's report? */
-    public function reportIsSigned(): bool
+    /* Whether the Director has closed the report is hasSealedReport(),
+       further down. There were two methods asking it - reportIsSigned()
+       as well - and the letter rule asked the one whose name read as
+       "the officers have signed", which is a different question and is
+       now reportSignedByTeam(). */
+
+    /**
+     * Have the officers who conducted the visit signed the report?
+     *
+     * The Director's approval is not asked for here, and that is the
+     * point. Drafting used to wait on the seal, which meant the letter
+     * could not be started until the Director had signed - so the
+     * Director signed the report, the letter was then written, and the
+     * Director saw the two documents days apart. The letter is now
+     * written on the team's own signatures, and reaches the Director
+     * with the report it belongs to.
+     *
+     * See Document::teamHasSigned() for what counts as the team having
+     * signed - a sealed report included, since it cannot have sealed
+     * without them.
+     */
+    public function reportSignedByTeam(): bool
     {
-        return $this->documents()
-            ->where('type', 'report')
-            ->whereNotNull('sealed_at')
-            ->exists();
+        return (bool) $this->report()?->teamHasSigned();
     }
 
     /**
@@ -696,6 +740,93 @@ class Inspection extends Model
     }
 
     /**
+     * Does this inspection owe a letter at all?
+     *
+     * A compliant finding closes the matter by itself: there is nothing
+     * to require of the owner, so no letter is drafted and the report
+     * seals on its own. Every other finding is an instruction to
+     * somebody, and the instruction travels on paper.
+     *
+     * Asked through isCompliant() rather than reading the decision here,
+     * so this cannot disagree with what the rest of the platform calls
+     * compliant - Compliant standing alone where the team recorded a
+     * decision, and the score where an older inspection has none.
+     */
+    public function letterIsRequired(): bool
+    {
+        return ! $this->isCompliant();
+    }
+
+    /**
+     * The letter this report travels to the Director with.
+     *
+     * A discarded letter is gone (soft-deleted, see
+     * LetterController::destroy()) and a cancelled one has been
+     * withdrawn, so neither accompanies anything.
+     */
+    public function accompanyingLetter(): ?Document
+    {
+        return $this->documents()
+            ->where('type', 'letter')
+            ->where('status', '!=', Document::CANCELLED)
+            ->latest('id')
+            ->first();
+    }
+
+    /** Has the letter left the inspector's hands and reached the Director? */
+    public function letterHasReachedDirector(): bool
+    {
+        $letter = $this->accompanyingLetter();
+
+        return $letter !== null
+            && ! in_array($letter->status, [Document::DRAFT, Document::RETURNED], true);
+    }
+
+    /**
+     * Why this report cannot be sealed yet - null where it can be.
+     *
+     * The rule is that no report is sealed without the letter that
+     * answers it. The Director's signature is the City adopting the
+     * findings, and adopting findings that require something of an owner
+     * while the requirement itself is still being typed is how a case
+     * sits for a week with nothing served on anybody. The two now arrive
+     * together: the Director reads the report and the letter it carries,
+     * seals the one and verifies the other.
+     *
+     * A compliant finding is the exception, and the only one: there is
+     * no letter to wait for, so the report seals alone.
+     *
+     * Asked here rather than in the controller because the signing
+     * screen has to say the same thing before offering the button - the
+     * Director should be told what is outstanding, not refused after
+     * typing their certificate password.
+     */
+    public function sealRefusal(): ?string
+    {
+        if (! $this->letterIsRequired()) {
+            return null;
+        }
+
+        $letter = $this->accompanyingLetter();
+
+        if (! $letter) {
+            return 'This inspection was not found compliant, so a letter has to accompany '
+                 . 'its report. The officers who conducted it draft the letter from the '
+                 . 'inspection and submit it; the report is sealed with the letter in front '
+                 . 'of you, not before it exists.';
+        }
+
+        if (in_array($letter->status, [Document::DRAFT, Document::RETURNED], true)) {
+            return 'The letter for this inspection is still with the inspector ('
+                 . ($letter->status === Document::RETURNED ? 'returned for revision' : 'draft')
+                 . '). It has to be submitted before the report can be sealed, so that the '
+                 . 'report and the letter answering it are approved together.';
+        }
+
+        return null;
+    }
+
+    /**
      * May this officer raise a letter from this inspection?
      *
      * One definition, because there were two: the inspection page showed
@@ -707,10 +838,19 @@ class Inspection extends Model
      *
      * The rule is the stricter of the two, with one addition:
      *
-     *   the inspection is completed, and its report has been signed. A
-     *   letter states findings and the sealed report is what evidences
-     *   them; until the Director has closed it they are one officer's
-     *   account rather than the City's
+     *   the inspection was not found compliant. A compliant finding
+     *   requires nothing of the owner, so there is no letter to write -
+     *   see letterIsRequired()
+     *
+     *   the inspection is completed, and every officer who conducted it
+     *   has signed its report. Not sealed: the Director's signature is
+     *   no longer what opens this. Waiting for it meant the letter was
+     *   written after the report had already been approved, and the
+     *   Director was asked to adopt findings before seeing what would be
+     *   required of the owner on the strength of them. The team's own
+     *   signatures are enough to write from - they are the officers who
+     *   were there - and the letter then goes up with the report, which
+     *   cannot seal without it (see sealRefusal())
      *
      *   the officer was on the visit - or is the Director of Inspection
      *   for that district, which is new. The Director held the right to
@@ -729,7 +869,11 @@ class Inspection extends Model
             return false;
         }
 
-        if ($this->status !== self::COMPLETED || ! $this->reportIsSigned()) {
+        if (! $this->letterIsRequired()) {
+            return false;
+        }
+
+        if ($this->status !== self::COMPLETED || ! $this->reportSignedByTeam()) {
             return false;
         }
 

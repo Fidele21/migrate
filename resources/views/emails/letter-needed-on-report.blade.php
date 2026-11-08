@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Report sealed — a letter is needed</title>
+  <title>Report signed — its letter is needed</title>
 </head>
 <body style="margin:0;padding:0;background:#f4f5f7;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;padding:24px 12px;">
@@ -26,9 +26,11 @@
               </p>
 
               <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#41485a;">
-                The inspection report below has been sealed. The premises was found
-                not compliant, so an enforcement letter is still needed before this
-                case is complete — no letter has been drafted for it yet.
+                Every officer who conducted the inspection below has now signed its
+                report. The premises was found not compliant, so the report travels to
+                the Director of Inspection with the letter stating what the owner must
+                do — and the Director cannot seal it until that letter has been
+                submitted. None has been drafted for it yet.
               </p>
 
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
@@ -75,7 +77,8 @@
 
               <p style="margin:0;font-size:13px;line-height:1.6;color:#6b7280;">
                 If someone else on the team has already started this letter, open it from
-                the inspection instead of beginning a second one.
+                the inspection instead of beginning a second one. Only one letter stands
+                against an inspection at a time.
               </p>
             </td>
           </tr>

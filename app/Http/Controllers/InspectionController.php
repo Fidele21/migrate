@@ -949,11 +949,20 @@ class InspectionController extends Controller
 
             'observations'    => ['nullable', 'string'],
             'recommendations' => ['nullable', 'string'],
-            'decision'   => ['nullable', 'bail', 'array', function ($attribute, $value, $fail) {
-                if (in_array(\App\Models\Inspection::DECISION_COMPLIANT, $value, true) && count($value) > 1) {
-                    $fail('Compliant cannot be combined with any other decision.');
-                }
-            }],
+            /* Required to complete, optional to save a draft. The
+               decision is what settles whether this inspection owes a
+               letter at all - a compliant finding needs none and seals
+               its report alone, everything else cannot seal without one
+               (Inspection::sealRefusal()) - so a completed inspection
+               that does not state it leaves the whole question open. A
+               draft is still a draft: an officer part-way through the
+               form has not decided yet. */
+            'decision'   => ['bail', 'array', 'required_if:action,complete',
+                function ($attribute, $value, $fail) {
+                    if (in_array(\App\Models\Inspection::DECISION_COMPLIANT, $value, true) && count($value) > 1) {
+                        $fail('Compliant cannot be combined with any other decision.');
+                    }
+                }],
             'decision.*' => ['in:' . implode(',', array_keys(\App\Models\Inspection::DECISIONS))],
             'permit_number'     => ['nullable', 'string', 'max:60'],
             'permit_expiry'     => ['nullable', 'date'],
@@ -1036,7 +1045,9 @@ class InspectionController extends Controller
         ], [
             'upis.*.regex'   => 'Each parcel identifier must look like 1/02/05/03/4745.',
             'photos.max'     => 'A maximum of three photographs may be attached.',
-            
+            'decision.required_if' => 'Record what the team decided before completing the '
+                . 'inspection. It settles whether a letter is owed: Compliant closes the '
+                . 'matter, anything else is answered by a letter that travels with the report.',
         ]);
     }
 

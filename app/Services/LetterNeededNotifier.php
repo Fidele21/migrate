@@ -2,25 +2,28 @@
 
 namespace App\Services;
 
-use App\Mail\ReportSealedLetterNeeded;
+use App\Mail\LetterNeededOnReport;
 use App\Models\Document;
 use App\Models\User;
-use App\Support\ComplianceBand;
 use Illuminate\Support\Facades\Mail;
 
 /**
- * Tells an inspection's officers a sealed report is waiting on its
- * letter.
+ * Tells an inspection's officers their report is waiting on its letter.
  *
- * A report finding a premises compliant closes the matter by itself -
- * see ComplianceBand::isCompliant() - so this never sends for one.
- * For a report that finds otherwise, nothing told the inspector that
- * drafting the letter was now theirs to do; it sat on the inspection
- * until somebody happened to open it. Sent once, right after the
- * report seals, and never again once a letter exists for the same
- * inspection - whoever gets to it first is enough.
+ * Sent the moment the last officer who conducted the visit signs the
+ * report, which is the moment the letter becomes theirs to write - see
+ * Inspection::letterMayBeDraftedBy(). It used to be sent after the
+ * Director sealed, because that is when drafting used to open; the
+ * report now cannot seal until the letter has reached the Director, so
+ * a notice sent then would arrive after the thing it asks for was
+ * already done.
+ *
+ * An inspection found compliant requires nothing of the owner and so
+ * needs no letter - see Inspection::letterIsRequired() - and this never
+ * sends for one. Sent once, and never again once a letter exists for
+ * the same inspection: whoever gets to it first is enough.
  */
-class ReportSealedNotifier
+class LetterNeededNotifier
 {
     /** @return int  how many officers were told */
     public function notify(Document $report): int
@@ -31,7 +34,7 @@ class ReportSealedNotifier
             return 0;
         }
 
-        if (ComplianceBand::isCompliant((float) $inspection->compliance)) {
+        if (! $inspection->letterIsRequired()) {
             return 0;
         }
 
@@ -54,7 +57,7 @@ class ReportSealedNotifier
             }
 
             try {
-                Mail::to($officer->email)->send(new ReportSealedLetterNeeded(
+                Mail::to($officer->email)->send(new LetterNeededOnReport(
                     recipient:  $officer,
                     report:     $report,
                     premises:   $premises,

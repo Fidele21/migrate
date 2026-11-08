@@ -380,7 +380,7 @@
           <textarea class="fi" name="recommendations" rows="5" placeholder="Required corrective action and timeframe">{{ old('recommendations', optional($inspection)->recommendations) }}</textarea>
         </div>
         <div>
-          <label class="fl">Decision</label>
+          <label class="fl">Decision <span class="req">*</span></label>
           @php $chosenDecisions = old('decision', optional($inspection)->decision ?? []); @endphp
           <div class="decision-set">
             @foreach (\App\Models\Inspection::DECISIONS as $code => $d)
@@ -394,8 +394,12 @@
           </div>
           <div class="hint">
             What the team decided, having seen the whole visit and the recommendations above -
-            not the checklist score. Left blank, the score decides instead, as it always has.
-            More than one may be chosen together &mdash; Compliant excepted, which stands alone.
+            not the checklist score. Required to complete the inspection: it settles whether a
+            letter is owed. <b>Compliant</b> closes the matter &mdash; no letter is drafted and
+            the report is sealed on its own &mdash; so it stands alone and cannot be combined.
+            Anything else is answered by a letter that travels to the Director with the report,
+            and more than one may be chosen together: <b>Incompliant</b> and a fine, or
+            Incompliant and a removal order, is one decision stated in two parts.
           </div>
         </div>
       </div>

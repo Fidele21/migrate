@@ -253,6 +253,9 @@ class FaultRecordingTest extends TestCase
                 /* array_merge, not +: the union operator keeps the left
                    operand's value, so 'action' would stay 'draft'. */
                 'action'  => 'complete',
+                /* Completing an inspection states what the team decided:
+                   nothing was found wanting here. */
+                'decision' => [Inspection::DECISION_COMPLIANT],
                 'answers' => [$item => ['status' => 'yes']],
             ]))
             ->assertSessionHasNoErrors();
@@ -356,6 +359,7 @@ class FaultRecordingTest extends TestCase
         $this->actingAs($officer)
             ->post(route('inspection.store', 'petrol'), array_merge($this->payload($officer), [
                 'action'  => 'complete',
+                'decision' => [Inspection::DECISION_INCOMPLIANT, Inspection::DECISION_FINE],
                 'answers' => [$item => ['status' => 'yes']],
                 'faults'  => [$fault->id => ['selected' => '1']],
             ]))

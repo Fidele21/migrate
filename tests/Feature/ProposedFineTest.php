@@ -118,6 +118,7 @@ class ProposedFineTest extends TestCase
 
         $inspection = $this->complete($director, [$this->fault(1)]);
         $report     = $this->report($inspection);
+        $this->letterAtDirector($inspection, $director);
 
         $this->actingAs($director)
             ->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
@@ -423,6 +424,11 @@ class ProposedFineTest extends TestCase
             'upis'              => ['1/02/13/02/762'],
             'team'              => [['user_id' => $officer->id]],
             'building_category' => $category,
+            /* Required to complete an inspection: it settles whether a
+               letter is owed. These inspections carry faults, so the
+               team's decision is that the premises is incompliant and a
+               fine follows. */
+            'decision'          => [Inspection::DECISION_INCOMPLIANT, Inspection::DECISION_FINE],
             'answers'           => [$item => ['status' => 'yes']],
             'faults'            => collect($faults)
                 ->mapWithKeys(fn ($f) => [$f->id => ['selected' => '1']])->all(),
@@ -468,10 +474,37 @@ class ProposedFineTest extends TestCase
         ])->fresh();
     }
 
+    /**
+     * The letter the report has to travel with, on the Director's desk.
+     *
+     * A report that owes a letter is not sealed without it - see
+     * Inspection::sealRefusal(). How the letter is written and verified
+     * is LetterAccompaniesReportTest's subject; here it only has to be
+     * there alongside the report.
+     */
+    private function letterAtDirector(Inspection $inspection, User $drafter): void
+    {
+        if (! $inspection->letterIsRequired()) {
+            return;
+        }
+
+        Document::create([
+            'type'          => 'letter',
+            'letter_type'   => 'enforcement',
+            'inspection_id' => $inspection->id,
+            'district_id'   => $inspection->district_id,
+            'title'         => 'Enforcement letter',
+            'status'        => Document::PENDING_DIRECTOR,
+            'created_by'    => $drafter->id,
+        ]);
+    }
+
     /** The officer signs, then the Director approves and the report seals. */
     private function seal(Inspection $inspection, User $officer, User $director): Document
     {
         $report = $this->report($inspection);
+
+        $this->letterAtDirector($inspection, $officer);
 
         $this->actingAs($officer)
             ->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])

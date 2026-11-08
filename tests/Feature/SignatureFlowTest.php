@@ -98,8 +98,15 @@ class SignatureFlowTest extends TestCase
      *
      * $linked says whether the team rows carry the account link, so the tests
      * can show what the unlinked state actually cost.
+     *
+     * $needsLetter says whether the finding owes an enforcement letter. A
+     * report that owes one cannot be sealed until the letter has reached the
+     * Director - see Inspection::sealRefusal(), covered in
+     * LetterAccompaniesReportTest. The tests here are about the order of
+     * signatures, so those that run to the seal record a compliant decision
+     * and keep the letter out of it.
      */
-    private function inspection(array $team, bool $linked = true): Inspection
+    private function inspection(array $team, bool $linked = true, bool $needsLetter = true): Inspection
     {
         $entity = Entity::create([
             'type_code' => 'BUILDING',
@@ -118,7 +125,8 @@ class SignatureFlowTest extends TestCase
             'inspector_name'  => $lead->name,
             'district_id'     => $lead->district_id,
             'status'          => 'completed',
-            'compliance'      => 67,
+            'compliance'      => $needsLetter ? 67 : 99,
+            'decision'        => $needsLetter ? null : [Inspection::DECISION_COMPLIANT],
         ]);
 
         foreach ($team as $i => $member) {
@@ -238,7 +246,17 @@ class SignatureFlowTest extends TestCase
             $this->enrol($u);
         }
 
-        $report = $this->report($this->inspection([$one, $two]));
+        $inspection = $this->inspection([$one, $two]);
+        $report     = $this->report($inspection);
+
+        /* The finding is not compliant, so the letter answering it has to
+           be on the Director's desk before the report can seal. */
+        Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement',
+            'inspection_id' => $inspection->id, 'status' => Document::PENDING_DIRECTOR,
+            'district_id' => $inspection->district_id, 'title' => 'Enforcement letter',
+            'created_by' => $one->id,
+        ]);
 
         $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
             ->assertSessionHasNoErrors()->assertRedirect();
@@ -605,7 +623,13 @@ class SignatureFlowTest extends TestCase
             ->assertForbidden();
     }
 
-    /** The Director still does, and is still told when it is ready. */
+    /**
+     * The Director still does, and is still told when it is ready.
+     *
+     * Compliant, so no letter is owed and the report is ready the moment
+     * the officers have signed. Where one is owed the Director is told
+     * when it reaches them instead - see LetterAccompaniesReportTest.
+     */
     public function test_the_director_alone_is_asked_and_may_approve(): void
     {
         $one      = $this->officer('UWIKUNDA Idesbald');
@@ -613,7 +637,7 @@ class SignatureFlowTest extends TestCase
         $this->enrol($one);
         $this->enrol($director);
 
-        $report = $this->report($this->inspection([$one]));
+        $report = $this->report($this->inspection([$one], needsLetter: false));
 
         $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1']);
 
@@ -676,7 +700,7 @@ class SignatureFlowTest extends TestCase
         $this->enrol($one);
         $this->enrol($two);
 
-        $report = $this->report($this->inspection([$one, $two]));
+        $report = $this->report($this->inspection([$one, $two], needsLetter: false));
 
         $this->actingAs($one)->post(route('report.sign', $report), ['password' => 'Cert-Pass-1']);
 

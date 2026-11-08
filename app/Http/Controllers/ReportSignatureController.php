@@ -7,9 +7,9 @@ use App\Models\DocumentSignature;
 use App\Models\DocumentTransition;
 use App\Models\User;
 use App\Services\CertificateSigner;
+use App\Services\LetterNeededNotifier;
 use App\Services\ProposedFine;
 use App\Services\ReportRenderer;
-use App\Services\ReportSealedNotifier;
 use App\Services\ReportSealer;
 use App\Services\SignatureNotifier;
 use Illuminate\Http\Request;
@@ -30,6 +30,13 @@ use Illuminate\Validation\ValidationException;
  * stored, editing stops, and the only remaining actions are download and
  * transmission. The document transmitted is therefore demonstrably the
  * document that was signed.
+ *
+ * And it is given on two documents at once. Where the inspection was not
+ * found compliant, the letter that states what the owner must do has to
+ * have reached the Director before the report can seal - so the findings
+ * and the requirement raised on them are adopted together, rather than
+ * the letter being written days later against a report already closed.
+ * See Inspection::sealRefusal().
  */
 class ReportSignatureController extends Controller
 {
@@ -87,6 +94,17 @@ class ReportSignatureController extends Controller
 
         if (! $stage) {
             abort($this->refusalStatus($report, $user), $this->refusal($report, $user));
+        }
+
+        /* No report is sealed without the letter that answers it. Asked
+           before the password is, so a Director is told what is
+           outstanding rather than refused after opening their
+           certificate - and asked of the inspection, which the signing
+           screen asks too, so the button and the rule agree. A compliant
+           finding owes no letter and passes straight through; see
+           Inspection::sealRefusal(). */
+        if ($this->seals($stage) && ($refusal = $report->inspection?->sealRefusal())) {
+            abort(422, $refusal);
         }
 
         abort_unless($user->signature_path, 422,
@@ -183,27 +201,42 @@ class ReportSignatureController extends Controller
         /* Told after the transaction, never inside it: a mail server that is
            slow or down must not roll back a signature that was properly
            given. */
-        $told = 0;
-
-        if (! $this->seals($stage)) {
-            $report->refresh();
-
-            $told = app(SignatureNotifier::class)->afterSigning(
-                $report, $user, $this->outstandingAccounts($report), $this->approvers($report)
-            );
-        } else {
-            /* A compliant finding needs no letter at all, and this sends
-               only for the other kind - see ReportSealedNotifier. */
-            app(ReportSealedNotifier::class)->notify($report->fresh());
+        if ($this->seals($stage)) {
+            return back()->with('status',
+                'Report signed and sealed. It can be downloaded and transmitted, but not altered.');
         }
 
-        return back()->with('status', $this->seals($stage)
-            ? 'Report signed and sealed. It can be downloaded and transmitted, but not altered.'
-            : 'Your signature has been recorded.'
-              . ($told > 0
-                  ? ' ' . $told . ' ' . \Illuminate\Support\Str::plural('officer', $told)
-                    . ' ' . ($told === 1 ? 'has' : 'have') . ' been asked to sign.'
-                  : ''));
+        $report->refresh();
+
+        $outstanding = $this->outstandingAccounts($report);
+        $inspection  = $report->inspection;
+
+        /* The team has finished and a letter is still owed. The Director
+           is not told yet, because they cannot seal until the letter
+           reaches them - and a message somebody cannot act on teaches
+           them to ignore the next one. The officers who were there are
+           told instead: writing the letter is now theirs to do. */
+        $askedLetter = $outstanding->isEmpty()
+            && $inspection
+            && $inspection->letterIsRequired()
+            && ! $inspection->letterHasReachedDirector();
+
+        $told = $askedLetter
+            ? app(LetterNeededNotifier::class)->notify($report)
+            : app(SignatureNotifier::class)->afterSigning(
+                $report, $user, $outstanding, $this->approvers($report)
+            );
+
+        return back()->with('status', 'Your signature has been recorded.'
+            . ($askedLetter
+                ? ' Every officer has now signed, so the letter this report must travel with'
+                  . ' can be drafted.'
+                : '')
+            . ($told > 0
+                ? ' ' . $told . ' ' . \Illuminate\Support\Str::plural('officer', $told)
+                  . ' ' . ($told === 1 ? 'has' : 'have') . ' been '
+                  . ($askedLetter ? 'told.' : 'asked to sign.')
+                : ''));
     }
 
     /**
@@ -347,42 +380,20 @@ class ReportSignatureController extends Controller
     /**
      * The accounts of officers on the visit who have not yet signed.
      *
-     * Resolved through the team's account link, which is why that link
-     * matters: an unlinked row names somebody the platform cannot address,
-     * so it can neither count them as outstanding nor ask them to sign.
+     * Who they are is the document's own question - see
+     * Document::outstandingSignerIds(), which the letter rule asks too.
+     * Kept here only as the accounts themselves, in a fixed order,
+     * because that is what this screen and the notifier want.
      *
      * @return \Illuminate\Support\Collection<int, User>
      */
     private function outstandingAccounts(Document $report, ?User $excluding = null): \Illuminate\Support\Collection
     {
-        $inspection = $report->inspection;
+        $ids = $report->outstandingSignerIds($excluding);
 
-        if (! $inspection) {
-            return collect();
-        }
-
-        $signed = $report->signatures()->pluck('signer_id');
-
-        if ($excluding) {
-            $signed = $signed->push($excluding->id);
-        }
-
-        $linked = $inspection->team()->whereNotNull('user_id')->pluck('user_id');
-
-        $ids = $linked->reject(fn ($id) => $signed->contains($id))->values();
-
-        /* The recorder counts only where there is no team to read - a draft
-           saved before anybody was named, or a record made before the team
-           became a list of accounts. Pushing them in regardless would hold
-           a report open for an officer deliberately left off the team,
-           because recording an inspection is not conducting one. */
-        if ($linked->isEmpty()
-            && $inspection->inspector_id
-            && ! $signed->contains($inspection->inspector_id)) {
-            $ids->push($inspection->inspector_id);
-        }
-
-        return User::whereIn('id', $ids->unique())->orderBy('name')->get();
+        return $ids->isEmpty()
+            ? collect()
+            : User::whereIn('id', $ids)->orderBy('name')->get();
     }
 
     /** Those who may approve this report once the officers have signed. */

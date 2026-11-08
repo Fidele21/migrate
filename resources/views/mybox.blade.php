@@ -40,7 +40,9 @@
       </h3>
       <div class="sd-desc">
         Nothing further can happen on these cases until they are signed —
-        no letter can be transmitted without a sealed report.
+        no letter can be transmitted without a sealed report. A report that
+        is not compliant is sealed with its letter in front of you, so one
+        marked as waiting on its letter is not yours to seal yet.
       </div>
     </div>
   </div>
@@ -72,6 +74,13 @@
 
           @if($progress['awaiting'] > 0 && ! $mine)
             <span class="sd-note">{{ $progress['awaiting'] }} officer(s) still to sign</span>
+          @elseif(! $mine && $i->sealRefusal())
+            {{-- The officers have signed, so this is the Director's to
+                 seal - but not yet: a report that is not compliant is
+                 sealed only with the letter answering it, and that letter
+                 has not reached them. Said here rather than discovered on
+                 the signing screen. --}}
+            <span class="sd-note">Waiting on its letter</span>
           @else
             <span class="sd-note">
               Open since {{ $d->signatures_opened_at?->diffForHumans() }}
