@@ -464,7 +464,7 @@
                       {{ $c->label ?? '—' }}
                     </div>
                     <div class="why-track">
-                      <div class="why-fill" style="width:{{ round(100 * $failed / $worst) }}%;background:#E65100"></div>
+                      <div class="why-fill" style="width:{{ round(100 * $failed / $worst) }}%;background:#C2541C"></div>
                     </div>
                     <div class="why-val"><b>{{ $failed }}</b></div>
                   </div>
@@ -1401,26 +1401,57 @@
 (function () {
   if (!window.Chart) return;
 
-  /* The reference's own chart type: Avenir at 13px, a near-black
-     green-grey for the text, and its panel outline colour for the
-     gridlines. Set on this page's own copy of the shared palette so
-     no other screen's charts move with it. */
-  var C = Object.assign({}, window.CoK, { grid: '#d3d6d3' });
+  /* This page's own chart type and its own palette.
+     Inter at 13px, near-black for the text that labels an axis, and a
+     gridline light enough to recede behind the marks now that the
+     panel under them is white.
+
+     The app's shared palette is kept as the base and then overridden
+     here, rather than being edited globally: every other screen goes
+     on using the lighter blues and greens it was drawn with. What
+     these replace is a set that was mixed from three sources - Esri's
+     categorical ramp, Bootstrap's alert colours and Material's -
+     which put a 1.3:1 yellow and a 1.9:1 lime on a white panel and
+     left two of the six indistinguishable from each other.
+
+     The six below sit in one lightness band, hold their chroma, and
+     every adjacent pair separates for protanopia, deuteranopia and
+     tritanopia as well as for normal vision. */
+  var C = Object.assign({}, window.CoK, {
+    grid: '#e3e7e4',
+    primary: '#1F6FA8', primaryDark: '#17567F',
+    success: '#2E7D32', warning: '#C77F0A', danger: '#B0233C',
+    secondary: '#C9A227', tertiary: '#8A7B5F',
+    blue: '#1F6FA8', green: '#2E7D32', gold: '#C77F0A', red: '#B0233C', teal: '#00897B'
+  });
 
   Chart.defaults.font.family = getComputedStyle(document.body)
     .getPropertyValue('--f-head').trim() || 'Arial, sans-serif';
   Chart.defaults.font.size = 13;
-  Chart.defaults.color = '#343734';
-  Chart.defaults.plugins.tooltip.backgroundColor = '#343734';
+  Chart.defaults.color = '#141916';
+  Chart.defaults.plugins.tooltip.backgroundColor = '#141916';
   Chart.defaults.plugins.tooltip.titleFont = { family: Chart.defaults.font.family, weight: '700' };
   Chart.defaults.plugins.legend.labels.padding = 10;
 
-  /* Esri's own categorical ramp, in its own order - the reference
-     colours its one by-category chart from exactly this list. */
-  var CATS = ['#ed5151', '#149ece', '#a7c636', '#ffde3e', '#fc921f', '#9e559c'];
+  /* The categorical ramp: identity, in a fixed order, never cycled
+     into a seventh hue. Anchored on the City's green and stepping
+     round the wheel from it. */
+  var CATS = ['#2E7D32', '#1F6FA8', '#C2541C', '#7A4E9E', '#B0233C', '#00897B'];
+
+  /* A compliance band is a state, not an identity, so it keeps its own
+     four tones rather than taking four slots out of CATS above - the
+     same green meaning both "Gasabo" and "85% and above" on one screen
+     is how a colour stops carrying anything.
+
+     Ordered the way the scale is: two steps of green separated by
+     lightness, then amber, then the crimson. The band's own green and
+     amber are a pair that deuteranopia brings close, which is why no
+     band is ever drawn on this page without its name and its figure
+     printed beside it - see the key rows and the pills. */
+  var BANDS = { good: '#226B27', fair: '#4CA254', weak: '#C77F0A', poor: '#B0233C' };
 
   var bandColour = function (v) {
-    return v >= 85 ? C.success : v >= 70 ? '#8BC34A' : v >= 50 ? C.warning : C.danger;
+    return v >= 85 ? BANDS.good : v >= 70 ? BANDS.fair : v >= 50 ? BANDS.weak : BANDS.poor;
   };
 
   /* Every chart registers itself here under its canvas id, so the full
@@ -1495,7 +1526,7 @@
 
     var trendSets = [{
       label: 'Inspections', data: monthly.map(function (m) { return m.inspections; }),
-      backgroundColor: '#a9a9a9', maxBarThickness: 44, order: 2, yAxisID: 'y'
+      backgroundColor: '#9aa29d', maxBarThickness: 44, order: 2, yAxisID: 'y'
     }];
 
     if (showTrendMean) {
@@ -1617,10 +1648,10 @@
        legend panel use, and a short one for the pie's legend, which
        stands in a column narrow enough that "85% and above   33%"
        would take the width the pie itself needs. */
-    { key: 'good', label: '85% and above', short: '85%+',   min: 85, color: C.success },
-    { key: 'fair', label: '70 to 84%',     short: '70-84%', min: 70, color: '#8BC34A' },
-    { key: 'weak', label: '50 to 69%',     short: '50-69%', min: 50, color: C.warning },
-    { key: 'poor', label: 'Below 50%',     short: '<50%',   min: -1, color: C.danger }
+    { key: 'good', label: '85% and above', short: '85%+',   min: 85, color: BANDS.good },
+    { key: 'fair', label: '70 to 84%',     short: '70-84%', min: 70, color: BANDS.fair },
+    { key: 'weak', label: '50 to 69%',     short: '50-69%', min: 50, color: BANDS.weak },
+    { key: 'poor', label: 'Below 50%',     short: '<50%',   min: -1, color: BANDS.poor }
   ];
 
   /* The deliberation counts for the whole scope, straight from the
@@ -2142,12 +2173,12 @@
            one point is not an inspection. */
         hereRing = L.circle(e.latlng, {
           radius: e.accuracy || 0, weight: 1,
-          color: '#2980B9', fillColor: '#2980B9', fillOpacity: .12
+          color: C.primaryDark, fillColor: C.primaryDark, fillOpacity: .12
         }).addTo(map);
 
         hereMark = L.circleMarker(e.latlng, {
           radius: 6, weight: 2, color: '#fff',
-          fillColor: '#2980B9', fillOpacity: 1
+          fillColor: C.primaryDark, fillOpacity: 1
         }).addTo(map).bindPopup('You are here').openPopup();
       });
 
@@ -2198,7 +2229,7 @@
 
         L.polygon([world].concat(holes), {
           pane: 'cokCity', interactive: false, stroke: false,
-          fillColor: '#8b908b', fillOpacity: .55
+          fillColor: '#8d948f', fillOpacity: .55
         }).addTo(map);
 
         /* And the city lifted a little out of the grey it sits in,
@@ -2206,7 +2237,7 @@
            district by district, so the lines are worth having. */
         L.geoJSON(geo, {
           pane: 'cokCity', interactive: false,
-          style: { color: '#5e9a58', weight: 1.2, opacity: .95,
+          style: { color: '#2E7D32', weight: 1.2, opacity: .95,
                    fillColor: '#ffffff', fillOpacity: .16 }
         }).addTo(map);
       })
@@ -3136,27 +3167,53 @@
 @endsection
 
 @push('styles')
-{{-- Esri's own face, where the machine has it; Nunito Sans is the
-     closest free stand-in and carries Windows, where Avenir Next is
-     never installed. Both are listed in --f-head below. --}}
-<link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+{{-- Inter, because this page is almost entirely numbers. It was drawn
+     for screen interfaces, its figures are the same width as each other
+     (tabular by design, which is why columns of them line up below),
+     and it carries every machine the unit uses - Avenir Next, the face
+     this layout was modelled on, is installed on none of them. --}}
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
-  /* ═══════ The reference's own skin ═══════
-     ArcGIS Dashboards' light theme as that dashboard states it: a
-     grey-green page, panels one shade lighter outlined in a third
-     rather than shadowed, near-black green-grey text, and the header
-     green that also marks a selection. Avenir Next at 14px is Esri's
-     own type. All of it scoped to this page by living in its own
-     pushed block - no other screen moves with it. */
+  /* ═══════ The page's own skin ═══════
+     The ArcGIS light theme this layout was modelled on, retuned so
+     that it is read rather than admired:
+
+       panels are white - properly white, not the reference's grey-green
+       #f3f6f3, which on a bright screen made every panel look slightly
+       switched off and left the figures on it looking grey too
+
+       the ground behind them is a light neutral grey, one clear step
+       down from the panels, so a panel's edge is read as an edge
+       without needing a shadow
+
+       the text is near-black and the figures themselves are solid
+       black - see --esri-figure, which every number on this page wears
+
+       the green is the City's own, taken down to a weight that white
+       type can actually sit on: the reference's #7bb974 carried white
+       at 2.2:1, which is below any legibility floor there is
+
+     All of it scoped to this page by living in its own pushed block -
+     no other screen moves with it. */
   body{
-    --esri-page:#d9dcd9; --esri-el:#f3f6f3; --esri-line:#d3d6d3;
-    --esri-text:#343734; --esri-green:#7bb974; --esri-greenDark:#5e9a58;
+    --esri-page:#e8ebe9; --esri-el:#ffffff; --esri-line:#ccd3cf;
+    --esri-text:#141916; --esri-green:#2E7D32; --esri-greenDark:#1B5E20;
 
-    --f-head:'Avenir Next','Avenir Next LT Pro','Nunito Sans','Segoe UI',Helvetica,Arial,sans-serif;
-    --f-body:'Avenir Next','Avenir Next LT Pro','Nunito Sans','Segoe UI',Helvetica,Arial,sans-serif;
+    /* The figures. Solid black, and only ever on a number - a label in
+       black too would leave nothing for the number to stand out
+       against. */
+    --esri-figure:#000000;
 
-    --ink:var(--esri-text); --body-text:#4c504c; --tertiary:#6b6f6b;
-    --canvas:#e8ebe8; --white:var(--esri-el); --border:var(--esri-line);
+    /* A tint of the green, for a hovered or chosen control. Three
+       steps of the one hue rather than the yellow-green tints that
+       belonged to the lighter green above. */
+    --esri-tint:#e7f1e8; --esri-tintOn:#d6e8d8; --esri-tintDeep:#dceadd;
+
+    --f-head:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
+    --f-body:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
+
+    --ink:var(--esri-text); --body-text:#3a423e; --tertiary:#5b645f;
+    --canvas:#eef0ee; --white:var(--esri-el); --border:var(--esri-line);
 
     /* --scope-h is the filter's own height: one 28px line, its 4px
        padding top and bottom, and its 1px border. The grid below
@@ -3165,6 +3222,13 @@
     --topbar-h:48px; --scope-h:32px;
 
     font-size:14px; background:var(--esri-page);
+
+    /* Inter's own text figures are proportional; a dashboard needs the
+       tabular set, or a column of numbers steps left and right by a
+       pixel a row and stops reading as a column. Set once here rather
+       than remembered at each of the dozen places a figure is drawn. */
+    font-variant-numeric:tabular-nums;
+    -webkit-font-smoothing:antialiased;
   }
   .content{background:var(--esri-page)}
 
@@ -3227,7 +3291,7 @@
             border:1px solid var(--esri-line);margin-left:-1px;padding:3px 9px;
             line-height:1.15;transition:background .15s,color .15s,border-color .15s}
   .of-seg a:first-child{margin-left:0}
-  .of-seg a:hover{background:#eaf3e6;color:var(--esri-greenDark);
+  .of-seg a:hover{background:var(--esri-tint);color:var(--esri-greenDark);
                   border-color:var(--esri-green);z-index:1}
   .of-seg a.on{background:var(--esri-green);border-color:var(--esri-green);
                color:#fff;z-index:2}
@@ -3247,14 +3311,14 @@
           overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
   .of-sub::-webkit-scrollbar{display:none}
   .of-sub-lbl{font-family:var(--f-head);font-size:10px;font-weight:700;
-              letter-spacing:.6px;text-transform:uppercase;color:var(--esri-sub,#6b7a6b);
+              letter-spacing:.6px;text-transform:uppercase;color:var(--esri-sub,#5b645f);
               white-space:nowrap;flex-shrink:0;padding-right:8px}
   .of-sub a{position:relative;flex-shrink:0;white-space:nowrap;text-decoration:none;
             font-family:var(--f-head);font-size:11px;font-weight:600;
             color:var(--esri-text);background:transparent;
             border:1px solid transparent;padding:2px 8px;line-height:1.15;
             transition:background .15s,color .15s,border-color .15s}
-  .of-sub a:hover{background:#eaf3e6;color:var(--esri-greenDark);
+  .of-sub a:hover{background:var(--esri-tint);color:var(--esri-greenDark);
                   border-color:var(--esri-green)}
   .of-sub a.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
 
@@ -3294,7 +3358,7 @@
             background:var(--esri-page);border:1px solid var(--esri-line);
             height:22px;padding:0 7px;transition:all .15s}
   .of-inbox svg{width:11px;height:11px;fill:currentColor;display:block}
-  .of-inbox:hover{border-color:var(--esri-green);color:var(--esri-greenDark);background:#eaf3e6}
+  .of-inbox:hover{border-color:var(--esri-green);color:var(--esri-greenDark);background:var(--esri-tint)}
   .of-inbox.live{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
   .of-inbox.live:hover{background:var(--esri-greenDark);border-color:var(--esri-greenDark);color:#fff}
   .of-inbox i{display:inline-flex;align-items:center;justify-content:center;
@@ -3320,7 +3384,7 @@
           padding:0;cursor:pointer;background:var(--esri-page);color:var(--tertiary);
           border:1px solid var(--esri-line);transition:all .15s}
   .sc-btn svg{width:11px;height:11px;fill:currentColor;display:block}
-  .sc-btn:hover{border-color:var(--esri-green);background:#eaf3e6;color:var(--esri-greenDark)}
+  .sc-btn:hover{border-color:var(--esri-green);background:var(--esri-tint);color:var(--esri-greenDark)}
   .sc-btn.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
 
   /* ═══════ Cards ═══════
@@ -3342,7 +3406,7 @@
         border-left:4px solid var(--border)}
   .stat.t{border-left-color:var(--primary)} .stat.g{border-left-color:var(--success)}
   .stat.y{border-left-color:var(--warning)} .stat.r{border-left-color:var(--danger)}
-  .stat b{display:block;font-family:var(--f-head);font-size:27px;font-weight:800;color:var(--ink);
+  .stat b{display:block;font-family:var(--f-head);font-size:27px;font-weight:800;color:var(--esri-figure);
           line-height:1.1;font-variant-numeric:tabular-nums}
   .stat span{display:block;font-family:var(--f-head);font-size:10px;font-weight:600;letter-spacing:.6px;
              text-transform:uppercase;color:var(--tertiary);margin-top:6px;line-height:1.5}
@@ -3371,7 +3435,7 @@
                 border:1px solid var(--esri-line);background:var(--esri-el);color:var(--tertiary);
                 cursor:pointer;transition:all .15s}
   .chart-expand svg{width:12px;height:12px;fill:currentColor;display:block}
-  .chart-expand:hover{border-color:var(--esri-green);color:var(--esri-greenDark);background:#eaf3e6}
+  .chart-expand:hover{border-color:var(--esri-green);color:var(--esri-greenDark);background:var(--esri-tint)}
 
   /* Above Leaflet, whose controls sit at 1000 - see .map-wrap below
      for why that number matters here at all. */
@@ -3421,8 +3485,12 @@
         border:1px solid var(--esri-line);box-shadow:none;padding:7px 12px 10px;min-height:0}
   .ops-indicators .stat span{order:-1;font-family:var(--f-head);font-size:14.5px;font-weight:700;
         letter-spacing:0;text-transform:none;color:var(--esri-text);margin:0;line-height:1.25}
+  /* The figure itself. Heavier and tighter than the reference drew it:
+     at 40px, Inter's semibold on white read as grey from a metre away
+     - which is the distance this page is actually looked at from. */
   .ops-indicators .stat b{flex:1;display:flex;align-items:center;justify-content:center;
-        font-size:40px;font-weight:600;color:var(--esri-text);line-height:1}
+        font-size:42px;font-weight:800;letter-spacing:-1px;
+        color:var(--esri-figure);line-height:1}
 
   /* Every chart card fills its own card, rather than holding a fixed
      chart height with whatever is left over showing as white space.
@@ -3582,10 +3650,10 @@
                    transition:background .15s,color .15s}
   .map-btns button+button{border-top:1px solid var(--esri-line)}
   .map-btns button svg{width:15px;height:15px;fill:currentColor;display:block}
-  .map-btns button:hover{background:#eaf3e6;color:var(--esri-greenDark)}
+  .map-btns button:hover{background:var(--esri-tint);color:var(--esri-greenDark)}
   .map-btns button.on{background:var(--esri-green);color:#fff}
-  .map-btns button.busy{background:#eaf3e6;color:var(--esri-greenDark);opacity:.7}
-  .map-btns button.failed{background:#FDECEA;color:#C62828}
+  .map-btns button.busy{background:var(--esri-tint);color:var(--esri-greenDark);opacity:.7}
+  .map-btns button.failed{background:#f8e3e7;color:#8E1B2F}
   .map-btns button:disabled{opacity:.45;cursor:not-allowed}
 
   /* Leaflet's basemap switcher, squared off to match the buttons it
@@ -3600,7 +3668,7 @@
                         box-shadow:0 1px 4px rgb(0 0 0 / 14%)}
   #cok-map .leaflet-bar a{border-radius:0;color:var(--esri-text);background:var(--esri-el);
                           width:28px;height:28px;line-height:28px}
-  #cok-map .leaflet-bar a:hover{background:#eaf3e6;color:var(--esri-greenDark)}
+  #cok-map .leaflet-bar a:hover{background:var(--esri-tint);color:var(--esri-greenDark)}
 
   /* ---- Find a premises ----
      The legend's own panel, in the same corner and the same skin, so
@@ -3619,7 +3687,7 @@
   .mf-hit{display:block;width:100%;text-align:left;border:0;background:none;cursor:pointer;
           padding:5px 6px;border-top:1px solid var(--esri-line);line-height:1.3}
   .mf-hit:first-child{border-top:0}
-  .mf-hit:hover{background:#eaf3e6}
+  .mf-hit:hover{background:var(--esri-tint)}
   .mf-hit b{display:block;font-size:11.5px;font-weight:700;color:var(--esri-text);
             overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .mf-hit span{display:block;font-size:10.5px;font-weight:600;color:var(--tertiary);
@@ -3637,7 +3705,7 @@
   .map-btns .chart-expand{position:static;width:30px;height:30px;border:0;background:none;
                           color:var(--esri-text)}
   .map-btns .chart-expand svg{width:15px;height:15px}
-  .map-btns .chart-expand:hover{background:#eaf3e6;color:var(--esri-greenDark)}
+  .map-btns .chart-expand:hover{background:var(--esri-tint);color:var(--esri-greenDark)}
 
   /* In the full view the map is already as big as it goes. */
   .chart-modal-body #cok-map{height:100%}
@@ -3711,12 +3779,12 @@
                       width:100%;padding:6px 9px;border:0;background:none;cursor:pointer;
                       font-family:var(--f-head);font-size:12px;font-weight:700;
                       color:var(--esri-text);text-align:left}
-  .lf-exp-menu button:hover{background:#eaf3e6;color:var(--esri-greenDark)}
+  .lf-exp-menu button:hover{background:var(--esri-tint);color:var(--esri-greenDark)}
   .lf-exp-menu button:focus-visible{outline:2px solid var(--esri-green);outline-offset:-2px}
   .lf-exp-menu button.on{background:var(--esri-green);color:#fff}
   .lf-exp-menu button i{font-style:normal;font-size:10px;font-weight:600;color:var(--tertiary)}
   .lf-exp-menu button:hover i,.lf-exp-menu button.on i{color:inherit}
-  .lf-exp-say{margin:3px;padding:6px 8px;background:#FDECEA;color:#C62828;
+  .lf-exp-say{margin:3px;padding:6px 8px;background:#f8e3e7;color:#8E1B2F;
               font-size:11px;line-height:1.4;max-width:200px}
 
   .list-wrap{flex:1;min-height:0;overflow:auto}
@@ -3726,7 +3794,7 @@
   /* The column titles carry weight now: dark on a tinted ground with
      the header green beneath them, rather than the pale grey caps
      they were, which a reader had to hunt for. */
-  .list-wrap thead th{position:sticky;top:0;z-index:1;background:#e4eee1;
+  .list-wrap thead th{position:sticky;top:0;z-index:1;background:var(--esri-tint);
         color:var(--esri-text);font-weight:800;font-size:10.5px;letter-spacing:.8px;
         border-bottom:2px solid var(--esri-green);white-space:nowrap}
   .list-wrap td{vertical-align:middle;padding:6px 10px}
@@ -3813,12 +3881,12 @@
   .sum-card{display:flex;flex-direction:column;gap:2px;padding:9px 11px;text-align:left;
         border:1px solid var(--esri-line);background:var(--white);cursor:pointer;
         transition:border-color .15s,background .15s}
-  .sum-card b{font-family:var(--f-head);font-size:26px;font-weight:700;line-height:1;
-              color:var(--esri-text);font-variant-numeric:tabular-nums}
+  .sum-card b{font-family:var(--f-head);font-size:26px;font-weight:800;line-height:1;
+              letter-spacing:-.5px;color:var(--esri-figure);font-variant-numeric:tabular-nums}
   .sum-card span{font-family:var(--f-head);font-size:10.5px;font-weight:700;letter-spacing:.3px;
                  color:var(--tertiary);line-height:1.3}
-  .sum-card:hover{border-color:var(--esri-green);background:#eaf3e6}
-  .sum-card.on{border-color:var(--esri-greenDark);background:#dceed6;box-shadow:inset 0 -3px 0 var(--esri-greenDark)}
+  .sum-card:hover{border-color:var(--esri-green);background:var(--esri-tint)}
+  .sum-card.on{border-color:var(--esri-greenDark);background:var(--esri-tintOn);box-shadow:inset 0 -3px 0 var(--esri-greenDark)}
   /* Nothing in scope: still shown, so a reader can see the question
      was asked, but it narrows to nothing and does not pretend to be a
      control. */
@@ -3838,7 +3906,7 @@
      it stays put while the findings scroll under the cursor. */
   .sum-tbl th.sum-place,.sum-tbl td.sum-place{position:sticky;left:0;z-index:2;
         min-width:124px;max-width:160px;text-align:left;white-space:nowrap;
-        background:#e4eee1;border-right:2px solid var(--esri-green)}
+        background:var(--esri-tint);border-right:2px solid var(--esri-green)}
   .sum-tbl tbody th.sum-place{padding:6px 10px;font-size:11.5px;font-weight:700;
         color:var(--esri-text)}
   .sum-tbl thead th.sum-place{z-index:3}
@@ -3848,7 +3916,7 @@
      district gets read as one more district. */
   .sum-tbl tr.sum-all td,.sum-tbl tr.sum-all th{border-bottom:2px solid var(--esri-green)}
   .sum-tbl tr.sum-all .sum-num{font-size:21px}
-  .sum-tbl tr.sum-all th.sum-place{background:#d5e7d0}
+  .sum-tbl tr.sum-all th.sum-place{background:var(--esri-tintDeep)}
 
   /* The figure is the control. A number drawn as text and a number
      that opens its rows must not look alike, so the whole cell is the
@@ -3857,30 +3925,30 @@
   .sum-num{position:static;width:100%;height:100%;min-height:34px;z-index:auto;
            display:flex;align-items:center;justify-content:center;padding:4px 6px;
            border:0;background:none;cursor:pointer;
-           font-family:var(--f-head);font-size:16px;font-weight:700;
-           font-variant-numeric:tabular-nums;color:var(--esri-text);
-           text-decoration:underline;text-decoration-color:rgba(0,0,0,.2);
+           font-family:var(--f-head);font-size:16px;font-weight:800;
+           font-variant-numeric:tabular-nums;color:var(--esri-figure);
+           text-decoration:underline;text-decoration-color:rgba(0,0,0,.22);
            text-underline-offset:3px;transition:background .15s}
   .sum-num:hover{background:rgba(0,0,0,.09);border-color:transparent;
                  color:var(--esri-text);text-decoration-color:currentColor}
   .sum-num:focus-visible{outline:2px solid var(--esri-greenDark);outline-offset:-2px}
   .sum-nil{display:flex;align-items:center;justify-content:center;min-height:34px;
-           font-family:var(--f-head);font-size:15px;font-weight:600;color:#b4b8b4}
+           font-family:var(--f-head);font-size:15px;font-weight:600;color:#9aa29d}
 
-  .sum-tbl th.sum-total{background:#2E9E5B;color:#fff}
-  .sum-tbl td.sum-total{background:#DFF3E6}
-  .sum-tbl th.sum-good{background:#8BC34A;color:#1B3A12}
-  .sum-tbl td.sum-good{background:#EDF6E2}
-  .sum-tbl th.sum-warn{background:#F0A92B;color:#3A2606}
-  .sum-tbl td.sum-warn{background:#FDF1DC}
-  .sum-tbl th.sum-bad{background:#D9534F;color:#fff}
-  .sum-tbl td.sum-bad{background:#FBE4E3}
-  .sum-tbl th.sum-plain{background:#E8C34A;color:#3A2E06}
-  .sum-tbl td.sum-plain{background:#FBF4DD}
+  .sum-tbl th.sum-total{background:var(--esri-green);color:#fff}
+  .sum-tbl td.sum-total{background:#e4f1e5}
+  .sum-tbl th.sum-good{background:#8ab83f;color:#17330f}
+  .sum-tbl td.sum-good{background:#eef5e2}
+  .sum-tbl th.sum-warn{background:#d9941a;color:#33200a}
+  .sum-tbl td.sum-warn{background:#fbefdb}
+  .sum-tbl th.sum-bad{background:#B0233C;color:#fff}
+  .sum-tbl td.sum-bad{background:#f8e3e7}
+  .sum-tbl th.sum-plain{background:#c9a227;color:#332806}
+  .sum-tbl td.sum-plain{background:#f8f1da}
   /* A population count, not a finding - grey, so it is never read as
      one more thing gone wrong. */
-  .sum-tbl th.sum-flat{background:#8C9A91;color:#fff}
-  .sum-tbl td.sum-flat{background:#EDF0EE}
+  .sum-tbl th.sum-flat{background:#75837b;color:#fff}
+  .sum-tbl td.sum-flat{background:#edf0ee}
 
   .sum-empty{padding:22px 16px;border:1px solid var(--esri-line);background:var(--white);
              text-align:center}
@@ -3896,8 +3964,8 @@
      the platform gives a band. */
   .pill{display:inline-block;padding:3px 9px;font-family:var(--f-head);font-size:10.5px;
         font-weight:700;letter-spacing:.3px;white-space:nowrap}
-  .pill.good{background:#E8F5E9;color:#2E7D32} .pill.fair{background:#E3F2FD;color:#1565C0}
-  .pill.weak{background:#FFF3E0;color:#E65100} .pill.poor{background:#FDECEA;color:#C62828}
+  .pill.good{background:#e4f1e5;color:#1B5E20} .pill.fair{background:#e3edf5;color:#17567F}
+  .pill.weak{background:#fbeee3;color:#9C3F12} .pill.poor{background:#f8e3e7;color:#8E1B2F}
 
   /* The tile's own button, smaller than a card's: it stands in a
      corner barely 20px clear of the figure beside it. */
@@ -3919,8 +3987,8 @@
   .esri-tbl td{padding:6px 9px;border-bottom:1px solid var(--esri-line)}
   .esri-tbl td a{text-decoration:none;color:var(--esri-text)}
   tr.rowclick{cursor:pointer}
-  tr.rowclick:hover td{background:#eaf3e6}
-  tr.late td{background:#FDECEA}
+  tr.rowclick:hover td{background:var(--esri-tint)}
+  tr.late td{background:#f8e3e7}
 
   /* ═══════ Petrol stations ═══════
      These take over the slots the location chart and the trend hold
@@ -3989,7 +4057,7 @@
      a step below the card's own title. */
   .card .sub-h3{font-size:13px}
   .petrol-right h3 em{font-style:normal;font-size:13px;font-weight:700;
-                      color:#B71C1C;margin-left:5px}
+                      color:#8E1B2F;margin-left:5px}
 
   .gap-pair{display:grid;gap:8px;grid-template-columns:1fr 1fr;flex:0 0 auto}
   /* Each half is a link to its own criteria, so it has to read as
@@ -3997,7 +4065,7 @@
   a.gap-one{display:block;padding:6px 8px;text-decoration:none;
             background:var(--esri-page);border-left:3px solid transparent;
             transition:background .15s,border-color .15s}
-  a.gap-one:hover{background:#eaf3e6;border-left-color:var(--esri-green)}
+  a.gap-one:hover{background:var(--esri-tint);border-left-color:var(--esri-green)}
   a.gap-one:focus-visible{outline:2px solid var(--esri-green);outline-offset:1px}
   .gap-go{font-style:normal;font-size:13px;line-height:1;color:var(--tertiary);
           vertical-align:-1px}
@@ -4009,7 +4077,7 @@
   .gap-one b i{font-style:normal;font-size:13px;font-weight:700;color:var(--tertiary)}
   .gap-track{height:8px;background:var(--esri-page);margin-top:4px}
   .gap-fill{height:100%}
-  .gap-fill.siting{background:#C62828}
+  .gap-fill.siting{background:#B0233C}
   .gap-fill.ops{background:var(--esri-green)}
   .gap-read{margin-top:8px;font-size:11px;line-height:1.5;color:var(--body-text);flex:0 0 auto}
 
@@ -4017,7 +4085,7 @@
      rather than a comma list: a station failing three grounds is
      three separate findings, and each has to be countable by eye. */
   .ground{display:inline-block;margin:1px 3px 1px 0;padding:2px 7px;
-          background:#FDECEA;color:#B71C1C;
+          background:#f8e3e7;color:#8E1B2F;
           font-family:var(--f-head);font-size:10.5px;font-weight:700;
           letter-spacing:.2px;white-space:nowrap}
   .ground-none{font-size:11px;font-style:italic;color:var(--tertiary)}
@@ -4038,7 +4106,7 @@
   .fu-key .chart-expand{position:static;width:auto;height:auto;z-index:auto;
                         text-align:left;cursor:pointer}
   button.fu-open{border:0;border-left:3px solid transparent;font:inherit}
-  button.fu-open:hover{background:#eaf3e6;border-left-color:var(--esri-green)}
+  button.fu-open:hover{background:var(--esri-tint);border-left-color:var(--esri-green)}
   button.fu-open:focus-visible{outline:2px solid var(--esri-green);outline-offset:1px}
   /* A row with nothing in it is still shown - the key is read against
      the bar - but it is not a list worth opening. */
@@ -4055,7 +4123,7 @@
            color:var(--tertiary);letter-spacing:.2px}
   /* Not a verdict on the building - only a statement that nothing
      moved - so its own flat grey rather than a band's colour. */
-  .pill.flat{background:#ECEFF1;color:#546E7A}
+  .pill.flat{background:#eceeed;color:#55605b}
 
   /* ---- What changed ----
      The criteria that account for the movement, one pill each. Up and
@@ -4098,9 +4166,9 @@
 
   /* Tinted the way the exported cell is, so the screen and the file
      are read the same way. */
-  .fu-move.good{background:#F3FAF3}
-  .fu-move.poor{background:#FDF4F3}
-  .fu-move.flat{background:#F6F7F8}
+  .fu-move.good{background:#f1f7f2}
+  .fu-move.poor{background:#fbf0f2}
+  .fu-move.flat{background:#f3f5f4}
 
   /* The line that says what happened, above the criteria it happened
      to. This is the whole of the readability fix: an arrow left the
@@ -4112,7 +4180,7 @@
            letter-spacing:.5px;text-transform:uppercase}
   .chg-cap:first-child{margin-top:0}
   .chg-cap.fixed{background:#2E7D32;color:#fff}
-  .chg-cap.lapsed{background:#C62828;color:#fff}
+  .chg-cap.lapsed{background:#B0233C;color:#fff}
 
   /* Wrapped, not clipped. These are numbered findings an officer
      works from, and one cut off at the column edge is one nobody can
@@ -4121,13 +4189,13 @@
   .chg{display:block;max-width:100%;margin:1px 0 1px 9px;
        padding:2px 7px 2px 17px;text-indent:-10px;
        font-size:10.5px;line-height:1.45;white-space:normal}
-  .chg.fixed{background:#E8F5E9;color:#2E7D32}
-  .chg.lapsed{background:#FDECEA;color:#C62828}
+  .chg.fixed{background:#e4f1e5;color:#1B5E20}
+  .chg.lapsed{background:#f8e3e7;color:#8E1B2F}
   .chg-none{font-size:11px;font-style:italic;color:var(--tertiary)}
   /* Nothing outstanding - a finding in its own right, and the one a
      reader scanning the "Rest to comply" column is looking for. */
   .chg-clear{display:inline-block;padding:2px 7px;font-style:normal;
-             background:#E8F5E9;color:#2E7D32;
+             background:#e4f1e5;color:#1B5E20;
              font-family:var(--f-head);font-size:10.5px;font-weight:700}
   /* Not a neutral note but a warning about the record: the movement
      beside it is measured against a visit that scored nothing, so it
@@ -4135,7 +4203,7 @@
      than red - nothing is wrong with the building, something is
      missing from the file. */
   .chg-warn{display:inline-block;padding:2px 7px;font-style:normal;
-            background:#FFF3E0;color:#E65100;cursor:help;
+            background:#fbeee3;color:#9C3F12;cursor:help;
             font-family:var(--f-head);font-size:10.5px;font-weight:700}
 
   .chart-modal-body .list-chg{max-width:520px}
@@ -4199,5 +4267,33 @@
   }
 
   @media print{.chart-expand,.chart-modal{display:none!important}}
+
+  /* ═══════ The figures ═══════
+     Every number this page states, in solid black against the white
+     panel it sits on - the one thing a reader came here to read. Its
+     caption stays in text colour beside it: two blacks would leave the
+     figure nothing to stand out from.
+
+     Gathered in one rule rather than written into each of the dozen
+     components that draw a number, so "the figures are black" is a
+     line somebody can find and change rather than a property to be
+     hunted for. Last in the sheet because each of those components
+     sets its own colour above, and this is the one that must win. */
+  .ops-indicators .stat b,
+  .stat b,
+  .sum-card b,
+  .sum-num,
+  .sum-tbl tr.sum-all .sum-num,
+  .mk-n,
+  .why-val b,
+  .combo b,
+  .gap-one b,
+  .fu-read b,
+  .fu-score a,
+  .fu-score b{color:var(--esri-figure)}
+
+  /* The figure's own hover keeps it black - the cell tints, the number
+     does not change colour under the cursor. */
+  .sum-num:hover{color:var(--esri-figure)}
 </style>
 @endpush
