@@ -188,8 +188,7 @@
      What differs is every figure in it. The executive reads the city -
      inspections, compliant premises, fines, closures. This reads one
      officer - what they finished, where they stand against what they
-     were given, what is still in their hands, and which premises owe
-     them a return trip.
+     were given, and what is still in their hands.
 
          ┌─ indicators: what I finished ─────────────┬─ owed ───┐
          ├─ where I ─┬─ today ──────────────────────┤  drafts  │
@@ -299,47 +298,6 @@
               <span class="st-mnone">nothing sealed against a task yet</span>
             @endif
           </div>
-
-          {{-- ─────── Premises owing me a return trip ───────
-               Under Timeliness because it belongs to the same
-               question: not how much I have done, but what my own work
-               has left outstanding. Nothing here is a flag anybody
-               set - a letter issued with a deadline on it is a promise
-               the City made in writing, a follow-up date written on a
-               visit is the same kind of fact, and a score short of the
-               line with nobody having been back is a weaker claim of
-               the same sort. See FollowUpsDue, which also says why a
-               colleague's return visit discharges it.
-
-               The card is the same .chart-expand control the map's own
-               full view uses, pointed at the list rather than at the
-               map - one mechanism, so there is no second way for a
-               panel to open. The list is hidden until it is inside the
-               frame (see #followup-list in the styles), which is why
-               it needs no script of its own. --}}
-          <button type="button" class="fucard chart-expand {{ $followUpTally['overdue'] ? 'late' : '' }}"
-                  data-chart="followup-list"
-                  data-title="Follow-up required &mdash; {{ $followUpTally['total'] }} {{ Str::plural('premises', $followUpTally['total']) }} in {{ $scopeName }}"
-                  @disabled(! $followUpTally['total'])>
-            <span class="fu-cap">Follow-up required</span>
-            <b>{{ $followUpTally['total'] }}</b>
-            @if($followUpTally['total'])
-              <span class="fu-why">
-                @if($followUpTally['overdue'])
-                  <span class="fu-chip poor">{{ $followUpTally['overdue'] }} past deadline</span>
-                @endif
-                @if($followUpTally['due'])
-                  <span class="fu-chip weak">{{ $followUpTally['due'] }} due now</span>
-                @endif
-                @if($followUpTally['short'])
-                  <span class="fu-chip fair">{{ $followUpTally['short'] }} scored short</span>
-                @endif
-              </span>
-              <span class="fu-go">Open the list &rarr;</span>
-            @else
-              <span class="fu-none">Nothing owes a return visit.</span>
-            @endif
-          </button>
         </div>
       </section>
 
@@ -633,87 +591,6 @@
 
 </div>{{-- /.ops-page --}}
 
-{{-- ══════════ The premises that owe a return visit ══════════
-     Hidden until the card above it is clicked, when the shared frame
-     moves this element into itself - the same mechanism the map's full
-     view uses, so a panel has one way of opening and not two. It is
-     display:none everywhere but inside that frame (see #followup-list
-     in the styles), which is why nothing here needs a script.
-
-     A table, because here it has the whole window: the activity, where
-     the premises is, when it was last seen, what it scored and why it
-     is owed all fit, and an officer can sort out which trip to make
-     first by reading rather than by guessing. Each row ends in the
-     button that does the work - a follow-up visit to that premises,
-     carrying the last visit's findings forward. --}}
-<div id="followup-list">
-  @if($followUps->isNotEmpty())
-    <table class="futbl">
-      <thead>
-        <tr>
-          <th>Premises</th>
-          <th>Activity</th>
-          <th>Where</th>
-          <th>Last seen</th>
-          <th>Score</th>
-          <th>Why it is owed</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        @foreach($followUps as $f)
-          @php
-            $tier = \App\Services\FollowUpsDue::TIERS[$f['tier']];
-            $e    = $f['entity'];
-          @endphp
-          <tr class="fu-{{ $f['tier'] }}">
-            <td>
-              <strong>{{ $e->name }}</strong>
-              @if($e->upi)<span class="mini">{{ $e->upi }}</span>@endif
-            </td>
-            <td>{{ $types[$f['typeCode']] ?? Str::headline($f['typeCode']) }}</td>
-            <td>{{ $e->sector ? $e->sector . ', ' : '' }}{{ $e->district }}</td>
-            <td>
-              {{ $f['inspection']->inspection_date->format('j M Y') }}
-              <span class="mini">{{ $f['inspection']->inspection_date->diffForHumans() }}</span>
-            </td>
-            <td>
-              {{-- A visit with nothing scored on it did not score
-                   nothing; it was not scored. Printing 0% there would
-                   be the page stating a finding the record does not
-                   hold. See FollowUpsDue. --}}
-              @if($f['scored'])
-                <span class="pill {{ \App\Services\InspectionStats::band($f['compliance']) }}">{{ round($f['compliance'], 1) }}%</span>
-              @else
-                <span class="pill na" title="No checklist answers recorded on that visit">Not scored</span>
-              @endif
-            </td>
-            <td>
-              <span class="pill {{ $tier['tone'] }}">{{ $tier['label'] }}</span>
-              <span class="mini">{{ $f['because'] }}</span>
-            </td>
-            <td class="num">
-              @can('inspection.followup')
-                <a href="{{ route('inspection.followup', [$f['typeCode'], $e]) }}"
-                   class="btn btn-primary btn-sm">Follow up</a>
-              @endcan
-              <a href="{{ route('inspection.show', $f['inspection']) }}"
-                 class="btn btn-ghost btn-sm">Last visit</a>
-            </td>
-          </tr>
-        @endforeach
-      </tbody>
-    </table>
-
-    @if($followUpTally['total'] > $followUps->count())
-      <p class="fl-more">
-        {{ $followUpTally['total'] - $followUps->count() }} more owed beyond these
-        &mdash; the most pressing are listed first. Narrow the filter line to
-        reach the rest.
-      </p>
-    @endif
-  @endif
-</div>
 {{-- One shared frame. The map's own div is moved into it rather than a
      second map being drawn, so the full view can never disagree with
      the small one: there is only ever the one map. --}}
@@ -1547,7 +1424,7 @@ window.__charts = window.__charts || {};
   /* Proportional figures read better at display sizes - a tabular 121
      looks loose at 32px - so tabular is asked for only where numbers
      have to line up down a column. */
-  .futbl,.st-mv,.mt-row b,.fu-chip,.pill{font-variant-numeric:tabular-nums}
+  .st-mv,.mt-row b,.pill{font-variant-numeric:tabular-nums}
 
   /* ═══════ Header ═══════
      The executive overview's header, which the app's own topbar
@@ -1598,11 +1475,11 @@ window.__charts = window.__charts || {};
        own map about what "poor" looks like would be worse than a
        dull one. */
     --ok:#2E7D32;
-    /* One step darker than it looks like it needs: --warn is used as a
-       bar, where nothing sits on it, AND as the follow-up card's head
-       band, where 10.5px white text does. #C25E00 was 4.29:1 under
-       white - just under the 4.5:1 floor for text that size. This is
-       5.16:1, same hue. */
+    /* One step darker than it looks like it needs: --warn is used as
+       a bar, where nothing sits on it, and has carried white 10.5px
+       text on a card head band. #C25E00 was 4.29:1 under white - just
+       under the 4.5:1 floor for text that size. This is 5.16:1, same
+       hue. */
     --warn:#AE5400;
     --bad:#C62828;
     --accent:#1565C0;
@@ -1851,13 +1728,12 @@ window.__charts = window.__charts || {};
 
   /* ═══════ Where I stand ═══════ */
   /* The one card on the page whose content can genuinely outgrow its
-     share of a short window: a figure, a meter, four counts, the
-     Timeliness mark and the follow-up card under it. A .card is
-     overflow:hidden, so what did not fit was not merely below the fold
-     - it was cut off and unreachable, and the follow-up card is last in
-     the column, which is to say it was the piece that disappeared.
-     The body takes the card's remaining height and scrolls inside
-     itself if it has to. The page itself still does not scroll. */
+     share of a short window: a figure, a meter, four counts and the
+     Timeliness mark under them. A .card is overflow:hidden, so what
+     does not fit is not merely below the fold - it is cut off and
+     unreachable. The body takes the card's remaining height and
+     scrolls inside itself if it has to, and the page itself still does
+     not scroll. */
   .stand-card .cd-body{gap:0;flex:1;min-height:0;overflow-y:auto}
   .st-fig{font-family:var(--f-head);font-size:34px;font-weight:800;line-height:1;
           letter-spacing:-1.8px;text-align:center;color:var(--ink)}
@@ -1967,88 +1843,6 @@ window.__charts = window.__charts || {};
                  color:var(--label)}
   .fine-card small{font-size:10.5px;color:var(--body-text);line-height:1.2;white-space:nowrap;
                    overflow:hidden;text-overflow:ellipsis;max-width:100%}
-
-  /* ═══════ Follow-up required ═══════
-     The card now sits under Timeliness, in the narrow column, so it is
-     laid out down the page rather than across: caption, figure, the
-     claims, the way in. The figure is black like every other on the
-     page and the amber edge carries the state.
-
-     The claim is always named in words beside its colour, never by
-     colour alone - two adjacent pairs of the app's compliance bands
-     are close enough that a reader with deuteranopia could not
-     separate them. */
-  /* It sits inside "Where I stand", under Timeliness - and it has to
-     announce itself there, or a reader looking for it scans past it as
-     one more line of the panel above. So it is given the full amber
-     head band a card gets anywhere else on this page, not a hairline:
-     at a glance it reads as its own card inside the panel, which is
-     what it is. */
-  /* Sticky to the foot of the panel, not merely last in it. Where the
-     body above has to scroll, this stays in view: it is the one thing
-     in the card that is a way through to somewhere else, and a reader
-     cannot go looking for a control they have no reason to believe is
-     there. Its own background and border are what let it sit over the
-     rows sliding under it. */
-  .fucard{display:block;width:100%;text-align:left;cursor:pointer;flex-shrink:0;
-          position:sticky;bottom:0;z-index:2;height:auto;margin-top:9px;
-          background:var(--paper);border:1px solid var(--warn);
-          padding:0;transition:all .15s}
-  .fucard.late{border-color:var(--bad)}
-  .fucard:hover:not(:disabled){box-shadow:0 0 0 2px #FFF1E0}
-  .fucard:disabled{cursor:default;border-color:var(--line)}
-  .fucard:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-
-  .fu-cap{display:block;font-family:var(--f-head);font-size:10.5px;font-weight:800;
-          letter-spacing:.8px;text-transform:uppercase;color:var(--paper);
-          background:var(--warn);padding:4px 8px;text-align:left}
-  .fucard.late .fu-cap{background:var(--bad)}
-  .fucard:disabled .fu-cap{background:var(--label)}
-  .fucard b{display:block;font-family:var(--f-head);font-size:28px;font-weight:800;
-            line-height:1.05;letter-spacing:-1.1px;color:var(--ink);padding:5px 8px 2px}
-  .fu-why{display:flex;gap:4px;flex-wrap:wrap;padding:0 8px}
-  .fu-go{display:block;font-family:var(--f-head);font-size:10.5px;font-weight:800;
-         letter-spacing:.7px;text-transform:uppercase;color:var(--accent);
-         padding:5px 8px 6px}
-  .fu-none{display:block;font-size:10.5px;color:var(--body-text);line-height:1.4;
-           padding:0 8px 7px}
-
-  /* The three claims, each at full strength against a tint of itself -
-     measured, not guessed: 7.0:1, 6.4:1 and 5.6:1 respectively. */
-  .fu-chip{font-family:var(--f-head);font-size:10.5px;font-weight:800;letter-spacing:.2px;
-           padding:3px 7px;white-space:nowrap}
-  .fu-chip.poor{background:#FDECEA;color:#A81B1B}
-  .fu-chip.weak{background:#FFF1E0;color:#9A4A00}
-  .fu-chip.fair{background:#EEF6E4;color:#3D6B1F}
-
-  /* ---- The list, which exists only inside the full-view frame ----
-     display:none everywhere else, so the card needs no script to show
-     and hide it: the frame moves the element in, and the rule below is
-     what makes it appear. Moved back out, it disappears again. */
-  #followup-list{display:none}
-  .chart-modal-body #followup-list{display:block;padding:14px 16px}
-
-  table.futbl{width:100%;border-collapse:collapse;font-size:13px}
-  table.futbl th{text-align:left;padding:9px 11px;background:var(--band);
-                 font-family:var(--f-head);font-size:10.5px;font-weight:700;letter-spacing:.8px;
-                 text-transform:uppercase;color:var(--label);
-                 border-bottom:2px solid var(--line);white-space:nowrap;
-                 position:sticky;top:0;z-index:1}
-  table.futbl td{padding:9px 11px;border-bottom:1px solid var(--line);
-                 color:var(--body-text);background:var(--paper);vertical-align:top}
-  table.futbl td strong{font-family:var(--f-head);color:var(--ink);font-weight:700}
-  table.futbl tbody tr:hover td{background:var(--band)}
-  table.futbl .num{text-align:right;white-space:nowrap}
-  table.futbl .num .btn+.btn{margin-left:5px}
-  table.futbl .pill{white-space:nowrap}
-  .mini{display:block;font-family:var(--f-head);font-size:10.5px;font-weight:600;
-        letter-spacing:.2px;color:var(--label);margin-top:2px}
-  /* A hairline in the claim's own colour down the left of the row, so
-     the three groups read apart when the list is long. */
-  tr.fu-overdue td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
-  tr.fu-due td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
-  tr.fu-short td:first-child{box-shadow:inset 3px 0 0 #8BC34A}
-  .fl-more{font-size:12.5px;color:var(--body-text);margin-top:11px}
 
   /* The chart fills whatever its card was given; Chart.js is already
      running with maintainAspectRatio:false, so it follows. A floor

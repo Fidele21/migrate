@@ -8,6 +8,7 @@ use App\Models\Document;
 use App\Models\Entity;
 use App\Models\Inspection;
 use App\Models\User;
+use App\Services\FollowUpsDue;
 use Database\Seeders\DistrictSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -28,6 +29,12 @@ use Tests\TestCase;
  *  - "follow-up required" is worked out from the record rather than
  *    from a flag, and the worklist it produces is ordered by how
  *    pressing each claim is.
+ *
+ * That last group is asserted against FollowUpsDue itself. The card
+ * that used to carry it on this page has been taken off - the rule it
+ * read by is still wanted, and still has to be right, but no screen
+ * shows it at the moment. See the test at the foot of that group,
+ * which holds the card's absence in place.
  *
  * See DashboardController::inspector() and FollowUpsDue.
  */
@@ -208,51 +215,31 @@ class InspectorDashboardTest extends TestCase
         $this->answer($this->inspection($this->premises('MY GOOD STATION', 'Kicukiro'), $inspector, 92), $item, 'yes');
         $this->answer($this->inspection($this->premises('THEIR POOR STATION', 'Kicukiro'), $colleague, 22), $item, 'no');
 
-        $html = $this->actingAs($inspector)->get(route('dashboard'))
-            ->assertOk()
-            ->assertSee('Follow-up required')
-            ->assertSee('Scored short')
-            ->assertSee('1 scored short')
-            ->getContent();
+        $owed = FollowUpsDue::forOfficer($inspector);
 
-        /* All three premises are on the map, so presence anywhere in
-           the page proves nothing - the assertions are made against
-           the worklist alone. */
-        $list = $this->followUpSection($html);
-
-        $this->assertStringContainsString('MY POOR STATION', $list);
-        $this->assertStringContainsString('with no return visit since', $list);
-
-        /* At or above the line asks for nothing, and neither does
-           somebody else's premises. */
-        $this->assertStringNotContainsString('MY GOOD STATION', $list);
-        $this->assertStringNotContainsString('THEIR POOR STATION', $list);
+        $this->assertSame(['MY POOR STATION'], $this->named($owed));
+        $this->assertStringContainsString('with no return visit since', $owed->first()['because']);
+        $this->assertSame(1, FollowUpsDue::tally($owed)['short']);
     }
 
     /**
-     * The Follow-up required section on its own.
+     * The premises each claim names, in the order the worklist puts
+     * them.
      *
-     * Every premises in scope appears in the map's own payload further
-     * up the page, so an assertion made against the whole document
-     * cannot tell "this is on the worklist" from "this exists".
+     * Asserted against the rows rather than against the page: the card
+     * that used to render them is gone, and every premises in scope
+     * appears in the map's own payload anyway, so an assertion made on
+     * the document could never tell "this is owed a visit" from "this
+     * exists".
+     *
+     * @param  \Illuminate\Support\Collection<int, array>  $rows
+     * @return array<int, string>
      */
-    private function followUpSection(string $html): string
+    private function named($rows): array
     {
-        $from = strpos($html, 'id="followup-list"');
-
-        $this->assertNotFalse($from, 'The dashboard carries no follow-up list.');
-
-        /* Bounded by the full-view frame, which is the next thing on
-           the page after it. The bound matters: the map's own payload
-           further up names every premises in the district, so a slice
-           that ran past the list would report "this is on the
-           worklist" for everything that merely exists. */
-        $to = strpos($html, 'id="chart-modal"', $from);
-
-        $this->assertNotFalse($to, 'The follow-up list is not followed by the full-view frame.');
-
-        return substr($html, $from, $to - $from);
+        return $rows->map(fn ($r) => $r['entity']->name)->values()->all();
     }
+
 
     /**
      * A letter issued with a deadline on it is the hardest claim there
@@ -274,13 +261,16 @@ class InspectorDashboardTest extends TestCase
             'deadline_date' => now()->subDays(9)->toDateString(),
         ]);
 
-        $this->actingAs($inspector)->get(route('dashboard'))
-            ->assertOk()
-            ->assertSee('Past its deadline')
-            ->assertSee('1 past deadline')
-            ->assertSee('9 days past the deadline given')
-            /* The row ends in the button that does the work. */
-            ->assertSee(route('inspection.followup', ['petrol', $inspection->entity_id]), false);
+        $owed = FollowUpsDue::forOfficer($inspector);
+        $row  = $owed->sole();
+
+        $this->assertSame('overdue', $row['tier']);
+        $this->assertSame('9 days past the deadline given', $row['because']);
+        $this->assertSame(1, FollowUpsDue::tally($owed)['overdue']);
+
+        /* And the row carries what a return visit is started from. */
+        $this->assertSame('petrol', $row['typeCode']);
+        $this->assertSame($inspection->entity_id, $row['entity']->id);
     }
 
     /** A deadline still far ahead is coming, not owed. */
@@ -297,10 +287,7 @@ class InspectorDashboardTest extends TestCase
             'deadline_date' => now()->addDays(60)->toDateString(),
         ]);
 
-        $this->actingAs($inspector)->get(route('dashboard'))
-            ->assertOk()
-            ->assertSee('Nothing owes a return visit')
-            ->assertDontSee('Past its deadline');
+        $this->assertTrue(FollowUpsDue::forOfficer($inspector)->isEmpty());
     }
 
     /**
@@ -334,10 +321,7 @@ class InspectorDashboardTest extends TestCase
             'status' => 'completed', 'compliance' => 74,
         ]);
 
-        $this->actingAs($inspector)->get(route('dashboard'))
-            ->assertOk()
-            ->assertSee('Nothing owes a return visit')
-            ->assertDontSee('Scored short');
+        $this->assertTrue(FollowUpsDue::forOfficer($inspector)->isEmpty());
     }
 
     /**
@@ -401,14 +385,11 @@ class InspectorDashboardTest extends TestCase
         $real = $this->inspection($this->premises('REALLY FAILED STATION', 'Kicukiro'), $inspector, 22);
         $this->answer($real, $item, 'no');
 
-        $html = $this->actingAs($inspector)->get(route('dashboard'))->assertOk()->getContent();
-        $list = $this->followUpSection($html);
+        $owed = FollowUpsDue::forOfficer($inspector);
 
-        $this->assertStringContainsString('REALLY FAILED STATION', $list);
-        $this->assertStringNotContainsString('ALL NA STATION', $list);
-
-        /* One owed, not two - the tally has to agree with the list. */
-        $this->assertStringContainsString('1 scored short', $html);
+        /* One owed, not two. */
+        $this->assertSame(['REALLY FAILED STATION'], $this->named($owed));
+        $this->assertSame(1, FollowUpsDue::tally($owed)['short']);
     }
 
     /**
@@ -431,14 +412,14 @@ class InspectorDashboardTest extends TestCase
             'deadline_date' => now()->subDays(3)->toDateString(),
         ]);
 
-        $list = $this->followUpSection(
-            $this->actingAs($inspector)->get(route('dashboard'))->assertOk()->getContent()
-        );
+        $row = FollowUpsDue::forOfficer($inspector)->sole();
 
-        $this->assertStringContainsString('NA WITH LETTER', $list);
-        $this->assertStringContainsString('Past its deadline', $list);
-        $this->assertStringContainsString('Not scored', $list);
-        $this->assertStringNotContainsString('0%', $list);
+        $this->assertSame('NA WITH LETTER', $row['entity']->name);
+        $this->assertSame('overdue', $row['tier']);
+
+        /* Not scored, rather than scored zero - whatever reads this row
+           has to be able to tell the two apart. */
+        $this->assertFalse($row['scored']);
     }
 
     /**
@@ -480,35 +461,50 @@ class InspectorDashboardTest extends TestCase
         $this->answer($this->inspection($this->premises('VERY LOW', 'Kicukiro'), $inspector, 20), $item, 'no');
         $this->answer($this->inspection($this->premises('FAIRLY LOW', 'Kicukiro'), $inspector, 65), $item, 'no');
 
-        $list = $this->followUpSection(
-            $this->actingAs($inspector)->get(route('dashboard'))->assertOk()->getContent()
-        );
-
-        $order = [];
-
-        foreach (['LONG OVERDUE', 'JUST OVERDUE', 'DUE SOON', 'VERY LOW', 'FAIRLY LOW'] as $name) {
-            $at = strpos($list, $name);
-            $this->assertNotFalse($at, $name . ' is missing from the worklist.');
-            $order[$name] = $at;
-        }
-
-        /* By where each name actually appears in the markup. */
-        asort($order);
+        $owed = FollowUpsDue::forOfficer($inspector);
 
         $this->assertSame(
             ['LONG OVERDUE', 'JUST OVERDUE', 'DUE SOON', 'VERY LOW', 'FAIRLY LOW'],
-            array_keys($order),
+            $this->named($owed),
             'The worklist is not ordered by how pressing each claim is.',
         );
 
-        /* And the card's own tally agrees with the list behind it,
-           claim by claim. The chips are on the card rather than in the
-           list, so they are asserted against the page. */
-        $page = $this->actingAs($inspector)->get(route('dashboard'))->getContent();
+        /* And the tally agrees with the rows behind it, claim by
+           claim. */
+        $this->assertSame(
+            ['total' => 5, 'overdue' => 2, 'due' => 1, 'short' => 2],
+            FollowUpsDue::tally($owed),
+        );
+    }
 
-        $this->assertStringContainsString('2 past deadline', $page);
-        $this->assertStringContainsString('1 due now', $page);
-        $this->assertStringContainsString('2 scored short', $page);
+    /**
+     * And none of it is on the dashboard.
+     *
+     * The card that carried this was taken off the page. The rule
+     * behind it is still right - everything above asserts that - but
+     * nothing shows it, and this is what says so: a card put back by
+     * accident, or a half-removed one, fails here rather than in front
+     * of an officer.
+     */
+    public function test_the_dashboard_no_longer_carries_the_follow_up_card(): void
+    {
+        $inspector = $this->inspector();
+
+        /* Something genuinely owed, so the absence is the card being
+           gone and not the scope being empty. */
+        $this->answer(
+            $this->inspection($this->premises('STILL OWED', 'Kicukiro'), $inspector, 24),
+            $this->checklistItem(),
+            'no',
+        );
+
+        $this->assertCount(1, FollowUpsDue::forOfficer($inspector));
+
+        $this->actingAs($inspector)->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('Follow-up required')
+            ->assertDontSee('Nothing owes a return visit')
+            ->assertDontSee('id="followup-list"', false);
     }
 
     /* ==============================================================
