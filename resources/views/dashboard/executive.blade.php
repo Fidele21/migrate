@@ -3514,7 +3514,29 @@
               min-height:480px}
     .ops-left{flex:0 0 67.5%;max-width:67.5%}
     .ops-right{flex:1;min-width:260px}
-    .ops-indicators{flex:0 0 auto}
+
+    /* The headline figures stay on one row, whatever the scope puts in
+       it.
+
+       Four tiles for most of the page, five once an activity is chosen
+       and its mean can be taken - and six for the two activities that
+       carry a figure of their own: a petrol station's "For closure" and
+       an occupied building's "Follow-ups made". Six would not fit at
+       auto-fit's 140px floor in a column two thirds of a 1280px screen,
+       so the sixth wrapped onto a second row, and that row came out of
+       the map's height rather than out of white space.
+
+       A column per tile instead, each free to shrink - the figure and
+       the caption scale with the width so six read as comfortably as
+       four, down to a floor at the narrow end. Below 900px the page is
+       a plain stack and the grid above goes on wrapping, which is right
+       there: six of these at phone width is not one row anybody can
+       read. */
+    .ops-indicators{flex:0 0 auto;grid-template-columns:none;
+                    grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+    .ops-indicators .stat{padding:7px 10px 9px}
+    .ops-indicators .stat span{font-size:clamp(11.5px,0.95vw,14.5px)}
+    .ops-indicators .stat b{font-size:clamp(26px,2.6vw,42px);letter-spacing:-0.5px}
     .ops-lower{flex-direction:row;align-items:stretch;flex:1;min-height:0}
     .ops-lower .geo-card{flex:0 0 25%;max-width:25%}
     .geo-card,.geo-card .chart-box,.ops-mapcol{min-height:0}
