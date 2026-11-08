@@ -28,114 +28,152 @@
      District and Sector are locked where the account is - see
      DashboardController::inspector(), which locks the query too. A
      disabled select is not a guard. --}}
+{{-- The page's own shell, and the reason the desk below fits the
+     window.
+
+     .ops-grid asks for the height its parent has left (flex:1), and had
+     no parent that had any: the shared .content and .container are
+     plain blocks, so the grid was as tall as whatever was in it and the
+     window scrolled. The filter line and the desk are the two children
+     of this shell, it is given the window's height less the chrome
+     above and around it, and the grid's flex:1 then means what it says.
+
+     Only from 1100px up - see the media query in the styles. Below that
+     the page is a plain stack and scrolling it is right. --}}
+<div class="ops-page">
+
 <form method="get" class="fbar ops-filters" id="fpanel"
       data-sector="{{ $filters['sector'] }}" data-cell="{{ $filters['cell'] }}">
   <div class="of-bar">
-    <span class="of-fixed">Showing</span>
+    {{-- The controls scroll sideways where the row runs out of width.
+         The two things a reader acts on do not: Reset and Inspect are
+         held outside that box, on the right, so they are on the screen
+         at every window width and every zoom level.
 
-    <select name="district" id="district" class="of-sel" {{ $cityWide ? '' : 'disabled' }}>
-      @if($cityWide)
-        <option value="">All districts</option>
-        @foreach(array_keys(config('kigali')) as $d)
-          <option value="{{ $d }}" @selected($filters['district'] === $d)>{{ $d }}</option>
-        @endforeach
-      @else
-        <option>{{ $district }}</option>
-      @endif
-    </select>
+         They used to sit at the end of the scrolling row itself, with
+         its scrollbar hidden - so the first thing a narrow window or a
+         125% zoom took away was the button that starts an inspection,
+         and it went with no cue that anything was missing. --}}
+    <div class="of-controls">
+      <span class="of-fixed">Showing</span>
 
-    <select name="sector" id="sector" class="of-sel {{ $filters['sector'] ? 'on' : '' }}"
-            {{ $sectorLocked ? 'disabled' : '' }}>
-      @if($sectorLocked)
-        <option>{{ $sector }}</option>
-      @else
-        <option value="">All sectors</option>
-      @endif
-    </select>
-
-    <select name="cell" id="cell" class="of-sel {{ $filters['cell'] ? 'on' : '' }}">
-      <option value="">All cells</option>
-    </select>
-
-    {{-- A hairline between where the work is and what the work is -
-         the two halves of the line answer different questions. --}}
-    <span class="of-div"></span>
-
-    {{-- Every activity that stands on its own, then each grouped one
-         under its own heading. Hygiene Inspection is the six chapters
-         of the hygiene instructions and wastewater management: all of
-         them together at the top of the group, because "my hygiene
-         work" is the question an officer asks far more often than any
-         one chapter, and each on its own under that. See
-         ActivityFilter. --}}
-    <select name="type" id="type" class="of-sel of-wide {{ $filters['type'] ? 'on' : '' }}">
-      <option value="">Any activity</option>
-
-      @foreach($plainTypes as $code => $name)
-        <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $name }}</option>
-      @endforeach
-
-      @foreach($typeGroups as $token => $group)
-        <optgroup label="{{ $group['label'] }}">
-          <option value="{{ $token }}" @selected($filters['type'] === $token)>
-            All {{ strtolower($group['label']) }}s
-          </option>
-          @foreach(\App\Services\ActivityFilter::members($token) as $code => $name)
-            @if(isset($types[$code]))
-              <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $name }}</option>
-            @endif
+      <select name="district" id="district" class="of-sel" {{ $cityWide ? '' : 'disabled' }}>
+        @if($cityWide)
+          <option value="">All districts</option>
+          @foreach(array_keys(config('kigali')) as $d)
+            <option value="{{ $d }}" @selected($filters['district'] === $d)>{{ $d }}</option>
           @endforeach
-        </optgroup>
-      @endforeach
-    </select>
+        @else
+          <option>{{ $district }}</option>
+        @endif
+      </select>
 
-    <input type="text" name="upi" id="upi" class="of-upi {{ $filters['upi'] ? 'on' : '' }}"
-           value="{{ $filters['upi'] }}" placeholder="UPI" aria-label="Parcel number">
+      <select name="sector" id="sector" class="of-sel {{ $filters['sector'] ? 'on' : '' }}"
+              {{ $sectorLocked ? 'disabled' : '' }}>
+        @if($sectorLocked)
+          <option>{{ $sector }}</option>
+        @else
+          <option value="">All sectors</option>
+        @endif
+      </select>
 
-    {{-- One compact field rather than two - From and To behind a
-         single button, the same date-popover every other filter bar in
-         the app already uses. --}}
-    <span class="of-date date-field">
-      <button type="button" class="date-btn of-datebtn {{ ($filters['from'] || $filters['to']) ? 'on' : '' }}"
-              id="date-btn" aria-expanded="false">
-        <span>
-          @if($filters['from'] || $filters['to'])
-            {{ $filters['from'] ? \Carbon\Carbon::parse($filters['from'])->format('j M') : 'Any' }}
-            &ndash;
-            {{ $filters['to'] ? \Carbon\Carbon::parse($filters['to'])->format('j M') : 'now' }}
-          @else
-            Any date
-          @endif
-        </span>
-        <i>&#9662;</i>
-      </button>
-      <div class="date-pop" id="date-pop">
-        <div class="dp-custom" style="border-top:none">
-          <div class="dp-row">
-            <label for="from">From</label>
-            <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] }}">
+      <select name="cell" id="cell" class="of-sel {{ $filters['cell'] ? 'on' : '' }}">
+        <option value="">All cells</option>
+      </select>
+
+      {{-- A hairline between where the work is and what the work is -
+           the two halves of the line answer different questions. --}}
+      <span class="of-div"></span>
+
+      {{-- Every activity that stands on its own, then each grouped one
+           under its own heading. Hygiene Inspection is the six chapters
+           of the hygiene instructions and wastewater management: all of
+           them together at the top of the group, because "my hygiene
+           work" is the question an officer asks far more often than any
+           one chapter, and each on its own under that. See
+           ActivityFilter. --}}
+      <select name="type" id="type" class="of-sel of-wide {{ $filters['type'] ? 'on' : '' }}">
+        <option value="">Any activity</option>
+
+        @foreach($plainTypes as $code => $name)
+          <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $name }}</option>
+        @endforeach
+
+        @foreach($typeGroups as $token => $group)
+          <optgroup label="{{ $group['label'] }}">
+            <option value="{{ $token }}" @selected($filters['type'] === $token)>
+              All {{ strtolower($group['label']) }}s
+            </option>
+            @foreach(\App\Services\ActivityFilter::members($token) as $code => $name)
+              @if(isset($types[$code]))
+                <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $name }}</option>
+              @endif
+            @endforeach
+          </optgroup>
+        @endforeach
+      </select>
+
+      <input type="text" name="upi" id="upi" class="of-upi {{ $filters['upi'] ? 'on' : '' }}"
+             value="{{ $filters['upi'] }}" placeholder="UPI" aria-label="Parcel number">
+
+    </div>
+
+    {{-- Held out of the scrolling box: the two actions, and the date
+         field with them.
+
+         The date field is here for a second reason of its own. Its
+         popover opens downward from the button (position:absolute,
+         top:100%), and inside a box with overflow-y:hidden - which is
+         what a sideways-scrolling row needs - it was clipped to
+         nothing: the button opened a panel nobody could see. Out here
+         it has room to open. --}}
+    <div class="of-acts">
+
+      {{-- One compact field rather than two - From and To behind a
+           single button, the same date-popover every other filter bar in
+           the app already uses. --}}
+      <span class="of-date date-field">
+        <button type="button" class="date-btn of-datebtn {{ ($filters['from'] || $filters['to']) ? 'on' : '' }}"
+                id="date-btn" aria-expanded="false">
+          <span>
+            @if($filters['from'] || $filters['to'])
+              {{ $filters['from'] ? \Carbon\Carbon::parse($filters['from'])->format('j M') : 'Any' }}
+              &ndash;
+              {{ $filters['to'] ? \Carbon\Carbon::parse($filters['to'])->format('j M') : 'now' }}
+            @else
+              Any date
+            @endif
+          </span>
+          <i>&#9662;</i>
+        </button>
+        <div class="date-pop" id="date-pop">
+          <div class="dp-custom" style="border-top:none">
+            <div class="dp-row">
+              <label for="from">From</label>
+              <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] }}">
+            </div>
+            <div class="dp-row">
+              <label for="to">To</label>
+              <input type="date" name="to" id="to" max="{{ date('Y-m-d') }}" value="{{ $filters['to'] }}">
+            </div>
+            <button type="button" class="btn btn-primary btn-sm dp-apply" id="date-apply">Apply</button>
           </div>
-          <div class="dp-row">
-            <label for="to">To</label>
-            <input type="date" name="to" id="to" max="{{ date('Y-m-d') }}" value="{{ $filters['to'] }}">
-          </div>
-          <button type="button" class="btn btn-primary btn-sm dp-apply" id="date-apply">Apply</button>
         </div>
-      </div>
-    </span>
+      </span>
 
-    <a href="{{ route('dashboard') }}" class="of-reset {{ $active ? 'live' : '' }}">
-      Reset @if($active)<i>{{ $active }}</i>@endif
-    </a>
+      <a href="{{ route('dashboard') }}" class="of-reset {{ $active ? 'live' : '' }}">
+        Reset @if($active)<i>{{ $active }}</i>@endif
+      </a>
 
-    {{-- The one button the page itself adds, at the end of the line
-         after Reset. It sits inside the form safely: the partial
-         carries no field of its own, and the panel it opens is
-         position:fixed, so neither can be submitted with the filter
-         nor clipped by it. --}}
-    @can('inspection.create')
-      <span class="of-go">@include('partials.inspect-button')</span>
-    @endcan
+      {{-- The one button the page itself adds, at the end of the line
+           after Reset. It sits inside the form safely: the partial
+           carries no field of its own, and the panel it opens is
+           position:fixed, so neither can be submitted with the filter
+           nor clipped by it. --}}
+      @can('inspection.create')
+        <span class="of-go">@include('partials.inspect-button')</span>
+      @endcan
+    </div>
   </div>
 </form>
 
@@ -592,6 +630,8 @@
     </section>
   </div>
 </div>
+
+</div>{{-- /.ops-page --}}
 
 {{-- ══════════ The premises that owe a return visit ══════════
      Hidden until the card above it is clicked, when the shared frame
@@ -1633,13 +1673,21 @@ window.__charts = window.__charts || {};
   /* One row, and one row only. nowrap rather than wrap, because a
      filter that becomes two lines on a narrow window takes the second
      line off the map - and the map is the panel that suffers most from
-     losing it. Where the row genuinely runs out of width it scrolls
-     sideways instead, which is what the executive page does with its
-     own activity control; the scrollbar is hidden because the controls
-     running off the edge are their own cue. */
-  .of-bar{display:flex;align-items:center;gap:6px;min-height:28px;flex-wrap:nowrap;
-          overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
-  .of-bar::-webkit-scrollbar{display:none}
+     losing it. Where the row genuinely runs out of width the controls
+     scroll sideways instead, which is what the executive page does with
+     its own activity control; the scrollbar is hidden because a control
+     half off the edge is its own cue.
+
+     What scrolls is the controls alone. The actions beside them - Reset
+     and Inspect - are pinned to the right of the row and never move:
+     they are what a reader goes to the line to press, and with the
+     scrollbar hidden anything that scrolls out of sight is gone
+     silently. A 125% browser zoom was enough to take both of them. */
+  .of-bar{display:flex;align-items:center;gap:6px;min-height:28px}
+  .of-controls{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;
+               flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+  .of-controls::-webkit-scrollbar{display:none}
+  .of-acts{flex:0 0 auto;display:flex;align-items:center;gap:6px;margin-left:auto}
   /* Each control may give up width down to its own content before the
      row resorts to scrolling. */
   .of-sel,.of-upi,.of-datebtn{min-width:0}
@@ -1685,8 +1733,11 @@ window.__charts = window.__charts || {};
               height:15px;background:var(--head-green);color:var(--paper);font-style:normal;
               font-size:10.5px;font-weight:700}
 
-  /* Inspect closes the line, after Reset. */
-  .of-go{margin-left:auto;flex-shrink:0}
+  /* Inspect closes the line, after Reset. The whole action group is
+     already pushed right by .of-acts, so this no longer carries an
+     auto margin of its own - inside that group it would have pushed
+     Inspect away from Reset. */
+  .of-go{flex-shrink:0}
   .of-go #inspect-btn{height:24px;padding:0 13px;font-size:10.5px;letter-spacing:.7px;
                       display:inline-flex;align-items:center}
 
@@ -1703,6 +1754,14 @@ window.__charts = window.__charts || {};
   .ops-indicators{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(164px,1fr))}
 
   @media(min-width:1100px){
+    /* The shell that gives the desk a height to divide.
+       The window, less the topbar above it and .content's own padding
+       (22px over, 40px under). Without this the grid's flex:1 below
+       asked for a share of nothing - .content and .container are plain
+       blocks - and the page scrolled instead of fitting. */
+    .ops-page{display:flex;flex-direction:column;
+              height:calc(100vh - var(--topbar-h) - 62px)}
+
     /* One screen: whatever the column above has left, and a floor
        under it - below 520px the panels are cramped rather than dense,
        so the grid keeps its height and .content scrolls instead. */
@@ -1791,7 +1850,15 @@ window.__charts = window.__charts || {};
   .ops-indicators .st-sub:hover{color:var(--accent);border-bottom-color:var(--accent)}
 
   /* ═══════ Where I stand ═══════ */
-  .stand-card .cd-body{gap:0}
+  /* The one card on the page whose content can genuinely outgrow its
+     share of a short window: a figure, a meter, four counts, the
+     Timeliness mark and the follow-up card under it. A .card is
+     overflow:hidden, so what did not fit was not merely below the fold
+     - it was cut off and unreachable, and the follow-up card is last in
+     the column, which is to say it was the piece that disappeared.
+     The body takes the card's remaining height and scrolls inside
+     itself if it has to. The page itself still does not scroll. */
+  .stand-card .cd-body{gap:0;flex:1;min-height:0;overflow-y:auto}
   .st-fig{font-family:var(--f-head);font-size:34px;font-weight:800;line-height:1;
           letter-spacing:-1.8px;text-align:center;color:var(--ink)}
   .st-fig i{font-style:normal;font-size:16px;font-weight:700;letter-spacing:0}
@@ -1917,8 +1984,14 @@ window.__charts = window.__charts || {};
      head band a card gets anywhere else on this page, not a hairline:
      at a glance it reads as its own card inside the panel, which is
      what it is. */
+  /* Sticky to the foot of the panel, not merely last in it. Where the
+     body above has to scroll, this stays in view: it is the one thing
+     in the card that is a way through to somewhere else, and a reader
+     cannot go looking for a control they have no reason to believe is
+     there. Its own background and border are what let it sit over the
+     rows sliding under it. */
   .fucard{display:block;width:100%;text-align:left;cursor:pointer;flex-shrink:0;
-          position:static;height:auto;margin-top:9px;
+          position:sticky;bottom:0;z-index:2;height:auto;margin-top:9px;
           background:var(--paper);border:1px solid var(--warn);
           padding:0;transition:all .15s}
   .fucard.late{border-color:var(--bad)}
