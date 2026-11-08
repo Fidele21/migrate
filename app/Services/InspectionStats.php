@@ -155,6 +155,17 @@ class InspectionStats
             }
         }
 
+        /* One officer's own field work, rather than everything in an
+           area. The same rule My Box and the officer's own tiles read
+           by - the work they were on, not the work their account
+           happened to type in (see Inspection::scopeForOfficer()) - so
+           an officer's dashboard and their My Box can never disagree
+           about which visits are theirs. Only applied where a caller
+           asks for it, so every existing caller is untouched. */
+        if (! empty($f['officer']) && $f['officer'] instanceof \App\Models\User) {
+            $q->forOfficer($f['officer']);
+        }
+
         if (! empty($f['upi'])) {
             $q->where('entities.upi', 'like', '%' . $f['upi'] . '%');
         }

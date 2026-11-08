@@ -83,13 +83,23 @@ class InspectorTodaysTaskTest extends TestCase
             ->assertSee('Start inspection');
     }
 
-    public function test_an_inspector_with_no_assignment_today_sees_the_empty_state(): void
+    /**
+     * Nothing dispatched means nothing drawn.
+     *
+     * The strip used to say "no task assigned for today" when there
+     * was none. That is a line of chrome reporting an absence, and on
+     * a dashboard sized to one window the map is worth more than the
+     * line - so the strip appears only when there is a task in it.
+     */
+    public function test_an_inspector_with_no_assignment_today_is_shown_no_strip_at_all(): void
     {
         $inspector = $this->inspector();
 
         $this->actingAs($inspector)->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('No task assigned for today')
+            /* The eyebrow and the button the strip carries - neither
+               is on the page when the strip is not. */
+            ->assertDontSee("Today's task")
             ->assertDontSee('Start inspection');
     }
 
@@ -104,7 +114,8 @@ class InspectorTodaysTaskTest extends TestCase
 
         $this->actingAs($inspector)->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('No task assigned for today');
+            ->assertDontSee("Today's task")
+            ->assertDontSee('Start inspection');
     }
 
     /** The task card's own "Details" link opens the assignment itself. */

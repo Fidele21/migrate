@@ -9,7 +9,9 @@ use App\Models\Fine;
 use App\Models\Inspection;
 use App\Models\User;
 use App\Services\ActivityFilter;
+use App\Services\FollowUpsDue;
 use App\Services\InspectionStats;
+use App\Services\InspectorMarks;
 use App\Services\MyWork;
 use App\Services\TableExport;
 use App\Services\TypeSummary;
@@ -20,6 +22,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 
 /**
  * The dashboard, chosen by role.
@@ -119,10 +122,17 @@ class DashboardController extends Controller
         /* An Inspector is bound to their own district whatever the URL
            says, the same rule the supervisor dashboard enforces - this
            role's own work never leaves it anyway, but the lock is stated
-           rather than assumed. */
+           rather than assumed.
+
+           A Hygiene and Sanitation Officer is narrower still: bound to
+           one sector within that district (see User::isSectorBound(),
+           which the recovery desk already reads this way). The lock
+           belongs on the query and not only on the disabled selector
+           below it - a select nobody can touch is still a sector
+           anybody can type into the URL. */
         $filters = array_filter([
             'district' => $user->isCityWide() ? $request->query('district') : $user->district?->name,
-            'sector'   => $request->query('sector'),
+            'sector'   => $user->isSectorBound() ? $user->sector : $request->query('sector'),
             'cell'     => $request->query('cell'),
             'type'     => $request->query('type'),
             'upi'      => trim((string) $request->query('upi', '')),
@@ -146,65 +156,96 @@ class DashboardController extends Controller
            Inspection::scopeConductedBy. */
         $mine = Inspection::forOfficer($user);
 
-        $filtered = (clone $mine)
-            ->when($filters['district'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('district', $v)))
-            ->when($filters['sector'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('sector', $v)))
-            ->when($filters['cell'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('cell', $v)))
-            ->when($scopedType, fn ($q, $v) => is_array($v)
-                ? $q->whereIn('type_code', $v)
-                : $q->where('type_code', $v))
-            ->when($filters['upi'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('upi', 'like', "%{$v}%")))
-            ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('inspection_date', '>=', $v))
-            ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('inspection_date', '<=', $v));
-
-        /* Counted through the same queries the tiles now link to, so a tile
-           reading 2 cannot open a list of 3. See MyWork. These stay the
-           officer's true totals regardless of the filter above - a filter
-           narrows the lists and the charts below, not what the tiles
-           themselves have always counted. */
+        /* Counted through the same queries the tiles link to, so a tile
+           reading 2 cannot open a list of 3. See MyWork. These are the
+           officer's own totals and are deliberately NOT narrowed by the
+           filter line: a filter narrows what the page lists - the map,
+           the worklist, the trend - not what has actually happened. */
         $work = app(MyWork::class);
 
-        /* What a Director dispatched to this officer, covering today -
-           normally at most one, since an Inspector may not hold two
-           different activities over the same dates (see
-           AssignmentController::assertNoClashes()). Read here so the
-           dashboard can say plainly what today's work is, rather than
-           leaving an officer to go find their own assignment. */
         $liveTypes = $this->liveTypes();
-        $today     = now()->toDateString();
 
-        $todaysTasks = Assignment::with('assigner')
+        /* ---------- Everything assigned to this officer ----------
+           Read once, in full, and sliced afterwards rather than asked
+           for twice: the card at the top of the page wants whatever
+           covers today, and the plan below it wants all of them. Each
+           row's standing comes from one planStanding() call, because
+           Assignment::standing(), isMet() and isOverdue() each ask the
+           same recursive question again and a page that called all
+           three would ask it three times over per task. */
+        $today = now()->startOfDay();
+
+        $assignments = Assignment::with(['assigner', 'district', 'districts', 'members', 'children'])
             ->for($user->id)
             ->active()
-            ->whereDate('starts_on', '<=', $today)
-            ->whereDate('due_on', '>=', $today)
             ->orderBy('due_on')
             ->get()
-            ->map(fn (Assignment $a) => [
-                'assignment' => $a,
-                'typeName'   => $liveTypes[$a->type_code] ?? $a->type_code,
-                'done'       => $a->doneFor($user->id),
-                'share'      => $a->shareEach(),
-                'progress'   => $a->progressFor($user->id),
-            ]);
+            ->map(function (Assignment $a) use ($user, $liveTypes, $today) {
+                $standing = $a->planStanding();
+                $share    = $a->shareEach();
 
-        /* What this officer has actually produced, the three things
-           an inspection visit turns into - counted by kind rather than
-           left to a single "completed" figure, so "what have I done"
-           is answered on the dashboard itself instead of sending the
-           officer to three different lists to add it up by eye. */
-        $byType = (clone $mine)->where('status', 'completed')
-            ->selectRaw('type_code, COUNT(*) as n, AVG(compliance) as mean')
-            ->groupBy('type_code')
-            ->get()
-            ->map(fn ($row) => [
-                'code'       => $row->type_code,
-                'name'       => $liveTypes[$row->type_code] ?? \Illuminate\Support\Str::headline($row->type_code),
-                'count'      => (int) $row->n,
-                'compliance' => round((float) $row->mean, 1),
-            ])
-            ->sortByDesc('count')
-            ->values();
+                /* This officer's own share and what is sealed against
+                   it, not the whole task's - the page is "where do I
+                   stand". The two are the same figure for work held as
+                   a team, where everyone is credited with the whole of
+                   it, and different for work held individually, where
+                   each officer answers for their own share alone. See
+                   Assignment::sealedFor(), which splits exactly the way
+                   progressFor() does. Comparing the whole task's sealed
+                   count against one holder's share would read "25 of
+                   10" on a thirty-station job split three ways. */
+                $sealed = $a->sealedFor($user->id);
+                $met    = $share > 0 && $sealed >= $share;
+
+                return [
+                    'assignment' => $a,
+                    'typeName'   => $liveTypes[$a->type_code] ?? Str::headline($a->type_code),
+                    'done'       => $a->doneFor($user->id),
+                    'share'      => $share,
+                    'progress'   => $a->progressFor($user->id),
+
+                    /* Sealed is the only figure a target is actually
+                       judged against - see Assignment::sealedCount().
+                       Recorded says how much has been begun at all,
+                       which is what tells a task sitting at nothing
+                       apart from one waiting on a reviewer. Recorded
+                       stays the whole task's count, which is what the
+                       stage beside it describes. */
+                    'sealed'     => $sealed,
+                    'recorded'   => $standing['recorded'],
+                    'stage'      => $standing['status'],
+                    'met'        => $met,
+                    'overdue'    => ! $met && $a->due_on->lt($today),
+                    'daysLeft'   => (int) $today->diffInDays($a->due_on, false),
+
+                    /* Covering today, which is what the card at the top
+                       of the page answers. Normally at most one, since
+                       an officer may not hold two activities over the
+                       same dates - see AssignmentController::assertNoClashes(). */
+                    'today'      => $a->starts_on->lte($today) && $a->due_on->gte($today),
+                ];
+            });
+
+        $todaysTasks = $assignments->where('today', true)->values();
+
+        /* Where this officer stands against everything they hold: the
+           targets added up, what is sealed against them, and how many
+           tasks have run past their date. One line, so "am I on top of
+           my work" is answered without reading the list underneath. */
+        $planTarget = (int) $assignments->sum(fn ($t) => $t['share']);
+        $planSealed = (int) $assignments->sum(fn ($t) => min($t['sealed'], $t['share']));
+
+        $plan = [
+            'tasks'    => $assignments->count(),
+            'target'   => $planTarget,
+            'sealed'   => $planSealed,
+            'recorded' => (int) $assignments->sum('recorded'),
+            'met'      => $assignments->where('met', true)->count(),
+            'overdue'  => $assignments->where('overdue', true)->count(),
+            'progress' => $planTarget > 0
+                ? round(100 * min($planSealed, $planTarget) / $planTarget, 1)
+                : 0.0,
+        ];
 
         $docStages = [
             'draft'    => [Document::DRAFT],
@@ -231,10 +272,190 @@ class DashboardController extends Controller
             );
         };
 
+        /* ---------- The map ----------
+           The same map the executive overview carries, narrowed to what
+           this role may read: the officer's own district, and never the
+           whole city unless the account itself is city-wide. Two sets
+           come down together and one panel on the map switches between
+           them, because both questions are real - "where is my own
+           work" and "what else stands in my district" - and neither is
+           worth a second page load.
+
+           $mapFilters is the page's own filter line with the officer's
+           district forced back in, so an account bound to a district
+           cannot be handed another one's premises by a query string. */
+        $mapFilters = array_merge($filters, [
+            'district' => $user->isCityWide()
+                ? ($filters['district'] ?? null)
+                : $user->district?->name,
+            'sector'   => $user->isSectorBound()
+                ? $user->sector
+                : ($filters['sector'] ?? null),
+            'type'     => $scopedType,
+        ]);
+
+        $areaLatest = collect($this->stats->latestPerPremises($mapFilters));
+        $mineLatest = collect($this->stats->latestPerPremises(
+            array_merge($mapFilters, ['officer' => $user])
+        ));
+
+        $mineEntityIds = $mineLatest->pluck('entity_id')->flip();
+
+        /* Tagged rather than fetched twice: the map holds one set of
+           markers and the panel on it hides the ones that are not this
+           officer's own, which costs no request and cannot drift from
+           the count beside it. */
+        $mapped = $areaLatest->map(function ($row) use ($mineEntityIds) {
+            $row->mine = $mineEntityIds->has($row->entity_id) ? 1 : 0;
+
+            return $row;
+        })->values();
+
+        /* A fine still owed against a premises, so a dot on the map can
+           say so - the same note the executive map carries. */
+        $finedEntityIds = Schema::hasTable('fines')
+            ? Fine::query()
+                ->when($mapFilters['district'] ?? null,
+                    fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('district', $v)))
+                ->get()
+                ->filter(fn ($f) => $f->isPayable())
+                ->pluck('entity_id')
+                ->unique()
+                ->values()
+                ->all()
+            : [];
+
+        /* What "completed" actually means for each kind of paper, as
+           its own figure rather than read off the stage breakdown.
+
+           A letter is finished when it has been issued. A report is
+           finished when it has been SEALED - not when it reaches
+           approved, which is the last review stage and not the end of
+           anything: nothing is settled until the Director has signed,
+           which is the same rule the work plan is judged by (see
+           Assignment::sealedCount()). sealed_at is the one fact on the
+           platform that answers it. */
+        $lettersIssued = Schema::hasTable('documents')
+            ? Document::where('type', 'letter')
+                ->whereIn('status', [Document::APPROVED, Document::ISSUED])
+                ->whereHas('inspection', fn ($q) => $q->forOfficer($user))
+                ->count()
+            : 0;
+
+        $reportsSealed = Schema::hasTable('documents')
+            ? Document::where('type', 'report')
+                ->whereNotNull('sealed_at')
+                ->whereHas('inspection', fn ($q) => $q->forOfficer($user))
+                ->count()
+            : 0;
+
+        /* ---------- What this officer has done ----------
+           The board the page leads with. Output, not activity: visits
+           that reached completed, the premises they covered, and the
+           two things a visit turns into counted where each of them is
+           actually finished. Unfiltered on purpose - these are the
+           officer's own totals, and the filter line below narrows what
+           is listed rather than what has happened. */
+        $output = [
+            'inspections' => $work->count('completed', $user),
+            'month'       => $work->count('month', $user),
+            'premises'    => (clone $mine)->where('status', 'completed')
+                                 ->distinct()->count('entity_id'),
+            'letters'     => $lettersIssued,
+            'reports'     => $reportsSealed,
+        ];
+
+        /* What the officer's own completed work is actually made of,
+           activity by activity. The chart beside the trend reads this;
+           the mean is deliberately not carried with it - a mean across
+           activities that score on completely different things is not
+           a figure anybody can use, and the one overall mean the page
+           does report sits in the indicator row. */
+        $byType = (clone $mine)
+            ->where('status', 'completed')
+            ->when($filters['district'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('district', $v)))
+            ->when($filters['sector'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('sector', $v)))
+            ->when($filters['cell'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('cell', $v)))
+            ->when($scopedType, fn ($q, $v) => is_array($v)
+                ? $q->whereIn('type_code', $v)
+                : $q->where('type_code', $v))
+            ->when($filters['upi'] ?? null, fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('upi', 'like', "%{$v}%")))
+            ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('inspection_date', '>=', $v))
+            ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('inspection_date', '<=', $v))
+            ->selectRaw('type_code, COUNT(*) as n')
+            ->groupBy('type_code')
+            ->get()
+            ->map(fn ($row) => [
+                'name'  => $liveTypes[$row->type_code] ?? Str::headline($row->type_code),
+                'count' => (int) $row->n,
+            ])
+            ->sortByDesc('count')
+            ->values();
+
+        /* ---------- Money raised by this officer's own visits ----------
+           Fines are the enforcement end of an inspection, and an
+           officer is entitled to see what came of theirs - but only of
+           THEIRS. A fine is traced back through the inspection it was
+           raised on (see Inspection::scopeForOfficer()), so a paper
+           register fine with no inspection behind it is correctly
+           absent: nobody can say whose visit it followed.
+
+           The three figures are the same ones the executive overview
+           reports, and composed the same way, so the two pages cannot
+           disagree about what "owed" means:
+
+             - settled: confirmed, part-paid or paid. A proposed fine
+               carries no agreed amount yet and a waived or cancelled
+               one is no longer a debt, so neither enters the total.
+             - paid: what has actually come in against those.
+             - owed: the remainder, and how much of it is past its date. */
+        $myFines = Schema::hasTable('fines')
+            ? Fine::query()
+                ->whereHas('inspection', fn ($q) => $q->forOfficer($user))
+                ->when($mapFilters['district'] ?? null,
+                    fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('district', $v)))
+                ->when($mapFilters['sector'] ?? null,
+                    fn ($q, $v) => $q->whereHas('entity', fn ($e) => $e->where('sector', $v)))
+                ->get()
+            : collect();
+
+        $settled = $myFines->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID, Fine::PAID]);
+        $payable = $myFines->filter(fn (Fine $f) => $f->isPayable());
+
+        $fines = [
+            'raised'  => $myFines->count(),
+            'total'   => (float) $settled->sum('amount'),
+            'paid'    => (float) $settled->sum('amount_paid'),
+            'owed'    => (float) $payable->sum(fn (Fine $f) => $f->outstanding()),
+            'overdue' => $payable->filter(fn (Fine $f) => $f->isOverdue())->count(),
+        ];
+
+        /* ---------- What still owes a return trip ----------
+           Worked out from what the record already says rather than from
+           a flag anybody sets - a letter deadline that has passed, a
+           follow-up date written on the visit, or a score short of the
+           line with nobody having been back. See FollowUpsDue, which
+           also states why a colleague's return visit discharges it. */
+        $followUpRows = FollowUpsDue::forOfficer($user, $mapFilters);
+
         return view('dashboard.inspector', [
-            'role'     => $role,
-            'district' => $user->district?->name,
-            'todaysTasks'    => $todaysTasks,
+            'district'  => $user->district?->name,
+
+            /* Named as narrowly as the account actually is, because the
+               map's own panel says "all in <here>" and an officer
+               confined to one sector should not be told they are
+               looking at a district. */
+            'scopeName' => collect([
+                $user->isSectorBound() ? $user->sector : null,
+                $user->district?->name,
+            ])->filter()->implode(', ') ?: 'All districts',
+
+            'sector'       => $user->sector,
+            'sectorLocked' => $user->isSectorBound(),
+
+            'todaysTasks' => $todaysTasks,
+            'plan'        => $plan,
+
             'mine' => [
                 'drafts'     => $work->count('drafts', $user),
                 'completed'  => $work->count('completed', $user),
@@ -243,20 +464,56 @@ class DashboardController extends Controller
             ],
             'returned' => $work->count('returned', $user),
             'inReview' => $work->count('reviewers', $user),
-            'drafts'   => (clone $filtered)->with('entity')->where('status', 'draft')
-                                ->orderByDesc('updated_at')->limit(5)->get(),
-            'recent'   => (clone $filtered)->with('entity')->where('status', 'completed')
-                                ->orderByDesc('inspection_date')->limit(6)->get(),
-
-            'byType'  => $byType,
             'letters' => $docCounts('letter'),
             'reports' => $docCounts('report'),
+
+            /* The officer's own six months - how much they did, month
+               by month. Narrowed by the filter line, like everything
+               below it. */
+            'monthly' => $this->stats->monthlyTrend(
+                array_merge($mapFilters, ['officer' => $user]), 6
+            ),
+
+            /* The same completed work split the other way: by activity
+               rather than by month. Two readings of one figure, which
+               is why they sit one above the other - "how much" and "of
+               what". Narrowed by the same filter line, so choosing one
+               activity leaves one bar, which is correct rather than
+               broken.
+
+               Counted here rather than through InspectionStats because
+               that service counts premises and visits across the city;
+               this is one officer's own visits, which is what
+               Inspection::scopeForOfficer() answers. */
+            'byType' => $byType,
+
+            /* How well this officer has kept to the dates they were
+               given - the same mark a Director reads about them on the
+               staff screen, shown to the officer themselves rather than
+               only to the office above them. See InspectorMarks. */
+            'marks' => InspectorMarks::forInspector($user)['overall'],
+
+            'mapped'         => $mapped->all(),
+            'mineCount'      => $mineLatest->count(),
+            'areaCount'      => $areaLatest->count(),
+            'finedEntityIds' => $finedEntityIds,
+
+            /* What the officer has finished, and what is still owed. */
+            'output'         => $output,
+            'fines'          => $fines,
+            'followUps'      => $followUpRows->take(12),
+            'followUpTally'  => FollowUpsDue::tally($followUpRows),
 
             'filters'  => array_merge([
                 'district' => null, 'sector' => null, 'cell' => null,
                 'type' => null, 'upi' => '', 'from' => null, 'to' => null,
             ], $filters),
-            'active'   => collect($filters)->except($user->isCityWide() ? [] : ['district'])->filter()->count(),
+            'active'   => collect($filters)
+                              ->except(array_filter([
+                                  $user->isCityWide() ? null : 'district',
+                                  $user->isSectorBound() ? 'sector' : null,
+                              ]))
+                              ->filter()->count(),
             'cityWide' => $user->isCityWide(),
             'types'    => $liveTypes,
 

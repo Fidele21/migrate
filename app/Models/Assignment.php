@@ -334,6 +334,53 @@ class Assignment extends Model
         return $this->planStanding()['sealed'];
     }
 
+    /**
+     * Of one holder's share, how much has been sealed.
+     *
+     * sealedCount() answers for the whole assignment, which is the
+     * figure the assignment itself is judged by. This answers the
+     * question an officer's own dashboard asks instead - "how much of
+     * what I hold is finished" - and it splits exactly the way
+     * progressFor() splits, because the two have to agree:
+     *
+     *  - held as a team, the target is theirs together and every one of
+     *    them is credited with the whole of it. Eight sealed of ten is
+     *    eight for each of them, not eight divided among them.
+     *  - held individually, each officer owns their own share and
+     *    answers for it alone, so only their own sealed work counts -
+     *    plus whatever was sealed on the shares they passed down, the
+     *    way doneFor() already counts those. A Director whose
+     *    inspectors sealed their ten has sealed their ten.
+     *
+     * Sealed and not merely completed, for the reason stated on
+     * sealedCount(): nothing is settled until the Director has signed.
+     */
+    public function sealedFor(int $userId): int
+    {
+        if ($this->sharing === self::TEAM) {
+            return $this->planStanding()['sealed'];
+        }
+
+        $own = $this->narrowToArea(
+            Inspection::where('type_code', $this->type_code)
+                ->where('status', 'completed')
+                ->where('inspector_id', $userId)
+                ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
+        )
+            ->with(['documents' => fn ($q) => $q->where('type', 'report')])
+            ->get()
+            ->filter(fn (Inspection $i) => self::stageOf($i) === self::WORK_SEALED)
+            ->count();
+
+        $delegated = $this->children()
+            ->where('assigned_by', $userId)
+            ->where('status', '!=', self::CANCELLED)
+            ->get()
+            ->sum(fn ($child) => $child->sealedCount());
+
+        return $own + $delegated;
+    }
+
     public function isMet(): bool
     {
         return $this->sealedCount() >= $this->quantity;

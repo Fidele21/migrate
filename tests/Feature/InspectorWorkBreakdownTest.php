@@ -65,7 +65,19 @@ class InspectorWorkBreakdownTest extends TestCase
         ]);
     }
 
-    public function test_completed_inspections_are_broken_down_by_type_with_mean_compliance(): void
+    /**
+     * The dashboard reports one mean, not one per activity.
+     *
+     * The per-activity breakdown used to live here, and a mean across
+     * activities that score on completely different things was the
+     * reason it did. It has been taken off this screen: the page has
+     * to fit one window, and the Activity filter is how an officer
+     * narrows to the work they mean. What the board keeps is the one
+     * figure a reader can act on without a breakdown - the mean across
+     * their own completed visits, beside the count of premises it was
+     * taken over.
+     */
+    public function test_the_board_reports_the_officers_own_mean_compliance(): void
     {
         $inspector = $this->inspector();
         $this->inspection($inspector, 'petrol', 80);
@@ -74,18 +86,34 @@ class InspectorWorkBreakdownTest extends TestCase
 
         $html = $this->actingAs($inspector)->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('By inspection type')
-            ->assertSee('Petrol Station')
-            ->assertSee('Occupied Building')
+            ->assertSee('Premises covered')
             ->getContent();
 
-        // Petrol: (80+60)/2 = 70.0, Building: 90.0
-        $this->assertStringContainsString('70%', $html);
-        $this->assertStringContainsString('90%', $html);
-        $this->assertStringContainsString(route('dashboard', ['type' => 'petrol']), $html);
+        /* (80 + 60 + 90) / 3 = 76.7, over three premises. */
+        $this->assertStringContainsString('mean 76.7%', $html);
+        $this->assertMatchesRegularExpression('/<span>Premises covered<\/span>\s*<b>3<\/b>/s', $html);
+
+        /* The breakdown itself is gone, and so is the row that used to
+           narrow the page by clicking an activity - the filter does
+           that now. */
+        $this->assertStringNotContainsString('By inspection type', $html);
+
+        /* Activity is still a choice, as an option on the filter. */
+        $this->assertStringContainsString('<option value="petrol"', $html);
     }
 
-    public function test_letters_are_counted_by_stage(): void
+    /**
+     * Letters, counted where they are finished and where they are not.
+     *
+     * The per-stage card these four figures used to sit in has been
+     * taken off the dashboard - it was eight small numbers competing
+     * with the map for a screen that now has to fit one. What is left
+     * is the pair that an officer actually acts on: how many letters
+     * are issued, and how many are still in their hands. Returned work
+     * keeps a figure of its own, because it is the one that needs
+     * doing today.
+     */
+    public function test_letters_are_counted_as_issued_and_as_still_in_hand(): void
     {
         $inspector = $this->inspector();
         $this->document($this->inspection($inspector, 'building', 70), $inspector, 'letter', Document::DRAFT);
@@ -93,15 +121,22 @@ class InspectorWorkBreakdownTest extends TestCase
         $this->document($this->inspection($inspector, 'building', 70), $inspector, 'letter', Document::RETURNED);
         $this->document($this->inspection($inspector, 'building', 70), $inspector, 'letter', Document::ISSUED);
 
-        $this->actingAs($inspector)->get(route('dashboard'))
+        $html = $this->actingAs($inspector)->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('Letters')
-            ->assertSee('<b>1</b><span>Draft</span>', false)
-            ->assertSee('<b>1</b><span>Review</span>', false)
-            ->assertSee('<b>1</b><span>Returned</span>', false)
-            ->assertSee('<b>1</b><span>Issued</span>', false);
+            ->assertSee('Letters issued')
+            ->getContent();
+
+        /* One issued, and the draft plus the one with a reviewer still
+           in hand. */
+        $this->assertMatchesRegularExpression('/<span>Letters issued<\/span>\s*<b>1<\/b>/s', $html);
+        $this->assertStringContainsString('2 in hand', $html);
+
+        /* And the one sent back, which is its own card beside the
+           trend. */
+        $this->assertMatchesRegularExpression('/>Returned<\/span>\s*<b>1<\/b>/s', $html);
     }
 
+    /** Reports are finished when sealed, and counted apart from letters. */
     public function test_reports_are_counted_separately_from_letters(): void
     {
         $inspector = $this->inspector();
@@ -109,12 +144,20 @@ class InspectorWorkBreakdownTest extends TestCase
         $this->document($this->inspection($inspector, 'building', 70), $inspector, 'report', Document::DRAFT);
         $this->document($this->inspection($inspector, 'building', 70), $inspector, 'letter', Document::DRAFT);
 
-        $this->actingAs($inspector)->get(route('dashboard'))
+        $html = $this->actingAs($inspector)->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('Reports')
-            ->assertSee('Sealed')
-            ->assertSee('<b>2</b><span>Draft</span>', false)
-            ->assertSee('<b>1</b><span>Draft</span>', false);
+            ->assertSee('Reports sealed')
+            ->assertSee('Letters issued')
+            ->getContent();
+
+        /* Nothing sealed and nothing issued yet. */
+        $this->assertMatchesRegularExpression('/<span>Reports sealed<\/span>\s*<b>0<\/b>/s', $html);
+        $this->assertMatchesRegularExpression('/<span>Letters issued<\/span>\s*<b>0<\/b>/s', $html);
+
+        /* Two reports in hand and one letter - counted apart, which is
+           the whole point of the assertion. */
+        $this->assertStringContainsString('2 in hand', $html);
+        $this->assertStringContainsString('1 in hand', $html);
     }
 
     /**
@@ -137,7 +180,8 @@ class InspectorWorkBreakdownTest extends TestCase
 
         $this->actingAs($inspector)->get(route('dashboard'))
             ->assertOk()
-            ->assertSee('<b>1</b><span>Draft</span>', false);
+            ->assertSee('Letters issued')
+            ->assertSee('1 in hand');
     }
 
     /** The donut chart that answered no particular question is gone. */
