@@ -195,13 +195,17 @@ class FineController extends Controller
                yet made count - held here rather than inside
                $figures/$counts above, which are all about fines,
                because this is a worklist of individual payments
-               across however many fines they touch. Nobody but a
-               Recovery Officer sees it: District/Sector Revenue
-               Officers and the Assistant Recovery Officer who
-               recorded these have no confirming rights of their own. */
+               across however many fines they touch.
+               Only an officer who confirms sees it, and only as far
+               as they confirm: city-wide for a Recovery Officer, one
+               district for a District Revenue Officer. A Sector
+               Revenue Officer and the Assistant Recovery Officer who
+               recorded these have no confirming rights at all, so
+               they see no panel. See
+               FinePayment::scopeAwaitingConfirmationBy(). */
             'canConfirmPayment' => $user->can('fine.payment.confirm'),
             'pendingPayments'   => $user->can('fine.payment.confirm')
-                ? \App\Models\FinePayment::whereNull('confirmed_at')
+                ? FinePayment::awaitingConfirmationBy($user)
                     ->with(['fine.entity', 'recorder'])
                     ->orderBy('paid_on')
                     ->get()
@@ -210,12 +214,16 @@ class FineController extends Controller
     }
 
     /**
-     * A Recovery Officer confirms several Assistant Recovery Officer payments in
-     * one action - all of them, or only the ones chosen.
+     * Several Assistant Recovery Officer payments confirmed in one
+     * action - all of them, or only the ones chosen.
      *
      * One endpoint for both: the index page offers a "select all"
      * checkbox alongside each individual one, so "all" is simply every
      * box left checked rather than a separate action to maintain.
+     *
+     * "All" means all of the officer's own, which for a District
+     * Revenue Officer is their district's. Enforced on the query, not
+     * on the ids posted - see below.
      */
     public function confirmPaymentsBulk(Request $request)
     {
@@ -229,9 +237,19 @@ class FineController extends Controller
             'payment_ids.required' => 'Choose at least one payment to confirm.',
         ]);
 
-        $payments = FinePayment::whereIn('id', $data['payment_ids'])
-            ->whereNull('confirmed_at')
+        /* Scoped rather than merely filtered by id: a District Revenue
+           Officer posting an id from another district - a stale page, a
+           hand-made request - confirms nothing, the same answer
+           confirmPayment() gives for one. */
+        $payments = FinePayment::awaitingConfirmationBy($user)
+            ->whereIn('id', $data['payment_ids'])
             ->get();
+
+        if ($payments->isEmpty()) {
+            return redirect()->route('fine.index')->with('status',
+                'Nothing confirmed - those payments are not yours to confirm, '
+                . 'or have already been confirmed.');
+        }
 
         DB::transaction(function () use ($payments, $user) {
             foreach ($payments as $payment) {
@@ -270,10 +288,15 @@ class FineController extends Controller
             'canRecord'  => $user->can('fine.payment.update') && $fine->isPayable(),
             'canAppeal'  => $user->can('fine.appeal.record') && $fine->isAppealable(),
 
-            /* A Recovery Officer's two extra powers over any payment on
-               this fine, whoever recorded it - see confirmPayment() and
-               editPayment(). */
-            'canConfirmPayment' => $user->can('fine.payment.confirm'),
+            /* The two extra powers over any payment on this fine,
+               whoever recorded it - see confirmPayment() and
+               editPayment(). Confirming is asked of the fine rather
+               than of the permission alone: a District Revenue Officer
+               confirms in their own district only, and every payment on
+               one fine shares that fine's district, so the answer is
+               the same for all of them. */
+            'canConfirmPayment' => $user->can('fine.payment.confirm')
+                                    && $user->coversDistrict($fine->district_id),
             'canEditPayment'    => $user->can('fine.payment.edit'),
         ]);
     }
@@ -450,17 +473,25 @@ class FineController extends Controller
     }
 
     /**
-     * A Recovery Officer reviews an Assistant Recovery Officer's
-     * payment and lets it stand as entered.
+     * A Recovery Officer, or the revenue officer of the fine's own
+     * district, reviews an Assistant Recovery Officer's payment and
+     * lets it stand as entered.
      *
      * Confirming and editing are deliberately separate: this is for a
      * figure that was already right, so no reason is asked for it the
      * way editPayment() asks when the figure itself is being changed.
+     * That separation is also why the district officer holds this and
+     * not editPayment() - letting a figure stand is not the same act
+     * as overwriting one somebody else recorded.
      */
     public function confirmPayment(Fine $fine, FinePayment $payment)
     {
-        abort_unless(auth()->user()->can('fine.payment.confirm'), 403);
         abort_unless($payment->fine_id === $fine->id, 404);
+        /* Asked of the payment, not of the permission: a District
+           Revenue Officer holds the same fine.payment.confirm a
+           Recovery Officer does and may use it only on their own
+           district's collections. See FinePayment::mayBeConfirmedBy(). */
+        abort_unless($payment->mayBeConfirmedBy(auth()->user()), 403);
         abort_unless($payment->isPending(), 422, 'This payment has already been confirmed.');
 
         $payment->forceFill([

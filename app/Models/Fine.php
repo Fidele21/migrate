@@ -129,6 +129,59 @@ class Fine extends Model
     }
 
     /**
+     * The day the letter carrying this fine was issued.
+     *
+     * Two registers, one question. A fine loaded from the paper books
+     * carries the date written on the letter itself, in issued_on -
+     * there is no platform document behind it to ask. A fine raised
+     * here has one, and its issued_at is the day the Secretary
+     * actually sent it out (see LetterWorkflowController::dispatch()).
+     *
+     * Read off already-loaded relations wherever they are loaded -
+     * $this->inspection->documents is the collection, not the query
+     * builder letter() uses - so a whole register can be dated in two
+     * eager loads rather than two queries per fine.
+     *
+     * Null where no letter has been issued yet: a fine whose letter is
+     * still being drafted has not been served on anybody, and dating
+     * it would put a debt on the books before the owner was told of
+     * it. registeredOn() below decides what to do about that.
+     */
+    public function letterIssuedOn(): ?\Illuminate\Support\Carbon
+    {
+        if ($this->issued_on) {
+            return $this->issued_on;
+        }
+
+        if ($this->document && $this->document->type === 'letter' && $this->document->issued_at) {
+            return $this->document->issued_at;
+        }
+
+        return $this->inspection?->documents
+            ->where('type', 'letter')
+            ->whereNotNull('issued_at')
+            ->sortByDesc('issued_at')
+            ->first()?->issued_at;
+    }
+
+    /**
+     * When this fine entered the register, for anything that reads the
+     * register across time.
+     *
+     * The letter's issue date is the answer, because that is the day
+     * the premises was told what it owes - the act that creates the
+     * debt. confirmed_at stands in only where no letter has been
+     * issued at all: it is when the fine became payable here, which is
+     * the nearest thing to a registration date the platform still
+     * holds, and leaving those fines out of the trend entirely would
+     * quietly shrink every total on it.
+     */
+    public function registeredOn(): ?\Illuminate\Support\Carbon
+    {
+        return $this->letterIssuedOn() ?? $this->confirmed_at;
+    }
+
+    /**
      * Is the letter that served this fine attached?
      *
      * Asked before a fine is confirmed. A row somebody typed is not proof

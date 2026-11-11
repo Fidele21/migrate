@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\District;
 use App\Models\Entity;
 use App\Models\Fine;
 use App\Models\Inspection;
@@ -14,11 +15,17 @@ use Tests\TestCase;
 /**
  * An Assistant Recovery Officer has the same view and the same
  * recording form a Recovery Officer does, but is not yet trusted the
- * same way: each payment it enters waits on a Recovery Officer's
- * confirmation before it counts towards what the fine has collected.
- * A Recovery Officer may also correct any payment, whoever recorded
- * it, with a reason required whenever it was not their own. See
- * User::needsPaymentConfirmation(), Fine::refreshSettlement() and
+ * same way: each payment it enters waits on confirmation before it
+ * counts towards what the fine has collected.
+ *
+ * Two offices confirm. The Recovery Officer, across the whole city,
+ * and the District Revenue Officer, across the district their account
+ * is bound to and no further - the same fine.payment.confirm narrowed
+ * by district_id on the account rather than by a second permission.
+ * Correcting or removing a payment stays the Recovery Officer's alone.
+ *
+ * See User::needsPaymentConfirmation(), Fine::refreshSettlement(),
+ * FinePayment::mayBeConfirmedBy() and
  * FineController::confirmPayment()/editPayment().
  */
 class FinePaymentConfirmationTest extends TestCase
@@ -40,14 +47,30 @@ class FinePaymentConfirmationTest extends TestCase
         return $user->fresh();
     }
 
-    private function confirmedFine(float $amount = 3000000): Fine
+    /**
+     * An account bound to one district - what makes a District Revenue
+     * Officer's reach narrower than a Recovery Officer's. The role
+     * alone does not: the binding is district_id on the account.
+     */
+    private function officerIn(string $role, string $district): User
+    {
+        $user = User::factory()->create([
+            'is_active'   => true,
+            'district_id' => District::where('name', $district)->value('id'),
+        ]);
+        $user->assignRole($role);
+
+        return $user->fresh();
+    }
+
+    private function confirmedFine(float $amount = 3000000, string $district = 'Kicukiro'): Fine
     {
         $inspector = $this->officer('Inspector');
 
         $entity = Entity::create([
             'type_code' => 'BUILDING',
             'name'      => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
-            'district'  => 'Kicukiro', 'sector' => 'Gahanga',
+            'district'  => $district, 'sector' => 'Gahanga',
         ]);
 
         $inspection = Inspection::create([
@@ -58,6 +81,7 @@ class FinePaymentConfirmationTest extends TestCase
 
         return Fine::create([
             'entity_id' => $entity->id, 'inspection_id' => $inspection->id,
+            'district_id' => District::where('name', $district)->value('id'),
             'status' => Fine::CONFIRMED, 'amount' => $amount, 'amount_paid' => 0,
             'currency' => 'RWF', 'reason' => 'Occupation without permit',
             'proposed_by' => $inspector->id, 'proposed_at' => now(),
@@ -130,15 +154,91 @@ class FinePaymentConfirmationTest extends TestCase
         $this->assertSame($recoveryOfficer->id, $payment->fresh()->confirmed_by);
     }
 
-    /** Only a Recovery Officer may confirm - not a District or Sector Revenue Officer. */
-    public function test_a_district_revenue_officer_cannot_confirm_an_interns_payment(): void
+    /**
+     * The district's own revenue officer confirms the money collected
+     * in their district - the point of granting them the permission at
+     * all.
+     */
+    public function test_a_district_revenue_officer_confirms_a_payment_in_their_own_district(): void
     {
-        $fine = $this->confirmedFine();
+        $fine = $this->confirmedFine(3000000, 'Kicukiro');
         $this->pay($this->officer('Assistant Recovery Officer'), $fine, 3000000);
         $payment = $fine->fresh()->payments->first();
 
-        $this->actingAs($this->officer('District Revenue Officer'))
+        $officer = $this->officerIn('District Revenue Officer', 'Kicukiro');
+
+        $this->actingAs($officer)
             ->post(route('fine.payment.confirm', [$fine, $payment]))
+            ->assertRedirect(route('fine.show', $fine));
+
+        $this->assertSame(Fine::PAID, $fine->fresh()->status);
+        $this->assertSame($officer->id, $payment->fresh()->confirmed_by);
+    }
+
+    /** And nobody else's district. */
+    public function test_a_district_revenue_officer_cannot_confirm_another_districts_payment(): void
+    {
+        $fine = $this->confirmedFine(3000000, 'Gasabo');
+        $this->pay($this->officer('Assistant Recovery Officer'), $fine, 3000000);
+        $payment = $fine->fresh()->payments->first();
+
+        $this->actingAs($this->officerIn('District Revenue Officer', 'Kicukiro'))
+            ->post(route('fine.payment.confirm', [$fine, $payment]))
+            ->assertForbidden();
+
+        $this->assertSame(Fine::CONFIRMED, $fine->fresh()->status);
+        $this->assertTrue($payment->fresh()->isPending());
+    }
+
+    /**
+     * A fine with no district on record - a paper row whose district
+     * never resolved - is the city-wide officer's to confirm. There is
+     * nothing for a district-bound account to match against, so it is
+     * not handed to whichever district opens it first.
+     */
+    public function test_a_fine_with_no_district_is_not_a_district_officers_to_confirm(): void
+    {
+        $fine = $this->confirmedFine();
+        $fine->forceFill(['district_id' => null])->save();
+        $this->pay($this->officer('Assistant Recovery Officer'), $fine, 3000000);
+        $payment = $fine->fresh()->payments->first();
+
+        $this->actingAs($this->officerIn('District Revenue Officer', 'Kicukiro'))
+            ->post(route('fine.payment.confirm', [$fine, $payment]))
+            ->assertForbidden();
+
+        $this->actingAs($this->officer('Recovery Officer'))
+            ->post(route('fine.payment.confirm', [$fine, $payment]))
+            ->assertRedirect();
+
+        $this->assertSame(Fine::PAID, $fine->fresh()->status);
+    }
+
+    /** A Sector Revenue Officer confirms nothing, in any district. */
+    public function test_a_sector_revenue_officer_cannot_confirm_a_payment(): void
+    {
+        $fine = $this->confirmedFine(3000000, 'Kicukiro');
+        $this->pay($this->officer('Assistant Recovery Officer'), $fine, 3000000);
+        $payment = $fine->fresh()->payments->first();
+
+        $this->actingAs($this->officerIn('Sector Revenue Officer', 'Kicukiro'))
+            ->post(route('fine.payment.confirm', [$fine, $payment]))
+            ->assertForbidden();
+    }
+
+    /** Confirming is not editing: that stays with the Recovery Officer. */
+    public function test_a_district_revenue_officer_still_cannot_edit_a_payment_it_may_confirm(): void
+    {
+        $fine = $this->confirmedFine(3000000, 'Kicukiro');
+        $this->pay($this->officer('Assistant Recovery Officer'), $fine, 1000000);
+        $payment = $fine->fresh()->payments->first();
+
+        $this->actingAs($this->officerIn('District Revenue Officer', 'Kicukiro'))
+            ->put(route('fine.payment.edit', [$fine, $payment]), [
+                'amount' => 1200000, 'paid_on' => now()->toDateString(),
+                'method' => 'Equity Bank', 'reference' => 'DEP-CORRECTED',
+                'reason' => 'Correcting a figure another officer recorded.',
+            ])
             ->assertForbidden();
     }
 
@@ -304,13 +404,38 @@ class FinePaymentConfirmationTest extends TestCase
             ->assertSee('Confirm selected');
     }
 
-    /** District/Sector Revenue Officers and the Intern itself have no confirming rights, so no panel. */
-    public function test_the_awaiting_confirmation_card_is_hidden_from_a_district_revenue_officer(): void
+    /** And to a District Revenue Officer, for their own district's payments. */
+    public function test_the_register_shows_the_card_to_a_district_revenue_officer_for_their_district(): void
     {
         $intern = $this->officer('Assistant Recovery Officer');
-        $this->pay($intern, $this->confirmedFine(), 3000000);
+        $this->pay($intern, $this->confirmedFine(3000000, 'Kicukiro'), 3000000);
 
-        $this->actingAs($this->officer('District Revenue Officer'))
+        $this->actingAs($this->officerIn('District Revenue Officer', 'Kicukiro'))
+            ->get(route('fine.index'))
+            ->assertOk()
+            ->assertSee('Awaiting confirmation')
+            ->assertSee('Confirm selected');
+    }
+
+    /** But not for another district's - there is nothing there for them to confirm. */
+    public function test_the_card_is_hidden_from_a_district_revenue_officer_of_another_district(): void
+    {
+        $intern = $this->officer('Assistant Recovery Officer');
+        $this->pay($intern, $this->confirmedFine(3000000, 'Gasabo'), 3000000);
+
+        $this->actingAs($this->officerIn('District Revenue Officer', 'Kicukiro'))
+            ->get(route('fine.index'))
+            ->assertOk()
+            ->assertDontSee('Awaiting confirmation');
+    }
+
+    /** A Sector Revenue Officer has no confirming rights at all, so no panel. */
+    public function test_the_awaiting_confirmation_card_is_hidden_from_a_sector_revenue_officer(): void
+    {
+        $intern = $this->officer('Assistant Recovery Officer');
+        $this->pay($intern, $this->confirmedFine(3000000, 'Kicukiro'), 3000000);
+
+        $this->actingAs($this->officerIn('Sector Revenue Officer', 'Kicukiro'))
             ->get(route('fine.index'))
             ->assertOk()
             ->assertDontSee('Awaiting confirmation');
@@ -355,15 +480,130 @@ class FinePaymentConfirmationTest extends TestCase
         $this->assertSame(Fine::CONFIRMED, $fineB->fresh()->status, 'The one not chosen must stay pending.');
     }
 
-    public function test_bulk_confirm_is_refused_to_a_district_revenue_officer(): void
+    public function test_bulk_confirm_is_refused_to_a_sector_revenue_officer(): void
     {
         $intern = $this->officer('Assistant Recovery Officer');
         $fine = $this->confirmedFine();
         $this->pay($intern, $fine, 3000000);
         $payment = $fine->fresh()->payments->first();
 
-        $this->actingAs($this->officer('District Revenue Officer'))
+        $this->actingAs($this->officerIn('Sector Revenue Officer', 'Kicukiro'))
             ->post(route('fine.payment.confirm.bulk'), ['payment_ids' => [$payment->id]])
             ->assertForbidden();
+    }
+
+    /**
+     * A district officer's bulk confirm reaches their own district and
+     * stops there - an id from elsewhere posted alongside it (a stale
+     * page, a hand-made request) confirms nothing rather than
+     * everything.
+     */
+    public function test_bulk_confirm_by_a_district_officer_leaves_other_districts_alone(): void
+    {
+        $intern = $this->officer('Assistant Recovery Officer');
+        $mine   = $this->confirmedFine(1000000, 'Kicukiro');
+        $theirs = $this->confirmedFine(2000000, 'Gasabo');
+        $this->pay($intern, $mine, 1000000);
+        $this->pay($intern, $theirs, 2000000);
+
+        $paymentIds = \App\Models\FinePayment::whereNull('confirmed_at')->pluck('id');
+
+        $this->actingAs($this->officerIn('District Revenue Officer', 'Kicukiro'))
+            ->post(route('fine.payment.confirm.bulk'), ['payment_ids' => $paymentIds->all()])
+            ->assertRedirect(route('fine.index'));
+
+        $this->assertSame(Fine::PAID, $mine->fresh()->status);
+        $this->assertSame(Fine::CONFIRMED, $theirs->fresh()->status,
+            "Another district's payment must not be confirmed from here.");
+    }
+
+    /**
+     * The recovery dashboard's chart of what is waiting - drawn for
+     * whoever may confirm, and for nobody else on the same desk.
+     */
+    public function test_the_recovery_dashboard_charts_what_is_awaiting_confirmation(): void
+    {
+        $intern = $this->officer('Assistant Recovery Officer');
+        $this->pay($intern, $this->confirmedFine(3000000, 'Kicukiro'), 3000000);
+
+        $this->actingAs($this->officer('Recovery Officer'))
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Awaiting your confirmation');
+
+        $this->actingAs($this->officerIn('District Revenue Officer', 'Kicukiro'))
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Awaiting your confirmation');
+    }
+
+    public function test_the_awaiting_confirmation_chart_is_hidden_from_those_who_cannot_confirm(): void
+    {
+        $intern = $this->officer('Assistant Recovery Officer');
+        $this->pay($intern, $this->confirmedFine(3000000, 'Kicukiro'), 3000000);
+
+        $this->actingAs($intern)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('Awaiting your confirmation');
+
+        $this->actingAs($this->officerIn('Sector Revenue Officer', 'Kicukiro'))
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('Awaiting your confirmation');
+    }
+
+    /** A district officer's chart counts their district's payments only. */
+    public function test_the_chart_counts_only_the_officers_own_district(): void
+    {
+        $intern = $this->officer('Assistant Recovery Officer');
+        $this->pay($intern, $this->confirmedFine(2000000, 'Gasabo'), 2000000);
+
+        $this->actingAs($this->officerIn('District Revenue Officer', 'Kicukiro'))
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Nothing waiting');
+    }
+
+    /**
+     * A Recovery Officer's chart breaks the queue down by district -
+     * every district of the city, including one with nothing waiting,
+     * so a district that is sitting on nothing is visible as such
+     * rather than simply absent from the chart.
+     */
+    public function test_the_chart_breaks_down_by_district_for_a_recovery_officer(): void
+    {
+        $intern = $this->officer('Assistant Recovery Officer');
+        $this->pay($intern, $this->confirmedFine(2000000, 'Gasabo'), 2000000);
+
+        $response = $this->actingAs($this->officer('Recovery Officer'))
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('data-value="district"', false);
+
+        $districts = collect($response->viewData('awaitingByDistrict'));
+
+        $this->assertSame(['Gasabo', 'Kicukiro', 'Nyarugenge'],
+            $districts->pluck('label')->sort()->values()->all());
+        $this->assertSame(2000000.0, (float) $districts->firstWhere('label', 'Gasabo')['amount']);
+        $this->assertSame(0.0, (float) $districts->firstWhere('label', 'Kicukiro')['amount'],
+            'A district with nothing waiting must still be drawn, at nought.');
+    }
+
+    /**
+     * And is not offered to a district-bound officer, whose district
+     * breakdown could only ever be the one district they are already
+     * looking at.
+     */
+    public function test_the_district_breakdown_is_not_offered_to_a_district_officer(): void
+    {
+        $intern = $this->officer('Assistant Recovery Officer');
+        $this->pay($intern, $this->confirmedFine(2000000, 'Kicukiro'), 2000000);
+
+        $this->actingAs($this->officerIn('District Revenue Officer', 'Kicukiro'))
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Awaiting your confirmation')
+            ->assertDontSee('data-value="district"', false);
     }
 }

@@ -65,6 +65,7 @@ class DatabaseSeeder extends Seeder
            prices them. */
         FaultScheduleSeeder::class,
         FineAdjustSeeder::class,
+        DistrictRevenueConfirmSeeder::class,
     ];
 
     public function run(): void

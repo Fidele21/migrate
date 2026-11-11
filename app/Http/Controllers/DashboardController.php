@@ -6,6 +6,7 @@ use App\Models\Assignment;
 use App\Models\District;
 use App\Models\Document;
 use App\Models\Fine;
+use App\Models\FinePayment;
 use App\Models\Inspection;
 use App\Models\User;
 use App\Services\ActivityFilter;
@@ -1905,24 +1906,48 @@ class DashboardController extends Controller
             $trendBase = $trendBase->where('status', $status);
         }
 
-        /* The time axis is when a fine was confirmed - when it became a
-           debt - not when it happened to be paid, so "collected" and
-           "unpaid" read as the two outcomes of the SAME cohort rather
-           than two unrelated series pulled from different date fields.
-           Pure PHP bucketing throughout - DATE_FORMAT() is MySQL-only
-           and breaks the SQLite-backed test suite, see
+        /* The time axis is the day the letter carrying the fine was
+           issued - the day the premises was told what it owes, and so
+           the day the debt was registered. Not when it happened to be
+           paid, so "collected" and "unpaid" read as the two outcomes
+           of the SAME cohort rather than two unrelated series pulled
+           from different date fields; and not when the fine was
+           confirmed here, which is a platform event rather than
+           anything the owner ever saw. Fine::registeredOn() resolves
+           the two registers' versions of that one date - a paper row's
+           own issued_on, a platform letter's issued_at - and falls
+           back to confirmed_at only where no letter has gone out at
+           all.
+
+           The two relations that date resolves through are loaded in
+           one pass each here, or the register would be re-queried
+           twice per fine. Pure PHP bucketing throughout - DATE_FORMAT()
+           is MySQL-only and breaks the SQLite-backed test suite, see
            InspectionStats::monthlyTrend(). */
-        $confirmed = $trendBase->filter(fn ($f) => $f->confirmed_at);
+        $trendBase->loadMissing(['document', 'inspection.documents']);
+
+        /* Dated once, then grouped three ways. registeredOn() walks
+           two relations, and calling it again per grouping would walk
+           them again for every fine in the register. */
+        $dated = $trendBase
+            ->map(fn (Fine $f) => [
+                'at'        => $f->registeredOn(),
+                'collected' => (float) $f->amount_paid,
+                'unpaid'    => $f->outstanding(),
+            ])
+            ->filter(fn ($r) => $r['at'] !== null)
+            ->values();
+
+        $sum = fn ($g) => [
+            'collected' => (float) $g->sum('collected'),
+            'unpaid'    => (float) $g->sum('unpaid'),
+        ];
 
         /* Keyed by the raw "Y-m" first, so the same figures can be read
            back two ways - the flat multi-year list, and one year's
            twelve months, zero-filled, for the year picker - without
            summing anything twice. */
-        $monthlyRaw = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y-m'))
-            ->map(fn ($g) => [
-                'collected' => (float) $g->sum('amount_paid'),
-                'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
-            ]);
+        $monthlyRaw = $dated->groupBy(fn ($r) => $r['at']->format('Y-m'))->map($sum);
 
         $monthly = $monthlyRaw
             ->map(fn ($row, $key) => array_merge(
@@ -1930,20 +1955,16 @@ class DashboardController extends Controller
             ))
             ->sortKeys()->values();
 
-        $yearlyTotals = $confirmed->groupBy(fn ($f) => $f->confirmed_at->format('Y'))
-            ->map(fn ($g) => [
-                'collected' => (float) $g->sum('amount_paid'),
-                'unpaid'    => (float) $g->sum(fn ($f) => $f->outstanding()),
-            ]);
+        $yearlyTotals = $dated->groupBy(fn ($r) => $r['at']->format('Y'))->map($sum);
 
         /* 2022 is as far back as this register's own records are
            expected to reach - the picker offers every year since,
-           newest first, whether or not that year happens to hold a
-           confirmed fine yet. The yearly chart itself reads the same
-           range in the other direction, oldest first, and zero-filled
-           the same way the monthly one is - a year that has nothing
-           confirmed yet is a bar reading zero, not a year silently
-           missing from the trend. */
+           newest first, whether or not any letter happens to have been
+           issued in it. The yearly chart itself reads the same range
+           in the other direction, oldest first, and zero-filled the
+           same way the monthly one is - a year with no letters issued
+           is a bar reading zero, not a year silently missing from the
+           trend. */
         $yearOptions = range((int) now()->format('Y'), 2022);
 
         $yearly = collect($yearOptions)->sort()->values()
@@ -1978,6 +1999,113 @@ class DashboardController extends Controller
         ]);
 
         $cardLink = fn (array $extra) => route('fine.index', array_merge($location, $extra));
+
+        /* ---- Money recorded but not yet made to count ----
+           An Assistant Recovery Officer's entries wait on somebody with
+           fine.payment.confirm before they settle anything, and until
+           they are confirmed the figures above read the fine as unpaid.
+           Whoever holds that confirming right is shown how much is
+           sitting in that gap and whose desk it came from - a Recovery
+           Officer for the whole city, a District Revenue Officer for
+           their own district, which is the same reach they may actually
+           confirm across. See FinePayment::scopeAwaitingConfirmationBy().
+
+           Narrowed by where, not by when: district/sector/cell apply so
+           the chart agrees with the filter bar above it, but the period
+           and status filters deliberately do not. This is a worklist of
+           what is still waiting, and a payment entered last quarter is
+           not less unconfirmed for it - holding it to "This month"
+           would hide exactly the oldest items it exists to surface. */
+        $canConfirmPayment = $user->can('fine.payment.confirm');
+
+        $awaiting = $canConfirmPayment
+            ? FinePayment::awaitingConfirmationBy($user)
+                ->with(['fine.entity', 'recorder'])
+                ->when($filters['district'] ?? null, fn ($q, $v) => $q->whereHas(
+                    'fine.entity', fn ($e) => $e->where('district', $v)))
+                ->when($filters['sector'] ?? null, fn ($q, $v) => $q->whereHas(
+                    'fine.entity', fn ($e) => $e->where('sector', $v)))
+                ->when($filters['cell'] ?? null, fn ($q, $v) => $q->whereHas(
+                    'fine.entity', fn ($e) => $e->where('cell', $v)))
+                ->get()
+            : collect();
+
+        /* Where it was collected. The first reading a city-wide
+           Recovery Officer wants - which districts are sitting on
+           unconfirmed money - so every district of the city is drawn
+           whether or not it has any, the same zero-filling $bySector
+           above already does for a district's sectors. A district with
+           nothing waiting is the reading this chart exists to give,
+           and it cannot be given by a district left out of it.
+
+           Not offered to a district-bound officer at all: it could
+           only ever draw the one district they are already looking
+           at. See the view's own segmented toggle. */
+        $awaitingDistrictTotals = $awaiting
+            ->groupBy(fn ($p) => $p->fine->entity->district ?? '—')
+            ->map(fn ($g) => [
+                'amount' => (float) $g->sum('amount'),
+                'count'  => $g->count(),
+            ]);
+
+        $awaitingByDistrict = $user->isCityWide()
+            ? collect(array_keys(config('kigali')))
+                ->map(fn ($name) => array_merge(
+                    ['label' => $name, 'amount' => 0.0, 'count' => 0],
+                    $awaitingDistrictTotals->get($name, [])
+                ))
+                /* A payment whose premises has no district on record
+                   still has to be somewhere, or the bars stop adding
+                   up to the headline figure above them. */
+                ->concat($awaitingDistrictTotals->has('—')
+                    ? [array_merge(['label' => 'Not recorded'], $awaitingDistrictTotals->get('—'))]
+                    : [])
+                ->sortByDesc('amount')->values()
+            : collect();
+
+        /* Who recorded it. Ranked by amount, highest first, so the bar
+           chart reads as a ranking rather than an alphabetical list. */
+        $awaitingByOfficer = $awaiting
+            ->groupBy(fn ($p) => $p->recorder?->name ?: 'Unknown officer')
+            ->map(fn ($g, $name) => [
+                'label'  => $name,
+                'amount' => (float) $g->sum('amount'),
+                'count'  => $g->count(),
+            ])
+            ->sortByDesc('amount')->values();
+
+        /* How long it has been waiting, from when it was entered rather
+           than from the date on the deposit slip - the slip can be
+           weeks older than the entry, and what this measures is the
+           delay this desk is responsible for. Every band is drawn even
+           at nought: "nothing over a fortnight old" is the reading the
+           chart exists to give, and it cannot be given by a band that
+           is simply absent. */
+        $awaitingBands = [
+            'Under 3 days'   => fn ($d) => $d < 3,
+            '3-7 days'       => fn ($d) => $d >= 3 && $d < 8,
+            '8-14 days'      => fn ($d) => $d >= 8 && $d < 15,
+            'Over 14 days'   => fn ($d) => $d >= 15,
+        ];
+
+        $awaitingAge = $awaiting->map(fn ($p) => [
+            'days'   => (int) $p->created_at->startOfDay()->diffInDays(now()->startOfDay()),
+            'amount' => (float) $p->amount,
+        ]);
+
+        $awaitingByAge = collect($awaitingBands)->map(function ($test, $label) use ($awaitingAge) {
+            $rows = $awaitingAge->filter(fn ($r) => $test($r['days']));
+
+            return [
+                'label'  => $label,
+                'amount' => (float) $rows->sum('amount'),
+                'count'  => $rows->count(),
+            ];
+        })->values();
+
+        /* The oldest entry still waiting, in days - the one figure that
+           says whether this is a queue being worked or one being left. */
+        $awaitingOldest = (int) ($awaitingAge->max('days') ?? 0);
 
         $locationLink = fn (array $extra) => route('fine.index', array_filter(
             array_merge($location, $status ? ['status' => $status] : [], $extra)
@@ -2050,8 +2178,30 @@ class DashboardController extends Controller
             'monthlyByYear'  => $monthlyByYear,
             'yearOptions'    => $yearOptions,
 
-            'dueSoon' => $pendingFines->filter(fn ($f) => $f->due_date && $f->due_date->lte(now()->addDays(14)))
-                            ->sortBy('due_date')->take(8)->values(),
+            /* Only an officer who may confirm sees any of this - the
+               chart, its figures, and the link to the register panel
+               where the confirming is actually done. */
+            'canConfirmPayment'  => $canConfirmPayment,
+            'awaitingTotal'      => (float) $awaiting->sum('amount'),
+            'awaitingCount'      => $awaiting->count(),
+            'awaitingFines'      => $awaiting->pluck('fine_id')->unique()->count(),
+            'awaitingOldest'     => $awaitingOldest,
+            'awaitingByDistrict' => $awaitingByDistrict,
+            /* Clicking a district bar narrows this dashboard to it,
+               through the same district filter the bar at the top of
+               the page sets - the period/sector/cell already chosen
+               ride along unchanged. "Not recorded" names premises with
+               no district at all; there is no filter for that, so it
+               is left unclickable rather than linking to a search for
+               a district of that name. */
+            'awaitingDistrictUrls' => $awaitingByDistrict->map(fn ($r) => $r['label'] === 'Not recorded'
+                ? null
+                : route('dashboard', array_filter(array_merge(
+                    $request->query(), ['district' => $r['label']]
+                ))))->values(),
+            'awaitingByOfficer'  => $awaitingByOfficer,
+            'awaitingByAge'      => $awaitingByAge,
+            'awaitingUrl'        => $cardLink([]) . '#awaiting-confirmation',
         ]);
     }
 

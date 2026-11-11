@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Document;
 use App\Models\Entity;
 use App\Models\Fine;
 use App\Models\Inspection;
@@ -159,6 +160,76 @@ class RecoveryDashboardTest extends TestCase
 
         $this->assertEquals(2000000, $monthly[0]['collected']);
         $this->assertEquals(3000000, $monthly[0]['unpaid']);
+    }
+
+    /**
+     * The trend's time axis is the day the letter went out, not the
+     * day the platform confirmed the fine - that is the day the
+     * premises was actually told what it owes, and so the day the
+     * debt was registered. A fine served in June and confirmed here
+     * today belongs to June.
+     */
+    public function test_the_trend_dates_a_fine_by_its_paper_letter(): void
+    {
+        $fine = $this->fine(Fine::CONFIRMED, 'Kicukiro', 4000000);
+        $fine->forceFill([
+            'issued_on'    => now()->subMonths(5)->startOfMonth()->toDateString(),
+            'confirmed_at' => now(),
+        ])->save();
+
+        $monthly = $this->monthly();
+
+        $this->assertCount(1, $monthly);
+        $this->assertSame(now()->subMonths(5)->format('M Y'), $monthly[0]['label'],
+            'The bar belongs to the month the letter was issued, not the month it was confirmed.');
+    }
+
+    /** And for a fine raised here, the City's own letter once it is issued. */
+    public function test_the_trend_dates_a_fine_by_its_issued_platform_letter(): void
+    {
+        $fine = $this->fine(Fine::CONFIRMED, 'Kicukiro', 4000000);
+
+        Document::create([
+            'inspection_id' => $fine->inspection_id,
+            'type'          => 'letter',
+            'status'        => Document::ISSUED,
+            'title'         => 'Enforcement letter',
+            'created_by'    => $this->officer()->id,
+        ])->forceFill(['issued_at' => now()->subMonths(3)])->save();
+
+        $monthly = $this->monthly();
+
+        $this->assertCount(1, $monthly);
+        $this->assertSame(now()->subMonths(3)->format('M Y'), $monthly[0]['label']);
+    }
+
+    /**
+     * A fine whose letter has not gone out yet still has to appear, or
+     * every total on the trend quietly shrinks. It falls back to the
+     * day it was confirmed here - the nearest registration date the
+     * platform still holds.
+     */
+    public function test_a_fine_with_no_issued_letter_falls_back_to_its_confirmation(): void
+    {
+        $this->fine(Fine::CONFIRMED, 'Kicukiro', 4000000);
+
+        $monthly = $this->monthly();
+
+        $this->assertCount(1, $monthly);
+        $this->assertSame(now()->format('M Y'), $monthly[0]['label']);
+        $this->assertEquals(4000000, $monthly[0]['unpaid']);
+    }
+
+    /** The monthly trend series the page hands to its chart. */
+    private function monthly(): array
+    {
+        $html = $this->actingAs($this->recoveryOfficer())
+            ->get(route('dashboard'))->assertOk()->getContent();
+
+        preg_match('/var monthly\s*=\s*(\[.*?\]);/s', $html, $m);
+        $this->assertNotEmpty($m, 'monthly data was not found in the page');
+
+        return json_decode($m[1], true);
     }
 
     /**

@@ -87,10 +87,14 @@ class RolePermissionSeeder extends Seeder
 
             // ---- Fines ----
             'fine.suggest', 'fine.confirm', 'fine.payment.update', 'fine.view',
-            /* Held by a Recovery Officer alone - confirming what an
-               Assistant Recovery Officer recorded, and correcting any
-               payment whoever recorded it. See
-               FineController::confirmPayment() and editPayment(). */
+            /* Confirming what an Assistant Recovery Officer recorded -
+               the Recovery Officer for the whole city, the District
+               Revenue Officer for their own district. Which of the two
+               an account is lives on the account as district_id, not
+               here; see FinePayment::mayBeConfirmedBy(). Correcting a
+               payment whoever recorded it stays the Recovery Officer's
+               alone. See FineController::confirmPayment() and
+               editPayment(). */
             'fine.payment.confirm', 'fine.payment.edit',
 
             // ---- Fine appeals ----
@@ -236,7 +240,19 @@ class RolePermissionSeeder extends Seeder
             'Recovery Officer'           => array_merge($revenue, [
                 'fine.payment.confirm', 'fine.payment.edit',
             ]),
-            'District Revenue Officer'   => $revenue,
+            /* Confirms too - but only the money collected in the
+               district the account is bound to, which is the one thing
+               a permission cannot say. The narrowing is
+               FinePayment::mayBeConfirmedBy()/awaitingConfirmationBy(),
+               reading district_id off the account exactly as this
+               role's register and dashboard already do. Correcting or
+               removing a payment is deliberately not granted: that
+               stays with the Recovery Officer, so a figure another
+               officer recorded is still only ever overwritten by one
+               office. */
+            'District Revenue Officer'   => array_merge($revenue, [
+                'fine.payment.confirm',
+            ]),
             'Sector Revenue Officer'     => $revenue,
             'Assistant Recovery Officer' => $revenue,
 

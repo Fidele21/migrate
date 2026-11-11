@@ -44,4 +44,47 @@ class FinePayment extends Model
     {
         return $this->confirmed_at === null;
     }
+
+    /**
+     * May this officer be the one who makes this payment count?
+     *
+     * Two questions, and the second is the one the permission cannot
+     * ask. fine.payment.confirm says the office confirms payments at
+     * all - the Recovery Officer, city-wide, and the District Revenue
+     * Officer, who confirms the money collected in their own district
+     * and nobody else's. Which it is lives on the account as
+     * district_id, exactly as every other district narrowing in the
+     * platform does (see User::coversDistrict()), rather than as a
+     * second permission the two roles would have to be kept apart by.
+     *
+     * A fine with no district on record - a paper row whose district
+     * never resolved - is nobody's but a city-wide officer's.
+     * coversDistrict() already answers it that way: there is nothing
+     * for a district-bound account to match against, so it is left to
+     * the Recovery Officer rather than handed to whichever district
+     * happens to open it first.
+     */
+    public function mayBeConfirmedBy(User $user): bool
+    {
+        return $user->can('fine.payment.confirm')
+            && $user->coversDistrict($this->fine?->district_id);
+    }
+
+    /**
+     * Only the payments this officer may actually confirm.
+     *
+     * The query form of mayBeConfirmedBy() above, for the two places
+     * that need a worklist rather than a yes/no on one row - the
+     * register's "awaiting confirmation" panel and the recovery
+     * dashboard's chart of the same. Stated here so the panel, the
+     * chart and the confirming action can never disagree about whose
+     * district a payment belongs to.
+     */
+    public function scopeAwaitingConfirmationBy($query, User $user)
+    {
+        return $query->whereNull('confirmed_at')
+            ->when(! $user->isCityWide(), fn ($q) => $q->whereHas(
+                'fine', fn ($f) => $f->where('district_id', $user->district_id)
+            ));
+    }
 }
