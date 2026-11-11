@@ -28,22 +28,29 @@ return [
      * All of these draw on the same schedule, because the schedule is the
      * law for all of them. "Occupation without permit" is a contravention
      * whether it was noticed on a construction visit, while inspecting an
-     * occupied building, at a petrol station, or from the file during a
-     * desk review. Which of the twenty-two apply to which premises is a
-     * judgement for the officer in front of it, and the panel says so:
-     * select only what was actually observed, and nothing has to be
-     * selected at all.
+     * occupied building or at a petrol station. Which of the twenty-two
+     * apply to which premises is a judgement for the officer in front of
+     * it, and the panel says so: select only what was actually observed,
+     * and nothing has to be selected at all.
      *
      * Narrowing the list per category would mean deciding which parts of a
      * statutory schedule apply where, which is the Inspection Unit's to
      * say and not this file's. A type absent from this list records no
      * faults, and the panel does not appear for it.
+     *
+     * A desk review is absent, and not by oversight. It records no fault.
+     * A fault is a contravention and it carries a sanction, which is
+     * served by letter and - where the sanction is a payment - confirmed
+     * and collected on that letter's reference; a desk review is answered
+     * by its report and by nothing else, so there is no instrument to
+     * carry a contravention found in a file. What the review has to say
+     * about the application is said in its findings and its
+     * recommendations, which it cannot be completed without.
      */
     'fault_schedules' => [
         'construction' => 'construction',
         'building'     => 'construction',
         'petrol'       => 'construction',
-        'desk_review'  => 'construction',
     ],
 
     /*

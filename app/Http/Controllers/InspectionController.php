@@ -948,11 +948,21 @@ class InspectionController extends Controller
             'upis.*'          => ['nullable', 'regex:/^[1-5]\/\d{2}\/\d{2}\/\d{2}\/\d+(-\d+)?$/'],
 
             'observations'    => ['nullable', 'string'],
-            'recommendations' => ['nullable', 'string'],
+            /* Required to complete a desk review, optional everywhere
+               else. A review is answered by its report and by nothing
+               else - no letter follows it, so what the applicant is told
+               to do has to be in the report or it is nowhere. On a site
+               inspection the corrective action travels in the letter, and
+               the paragraph here is a summary of it; a draft is still a
+               draft either way. */
+            'recommendations' => $code === 'desk_review'
+                ? ['required_if:action,complete', 'string']
+                : ['nullable', 'string'],
             /* Required to complete, optional to save a draft. The
                decision is what settles whether this inspection owes a
                letter at all - a compliant finding needs none and seals
-               its report alone, everything else cannot seal without one
+               its report alone, and so does a desk review whatever it
+               decided; everything else cannot seal without one
                (Inspection::sealRefusal()) - so a completed inspection
                that does not state it leaves the whole question open. A
                draft is still a draft: an officer part-way through the
@@ -963,7 +973,15 @@ class InspectionController extends Controller
                         $fail('Compliant cannot be combined with any other decision.');
                     }
                 }],
-            'decision.*' => ['in:' . implode(',', array_keys(\App\Models\Inspection::DECISIONS))],
+            /* Only what this category may decide. A desk review reads an
+               application and either passes it or does not, so the
+               sanctions - a fine, a closure, a removal order - are not
+               offered on its form and are not accepted here either; the
+               list is the model's, so the two cannot drift apart. See
+               Inspection::decisionsFor(). */
+            'decision.*' => ['in:' . implode(',', array_keys(
+                \App\Models\Inspection::decisionsFor($code)
+            ))],
             'permit_number'     => ['nullable', 'string', 'max:60'],
             'permit_expiry'     => ['nullable', 'date'],
             'contractor'        => ['nullable', 'string', 'max:255'],
@@ -1044,8 +1062,15 @@ class InspectionController extends Controller
             'photos.*'        => ['nullable', 'image', 'mimes:jpeg,jpg,png,webp', 'max:32768'],
         ], [
             'upis.*.regex'   => 'Each parcel identifier must look like 1/02/05/03/4745.',
+            'recommendations.required_if' => 'State what is required of the applicant before '
+                . 'completing the review. No letter follows a desk review: the report is the '
+                . 'answer they receive, so what they must do has to be written here.',
             'photos.max'     => 'A maximum of three photographs may be attached.',
-            'decision.required_if' => 'Record what the team decided before completing the '
+            'decision.required_if' => $code === 'desk_review'
+                ? 'Record the outcome of the review before completing it: whether the '
+                . 'application complies with the requirements, or does not. It is what the '
+                . 'report states, and the report is the answer the applicant receives.'
+                : 'Record what the team decided before completing the '
                 . 'inspection. It settles whether a letter is owed: Compliant closes the '
                 . 'matter, anything else is answered by a letter that travels with the report.',
         ]);

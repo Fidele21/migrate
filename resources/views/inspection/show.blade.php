@@ -54,7 +54,13 @@
       @if($inspection->case_reference)
         Case {{ $inspection->case_reference }} &middot;
       @endif
-      {{ $entity->type_code === 'petrol' ? 'Petrol Station' : ($entity->type_code === 'waste_water' ? 'Wastewater Management' : 'Occupied Building') }} &middot;
+      {{-- The inspection's own category, named by config/inspection_types.
+           This read the entity's type through a ternary that knew two
+           categories and called everything else an occupied building, so a
+           desk review was headed "Occupied Building" - and the entity is
+           the premises, which does not decide what kind of inspection was
+           carried out on it. See Inspection::typeName(). --}}
+      {{ $inspection->typeName() }} &middot;
       Visit {{ $inspection->visit_number }} of {{ count($history) }}
       @if($inspection->isFollowUp()) &middot; Follow-up @endif
     </div>
@@ -253,6 +259,13 @@
             @if($inspection->letterIsRequired())
               The letter is drawn up once the officers have signed, and goes to the
               Director with the report: the report is not sealed without it.
+            @elseif($inspection->letterNeverApplies())
+              {{-- Said in its own terms rather than borrowed from the compliant
+                   case: a desk review that failed is not compliant, and telling
+                   its reviewer it was would be plainly wrong. --}}
+              A desk review is answered by its report, so nothing accompanies it and
+              the report is sealed on the Director's signature alone &mdash; whether the
+              application was found to comply or not.
             @else
               The inspection was found compliant, so no letter accompanies it and the
               report is sealed on its own.

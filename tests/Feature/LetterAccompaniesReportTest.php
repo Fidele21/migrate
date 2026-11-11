@@ -27,9 +27,13 @@ use Tests\TestCase;
  * It is now the other way about. The officers who conducted the
  * inspection sign their report; that opens the letter; the two go up to
  * the Director together, and the report cannot be sealed until the
- * letter answering it has arrived. The one exception is a compliant
- * finding: nothing is required of the owner, so no letter is drafted at
- * all and the report seals on its own.
+ * letter answering it has arrived.
+ *
+ * There are two exceptions, and in both there is nothing to wait for, so
+ * the report seals on its own. A compliant finding requires nothing of
+ * the owner. And a desk review is answered by its report whatever it
+ * decided: it reads an application, so there is no premises to serve and
+ * no corrective action to demand - see Inspection::LETTERLESS_TYPES.
  *
  * See Inspection::letterMayBeDraftedBy(), Inspection::sealRefusal() and
  * LetterWorkflowController.
@@ -67,8 +71,12 @@ class LetterAccompaniesReportTest extends TestCase
      * @param  array<int, User>  $team
      * @param  array<int, string>|null  $decision
      */
-    private function inspection(array $team, ?array $decision = null, float $compliance = 64): Inspection
-    {
+    private function inspection(
+        array $team,
+        ?array $decision = null,
+        float $compliance = 64,
+        string $typeCode = 'building',
+    ): Inspection {
         $entity = Entity::create([
             'type_code' => 'BUILDING',
             'name'      => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
@@ -79,7 +87,7 @@ class LetterAccompaniesReportTest extends TestCase
 
         $inspection = Inspection::create([
             'entity_id'       => $entity->id,
-            'type_code'       => 'building',
+            'type_code'       => $typeCode,
             'inspection_date' => now()->subDay()->toDateString(),
             'inspector_id'    => $lead->id,
             'inspector_name'  => $lead->name,
@@ -377,6 +385,123 @@ class LetterAccompaniesReportTest extends TestCase
 
         $this->assertFalse($inspection->letterIsRequired());
         $this->assertNull($inspection->sealRefusal());
+    }
+
+    /* ==============================================================
+       A desk review is answered by its report
+       ============================================================== */
+
+    /**
+     * The second exception, and it does not turn on the decision.
+     *
+     * A desk review reads an application: there is no premises to serve,
+     * no deadline to run and no corrective action to demand of anybody
+     * on a site nobody visited. So a review that found the application
+     * wanting is still not answered by a letter - the report is the
+     * answer - and it seals on the Director's signature alone.
+     */
+    public function test_an_incompliant_desk_review_seals_with_no_letter(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection(
+            [$one], [Inspection::DECISION_INCOMPLIANT], 41, 'desk_review'
+        );
+
+        $this->assertFalse($inspection->isCompliant(),
+            'the review found the application wanting');
+        $this->assertTrue($inspection->letterNeverApplies());
+        $this->assertFalse($inspection->letterIsRequired());
+        $this->assertNull($inspection->sealRefusal(),
+            'nothing is waited for, so the report seals on the signature alone');
+    }
+
+    /** And the Director is not refused at the signing screen. */
+    public function test_the_director_seals_an_incompliant_desk_review(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection(
+            [$one], [Inspection::DECISION_INCOMPLIANT], 41, 'desk_review'
+        );
+        $report = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $this->assertNull($inspection->fresh()->sealRefusal());
+
+        /* The act of signing is SignatureFlowTest's subject; what matters
+           here is that the letter rule does not stand in the way. */
+        $this->seal($report, $director);
+
+        $this->assertNotNull($report->fresh()->sealed_at);
+    }
+
+    /**
+     * And none is written from one either, whatever it decided.
+     *
+     * Not merely "not waited for": a desk review is answered by its
+     * report, which states the outcome and what the applicant must do,
+     * and no letter is drafted from one at all. The button is not
+     * offered and the controller behind it refuses.
+     */
+    public function test_no_letter_is_drafted_from_a_desk_review(): void
+    {
+        $one = $this->officer();
+
+        foreach ([Inspection::DECISION_INCOMPLIANT, Inspection::DECISION_COMPLIANT] as $decision) {
+            $inspection = $this->inspection([$one], [$decision], 41, 'desk_review');
+            $report     = $this->report($inspection);
+            $this->signedBy($report, $one);
+
+            $inspection = $inspection->fresh();
+
+            $this->assertFalse($inspection->letterIsRequired());
+            $this->assertFalse($inspection->letterMayBeDraftedBy($one),
+                'no Draft Letter on a review, found wanting or not');
+
+            $this->actingAs($one)
+                ->get(route('letter.create', $inspection))
+                ->assertStatus(422);
+        }
+    }
+
+    /** And the refusal says why, rather than calling the review compliant. */
+    public function test_the_refusal_says_a_review_is_answered_by_its_report(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection(
+            [$one], [Inspection::DECISION_INCOMPLIANT], 41, 'desk_review'
+        );
+        $this->signedBy($this->report($inspection), $one);
+
+        $this->actingAs($one)
+            ->get(route('letter.create', $inspection->fresh()))
+            ->assertStatus(422)
+            ->assertSee('A desk review is answered by its report', false);
+    }
+
+    /**
+     * Two answers, and only two.
+     *
+     * The sanctions have nothing to act upon on a desk review: nothing
+     * has been built or opened yet, so a fine or a closure order could
+     * not be carried out. The form and the validator read this same
+     * list - see Inspection::decisionsFor().
+     */
+    public function test_a_desk_review_decides_only_whether_it_complies(): void
+    {
+        $this->assertSame(
+            [Inspection::DECISION_COMPLIANT, Inspection::DECISION_INCOMPLIANT],
+            array_keys(Inspection::decisionsFor('desk_review')),
+        );
+
+        $this->assertSame(
+            array_keys(Inspection::DECISIONS),
+            array_keys(Inspection::decisionsFor('building')),
+            'every other category keeps the whole ladder',
+        );
     }
 
     /* ==============================================================

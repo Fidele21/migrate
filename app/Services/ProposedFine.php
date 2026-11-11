@@ -24,6 +24,12 @@ use App\Models\Inspection;
  * edit to the inspection, and the signature that seals the report. A
  * controller reaching into another controller for it would be the worse
  * arrangement.
+ *
+ * Nothing at all is raised where no letter answers the inspection. A
+ * fine is confirmed against the letter that served it and collected on
+ * that letter's reference, so on a desk review - which is answered by
+ * its report - there is no money to propose. See
+ * Inspection::mayBeFined().
  */
 class ProposedFine
 {
@@ -41,6 +47,22 @@ class ProposedFine
         /* A draft is not a finding. An inspector part-way through a
            checklist has not yet said anything the City would act on. */
         if ($inspection->status !== 'completed') {
+            return;
+        }
+
+        /* And a category no letter answers carries no money at all. Every
+           step after this one runs through the letter - the Secretary
+           confirms the proposal against the letter that issued, and the
+           payment is collected on its reference - so a figure raised on a
+           desk review could never be confirmed, served or collected. Its
+           faults are recorded with the sanctioned action and no amount;
+           see Inspection::mayBeFined().
+
+           A proposal already standing is left where it is rather than
+           withdrawn here. It may be before the Secretary, and a
+           deployment is not the place to delete what somebody is working
+           on. */
+        if (! $inspection->mayBeFined()) {
             return;
         }
 

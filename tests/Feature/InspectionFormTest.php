@@ -540,4 +540,217 @@ class InspectionFormTest extends TestCase
             'permit_issued_on' => null,
         ]);
     }
+
+    /* ==============================================================
+       A desk review complies, or it does not
+       ============================================================== */
+
+    /**
+     * The sanctions are not offered on a desk review's form.
+     *
+     * Nothing has been built or opened: there is no premises to fine,
+     * close or clear, so a decision naming one of those could not be
+     * carried out. The reviewer chooses between the two answers the
+     * review actually has.
+     */
+    public function test_the_desk_review_form_offers_only_the_two_outcomes(): void
+    {
+        $this->allDeskReviewChecklists();
+
+        $body = $this->open('desk_review')->assertOk()->getContent();
+
+        $this->assertSame(2, preg_match_all('/name="decision\[\]"/', $body));
+        $this->assertStringContainsString('value="compliant"', $body);
+        $this->assertStringContainsString('value="incompliant"', $body);
+
+        foreach (['fine', 'removal', 'temporary_closure', 'permanent_closure', 'improvement'] as $code) {
+            $this->assertStringNotContainsString('value="' . $code . '"', $body,
+                'a desk review cannot order ' . $code);
+        }
+    }
+
+    /** Construction, which stands on a site, keeps the whole ladder. */
+    public function test_a_site_inspection_keeps_every_decision(): void
+    {
+        $this->checklist('construction', 'substructure');
+
+        $body = $this->open('construction')->assertOk()->getContent();
+
+        $this->assertSame(
+            count(\App\Models\Inspection::DECISIONS),
+            preg_match_all('/name="decision\[\]"/', $body),
+        );
+    }
+
+    /** And a sanction posted against a desk review is refused, not stored. */
+    public function test_a_desk_review_cannot_record_a_fine(): void
+    {
+        $this->allDeskReviewChecklists();
+
+        $officer = $this->officer();
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'desk_review'),
+                   $this->deskReviewPayload($officer, 'ncp') + [
+                       'decision' => [\App\Models\Inspection::DECISION_FINE],
+                   ])
+            ->assertSessionHasErrors('decision.0');
+    }
+
+    /**
+     * One building category field, on the form's own partial.
+     *
+     * FaultRecordingTest asserts this for the categories that record
+     * faults, where the panel asks for it if the form does not. A desk
+     * review records none, so its own field is the only one there is -
+     * and config('construction.category_asked_by') has to keep saying so,
+     * or the panel would ask a second time if it ever drew for a review
+     * again. Two fields of one id is worse than none: the panel's script
+     * reads the first it finds.
+     */
+    public function test_the_desk_review_asks_for_the_building_category_once(): void
+    {
+        $this->allDeskReviewChecklists();
+
+        $body = $this->open('desk_review')->assertOk()->getContent();
+
+        $this->assertSame(1, preg_match_all('/id="building_category"/', $body));
+    }
+
+    /* ==============================================================
+       And it says what the applicant must do
+       ============================================================== */
+
+    /**
+     * Recommendations are required to complete a review.
+     *
+     * No letter follows a desk review - it is answered by its report, see
+     * Inspection::LETTERLESS_TYPES - so what the applicant has to do is
+     * written in the report or it is written nowhere. A draft is still a
+     * draft: an officer part-way through the form has not decided yet.
+     */
+    public function test_a_desk_review_is_not_completed_without_recommendations(): void
+    {
+        $this->allDeskReviewChecklists();
+
+        $officer = $this->officer();
+        $payload = $this->completeDeskReviewPayload($officer, 'ncp');
+
+        unset($payload['recommendations']);
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'desk_review'), $payload)
+            ->assertSessionHasErrors('recommendations');
+    }
+
+    public function test_a_desk_review_completes_with_recommendations(): void
+    {
+        $this->allDeskReviewChecklists();
+
+        $officer = $this->officer();
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'desk_review'),
+                   $this->completeDeskReviewPayload($officer, 'ncp'))
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('inspections', [
+            'type_code'       => 'desk_review',
+            'status'          => 'completed',
+            'recommendations' => 'Submit the structural drawings stamped by the engineer.',
+        ]);
+    }
+
+    /** A draft is saved without them, the same as every other category. */
+    public function test_a_desk_review_draft_needs_no_recommendations(): void
+    {
+        $this->allDeskReviewChecklists();
+
+        $officer = $this->officer();
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'desk_review'),
+                   $this->deskReviewPayload($officer, 'ncp'))
+            ->assertSessionHasNoErrors();
+    }
+
+    /** And a site inspection still completes without them. */
+    public function test_a_site_inspection_completes_without_recommendations(): void
+    {
+        $template = $this->checklist('construction', 'substructure');
+
+        $officer = $this->officer();
+
+        $payload = [
+            'action'           => 'complete',
+            'visit_type'       => 'routine',
+            'name'             => 'KIGALI HEIGHTS PHASE II',
+            'inspection_date'  => '2026-09-20',
+            'owner'            => 'MURERWA ANNET',
+            'telephone'        => '0788123456',
+            'zoning'           => 'R1',
+            'use_type'         => 'Commercial',
+            'district'         => 'Gasabo',
+            'sector'           => 'Remera',
+            'cell'             => 'Rukiri I',
+            'upis'             => ['1/02/13/02/762'],
+            'team'             => [['user_id' => $officer->id]],
+            'stage'            => 'substructure',
+            'building_status'  => 'Substructure',
+            'decision'         => [\App\Models\Inspection::DECISION_COMPLIANT],
+            'answers'          => $this->everyItemAnswered($template->id),
+        ];
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'construction'), $payload)
+            ->assertSessionHasNoErrors();
+    }
+
+    /**
+     * A desk review ready to complete: every item answered, an outcome,
+     * and the recommendations the report has to carry.
+     *
+     * @return array<string, mixed>
+     */
+    private function completeDeskReviewPayload(User $officer, string $stage): array
+    {
+        $template = ChecklistTemplate::where('type_code', 'desk_review')
+            ->where('stage', $stage)
+            ->sole();
+
+        return array_merge($this->deskReviewPayload($officer, $stage), [
+            'action'          => 'complete',
+            'decision'        => [\App\Models\Inspection::DECISION_INCOMPLIANT],
+            'recommendations' => 'Submit the structural drawings stamped by the engineer.',
+            'answers'         => $this->everyItemAnswered($template->id),
+        ]);
+    }
+
+    /** @return array<int, array<string, string>> */
+    private function everyItemAnswered(int $templateId): array
+    {
+        return DB::table('checklist_items')
+            ->join('checklist_sections', 'checklist_sections.id', '=', 'checklist_items.section_id')
+            ->where('checklist_sections.template_id', $templateId)
+            ->pluck('checklist_items.id')
+            ->mapWithKeys(fn ($id) => [$id => ['status' => 'yes']])
+            ->all();
+    }
+
+    /** Not compliant is the answer it may record. */
+    public function test_a_desk_review_records_that_it_does_not_comply(): void
+    {
+        $this->allDeskReviewChecklists();
+
+        $officer = $this->officer();
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'desk_review'),
+                   $this->deskReviewPayload($officer, 'ncp') + [
+                       'decision' => [\App\Models\Inspection::DECISION_INCOMPLIANT],
+                   ])
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('inspections', ['type_code' => 'desk_review']);
+    }
 }

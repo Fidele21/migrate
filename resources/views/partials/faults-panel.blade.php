@@ -10,6 +10,11 @@
   be owed; nothing is owed until the report is sealed and a letter issued,
   which is how every other finding on this platform behaves.
 
+  Not shown for every category. A fault carries a sanction, and a sanction
+  is served by letter - so a category no letter answers records none, and
+  this panel does not appear on it. See
+  config('construction.fault_schedules') and Inspection::LETTERLESS_TYPES.
+
   Expects: $inspection (may be null on a new form), $type
 --}}
 
@@ -33,12 +38,6 @@
 
   $category = old('building_category', $inspection->building_category ?? '');
 
-  /* A desk review reads a file; it does not stand on the site. The same
-     contraventions can be found in an application - a development begun
-     without a permit shows in the paperwork - but they are not "found on
-     site", and the report should not say they were. */
-  $fromFile = ($type['code'] ?? null) === 'desk_review';
-
   /* Thirty-nine of the fifty-two sanctions are set by building category.
      Where the form does not ask for it, this panel does: a fault recorded
      without it carries no amount, and nothing would say why. */
@@ -49,13 +48,10 @@
 <section class="fx-block">
   <div class="fx-head">
     <div>
-      <h3>{{ $fromFile ? 'Faults found in the application' : 'Faults found' }}</h3>
+      <h3>Faults found</h3>
       <div class="desc">
         Contraventions under the Urban Planning Code, separate from the
-        checklist above.
-        {{ $fromFile
-            ? 'Record only what the file actually shows.'
-            : 'Select only what was actually observed.' }}
+        checklist above. Select only what was actually observed.
         None has to be selected.
       </div>
     </div>

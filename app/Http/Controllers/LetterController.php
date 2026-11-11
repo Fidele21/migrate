@@ -118,6 +118,10 @@ class LetterController extends Controller
         abort_unless($inspection->status === Inspection::COMPLETED, 422,
             'A letter can only be drafted from a completed inspection.');
 
+        abort_if($inspection->letterNeverApplies(), 422,
+            'A desk review is answered by its report, which states the outcome and what '
+            . 'the applicant must do. No letter is drafted from one.');
+
         abort_if(! $inspection->letterIsRequired(), 422,
             'This inspection was found compliant, so there is nothing to require of '
             . 'the owner and no letter to write. Its report is sealed on its own.');

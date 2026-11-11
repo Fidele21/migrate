@@ -369,21 +369,56 @@
   <div class="step">
     <div class="step-bar"><span class="step-no">5</span> Findings</div>
     <div class="step-body">
-      <div class="hint" style="margin-bottom:14px">These paragraphs appear in the generated report and enforcement letter.</div>
+      @php
+        /* A desk review is answered by its report and by nothing else: no
+           letter follows it, so what the applicant must do has to be
+           written here or it is written nowhere. Required to complete the
+           review - a draft is still a draft. The rule is
+           InspectionController::validated()'s; this is the form saying so
+           before the officer finds out by being refused. */
+        $isReview = ($type['code'] ?? null) === 'desk_review';
+      @endphp
+
+      <div class="hint" style="margin-bottom:14px">
+        {{ $isReview
+            ? 'These paragraphs appear in the review report, which is the answer the applicant receives.'
+            : 'These paragraphs appear in the generated report and enforcement letter.' }}
+      </div>
       <div style="display:grid;gap:16px">
         <div>
           <label class="fl">Observations</label>
-          <textarea class="fi" name="observations" rows="5" placeholder="What was found on site">{{ old('observations', optional($inspection)->observations) }}</textarea>
+          <textarea class="fi" name="observations" rows="5"
+                    placeholder="{{ $isReview ? 'What the file shows' : 'What was found on site' }}">{{ old('observations', optional($inspection)->observations) }}</textarea>
         </div>
         <div>
-          <label class="fl">Recommendations</label>
-          <textarea class="fi" name="recommendations" rows="5" placeholder="Required corrective action and timeframe">{{ old('recommendations', optional($inspection)->recommendations) }}</textarea>
+          <label class="fl">Recommendations @if($isReview)<span class="req">*</span>@endif</label>
+          <textarea class="fi" name="recommendations" rows="5"
+                    placeholder="{{ $isReview
+                        ? 'What the applicant must do, and by when'
+                        : 'Required corrective action and timeframe' }}">{{ old('recommendations', optional($inspection)->recommendations) }}</textarea>
+          @if($isReview)
+            <div class="hint">
+              Required to complete the review. No letter follows a desk review, so this is
+              where the applicant is told what the file still has to satisfy.
+            </div>
+          @endif
         </div>
         <div>
           <label class="fl">Decision <span class="req">*</span></label>
-          @php $chosenDecisions = old('decision', optional($inspection)->decision ?? []); @endphp
+          @php
+            $chosenDecisions = old('decision', optional($inspection)->decision ?? []);
+
+            /* What this category may decide. A desk review passes an
+               application or does not: the sanctions below it - a fine, a
+               closure, a removal order - have nothing to act upon, because
+               nothing has been built or opened yet. The list comes from the
+               model, which is also what the validator accepts, so the form
+               cannot offer a decision the save would refuse. */
+            $decisionChoices = \App\Models\Inspection::decisionsFor($type['code'] ?? null);
+            $isDeskDecision  = ($type['code'] ?? null) === 'desk_review';
+          @endphp
           <div class="decision-set">
-            @foreach (\App\Models\Inspection::DECISIONS as $code => $d)
+            @foreach ($decisionChoices as $code => $d)
               <label class="dchk">
                 <input type="checkbox" name="decision[]" value="{{ $code }}" class="dchk-input"
                        data-compliant="{{ $code === \App\Models\Inspection::DECISION_COMPLIANT ? '1' : '0' }}"
@@ -393,13 +428,21 @@
             @endforeach
           </div>
           <div class="hint">
-            What the team decided, having seen the whole visit and the recommendations above -
-            not the checklist score. Required to complete the inspection: it settles whether a
-            letter is owed. <b>Compliant</b> closes the matter &mdash; no letter is drafted and
-            the report is sealed on its own &mdash; so it stands alone and cannot be combined.
-            Anything else is answered by a letter that travels to the Director with the report,
-            and more than one may be chosen together: <b>Incompliant</b> and a fine, or
-            Incompliant and a removal order, is one decision stated in two parts.
+            @if($isDeskDecision)
+              The outcome of the review, having read the application and the checklist above.
+              A desk review either finds what was submitted in order or finds it wanting, so
+              there are two answers and they are exclusive. No letter is drafted either way:
+              the report is the answer the applicant receives, and it is sealed on the
+              Director's signature alone.
+            @else
+              What the team decided, having seen the whole visit and the recommendations above -
+              not the checklist score. Required to complete the inspection: it settles whether a
+              letter is owed. <b>Compliant</b> closes the matter &mdash; no letter is drafted and
+              the report is sealed on its own &mdash; so it stands alone and cannot be combined.
+              Anything else is answered by a letter that travels to the Director with the report,
+              and more than one may be chosen together: <b>Incompliant</b> and a fine, or
+              Incompliant and a removal order, is one decision stated in two parts.
+            @endif
           </div>
         </div>
       </div>

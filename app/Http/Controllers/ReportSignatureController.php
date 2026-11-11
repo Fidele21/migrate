@@ -36,7 +36,13 @@ use Illuminate\Validation\ValidationException;
  * have reached the Director before the report can seal - so the findings
  * and the requirement raised on them are adopted together, rather than
  * the letter being written days later against a report already closed.
- * See Inspection::sealRefusal().
+ *
+ * Unless there is nobody to require anything of. A compliant finding
+ * owes no letter, and neither does a desk review, whatever it decided:
+ * it reads an application, so there is no premises to serve and no
+ * corrective action to demand - its report is the answer, and it seals
+ * on this signature alone. Both exceptions are reached through
+ * Inspection::sealRefusal(), which is the one place this rule lives.
  */
 class ReportSignatureController extends Controller
 {
@@ -101,8 +107,8 @@ class ReportSignatureController extends Controller
            outstanding rather than refused after opening their
            certificate - and asked of the inspection, which the signing
            screen asks too, so the button and the rule agree. A compliant
-           finding owes no letter and passes straight through; see
-           Inspection::sealRefusal(). */
+           finding owes no letter, and nor does a desk review; both pass
+           straight through. See Inspection::sealRefusal(). */
         if ($this->seals($stage) && ($refusal = $report->inspection?->sealRefusal())) {
             abort(422, $refusal);
         }

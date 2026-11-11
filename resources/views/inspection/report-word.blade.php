@@ -145,12 +145,9 @@
   $sDec      = $inspection->decisions() ? $num() : null;
   $sSign     = $num();
 
-  $unitName = match ($inspection->type_code) {
-      'petrol'       => 'Petrol Station',
-      'construction' => 'Ongoing Construction',
-      'waste_water'  => 'Wastewater Management',
-      default        => 'Building',
-  };
+  /* See Inspection::typeName(). A match stood here naming three
+     categories and calling everything else a building. */
+  $unitName = $inspection->typeName();
 @endphp
 
 {{-- Embedded rather than linked: a Word file opened on another machine
@@ -176,6 +173,12 @@
 <div class="ref">
   @if($inspection->case_reference)
     Ref N<sup>o</sup> {{ $inspection->case_reference }}
+  @elseif($inspection->letterNeverApplies())
+    {{-- A case reference is stamped when the Secretary registers the
+         letter, and a desk review has none to register. Promising one
+         on the face of a sealed report would be a promise nobody can
+         keep. --}}
+    Reference to be assigned
   @else
     Reference to be assigned upon issue of the letter
   @endif
@@ -543,10 +546,24 @@
 @if($faults->count())
 <h2>{{ $sFaults }}. Faults observed</h2>
 
+@php
+  /* Whether money can be owed on this inspection - the same question the
+     sealed PDF and the editable report ask. See
+     Inspection::mayBeFined(). */
+  $priced = $inspection->mayBeFined();
+@endphp
+
 <p class="rf-lead">
-  The following contraventions were found. The amounts are those set by the
-  administrative sanctions schedule; nothing is owed until this report is
-  signed and an enforcement letter issued.
+  @if($priced)
+    The following contraventions were found. The amounts are those set by the
+    administrative sanctions schedule; nothing is owed until this report is
+    signed and an enforcement letter issued.
+  @else
+    The following contraventions were found in the application. The action
+    stated against each is the one set by the administrative sanctions
+    schedule. No fine arises on a review: the sanction is the action, not a
+    payment.
+  @endif
 </p>
 
 <table class="rf-table">
@@ -555,7 +572,7 @@
       <th style="width:24pt">No</th>
       <th>Fault</th>
       <th style="width:110pt">Sanction</th>
-      <th style="width:70pt;text-align:right">Amount (FRW)</th>
+      @if($priced)<th style="width:70pt;text-align:right">Amount (FRW)</th>@endif
     </tr>
   </thead>
   <tbody>
@@ -568,25 +585,29 @@
           @if($f->note)<div class="rf-note">{{ $f->note }}</div>@endif
         </td>
         <td class="rf-action">{{ $f->action ?: '—' }}</td>
-        <td class="rf-amt">
-          @if($f->amount)
-            {{ number_format((float) $f->amount, 0) }}
-          @else
-            <span class="rf-none">No fine</span>
-          @endif
-        </td>
+        @if($priced)
+          <td class="rf-amt">
+            @if($f->amount)
+              {{ number_format((float) $f->amount, 0) }}
+            @else
+              <span class="rf-none">No fine</span>
+            @endif
+          </td>
+        @endif
       </tr>
     @endforeach
   </tbody>
-  <tfoot>
-    <tr>
-      <td colspan="3" class="rf-total-l">Total proposed under the schedule</td>
-      <td class="rf-total">{{ number_format($faultTotal, 0) }}</td>
-    </tr>
-  </tfoot>
+  @if($priced)
+    <tfoot>
+      <tr>
+        <td colspan="3" class="rf-total-l">Total proposed under the schedule</td>
+        <td class="rf-total">{{ number_format($faultTotal, 0) }}</td>
+      </tr>
+    </tfoot>
+  @endif
 </table>
 
-@if($unpriced->count())
+@if($priced && $unpriced->count())
   <p class="rf-warn">
     {{ $unpriced->count() }} {{ Str::plural('fault', $unpriced->count()) }}
     above {{ $unpriced->count() === 1 ? 'carries' : 'carry' }} no fine. The

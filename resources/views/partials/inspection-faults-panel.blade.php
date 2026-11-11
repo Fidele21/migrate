@@ -18,6 +18,13 @@
   $fine   = $inspection->fines->first();
   $total  = (float) $faults->sum('amount');
   $noFine = $faults->filter(fn ($f) => ! (float) $f->amount);
+
+  /* Whether money can be owed here at all. A desk review is answered by
+     its report, and a fine is confirmed against the letter that served
+     it - so there is nothing to total, nothing to raise, and an amount
+     column of dashes says less than no column. See
+     Inspection::mayBeFined(). */
+  $priced = $inspection->mayBeFined();
 @endphp
 
 @if($faults->count())
@@ -28,22 +35,27 @@
       <div class="desc">
         Contraventions under the Urban Planning Code, separate from the
         checklist above
+        @unless($priced)
+          &mdash; recorded with the action the schedule sets, and no fine
+        @endunless
       </div>
     </div>
 
-    <div class="ff-total {{ $total > 0 ? 'live' : '' }}">
-      <span>{{ $fine ? 'Proposed fine' : 'Schedule sets' }}</span>
-      <b>FRW {{ number_format($total, 0) }}</b>
-      @if($fine)
-        <a href="{{ route('fine.show', $fine) }}">
-          {{ $fine->reference ?: 'Open the fine' }} &rsaquo;
-        </a>
-      @elseif($inspection->hasSealedReport())
-        <em>no fine raised</em>
-      @else
-        <em>raised when the Director signs</em>
-      @endif
-    </div>
+    @if($priced)
+      <div class="ff-total {{ $total > 0 ? 'live' : '' }}">
+        <span>{{ $fine ? 'Proposed fine' : 'Schedule sets' }}</span>
+        <b>FRW {{ number_format($total, 0) }}</b>
+        @if($fine)
+          <a href="{{ route('fine.show', $fine) }}">
+            {{ $fine->reference ?: 'Open the fine' }} &rsaquo;
+          </a>
+        @elseif($inspection->hasSealedReport())
+          <em>no fine raised</em>
+        @else
+          <em>raised when the Director signs</em>
+        @endif
+      </div>
+    @endif
   </div>
 
   <div class="tbl-wrap">
@@ -53,7 +65,7 @@
           <th style="width:26px">No</th>
           <th>Fault</th>
           <th>Sanction</th>
-          <th class="num" style="width:110px">Amount</th>
+          @if($priced)<th class="num" style="width:110px">Amount</th>@endif
         </tr>
       </thead>
       <tbody>
@@ -66,26 +78,30 @@
               @if($f->note)<div class="ff-note">{{ $f->note }}</div>@endif
             </td>
             <td style="font-size:12.5px">{{ $f->action ?: '—' }}</td>
-            <td class="num">
-              @if((float) $f->amount)
-                {{ number_format((float) $f->amount, 0) }}
-              @else
-                <span class="ff-none">Not sanctioned<br>for this category</span>
-              @endif
-            </td>
+            @if($priced)
+              <td class="num">
+                @if((float) $f->amount)
+                  {{ number_format((float) $f->amount, 0) }}
+                @else
+                  <span class="ff-none">Not sanctioned<br>for this category</span>
+                @endif
+              </td>
+            @endif
           </tr>
         @endforeach
       </tbody>
-      <tfoot>
-        <tr>
-          <td colspan="3" class="num ff-sum-l">Total under the schedule</td>
-          <td class="num ff-sum">FRW {{ number_format($total, 0) }}</td>
-        </tr>
-      </tfoot>
+      @if($priced)
+        <tfoot>
+          <tr>
+            <td colspan="3" class="num ff-sum-l">Total under the schedule</td>
+            <td class="num ff-sum">FRW {{ number_format($total, 0) }}</td>
+          </tr>
+        </tfoot>
+      @endif
     </table>
   </div>
 
-  @if($noFine->count())
+  @if($priced && $noFine->count())
     <div class="ff-warn">
       {{ $noFine->count() }} {{ Str::plural('fault', $noFine->count()) }}
       above {{ $noFine->count() === 1 ? 'carries' : 'carry' }} no fine.

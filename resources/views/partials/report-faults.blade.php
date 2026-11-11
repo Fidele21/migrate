@@ -17,6 +17,13 @@
   $faults = $inspection->faults ?? collect();
   $total  = (float) $faults->sum('amount');
   $unpriced = $faults->whereNull('amount');
+
+  /* Whether money can be owed on this inspection. A desk review is
+     answered by its report and never by a letter, and a fine is
+     confirmed against the letter that served it - so the report states
+     the contravention and the action required, and no amount. See
+     Inspection::mayBeFined(). */
+  $priced = $inspection->mayBeFined();
 @endphp
 
 @if($faults->count())
@@ -24,9 +31,16 @@
 <h2>@if(!empty($heading)){{ $heading }}. @endif Faults observed</h2>
 
 <p class="rf-lead">
-  The following contraventions were found. The amounts are those set by
-  the administrative sanctions schedule; nothing is owed until this report
-  is signed and an enforcement letter issued.
+  @if($priced)
+    The following contraventions were found. The amounts are those set by
+    the administrative sanctions schedule; nothing is owed until this report
+    is signed and an enforcement letter issued.
+  @else
+    The following contraventions were found in the application. The action
+    stated against each is the one set by the administrative sanctions
+    schedule. No fine arises on a review: the sanction is the action, not a
+    payment.
+  @endif
 </p>
 
 <table class="rf-table">
@@ -35,7 +49,7 @@
       <th style="width:26pt">No</th>
       <th>Fault</th>
       <th style="width:96pt">Sanction</th>
-      <th style="width:78pt;text-align:right">Amount</th>
+      @if($priced)<th style="width:78pt;text-align:right">Amount</th>@endif
     </tr>
   </thead>
   <tbody>
@@ -52,26 +66,30 @@
           @endif
         </td>
         <td class="rf-action">{{ $f->action ?: '—' }}</td>
-        <td class="rf-amt">
-          @if($f->amount)
-            {{ number_format((float) $f->amount, 0) }}
-          @else
-            <span class="rf-none">No fine</span>
-          @endif
-        </td>
+        @if($priced)
+          <td class="rf-amt">
+            @if($f->amount)
+              {{ number_format((float) $f->amount, 0) }}
+            @else
+              <span class="rf-none">No fine</span>
+            @endif
+          </td>
+        @endif
       </tr>
     @endforeach
   </tbody>
 
-  <tfoot>
-    <tr>
-      <td colspan="3" class="rf-total-l">Total proposed under the schedule</td>
-      <td class="rf-total">FRW {{ number_format($total, 0) }}</td>
-    </tr>
-  </tfoot>
+  @if($priced)
+    <tfoot>
+      <tr>
+        <td colspan="3" class="rf-total-l">Total proposed under the schedule</td>
+        <td class="rf-total">FRW {{ number_format($total, 0) }}</td>
+      </tr>
+    </tfoot>
+  @endif
 </table>
 
-@if($unpriced->count())
+@if($priced && $unpriced->count())
   <p class="rf-warn">
     {{ $unpriced->count() }}
     {{ Str::plural('fault', $unpriced->count()) }}

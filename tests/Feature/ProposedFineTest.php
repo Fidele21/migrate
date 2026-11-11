@@ -315,8 +315,115 @@ class ProposedFineTest extends TestCase
     }
 
     /* ==============================================================
+       A desk review carries no money
+       ============================================================== */
+
+    /**
+     * A desk review records no fault, so there is nothing to price.
+     *
+     * A fault is a contravention and it carries a sanction, which is
+     * served by letter and - where the sanction is a payment - confirmed
+     * and collected on that letter's reference. A desk review is answered
+     * by its report and by nothing else, so the schedule does not reach
+     * it: the panel is not offered and a fault posted anyway is dropped.
+     * See config('construction.fault_schedules').
+     */
+    public function test_a_desk_review_records_no_fault_to_price(): void
+    {
+        $officer    = $this->officer('UWIKUNDA Idesbald');
+        $inspection = $this->completeDeskReview($officer, [$this->fault(1)]);
+
+        $this->assertSame(0, $inspection->faults()->count());
+        $this->assertSame(0.0, $inspection->fineTotal());
+    }
+
+    /** And the same fault on a petrol station is priced as it always was. */
+    public function test_a_site_inspection_still_prices_the_same_fault(): void
+    {
+        $officer    = $this->officer('UWIKUNDA Idesbald');
+        $inspection = $this->complete($officer, [$this->fault(1)]);
+
+        $this->assertSame(self::CAT_3, (float) $inspection->faults()->sole()->amount);
+    }
+
+    /** Sealing it proposes nothing. */
+    public function test_a_sealed_desk_review_raises_no_fine(): void
+    {
+        $officer  = $this->officer('UWIKUNDA Idesbald');
+        $director = $this->officer('MUKAMANA Claudine', 'Director of Inspection');
+
+        $inspection = $this->completeDeskReview($officer, [$this->fault(1)]);
+
+        $this->seal($inspection, $officer, $director);
+
+        $this->assertSame(0, $inspection->fines()->count());
+    }
+
+    /**
+     * And nothing is proposed even where a figure is on the record.
+     *
+     * A review recorded before the schedule stopped reaching it still
+     * holds its faults, priced as they were. The service refuses on the
+     * category rather than on the total, so such a row cannot raise a
+     * proposal that could never afterwards be confirmed, served or
+     * collected. The rows are left alone: a record is a record.
+     */
+    public function test_an_amount_on_a_desk_review_still_proposes_nothing(): void
+    {
+        $officer  = $this->officer('UWIKUNDA Idesbald');
+        $director = $this->officer('MUKAMANA Claudine', 'Director of Inspection');
+
+        $inspection = $this->completeDeskReview($officer, []);
+
+        /* As an older record would hold it. */
+        $inspection->faults()->create([
+            'fault_id'    => $this->fault(1)->id,
+            'scope'       => 'Category 3',
+            'amount'      => self::CAT_3,
+            'action'      => 'Works halted',
+            'recorded_by' => $officer->id,
+        ]);
+
+        $this->seal($inspection->fresh(), $officer, $director);
+
+        $this->assertSame(0, $inspection->fresh()->fines()->count());
+    }
+
+    /* ==============================================================
        Scaffolding
        ============================================================== */
+
+    /**
+     * A desk review completed through the form.
+     *
+     * The same payload the other categories post, with what a desk review
+     * asks for instead: the kind of application, a decision that says only
+     * whether it complies - the sanctions are not offered on its form and
+     * would not be accepted - and the recommendations it cannot be
+     * completed without, because no letter follows to carry them. Faults
+     * may be passed in; the save drops them, which is what
+     * test_a_desk_review_records_no_fault_to_price asserts. See
+     * Inspection::decisionsFor().
+     */
+    private function completeDeskReview(
+        User $officer, array $faults, string $category = 'Category 3'
+    ): Inspection {
+        $this->checklist('desk_review', 'ncp');
+
+        $payload = $this->payload($officer, $faults, $category, 'complete') + [
+            'stage'              => 'ncp',
+            'application_number' => 'APP/2026/0114',
+        ];
+
+        $payload['decision']        = [Inspection::DECISION_INCOMPLIANT];
+        $payload['recommendations'] = 'Submit the structural drawings stamped by the engineer.';
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'desk_review'), $payload)
+            ->assertSessionHasNoErrors();
+
+        return Inspection::where('type_code', 'desk_review')->firstOrFail();
+    }
 
     private function fault(int $code): Fault
     {
@@ -370,11 +477,12 @@ class ProposedFineTest extends TestCase
         app(CertificateSigner::class)->register($user, $bundle, $password);
     }
 
-    /** A petrol-station checklist with one item, so an inspection can complete. */
-    private function checklist(): int
+    /** A checklist with one item, so an inspection of that kind can complete. */
+    private function checklist(string $typeCode = 'petrol', ?string $stage = null): int
     {
         $templateId = DB::table('checklist_templates')->insertGetId([
-            'type_code'    => 'petrol',
+            'type_code'    => $typeCode,
+            'stage'        => $stage,
             'name'         => 'Checklist',
             'version'      => 1,
             'published_at' => now(),

@@ -35,7 +35,7 @@ class FaultRecordingTest extends TestCase
     use RefreshDatabase;
 
     /** The categories that draw on the schedule. */
-    private const RECORDING = ['construction', 'building', 'petrol', 'desk_review'];
+    private const RECORDING = ['construction', 'building', 'petrol'];
 
     protected function setUp(): void
     {
@@ -165,6 +165,13 @@ class FaultRecordingTest extends TestCase
         $this->assertFalse(Fault::recordableFor('waste_water'));
         $this->assertFalse(Fault::recordableFor(null));
         $this->assertNull(Fault::scheduleFor('road_register'));
+
+        /* A desk review is absent too, and for its own reason: a fault
+           carries a sanction, a sanction is served by letter, and a
+           review is answered by its report. See
+           Inspection::LETTERLESS_TYPES. */
+        $this->assertFalse(Fault::recordableFor('desk_review'));
+        $this->assertNull(Fault::scheduleFor('desk_review'));
     }
 
     /** An installation with no schedule seeded shows no panel at all. */
@@ -400,6 +407,76 @@ class FaultRecordingTest extends TestCase
 
         $this->assertStringContainsString('Faults observed', $html);
         $this->assertStringContainsString(rtrim($fault->title, '. '), $html);
+        $this->assertStringContainsString('Amount (RWF)', $html,
+            'a site inspection states what the schedule sets');
+    }
+
+    /* ==============================================================
+       The review's report is headed as a review
+       ============================================================== */
+
+    /**
+     * Named by the config that declares the categories.
+     *
+     * Three places named them by hand and defaulted anything they had
+     * not been told about to a building, so a desk review's report was
+     * headed "Inspection Unit - Building Inspection" and the inspection
+     * page called it an Occupied Building. See Inspection::typeName().
+     */
+    public function test_the_review_report_is_headed_as_a_desk_review(): void
+    {
+        $officer    = $this->officer();
+        $inspection = $this->inspectionWithFault($officer, 'desk_review', 'ncp');
+
+        $html = app(\App\Services\ReportRenderer::class)->pdfHtml($inspection->fresh());
+
+        $this->assertStringContainsString('Desk Review Inspection', $html);
+        $this->assertStringNotContainsString('Building Inspection', $html);
+    }
+
+    public function test_a_site_inspection_report_keeps_its_own_heading(): void
+    {
+        $officer    = $this->officer();
+        $inspection = $this->inspectionWithFault($officer, 'petrol');
+
+        $html = app(\App\Services\ReportRenderer::class)->pdfHtml($inspection->fresh());
+
+        $this->assertStringContainsString('Petrol Station Inspection', $html);
+    }
+
+    /**
+     * And it carries no reference line.
+     *
+     * A case reference is stamped when the Secretary registers the
+     * letter; a review has no letter, so the line could only promise one
+     * that will not come. What it also carried - the kind of application
+     * - is stated in the particulars instead, under the name the unit
+     * uses rather than the code in the stage column.
+     */
+    public function test_the_review_report_states_the_application_not_a_reference(): void
+    {
+        $officer    = $this->officer();
+        $inspection = $this->inspectionWithFault($officer, 'desk_review', 'ncp');
+
+        $inspection->forceFill(['application_number' => 'APP/2026/0114'])->save();
+
+        $html = app(\App\Services\ReportRenderer::class)->pdfHtml($inspection->fresh());
+
+        $this->assertStringNotContainsString('Reference to be assigned', $html);
+        $this->assertStringContainsString('Kind of application', $html);
+        $this->assertStringContainsString('New Construction Permit', $html);
+        $this->assertStringContainsString('APP/2026/0114', $html);
+    }
+
+    /** A site inspection still carries one: its letter will bring it. */
+    public function test_a_site_inspection_report_still_awaits_its_reference(): void
+    {
+        $officer    = $this->officer();
+        $inspection = $this->inspectionWithFault($officer, 'petrol');
+
+        $html = app(\App\Services\ReportRenderer::class)->pdfHtml($inspection->fresh());
+
+        $this->assertStringContainsString('Reference to be assigned upon issue of the letter', $html);
     }
 
     /* ==============================================================
@@ -438,21 +515,77 @@ class FaultRecordingTest extends TestCase
     }
 
     /* ==============================================================
-       A desk review reads a file, it does not stand on the site
+       A desk review records no fault
        ============================================================== */
 
-    public function test_a_desk_review_says_the_faults_are_in_the_application(): void
+    /**
+     * It reads a file, and a file is not a premises.
+     *
+     * A fault is a contravention and it carries a sanction, which is
+     * served by letter and - where the sanction is a payment - confirmed
+     * and collected on that letter's reference. A desk review is answered
+     * by its report and by nothing else, so there is no instrument to
+     * carry a contravention found in an application. What the review has
+     * to say about it belongs in its findings and its recommendations,
+     * which it cannot be completed without.
+     */
+    public function test_a_desk_review_records_no_faults(): void
     {
-        $this->open('desk_review')->assertOk()
-            ->assertSee('Faults found in the application')
-            ->assertSee('Record only what the file actually shows.');
+        $body = $this->open('desk_review')->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('class="fx-item', $body);
+        $this->assertStringNotContainsString('fx-reveal', $body);
+        $this->assertStringNotContainsString('Faults found', $body);
     }
 
-    public function test_a_site_inspection_says_the_faults_were_observed(): void
+    public function test_a_site_inspection_still_records_them(): void
     {
         $this->open('petrol')->assertOk()
-            ->assertSee('Select only what was actually observed.')
-            ->assertDontSee('Faults found in the application');
+            ->assertSee('Faults found')
+            ->assertSee('Select only what was actually observed.');
+    }
+
+    /** A fault posted against one is dropped, not stored. */
+    public function test_a_fault_posted_against_a_desk_review_is_not_stored(): void
+    {
+        $officer    = $this->officer();
+        $inspection = $this->inspectionWithFault($officer, 'desk_review', 'ncp');
+
+        $this->assertSame(0, $inspection->faults()->count(),
+            'the panel does not offer them and the save does not keep them');
+    }
+
+    /**
+     * A review recorded before this rule keeps its faults, without money.
+     *
+     * The rows are not deleted - a record is a record - but no amount is
+     * shown against them anywhere, because no fine could ever follow one.
+     * See Inspection::mayBeFined().
+     */
+    public function test_a_fault_already_on_a_desk_review_shows_with_no_amount(): void
+    {
+        $officer    = $this->officer();
+        $inspection = $this->inspectionWithFault($officer, 'desk_review', 'ncp');
+
+        $fault = Fault::forType('construction')->first();
+
+        /* As a record made before the schedule stopped reaching a desk
+           review would hold it: the fault, and a figure against it. */
+        $inspection->faults()->create([
+            'fault_id'    => $fault->id,
+            'scope'       => 'Category 3',
+            'amount'      => 1000000,
+            'action'      => 'Works halted',
+            'recorded_by' => $officer->id,
+        ]);
+
+        $html = app(\App\Services\ReportRenderer::class)->pdfHtml($inspection->fresh());
+
+        $this->assertStringContainsString('Faults observed', $html);
+        $this->assertStringContainsString(rtrim($fault->title, '. '), $html);
+        $this->assertStringNotContainsString('Amount (RWF)', $html);
+        $this->assertStringNotContainsString('1,000,000', $html);
+        $this->assertStringContainsString('No fine arises from a review', $html);
     }
 
     /* ==============================================================
@@ -478,17 +611,19 @@ class FaultRecordingTest extends TestCase
         ];
     }
 
-    private function inspectionWithFault(User $officer, string $code): Inspection
-    {
-        $this->checklist($code);
+    private function inspectionWithFault(
+        User $officer, string $code, ?string $stage = null
+    ): Inspection {
+        $this->checklist($code, $stage);
 
         $fault = Fault::forType('construction')->first();
 
         $this->actingAs($officer)->post(route('inspection.store', $code),
-            $this->payload($officer) + [
+            $this->payload($officer) + array_filter([
                 'building_category' => 'Category 3',
+                'stage'             => $stage,
                 'faults'            => [$fault->id => ['selected' => '1']],
-            ]);
+            ]));
 
         return Inspection::where('type_code', $code)->firstOrFail();
     }

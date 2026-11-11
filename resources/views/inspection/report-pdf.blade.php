@@ -48,12 +48,11 @@
   $sPhotos   = $inspection->photos->count() ? $num() : null;
   $sSign     = $num();
 
-  $unitName = match ($inspection->type_code) {
-      'petrol'       => 'Petrol Station',
-      'construction' => 'Ongoing Construction',
-      'waste_water'  => 'Wastewater Management',
-      default        => 'Building',
-  };
+  /* The unit's own name for this kind of inspection, from the file that
+     declares the categories. A match stood here naming three of them and
+     calling everything else a building, so a desk review was headed
+     "Inspection Unit - Building Inspection". See Inspection::typeName(). */
+  $unitName = $inspection->typeName();
 
   /* Read through the disk, and embedded, because a PDF opened on another
      machine cannot reach a path on this server. */
@@ -175,15 +174,22 @@
 
 <h1>INSPECTION REPORT</h1>
 
-<div class="ref">
-  @if($inspection->case_reference)
-    Ref N&deg; {{ $inspection->case_reference }}
-  @else
-    Reference to be assigned upon issue of the letter
-  @endif
-  &middot; Visit {{ $inspection->visit_number ?: 1 }}@if(count($history) > 1) of {{ count($history) }} @endif
-  @if($inspection->stage) &middot; {{ \Illuminate\Support\Str::headline($inspection->stage) }} @endif
-</div>
+{{-- No reference line on a desk review. A case reference is stamped when
+     the Secretary registers the letter and a review has none to register,
+     so the line could only ever promise one that will not come; the kind
+     of application it also carried is stated properly in the particulars
+     below, under its own name rather than as "Ncp". --}}
+@unless($inspection->letterNeverApplies())
+  <div class="ref">
+    @if($inspection->case_reference)
+      Ref N&deg; {{ $inspection->case_reference }}
+    @else
+      Reference to be assigned upon issue of the letter
+    @endif
+    &middot; Visit {{ $inspection->visit_number ?: 1 }}@if(count($history) > 1) of {{ count($history) }} @endif
+    @if($inspection->stage) &middot; {{ \Illuminate\Support\Str::headline($inspection->stage) }} @endif
+  </div>
+@endunless
 
 <h2>{{ $sPremises }}. Particulars of the premises</h2>
 <table border="1" cellpadding="2">
@@ -207,6 +213,19 @@
     <td class="k">Visit type</td>
     <td>{{ $inspection->visit_type ? \Illuminate\Support\Str::headline($inspection->visit_type) : '—' }}</td>
   </tr>
+  @if($inspection->letterNeverApplies())
+    {{-- What the review was of. The kind of application decides which
+         checklist it was scored against, so a report that does not state
+         it cannot be read against the right one - and it is named here as
+         the unit names it, not as the code in the stage column. --}}
+    <tr>
+      <td class="k">Kind of application</td>
+      <td>{{ config('construction.desk_review_kinds.' . $inspection->stage)
+              ?: ($inspection->stage ? \Illuminate\Support\Str::upper($inspection->stage) : '—') }}</td>
+      <td class="k">Application N&deg;</td>
+      <td>{{ $inspection->application_number ?: '—' }}</td>
+    </tr>
+  @endif
   @if($inspection->building_category || $inspection->building_status)
     <tr>
       <td class="k">Building category</td><td>{{ $inspection->building_category ?: '—' }}</td>
@@ -528,22 +547,45 @@
 @endif
 
 @if($sFaults)
+  @php
+    /* Whether money can be owed on this inspection. A desk review is
+       answered by this report and never by a letter, and a fine is
+       confirmed against the letter that served it - so the sealed
+       document states the contravention and the action required, with no
+       amount column and no total to mislead whoever holds it. See
+       Inspection::mayBeFined(). */
+    $priced = $inspection->mayBeFined();
+  @endphp
   <br>
   <h2>{{ $sFaults }}. Faults observed</h2>
   <table border="1" cellpadding="3">
-    <tr><th width="46%">Fault</th><th width="30%">Action</th><th width="24%">Amount (RWF)</th></tr>
-    @foreach($faults as $f)
+    @if($priced)
+      <tr><th width="46%">Fault</th><th width="30%">Action</th><th width="24%">Amount (RWF)</th></tr>
+      @foreach($faults as $f)
+        <tr>
+          <td>{{ $f->fault?->title ?? 'Recorded fault' }}</td>
+          <td>{{ $f->action ?: '—' }}</td>
+          <td align="right">{{ $f->amount !== null ? number_format((float) $f->amount) : '—' }}</td>
+        </tr>
+      @endforeach
       <tr>
-        <td>{{ $f->fault?->title ?? 'Recorded fault' }}</td>
-        <td>{{ $f->action ?: '—' }}</td>
-        <td align="right">{{ $f->amount !== null ? number_format((float) $f->amount) : '—' }}</td>
+        <th colspan="2">Total</th>
+        <th align="right">{{ number_format((float) $faults->sum('amount')) }}</th>
       </tr>
-    @endforeach
-    <tr>
-      <th colspan="2">Total</th>
-      <th align="right">{{ number_format((float) $faults->sum('amount')) }}</th>
-    </tr>
+    @else
+      <tr><th width="58%">Fault</th><th width="42%">Action required</th></tr>
+      @foreach($faults as $f)
+        <tr>
+          <td>{{ $f->fault?->title ?? 'Recorded fault' }}</td>
+          <td>{{ $f->action ?: '—' }}</td>
+        </tr>
+      @endforeach
+    @endif
   </table>
+  @unless($priced)
+    <p><i>The sanction against each contravention above is the action
+    stated, not a payment. No fine arises from a review.</i></p>
+  @endunless
 @endif
 
 @if($sObs)

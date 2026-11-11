@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Str;
 
 /**
  * A site visit.
@@ -93,6 +94,42 @@ class Inspection extends Model
             'note'  => 'Decided by the inspection team: the premises should not operate.',
         ],
     ];
+
+    /**
+     * The decisions a desk review may record: it complies, or it does not.
+     *
+     * A desk review is a judgement on a file, not on a premises. Nobody
+     * stands anywhere: an officer reads an application and says whether
+     * what was submitted meets the requirements. The sanctions below -
+     * a fine, a closure, a removal order - have nothing to act upon,
+     * because nothing has yet been built or opened, so offering them
+     * invites a decision that could not be carried out. The reviewer
+     * chooses between the two answers the review actually has.
+     *
+     * The codes are the platform's own rather than a second vocabulary:
+     * a desk review bands, counts and reports as Compliant or
+     * Incompliant like everything else.
+     */
+    public const DESK_REVIEW_DECISIONS = [
+        self::DECISION_COMPLIANT,
+        self::DECISION_INCOMPLIANT,
+    ];
+
+    /**
+     * The decisions a category may choose from, in the same shape and
+     * order as DECISIONS itself - so the form offering the choice and
+     * the validator accepting it read one list, not two.
+     *
+     * @return array<string, array<string, string>>
+     */
+    public static function decisionsFor(?string $typeCode): array
+    {
+        if ($typeCode === 'desk_review') {
+            return array_intersect_key(self::DECISIONS, array_flip(self::DESK_REVIEW_DECISIONS));
+        }
+
+        return self::DECISIONS;
+    }
 
     /**
      * Severity order, weakest first.
@@ -740,12 +777,86 @@ class Inspection extends Model
     }
 
     /**
+     * Categories whose findings are never answered by a letter.
+     *
+     * A desk review is the one of them. It answers an application, and
+     * the answer is the report: the applicant is told the outcome of the
+     * review, not ordered to put right something on a site nobody
+     * visited. There is no premises to serve, no deadline to run and no
+     * corrective action to demand - so a desk review that found the
+     * application wanting owes no letter either, and its report seals on
+     * the Director's signature alone.
+     */
+    public const LETTERLESS_TYPES = ['desk_review'];
+
+    /**
+     * What the unit calls this kind of inspection.
+     *
+     * Read from config/inspection_types, which is where the platform
+     * declares its categories - the sidebar, the router and the per-type
+     * dashboards all come from there, and so should a document heading.
+     *
+     * It was written out by hand in three places instead: the
+     * inspection page's breadcrumb and the headings of the two report
+     * documents, each naming two or three categories and defaulting
+     * everything else to a building. A desk review is not a building,
+     * and its report was headed as one.
+     */
+    public function typeName(): string
+    {
+        foreach (config('inspection_types.groups', []) as $group) {
+            if (isset($group['types'][$this->type_code]['name'])) {
+                return $group['types'][$this->type_code]['name'];
+            }
+        }
+
+        /* A record whose category has since been taken out of the config
+           still has to print as something. Its own code, tidied, says
+           more than a category it does not belong to. */
+        return Str::headline((string) $this->type_code);
+    }
+
+    /** Is this a category whose report is the whole answer? */
+    public function letterNeverApplies(): bool
+    {
+        return in_array($this->type_code, self::LETTERLESS_TYPES, true);
+    }
+
+    /**
+     * Can money ever be owed on this inspection?
+     *
+     * A fine is not raised by a fault being recorded. It is proposed on
+     * the sealed report, confirmed by the Secretary against the letter
+     * that served it, and paid against that letter's reference - see
+     * ProposedFine and FineController::confirm(). Every step after the
+     * first runs through the letter.
+     *
+     * So a category that is never answered by a letter can carry no
+     * fine: a figure raised there could not be confirmed, served or
+     * collected, and would sit in the Secretary's queue for ever.
+     *
+     * Asked of the same list the letter rule reads, so the two cannot
+     * come apart: wherever a letter never follows, nor does a fine.
+     *
+     * A desk review no longer records a fault at all - the schedule does
+     * not reach it, see config('construction.fault_schedules') - so what
+     * this governs is the rows recorded before that. They keep their
+     * place in the record, because a record is a record, and they are
+     * shown everywhere without their figures.
+     */
+    public function mayBeFined(): bool
+    {
+        return ! $this->letterNeverApplies();
+    }
+
+    /**
      * Does this inspection owe a letter at all?
      *
      * A compliant finding closes the matter by itself: there is nothing
      * to require of the owner, so no letter is drafted and the report
      * seals on its own. Every other finding is an instruction to
-     * somebody, and the instruction travels on paper.
+     * somebody, and the instruction travels on paper - except where the
+     * category has nobody to instruct, see LETTERLESS_TYPES.
      *
      * Asked through isCompliant() rather than reading the decision here,
      * so this cannot disagree with what the rest of the platform calls
@@ -754,8 +865,13 @@ class Inspection extends Model
      */
     public function letterIsRequired(): bool
     {
+        if ($this->letterNeverApplies()) {
+            return false;
+        }
+
         return ! $this->isCompliant();
     }
+
 
     /**
      * The letter this report travels to the Director with.
@@ -793,8 +909,11 @@ class Inspection extends Model
      * together: the Director reads the report and the letter it carries,
      * seals the one and verifies the other.
      *
-     * A compliant finding is the exception, and the only one: there is
-     * no letter to wait for, so the report seals alone.
+     * There are two exceptions, and in both there is simply no letter to
+     * wait for, so the report seals alone: a compliant finding, and a
+     * category that is never answered by a letter at all - a desk
+     * review, see LETTERLESS_TYPES. Both are reached through
+     * letterIsRequired(), so this rule has one source and not three.
      *
      * Asked here rather than in the controller because the signing
      * screen has to say the same thing before offering the button - the
@@ -838,9 +957,10 @@ class Inspection extends Model
      *
      * The rule is the stricter of the two, with one addition:
      *
-     *   the inspection was not found compliant. A compliant finding
-     *   requires nothing of the owner, so there is no letter to write -
-     *   see letterIsRequired()
+     *   a letter is owed at all. A compliant finding requires nothing of
+     *   the owner, and a desk review is answered by its report and by
+     *   nothing else - in neither case is there a letter to write, and
+     *   in neither case may one be started. See letterIsRequired()
      *
      *   the inspection is completed, and every officer who conducted it
      *   has signed its report. Not sealed: the Director's signature is
