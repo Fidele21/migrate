@@ -78,7 +78,15 @@ class ReportPdf
         }
 
         $pdf->AddPage();
-        $pdf->writeHTML($this->renderer->pdfHtml($inspection, $seal), true, false, true, false, '');
+
+        /* A table row is drawn whole or moved to the next page entire.
+           Without this TCPDF cuts a row where the page ends - the name and
+           the position on one page, the signature box on the next, borders
+           drawn around both halves. See PdfHtml. */
+        $pdf->writeHTML(
+            PdfHtml::rowsStayWhole($this->renderer->pdfHtml($inspection, $seal)),
+            true, false, true, false, ''
+        );
 
         /* 'S' returns the document as a string. Nothing is written to disk
            here: the caller decides where a sealed report belongs. */

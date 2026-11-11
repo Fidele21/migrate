@@ -111,13 +111,17 @@
 </div>
 
 <table border="1" cellpadding="3">
-  <tr>
-    <th width="4%">S/N</th>
-    <th width="26%">Entity name / address</th>
-    <th width="22%">Photograph (with caption)</th>
-    <th width="26%">Incompliance findings</th>
-    <th width="22%">Recommendations</th>
-  </tr>
+  {{-- The listing runs to one row per premises and always spans pages,
+       so its columns are named at the top of each of them. --}}
+  <thead>
+    <tr>
+      <th width="4%">S/N</th>
+      <th width="26%">Entity name / address</th>
+      <th width="22%">Photograph (with caption)</th>
+      <th width="26%">Incompliance findings</th>
+      <th width="22%">Recommendations</th>
+    </tr>
+  </thead>
 
   @foreach($inspections as $inspection)
     @php
@@ -221,10 +225,16 @@
   $inspectors = $report->inspectors();
 @endphp
 
+{{-- Heading and table as one block, the same as the single-inspection
+     report. See PdfHtml. --}}
+<div nobr="true">
 <b>Prepared by</b>
 <div class="small">The officers below each inspected at least one of the premises in this report.</div>
 
 <table border="1" cellpadding="3">
+  {{-- No <thead> on a signature table: the block around it travels as
+       one, so there is no page for a header to repeat on, and a second
+       transaction would commit the block's own. See PdfHtml. --}}
   <tr>
     <th width="28%">Name and role</th>
     <th width="22%">Institution</th>
@@ -269,10 +279,14 @@
   $approvals = $report->signatures->where('stage', 'director')->values();
 @endphp
 
+</div>
+
+<div nobr="true">
 <b>Verified and approved by</b>
 <div class="small">District Inspection Director.</div>
 
 <table border="1" cellpadding="3">
+  {{-- No <thead>, as above. --}}
   <tr>
     <th width="28%">Name and role</th>
     <th width="22%">District</th>
@@ -309,6 +323,7 @@
     @endforeach
   @endif
 </table>
+</div>
 
 <br>
 <hr>

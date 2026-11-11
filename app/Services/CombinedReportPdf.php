@@ -72,7 +72,14 @@ class CombinedReportPdf
         }
 
         $pdf->AddPage();
-        $pdf->writeHTML($this->html($report, $seal), true, false, true, false, '');
+
+        /* Whole rows, as on the single-inspection report: the listing
+           carries a photograph in every row and those are exactly the rows
+           a page boundary cuts in half. See PdfHtml. */
+        $pdf->writeHTML(
+            PdfHtml::rowsStayWhole($this->html($report, $seal)),
+            true, false, true, false, ''
+        );
 
         return $pdf->Output('combined.pdf', 'S');
     }

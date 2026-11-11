@@ -324,12 +324,18 @@
     @endphp
 
     <table border="1" cellpadding="3">
-      <tr>
-        <th colspan="2">
-          {{ $section->section_number }}. {{ $section->title }}@if($pct !== null) — {{ $pct }}% @endif
-        </th>
-      </tr>
-      <tr><th width="76%">Item inspected</th><th width="24%">Result</th></tr>
+      {{-- Marked as the table's head so TCPDF repeats it at the top of
+           every page the section runs onto. Without it a checklist
+           continued over a page break is a grid of answers with nothing
+           saying what is being answered. --}}
+      <thead>
+        <tr>
+          <th colspan="2">
+            {{ $section->section_number }}. {{ $section->title }}@if($pct !== null) — {{ $pct }}% @endif
+          </th>
+        </tr>
+        <tr><th width="76%">Item inspected</th><th width="24%">Result</th></tr>
+      </thead>
 
       @foreach($section->items as $item)
         @php
@@ -560,7 +566,9 @@
   <h2>{{ $sFaults }}. Faults observed</h2>
   <table border="1" cellpadding="3">
     @if($priced)
-      <tr><th width="46%">Fault</th><th width="30%">Action</th><th width="24%">Amount (RWF)</th></tr>
+      <thead>
+        <tr><th width="46%">Fault</th><th width="30%">Action</th><th width="24%">Amount (RWF)</th></tr>
+      </thead>
       @foreach($faults as $f)
         <tr>
           <td>{{ $f->fault?->title ?? 'Recorded fault' }}</td>
@@ -573,7 +581,9 @@
         <th align="right">{{ number_format((float) $faults->sum('amount')) }}</th>
       </tr>
     @else
-      <tr><th width="58%">Fault</th><th width="42%">Action required</th></tr>
+      <thead>
+        <tr><th width="58%">Fault</th><th width="42%">Action required</th></tr>
+      </thead>
       @foreach($faults as $f)
         <tr>
           <td>{{ $f->fault?->title ?? 'Recorded fault' }}</td>
@@ -619,10 +629,12 @@
 @if(count($history) > 1)
   <h2>Inspection history</h2>
   <table border="1" cellpadding="2">
-    <tr>
-      <th width="12%">Visit</th><th width="26%">Date</th>
-      <th width="42%">Inspector</th><th width="20%">{{ $hasChecklist ? 'Compliance' : 'Status' }}</th>
-    </tr>
+    <thead>
+      <tr>
+        <th width="12%">Visit</th><th width="26%">Date</th>
+        <th width="42%">Inspector</th><th width="20%">{{ $hasChecklist ? 'Compliance' : 'Status' }}</th>
+      </tr>
+    </thead>
     @foreach($history as $h)
       <tr>
         <td>{{ $h->visit_number }}</td>
@@ -693,6 +705,12 @@
      photographs: an officer signs for the whole report, evidence included,
      so their name belongs after what they are attesting to rather than
      before it. --}}
+{{-- The heading, what it introduces and the table itself travel as one
+     block: whole rows alone still left "Prepared by" at the foot of a page
+     with the signatures it introduces overleaf. A team is eight officers
+     at most, so the block fits a page with room to spare and TCPDF moves
+     all of it rather than breaking it up. See PdfHtml. --}}
+<div nobr="true">
 <h2>{{ $sSign }}. Signatures</h2>
 
 @php
@@ -717,6 +735,10 @@
 <p class="small"><b>Prepared by:</b> the team that conducted this inspection.</p>
 
 <table border="1" cellpadding="4">
+  {{-- No <thead> on a signature table, deliberately. The block around it
+       travels as one, so the table never spans pages and has no header to
+       repeat - and asking for one would open a second transaction inside
+       the block's, which commits it. See PdfHtml. --}}
   <tr>
     <th width="34%">Name</th>
     <th width="30%">Job position</th>
@@ -757,6 +779,7 @@
     </tr>
   @endforeach
 </table>
+</div>
 
 @php
   $teamIds = $team->pluck('user_id')->filter()
@@ -781,9 +804,14 @@
   }
 @endphp
 
+<div nobr="true">
 <p class="small"><b>Verified and approved by:</b></p>
 
 <table border="1" cellpadding="4">
+  {{-- No <thead> on a signature table, deliberately. The block around it
+       travels as one, so the table never spans pages and has no header to
+       repeat - and asking for one would open a second transaction inside
+       the block's, which commits it. See PdfHtml. --}}
   <tr>
     <th width="34%">Name</th>
     <th width="30%">Job position</th>
@@ -826,6 +854,7 @@
     </tr>
   @endif
 </table>
+</div>
 
 
 <br>

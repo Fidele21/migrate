@@ -333,6 +333,97 @@ class ReportContentTest extends TestCase
     }
 
     /* ==============================================================
+       And it survives the bottom of a page
+       ============================================================== */
+
+    /**
+     * The signature section is one block, and is written as one.
+     *
+     * A signature row carries an ink image and is the tallest thing in
+     * the document, so it is the likeliest of all to meet the bottom of
+     * a page - and it was cut there: the name and the job position on
+     * one page, the signature box on the next, borders drawn around both
+     * halves. The section now says it travels whole, and TCPDF moves all
+     * of it rather than splitting it. See PdfHtml.
+     */
+    public function test_the_signature_section_travels_as_one_block(): void
+    {
+        $html = $this->render($this->inspectionWithChecklist($this->inspector()));
+
+        $this->assertSame(2, preg_match_all('/<div nobr="true">/', $html),
+            'one block for the team, one for the approval');
+    }
+
+    /**
+     * And nothing inside those blocks marks itself as well.
+     *
+     * TCPDF holds a single rollback point: starting a transaction
+     * commits whatever transaction is already open. A row that marks
+     * itself inside a block that is already marked therefore commits the
+     * block's own - the heading is stranded at the foot of the page and
+     * only the table moves over, which is how this was found.
+     */
+    public function test_no_row_inside_a_block_marks_itself(): void
+    {
+        $html  = $this->render($this->inspectionWithChecklist($this->inspector()));
+        $ready = \App\Services\PdfHtml::rowsStayWhole($html);
+
+        $this->assertStringContainsString('<tr nobr="true"', $ready,
+            'rows outside the blocks are still marked');
+
+        foreach ($this->blocks($ready) as $block) {
+            $this->assertStringNotContainsString('nobr', $block,
+                'a row inside a whole block would commit that block away');
+        }
+    }
+
+    /**
+     * The checklist repeats its headers instead.
+     *
+     * It is far too long to travel as one block, so it breaks between
+     * rows - and a page of answers with nothing saying what is being
+     * answered is not a report. TCPDF repeats a <thead> at the top of
+     * each page a table continues onto.
+     */
+    public function test_a_table_that_must_break_repeats_its_header(): void
+    {
+        $html = $this->render($this->inspectionWithChecklist($this->inspector()));
+
+        $this->assertStringContainsString('<thead>', $html);
+        $this->assertStringContainsString('Item inspected', $html);
+    }
+
+    /**
+     * The content between <div nobr="true"> and its own closing tag.
+     *
+     * @return array<int, string>
+     */
+    private function blocks(string $html): array
+    {
+        $blocks = [];
+
+        foreach (explode('<div nobr="true">', $html) as $i => $after) {
+            if ($i === 0) {
+                continue;
+            }
+
+            /* Cells hold divs of their own, so the block ends at the
+               close that balances its own opening, not the first one. */
+            $depth = 1;
+            $at    = 0;
+
+            while ($depth > 0 && preg_match('/<div\b[^>]*>|<\/div\s*>/i', $after, $m, PREG_OFFSET_CAPTURE, $at)) {
+                $depth += str_starts_with(strtolower($m[0][0]), '</div') ? -1 : 1;
+                $at     = $m[0][1] + strlen($m[0][0]);
+            }
+
+            $blocks[] = substr($after, 0, $at);
+        }
+
+        return $blocks;
+    }
+
+    /* ==============================================================
        Photographs are accounted for, always
        ============================================================== */
 
