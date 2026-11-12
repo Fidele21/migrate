@@ -22,6 +22,12 @@ use Illuminate\Validation\ValidationException;
  * and six to another, or six out and four kept. What their inspectors
  * finish counts as theirs finished: the work was theirs to see done,
  * not theirs to do personally.
+ *
+ * And they may hand the same work on again. An inspector who was given
+ * a share and did not get to it leaves work still to be placed, so
+ * passing down is not a thing done once: it stays open until the share
+ * is sealed or the period ends, and nothing else closes it. See
+ * Assignment::passableBy() and mayPassOn().
  */
 class AssignmentController extends Controller
 {
@@ -147,7 +153,7 @@ class AssignmentController extends Controller
 
         return view('assignment.create', [
             'parent'     => $parent,
-            'remaining'  => $parent?->undelegatedBy($user->id),
+            'remaining'  => $parent?->passableBy($user->id),
             'types'      => self::assignableTypes(),
 
             /* A city-wide assigner reaches a Director by naming their
@@ -225,10 +231,10 @@ class AssignmentController extends Controller
         if ($parent) {
             $data['type_code'] = $parent->type_code;
 
-            if ($data['quantity'] > $parent->undelegatedBy($user->id)) {
+            if ($data['quantity'] > $parent->passableBy($user->id)) {
                 throw ValidationException::withMessages([
-                    'quantity' => 'You have only ' . $parent->undelegatedBy($user->id)
-                        . ' left to pass on from your share of ' . $parent->shareEach() . '.',
+                    'quantity' => 'Only ' . $parent->passableBy($user->id) . ' of your share of '
+                        . $parent->shareEach() . ' is still outstanding, so that is the most you may pass on.',
                 ]);
             }
 
@@ -312,13 +318,15 @@ class AssignmentController extends Controller
             'delegated' => $assignment->delegatedBy($m->id),
         ]);
 
-        /* A holder may pass on what they have not already passed on,
-           provided their own rank has someone below it to pass to. */
-        $canDelegate = $isHolder
-            && $assignment->status === Assignment::ACTIVE
+        /* A holder may pass work down for as long as there is work left
+           to place - until the target is met or the period runs out, see
+           Assignment::mayPassOn() - provided their own rank has someone
+           below it to pass to. */
+        $hasSomeoneBelow = $isHolder
             && $this->canAssign($user)
-            && $this->candidatesFor($user)->isNotEmpty()
-            && $assignment->undelegatedBy($user->id) > 0;
+            && $this->candidatesFor($user)->isNotEmpty();
+
+        $canDelegate = $hasSomeoneBelow && $assignment->mayPassOn($user->id);
 
         $canManage = $assignment->assigned_by === $user->id;
 
@@ -328,9 +336,21 @@ class AssignmentController extends Controller
             'canManage'   => $canManage,
             'canEdit'     => $canManage && $assignment->status === Assignment::ACTIVE,
             'canDelegate' => $canDelegate,
+
+            /* Why there is no button, for a holder who would otherwise
+               have one - the only question a missing button raises, and
+               the reason is never obvious from the page. */
+            'passOnShut'  => $hasSomeoneBelow && ! $canDelegate
+                ? $this->whyNotPassOn($assignment)
+                : null,
             'myShare'     => $isHolder ? $assignment->shareEach() : null,
             'myDone'      => $isHolder ? $assignment->doneFor($user->id) : null,
-            'myRemaining' => $isHolder ? $assignment->undelegatedBy($user->id) : null,
+            'myDelegated' => $isHolder ? $assignment->delegatedBy($user->id) : null,
+
+            /* What is left of their share to see finished, which is also
+               what they may still place with an inspector - not what they
+               have yet to carve out of it. */
+            'myRemaining' => $isHolder ? $assignment->passableBy($user->id) : null,
 
             /* Every visit this assignment actually covers, with its own
                stage - the detail behind the one status shown for the
@@ -406,11 +426,12 @@ class AssignmentController extends Controller
         }
 
         if ($parent) {
-            /* What this share may still grow to: what is otherwise left
-               of the parent share, plus what this one already accounts
-               for - changing it is not giving out more, only resizing
-               what was already carved out. */
-            $available = $parent->undelegatedBy($user->id) + $assignment->quantity;
+            /* What this share may still grow to: whatever is outstanding
+               of the parent share, measured the same way passing on is
+               measured. Never less than the share already is - resizing
+               is not giving out more, and leaving a share as it stands
+               must not be refused because part of it is already sealed. */
+            $available = max($parent->passableBy($user->id), $assignment->quantity);
 
             if ($data['quantity'] > $available) {
                 throw ValidationException::withMessages([
@@ -492,8 +513,33 @@ class AssignmentController extends Controller
         abort_unless($parent->status === Assignment::ACTIVE, 422,
             'This assignment is no longer active.');
 
-        abort_unless($parent->undelegatedBy($user->id) > 0, 422,
-            'You have already passed on your whole share.');
+        /* Two things, and only two, close the door on passing work down:
+           the period is over, or the share is met. Having already passed
+           the share down once does not - see Assignment::passableBy(). */
+        abort_unless(! $parent->outOfTime(), 422,
+            'The period for this assignment ended on '
+            . $parent->due_on->format('j M Y') . ', so there is no longer time to pass it on.');
+
+        abort_unless($parent->passableBy($user->id) > 0, 422,
+            'Your share of this assignment has been met — there is nothing left to pass on.');
+    }
+
+    /**
+     * The same three reasons authorizeDelegation() refuses, said to a
+     * holder who is looking at the page rather than at the form.
+     */
+    private function whyNotPassOn(Assignment $assignment): string
+    {
+        if ($assignment->status !== Assignment::ACTIVE) {
+            return 'This assignment is no longer active, so nothing more can be passed on.';
+        }
+
+        if ($assignment->outOfTime()) {
+            return 'The period ended on ' . $assignment->due_on->format('j M Y')
+                . ', so there is no longer time to pass this on.';
+        }
+
+        return 'Your whole share is sealed — there is nothing left to pass on.';
     }
 
     private function candidatesFor(User $user)

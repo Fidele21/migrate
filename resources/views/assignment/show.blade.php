@@ -65,14 +65,20 @@
   <div class="my-share">
     <div>
       <b>Your share: {{ $myDone }} of {{ $myShare }}</b>
-      @if($myRemaining > 0 && $canDelegate)
-        <span class="mini">&mdash; {{ $myRemaining }} still yours to do or pass on</span>
-      @elseif($myRemaining === 0 && $assignment->delegatedBy(auth()->id()) > 0)
-        <span class="mini">&mdash; all passed on to your inspectors</span>
+      @if($myRemaining > 0)
+        <span class="mini">&mdash; {{ $myRemaining }} not yet sealed and still yours to see done
+          @if($myDelegated > 0) &middot; {{ $myDelegated }} passed on so far @endif
+        </span>
+      @else
+        <span class="mini">&mdash; your share is sealed in full</span>
       @endif
     </div>
     <span class="asg-pct">{{ $assignment->progressFor(auth()->id()) }}%</span>
   </div>
+@endif
+
+@if($passOnShut)
+  <div class="mini" style="margin:.5rem 0 0">{{ $passOnShut }}</div>
 @endif
 
 <div class="stats">

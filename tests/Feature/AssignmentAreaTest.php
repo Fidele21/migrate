@@ -11,6 +11,7 @@ use App\Services\InspectorMarks;
 use Database\Seeders\DistrictSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 /**
@@ -29,6 +30,13 @@ class AssignmentAreaTest extends TestCase
         parent::setUp();
         $this->seed(DistrictSeeder::class);
         $this->seed(RolePermissionSeeder::class);
+
+        /* These cases all work a February 2026 window. Passing a share
+           down is refused once that window has closed - see
+           Assignment::outOfTime() - so the clock is held inside it,
+           rather than every date here being rewritten relative to today
+           for the sake of one guard that is not what they test. */
+        Carbon::setTestNow('2026-02-05 09:00:00');
     }
 
     private function director(string $district = 'KICUKIRO'): User

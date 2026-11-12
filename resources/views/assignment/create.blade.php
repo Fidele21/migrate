@@ -26,11 +26,15 @@
   <div class="from-block">
     <div>
       <b>{{ $parentType['name'] }}</b> &mdash; your share is {{ $parent->shareEach() }},
-      of which <b>{{ $remaining }}</b> {{ $remaining === 1 ? 'is' : 'are' }} still yours to pass on or do yourself.
+      of which <b>{{ $remaining }}</b> {{ $remaining === 1 ? 'is' : 'are' }} not yet sealed and
+      still yours to see done.
     </div>
     <div class="mini">
       Given by {{ $parent->assigner->name ?? '—' }} &middot;
       {{ $parent->starts_on->format('j M') }} &ndash; {{ $parent->due_on->format('j M Y') }}
+      @if($parent->delegatedBy(auth()->id()) > 0)
+        &middot; {{ $parent->delegatedBy(auth()->id()) }} passed on so far
+      @endif
     </div>
   </div>
 @endif
@@ -88,7 +92,8 @@
             <input class="fi" type="number" name="quantity" min="1"
                    max="{{ $remaining }}" required
                    value="{{ old('quantity', $remaining) }}">
-            <div class="hint">At most {{ $remaining }} &mdash; what is left of your share.</div>
+            <div class="hint">At most {{ $remaining }} &mdash; what is still outstanding of your share.
+              You may keep passing work on until the target is met or the period ends.</div>
           </div>
         @else
           <div>

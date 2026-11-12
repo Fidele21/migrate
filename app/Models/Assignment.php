@@ -213,6 +213,60 @@ class Assignment extends Model
         return max(0, $this->shareEach() - $this->delegatedBy($userId));
     }
 
+    /**
+     * What a holder may still pass on: their share, less the part of it
+     * that is actually finished.
+     *
+     * Not what they have yet to carve out. A share handed to an
+     * inspector is not work settled - it is work someone has been asked
+     * to do, and until it is sealed the officer who answers for it still
+     * has a job to place. An inspector falls ill, is moved to another
+     * district, or simply does not get to it; a second one has to be
+     * given the same stations, and a Director who had already passed the
+     * whole share down once could not do it. Worse, a share of one - what
+     * an assignment given with no target of its own comes to - could be
+     * passed on exactly once and then never again for the rest of its
+     * period.
+     *
+     * So the ceiling is the work outstanding, and it closes on its own:
+     * once the share is sealed there is nothing left to place, and
+     * mayPassOn() says no. Passing the same stations to two inspectors
+     * does not count them twice either - a target is judged on sealed
+     * visits, and clashesFor() still keeps one inspector from holding two
+     * assignments of a kind over one period.
+     */
+    public function passableBy(int $userId): int
+    {
+        return max(0, $this->shareEach() - $this->sealedFor($userId));
+    }
+
+    /**
+     * Whether this officer may pass a share of this on today.
+     *
+     * Three things can stop them, and nothing else: the assignment is no
+     * longer active, its period has run out, or their share is met. Read
+     * both by the guard on the form and by the button that leads to it,
+     * so the button is shown exactly when the form will accept it.
+     */
+    public function mayPassOn(int $userId): bool
+    {
+        return $this->status === self::ACTIVE
+            && ! $this->outOfTime()
+            && $this->passableBy($userId) > 0;
+    }
+
+    /**
+     * Whether the period this assignment covers has run out.
+     *
+     * The due date is a day the work may still be done on, so time is up
+     * the day after it - isOverdue() asks the same question of a target
+     * that was missed, this one of a period that is simply over.
+     */
+    public function outOfTime(): bool
+    {
+        return now()->startOfDay()->greaterThan($this->due_on);
+    }
+
     /* ==============================================================
        Progress
        ============================================================== */
