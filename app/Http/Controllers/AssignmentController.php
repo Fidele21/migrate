@@ -151,22 +151,26 @@ class AssignmentController extends Controller
 
         $cityWide = $user->isCityWide();
 
+        /* A city-wide assigner reaches a Director by naming their
+           district instead - see store() - so a Director is not offered
+           here too, which would be the same recipient reachable two
+           different ways. What is left for a Chief Inspector to pick
+           directly is a Senior Inspector; a Senior Inspector has nothing
+           left here at all, since the only rank below them is the
+           Director the district field already reaches. */
+        $candidates = $cityWide
+            ? $this->candidatesFor($user)->reject(fn ($u) => $u->hasRole('Director of Inspection'))->values()
+            : $this->candidatesFor($user);
+
         return view('assignment.create', [
             'parent'     => $parent,
             'remaining'  => $parent?->passableBy($user->id),
             'types'      => self::assignableTypes(),
+            'candidates' => $candidates,
 
-            /* A city-wide assigner reaches a Director by naming their
-               district instead - see store() - so a Director is not
-               offered here too, which would be the same recipient
-               reachable two different ways. What is left for a Chief
-               Inspector to pick directly is a Senior Inspector; a Senior
-               Inspector has nothing left here at all, since the only
-               rank below them is the Director the district field already
-               reaches. */
-            'candidates' => $cityWide
-                ? $this->candidatesFor($user)->reject(fn ($u) => $u->hasRole('Director of Inspection'))->values()
-                : $this->candidatesFor($user),
+            /* What each of them is already doing, so the form can set
+               aside whoever is not free on the dates chosen. */
+            'diary'      => $this->diaryFor($candidates),
 
             /* Where the work may be pointed at. A Director's own district
                is fixed - they have only the one - so only a city-wide
@@ -385,12 +389,19 @@ class AssignmentController extends Controller
 
         $cityWide = $user->isCityWide();
 
+        $candidates = $cityWide
+            ? $this->candidatesFor($user)->reject(fn ($u) => $u->hasRole('Director of Inspection'))->values()
+            : $this->candidatesFor($user);
+
         return view('assignment.edit', [
             'assignment'  => $assignment->load(['members', 'districts']),
             'type'        => InspectionTypeController::resolve($assignment->type_code),
-            'candidates'  => $cityWide
-                ? $this->candidatesFor($user)->reject(fn ($u) => $u->hasRole('Director of Inspection'))->values()
-                : $this->candidatesFor($user),
+            'candidates'  => $candidates,
+
+            /* The assignment being edited is not itself a reason its own
+               officers are busy - the same exception assertNoClashes()
+               makes when it checks them. */
+            'diary'       => $this->diaryFor($candidates, $assignment->id),
             'cityWide'    => $cityWide,
             'districts'   => \App\Models\District::orderBy('name')->get(['id', 'name']),
             'ownDistrict' => $user->district,
@@ -566,6 +577,63 @@ class AssignmentController extends Controller
     }
 
     /**
+     * What each candidate is already down to do, for the form to read.
+     *
+     * One entry per officer: whether they are one of those who do the
+     * visit themselves - and so cannot be in two places on one day
+     * whatever the activity - and every window they are already spoken
+     * for in. The form sets aside whoever that leaves unfree once the
+     * dates are chosen; store() still checks the same thing itself,
+     * because a form is a convenience and not a guard.
+     *
+     * @return array<int, array{oneActivity: bool, busy: list<array<string, string>>}>
+     */
+    private function diaryFor($candidates, ?int $ignoreId = null): array
+    {
+        $windows = Assignment::busyWindowsFor($candidates->pluck('id'), $ignoreId);
+
+        return $candidates->mapWithKeys(fn (User $c) => [$c->id => [
+            'oneActivity' => ! $this->holdsIndividually($c),
+            'busy'        => collect($windows[$c->id] ?? [])
+                ->map(fn (array $w) => $w + ['label' => self::windowLabel($w)])
+                ->values()
+                ->all(),
+        ]])->all();
+    }
+
+    /** "Petrol Station, 10 Feb – 12 Feb" - one window, said in a line. */
+    private static function windowLabel(array $window): string
+    {
+        $from = \Illuminate\Support\Carbon::parse($window['from']);
+        $to   = \Illuminate\Support\Carbon::parse($window['to']);
+
+        try {
+            $name = InspectionTypeController::resolve($window['type'])['name'];
+        } catch (\Throwable $e) {
+            $name = \Illuminate\Support\Str::headline($window['type']);
+        }
+
+        return $name . ', ' . ($from->equalTo($to)
+            ? $from->format('j M')
+            : $from->format('j M') . ' – ' . $to->format('j M'));
+    }
+
+    /**
+     * Whether this officer is one of those who own a share and answer
+     * for it alone, rather than working a shared target as a team.
+     */
+    private function holdsIndividually(User $user): bool
+    {
+        foreach (self::HOLD_INDIVIDUALLY as $role) {
+            if ($user->hasRole($role)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether these officers work a shared target or each own a share.
      *
      * Senior ranks hold their own: two Directors on one target would be
@@ -575,10 +643,8 @@ class AssignmentController extends Controller
     private function sharingFor($members): string
     {
         foreach ($members as $m) {
-            foreach (self::HOLD_INDIVIDUALLY as $role) {
-                if ($m->hasRole($role)) {
-                    return Assignment::INDIVIDUAL;
-                }
+            if ($this->holdsIndividually($m)) {
+                return Assignment::INDIVIDUAL;
             }
         }
 
@@ -664,7 +730,7 @@ class AssignmentController extends Controller
 
         foreach ($memberIds as $id) {
             $member    = $members->get((int) $id);
-            $dispatcher = $member && collect(self::HOLD_INDIVIDUALLY)->contains(fn ($role) => $member->hasRole($role));
+            $dispatcher = $member && $this->holdsIndividually($member);
 
             if (Assignment::clashesFor((int) $id, $typeCode, $startsOn, $dueOn, $ignoreId)) {
                 $clashing[] = $member?->name ?? ('User ' . $id);

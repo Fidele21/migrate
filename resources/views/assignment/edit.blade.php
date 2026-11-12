@@ -116,18 +116,22 @@
       <span class="opt">{{ $cityWide ? 'Only needed if not reaching them through a district above' : 'Choose one, or several' }}</span>
     </div>
     <div class="step-body">
-      <div class="who-grid">
+      <div class="who-grid" id="who-grid">
         @foreach($candidates as $c)
-          <label class="who-pick">
+          <label class="who-pick" data-officer="{{ $c->id }}">
             <input type="checkbox" name="members[]" value="{{ $c->id }}"
                    @checked(in_array($c->id, old('members', $assignment->members->pluck('id')->all())))>
             <span>
               <b>{{ $c->name }}</b>
               <em>{{ $c->roles->pluck('name')->implode(', ') }}</em>
+              <em class="who-why"></em>
             </span>
           </label>
         @endforeach
       </div>
+
+      {{-- Why somebody is not on the list, and a way to see them. --}}
+      <div class="hint" id="who-busy"></div>
     </div>
   </div>
   @endif
@@ -226,6 +230,11 @@
   fillSectors();
 })();
 </script>
+
+@include('assignment.partials.free-officers', [
+  'fixedType'  => $assignment->type_code,
+  'keepChosen' => true,
+])
 @endpush
 
 @push('styles')
@@ -244,6 +253,16 @@
   .who-pick input{margin-top:3px}
   .who-pick b{display:block;font-size:13.5px}
   .who-pick em{display:block;font-style:normal;font-size:11.5px;color:var(--tertiary);margin-top:2px}
+
+  /* Officers already working on the dates chosen: out of the list, and
+     back in it greyed out when the assigner asks who they are. */
+  .who-pick.busy{display:none}
+  .who-grid.show-busy .who-pick.busy{display:flex;opacity:.6;cursor:not-allowed;
+                                     border-style:dashed;background:var(--canvas)}
+  .who-grid.show-busy .who-pick.busy:hover{border-color:var(--border);background:var(--canvas)}
+  .who-pick .who-why{color:var(--danger)}
+  #who-busy{margin-top:12px}
+  #who-busy a{color:var(--primary);text-decoration:underline;cursor:pointer}
 
   .sector-grid{display:flex;flex-wrap:wrap;gap:8px;min-height:38px;align-content:flex-start}
   .chip{display:inline-flex;align-items:center;padding:7px 14px;border:1px solid var(--border);

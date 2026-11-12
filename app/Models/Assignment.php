@@ -727,6 +727,55 @@ class Assignment extends Model
             ->exists();
     }
 
+    /**
+     * When each of these officers is already spoken for.
+     *
+     * clashesFor() and otherActivityClashFor() answer "is this one
+     * officer free on these dates" after the dates have been chosen, and
+     * refuse the form if not. This answers it for a whole list at once
+     * and before the fact, so the officer giving out work is offered the
+     * people who are actually free on the day rather than finding out at
+     * the bottom of the form that two of them were not.
+     *
+     * Only the windows - which officer, which category, which dates.
+     * Whether a window actually bars an officer is the same two rules as
+     * ever and is applied where it is asked: a clash of category bars
+     * anybody, a clash of any activity at all bars only those who do the
+     * visit themselves. See AssignmentController::diaryFor().
+     *
+     * @param  iterable<int>  $userIds
+     * @return array<int, list<array{from: string, to: string, type: string}>>
+     */
+    public static function busyWindowsFor($userIds, ?int $ignoreId = null): array
+    {
+        $ids = collect($userIds)->map(fn ($id) => (int) $id)->filter()->unique()->values();
+
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        $windows = [];
+
+        static::query()
+            ->where('status', self::ACTIVE)
+            ->when($ignoreId, fn ($q) => $q->where('id', '!=', $ignoreId))
+            ->whereHas('members', fn ($q) => $q->whereIn('users.id', $ids))
+            ->with(['members' => fn ($q) => $q->whereIn('users.id', $ids)])
+            ->orderBy('starts_on')
+            ->get(['id', 'type_code', 'starts_on', 'due_on'])
+            ->each(function (self $assignment) use (&$windows) {
+                foreach ($assignment->members as $member) {
+                    $windows[$member->id][] = [
+                        'from' => $assignment->starts_on->toDateString(),
+                        'to'   => $assignment->due_on->toDateString(),
+                        'type' => $assignment->type_code,
+                    ];
+                }
+            });
+
+        return $windows;
+    }
+
     /** Every active assignment whose own period overlaps the one given. */
     private static function overlapping($startsOn, $dueOn)
     {
