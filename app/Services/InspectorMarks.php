@@ -22,11 +22,17 @@ use Illuminate\Support\Str;
  * seal is not yet scored either way, favourable or not: the clock on it
  * may belong to a reviewer above the inspector, not to them.
  *
- * Which inspections count toward which assignment is asked exactly as
+ * Which inspections count toward which assignment is asked the way
  * Assignment itself asks it - by type, by officer or team, by date
- * falling inside the assignment's own window - so a mark and the quota
- * it is drawn from can never disagree about what the assignment covers.
- * See Assignment::doneBy() and Assignment::done(), which this mirrors.
+ * falling inside the assignment's own window, within the area it names.
+ * See Assignment::doneBy() and Assignment::done().
+ *
+ * It is asked of the team that conducted the visit rather than of the
+ * one account that recorded it: a report is signed by everyone who was
+ * there, and a mark is for having done the work and seen the paperwork
+ * through, not for having been the one to press Save. See
+ * Inspection::scopeForOfficer(), which settles who conducted an
+ * inspection everywhere else on the platform, and reportsFor() below.
  *
  * A mark is timeliness, not quality - compliance and accuracy are a
  * different question, already answered by App\Services\InspectionStats.
@@ -156,8 +162,14 @@ final class InspectorMarks
      * The reports that count toward this inspector across this set of
      * assignments (all of one type) - their own inspections where an
      * assignment is theirs alone, or the whole team's where it is held
-     * as a team, credited to every member alike exactly as
-     * Assignment::done() already credits progress.
+     * as a team, credited to every member alike.
+     *
+     * "Their own" is the team the inspection was conducted by, not the
+     * account that typed it in - Inspection::scopeForOfficer(), the same
+     * definition the dashboards and listings already use. Two officers
+     * who visit a site together sign one report between them, and only
+     * one of them saves it; the other was no less there, and had been
+     * earning nothing for it.
      *
      * @param  Collection<int, Assignment>  $assignments
      * @return Collection<int, array{inspection: Inspection, assignment: Assignment, sealedAt: Carbon, daysLate: int, mark: int}>
@@ -165,14 +177,18 @@ final class InspectorMarks
     private static function reportsFor(Collection $assignments, User $inspector): Collection
     {
         return $assignments->flatMap(function (Assignment $assignment) use ($inspector) {
-            $inspectorIds = $assignment->sharing === Assignment::TEAM
-                ? $assignment->members->pluck('id')->all()
-                : [$inspector->id];
+            /* Who the work has to have been done by for it to count here.
+               A team assignment is credited to every member alike, so any
+               member's visit counts for all of them; an assignment held
+               alone counts only what its own holder did. */
+            $officers = $assignment->sharing === Assignment::TEAM
+                ? $assignment->members
+                : collect([$inspector]);
 
             return $assignment->narrowToArea(
                 Inspection::where('type_code', $assignment->type_code)
                     ->where('status', 'completed')
-                    ->whereIn('inspector_id', $inspectorIds)
+                    ->forAnyOfficer($officers)
                     ->whereBetween('inspection_date', [$assignment->starts_on, $assignment->due_on])
             )
                 ->with(['entity', 'documents' => fn ($q) => $q->where('type', 'report')->whereNotNull('sealed_at')])

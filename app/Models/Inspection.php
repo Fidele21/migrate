@@ -701,6 +701,33 @@ class Inspection extends Model
         });
     }
 
+    /**
+     * The same question asked of several officers at once: carried out
+     * by any one of them.
+     *
+     * One inspection, not one per officer - a visit two of them made
+     * together comes back once, however many of them are named, so a
+     * figure counted from this is a count of work rather than of
+     * credits. Nobody named means nobody conducted it, which is no
+     * inspections rather than all of them.
+     *
+     * @param  iterable<\App\Models\User>  $users
+     */
+    public function scopeForAnyOfficer($query, $users)
+    {
+        $users = collect($users);
+
+        if ($users->isEmpty()) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->where(function ($q) use ($users) {
+            foreach ($users as $user) {
+                $q->orWhere(fn ($inner) => $inner->forOfficer($user));
+            }
+        });
+    }
+
     /** The officer recorded as leading the visit. */
     public function lead(): ?InspectionTeamMember
     {

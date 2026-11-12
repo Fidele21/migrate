@@ -29,6 +29,14 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  * go to the inspectors of their district, whole or in parts. Work done
  * on a share counts toward the share above it, so a Director whose
  * inspectors finish their ten has finished their ten.
+ *
+ * Work given to a team is the team's, not so many each. One member's
+ * visit advances the target for all of them, and every one of them is
+ * credited with what they achieve together - the target is not divided
+ * between them and no member is measured against a part of it. And a
+ * visit belongs to everyone who conducted it rather than to whichever
+ * account happened to record it: they went together and they sign one
+ * report between them. See doneFor(), doneBy() and sealedFor().
  */
 class Assignment extends Model
 {
@@ -272,15 +280,28 @@ class Assignment extends Model
        ============================================================== */
 
     /**
-     * Inspections a given officer has recorded toward this assignment
-     * themselves, within its period.
+     * Inspections a given officer has carried out toward this
+     * assignment themselves, within its period.
+     *
+     * Carried out, not typed in. Two officers who visit a site together
+     * sign one report between them and only one of them saves it; both
+     * were there, and the one who did not press Save was being credited
+     * with nothing. Who conducted an inspection is
+     * Inspection::scopeForOfficer(), the same definition the listings,
+     * the dashboards and the signature rules all read.
      */
     public function doneBy(int $userId): int
     {
+        $officer = $this->officer($userId);
+
+        if (! $officer) {
+            return 0;
+        }
+
         return $this->narrowToArea(
             Inspection::where('type_code', $this->type_code)
                 ->where('status', 'completed')
-                ->where('inspector_id', $userId)
+                ->forOfficer($officer)
                 ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
         )->count();
     }
@@ -292,9 +313,22 @@ class Assignment extends Model
      * A Director who gave their ten to inspectors and did none
      * themselves has still met their ten when those inspectors finish.
      * The work was theirs to see done, not theirs to do personally.
+     *
+     * Where the work is held as a team there is no "their own" to
+     * answer with: the target is the team's, to meet between them, and
+     * every member is credited with the whole of what they achieve
+     * together rather than with the part they personally recorded. One
+     * member's visit advances the target for all of them. progressFor()
+     * and sealedFor() have always split this way; this did not, so a
+     * team of two where one typed the records in read as that one
+     * officer doing all of it and the other doing none.
      */
     public function doneFor(int $userId): int
     {
+        if ($this->sharing === self::TEAM) {
+            return $this->done();
+        }
+
         $own = $this->doneBy($userId);
 
         $delegated = $this->children()
@@ -304,6 +338,19 @@ class Assignment extends Model
             ->sum(fn ($child) => $child->done());
 
         return $own + $delegated;
+    }
+
+    /**
+     * The officer a per-holder figure is being asked about.
+     *
+     * Taken from the members already loaded where it is one of them,
+     * which is every case these two are asked in - the holder's own
+     * dashboard, and the row per member on the assignment page - rather
+     * than fetching the same account again for each figure on the page.
+     */
+    private function officer(int $userId): ?User
+    {
+        return $this->members->firstWhere('id', $userId) ?? User::find($userId);
     }
 
     /**
@@ -319,7 +366,7 @@ class Assignment extends Model
             $own = $this->narrowToArea(
                 Inspection::where('type_code', $this->type_code)
                     ->where('status', 'completed')
-                    ->whereIn('inspector_id', $this->members->pluck('id'))
+                    ->forAnyOfficer($this->members)
                     ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
             )->count();
 
@@ -415,10 +462,16 @@ class Assignment extends Model
             return $this->planStanding()['sealed'];
         }
 
+        $officer = $this->officer($userId);
+
+        if (! $officer) {
+            return 0;
+        }
+
         $own = $this->narrowToArea(
             Inspection::where('type_code', $this->type_code)
                 ->where('status', 'completed')
-                ->where('inspector_id', $userId)
+                ->forOfficer($officer)
                 ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
         )
             ->with(['documents' => fn ($q) => $q->where('type', 'report')])
@@ -493,12 +546,18 @@ class Assignment extends Model
      * area narrowToArea() already asks for progress, asked here
      * without requiring "completed" so a visit still in draft is seen
      * too, rather than looking like nothing has started at all.
+     *
+     * "The same officers" is the team each visit was conducted by, not
+     * the account that recorded it - see doneBy(). A visit a colleague
+     * saved on the team's behalf is the assignment's work either way,
+     * and reading it by the recorder alone left a task that was done
+     * and sealed sitting at pending.
      */
     public function matchedInspections()
     {
         return $this->narrowToArea(
             Inspection::where('type_code', $this->type_code)
-                ->whereIn('inspector_id', $this->members->pluck('id'))
+                ->forAnyOfficer($this->members)
                 ->whereBetween('inspection_date', [$this->starts_on, $this->due_on])
         )
             ->with(['entity', 'documents' => fn ($q) => $q->where('type', 'report')])

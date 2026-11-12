@@ -62,9 +62,18 @@ class InspectorMarksTest extends TestCase
         return $assignment;
     }
 
-    /** A sealed report, resting on an inspection within the given window. */
-    private function sealedReport(User $inspector, string $typeCode, string $inspectionDate, ?string $sealedAt): Inspection
-    {
+    /**
+     * A sealed report, resting on an inspection within the given window.
+     *
+     * $team is the officers the visit was conducted by, as the form
+     * records them. Left out, nothing is named at all - which is both
+     * the draft nobody has filled in yet and every record made before
+     * the team became a list of accounts, and the one case where the
+     * recorder stands in for the team. See Inspection::conductedBy().
+     */
+    private function sealedReport(
+        User $inspector, string $typeCode, string $inspectionDate, ?string $sealedAt, array $team = []
+    ): Inspection {
         $entity = Entity::create([
             'type_code' => strtoupper($typeCode),
             'name'      => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
@@ -77,6 +86,12 @@ class InspectorMarksTest extends TestCase
             'inspector_name' => $inspector->name, 'district_id' => $inspector->district_id,
             'status' => 'completed', 'compliance' => 70,
         ]);
+
+        foreach ($team as $member) {
+            $inspection->team()->create([
+                'user_id' => $member->id, 'name' => $member->name, 'is_lead' => $member->is($team[0]),
+            ]);
+        }
 
         if ($sealedAt !== null) {
             Document::create([
@@ -177,6 +192,112 @@ class InspectorMarksTest extends TestCase
         $this->assertSame(85.0, $marksFirst['byType']['building']['pct']);
         $this->assertSame(85.0, $marksSecond['byType']['building']['pct']);
     }
+
+    /* ==============================================================
+       The whole team that signed, not the account that saved it
+       ============================================================== */
+
+    /**
+     * The case this was reported on: two inspectors visit a site
+     * together and sign one report between them, each holding their own
+     * share of the work. Only one of them saves the record, and only
+     * that one was being marked for it.
+     */
+    public function test_an_officer_on_the_team_is_marked_though_a_colleague_recorded_it(): void
+    {
+        $recorder = $this->inspector('First Officer');
+        $teammate = $this->inspector('Second Officer');
+
+        /* A share each, rather than one assignment held between them -
+           which is how work passed down a second time arrives. */
+        $this->assignment([$recorder]);
+        $this->assignment([$teammate]);
+
+        $this->sealedReport($recorder, 'building', '2026-01-10', '2026-01-12 09:00:00', [$recorder, $teammate]);
+
+        $this->assertSame(85.0, InspectorMarks::forInspector($recorder)['byType']['building']['pct']);
+        $this->assertSame(85.0, InspectorMarks::forInspector($teammate)['byType']['building']['pct']);
+        $this->assertSame(1, InspectorMarks::forInspector($teammate)['byType']['building']['sealed']);
+    }
+
+    /** And it is the detail page, not only the figure, that says so. */
+    public function test_the_detail_page_lists_a_visit_a_colleague_recorded(): void
+    {
+        $director = User::factory()->create([
+            'is_active' => true, 'district_id' => District::where('code', 'KICUKIRO')->value('id'),
+        ]);
+        $director->assignRole('Director of Inspection');
+
+        $recorder = $this->inspector('First Officer');
+        $teammate = $this->inspector('Second Officer');
+        $this->assignment([$teammate]);
+
+        $inspection = $this->sealedReport(
+            $recorder, 'building', '2026-01-10', '2026-01-12 09:00:00', [$recorder, $teammate]
+        );
+
+        $this->actingAs($director)
+            ->get(route('staff.show', [$teammate, 'building']))
+            ->assertOk()
+            ->assertSee($inspection->entity->name);
+    }
+
+    /**
+     * Recording an inspection is not the same as conducting one. An
+     * officer who typed in a colleague's findings was not there, is not
+     * named on the report, and is not marked for it - the same rule
+     * Inspection::conductedBy() applies to editing and signing.
+     */
+    public function test_an_officer_who_only_recorded_a_colleagues_visit_is_not_marked(): void
+    {
+        $recorder = $this->inspector('First Officer');
+        $teammate = $this->inspector('Second Officer');
+
+        $this->assignment([$recorder]);
+        $this->assignment([$teammate]);
+
+        $this->sealedReport($recorder, 'building', '2026-01-10', '2026-01-12 09:00:00', [$teammate]);
+
+        $this->assertSame(0, InspectorMarks::forInspector($recorder)['byType']['building']['sealed']);
+        $this->assertNull(InspectorMarks::forInspector($recorder)['byType']['building']['pct']);
+        $this->assertSame(85.0, InspectorMarks::forInspector($teammate)['byType']['building']['pct']);
+    }
+
+    /**
+     * A team member recorded by name alone, from before every officer
+     * had an account, still earns their mark - the name is matched as
+     * well as the account, exactly as conductedBy() matches it.
+     */
+    public function test_a_team_member_named_without_an_account_is_still_marked(): void
+    {
+        $recorder = $this->inspector('First Officer');
+        $teammate = $this->inspector('Second Officer');
+
+        $this->assignment([$teammate]);
+
+        $inspection = $this->sealedReport($recorder, 'building', '2026-01-10', '2026-01-12 09:00:00');
+        $inspection->team()->create(['name' => '  second officer ', 'is_lead' => true]);
+
+        $this->assertSame(85.0, InspectorMarks::forInspector($teammate)['byType']['building']['pct']);
+    }
+
+    /**
+     * Where nothing was recorded about who went - a draft, or a record
+     * from before the team was a list of accounts - the account that
+     * recorded it stands in for the team, or nobody would be marked for
+     * it at all.
+     */
+    public function test_the_recorder_stands_where_no_team_was_named(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]);
+
+        $this->sealedReport($inspector, 'building', '2026-01-10', '2026-01-12 09:00:00');
+
+        $this->assertSame(85.0, InspectorMarks::forInspector($inspector)['byType']['building']['pct']);
+    }
+
+    /* ============================================================== */
 
     public function test_work_outside_the_assignment_window_is_not_counted(): void
     {
