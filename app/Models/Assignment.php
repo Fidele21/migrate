@@ -2,12 +2,14 @@
 
 namespace App\Models;
 
+use App\Services\TableExport;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 
 /**
  * Work given out: so many inspections of one category, by a date, by
@@ -273,6 +275,36 @@ class Assignment extends Model
     public function outOfTime(): bool
     {
         return now()->startOfDay()->greaterThan($this->due_on);
+    }
+
+    /** The hour on the due date by which the day's work has to be in. */
+    public const DEADLINE_HOUR = 18;
+
+    /**
+     * The moment the due date closes - six in the evening, Kigali time.
+     *
+     * A due date used to run to midnight, which is nobody's working
+     * day: a report handed over at two minutes to twelve scored exactly
+     * what one handed over at noon scored, and the desk it was handed to
+     * had been shut for six hours either way. The day ends at 18:00, the
+     * hour the unit closes.
+     *
+     * Built on the city's clock and returned as UTC, because UTC is what
+     * the timestamps compared against it are stored in - config/app.php
+     * is still UTC, and TableExport::ZONE holds the one statement of
+     * which clock Kigali reads.
+     *
+     * Read by App\Services\InspectorMarks. isOverdue() and outOfTime()
+     * are left on the calendar day on purpose: they ask whether a
+     * quantity of work was delivered within the period, which is a
+     * question about days rather than about the hour of one.
+     */
+    public function deadlineAt(): Carbon
+    {
+        return $this->due_on->copy()
+            ->setTimezone(TableExport::ZONE)
+            ->setTime(self::DEADLINE_HOUR, 0)
+            ->utc();
     }
 
     /* ==============================================================

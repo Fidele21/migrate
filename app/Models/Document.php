@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 
 /**
  * A report or enforcement letter moving through the CoK approval chain.
@@ -515,6 +516,96 @@ class Document extends Model
 
         return User::whereIn('id', $outstanding)->get()
             ->every(fn (User $u) => $this->signatureOwedBy($u) === self::STAGE_BOTH);
+    }
+
+    /**
+     * When this report left the inspection team and reached the
+     * Director of Inspection - null while it is still with the team.
+     *
+     * The moment the team's own part of the work is finished and what
+     * happens next is the Director's to do. It is deliberately not the
+     * seal. The seal is the City adopting the findings, and how long
+     * that takes is the Director's clock, not the inspector's - an
+     * officer who handed everything over on the due date was being
+     * marked late for a signature they could neither give nor chase.
+     * See App\Services\InspectorMarks, which marks timeliness from this.
+     *
+     * Two things arrive, not one. Every officer who conducted the visit
+     * has to have signed, and where the findings require something of an
+     * owner the letter saying so has to have gone up with the report -
+     * the report and its letter travel together and are read together,
+     * which is the rule Inspection::sealRefusal() enforces on the
+     * Director's side. So the handover is the later of the two: the
+     * team has not finished while either is still with them. Where
+     * nothing is owed to anybody - a compliant finding, or a category no
+     * letter ever follows - the signatures are the whole of it.
+     *
+     * A report sealed with no signatures on record, or with no letter on
+     * record where one would now be required, is dated by its seal:
+     * those are reports closed before the platform asked for either, and
+     * the seal is the only moment they have.
+     *
+     * The same point Assignment::WORK_SUBMITTED describes on the work
+     * plan: signed by the team, not yet sealed.
+     */
+    public function handedToDirectorAt(): ?Carbon
+    {
+        if ($this->type !== 'report' || ! $this->teamHasSigned()) {
+            return null;
+        }
+
+        /* The approval given by an officer who was also on the visit
+           counts as the team's: it is their team signature as much as
+           their approval. See STAGE_BOTH. */
+        $lastTeamSignature = $this->signatures()
+            ->whereIn('stage', [self::STAGE_INSPECTOR, self::STAGE_BOTH])
+            ->max('signed_at');
+
+        $signedAt = $lastTeamSignature
+            ? Carbon::parse($lastTeamSignature)
+            : $this->sealed_at;
+
+        $inspection = $this->inspection;
+
+        if (! $signedAt || ! $inspection || ! $inspection->letterIsRequired()) {
+            return $signedAt;
+        }
+
+        $letterAt = $inspection->accompanyingLetter()?->reachedDirectorAt();
+
+        /* The letter is still being written, so the report has not
+           arrived - it does not go up without it. Unless it sealed all
+           the same, which only older work can have done, and then the
+           seal is the arrival. */
+        if (! $letterAt) {
+            return $this->sealed_at;
+        }
+
+        return $letterAt->greaterThan($signedAt) ? $letterAt : $signedAt;
+    }
+
+    /**
+     * When this document first left its drafter for the Director of
+     * Inspection - null if it never has.
+     *
+     * submitted_at is written the first time it is sent up and never
+     * rewritten (LetterWorkflowController::move()), so a letter returned
+     * for revision and sent again keeps the date it was first handed
+     * over. That is on purpose: a correction the reviewer asked for does
+     * not make the officer late for a deadline they met. The transition
+     * log answers for anything moved before that column was written.
+     */
+    public function reachedDirectorAt(): ?Carbon
+    {
+        if ($this->submitted_at) {
+            return $this->submitted_at;
+        }
+
+        $firstMove = $this->transitionLog()
+            ->where('to_status', self::PENDING_DIRECTOR)
+            ->min('created_at');
+
+        return $firstMove ? Carbon::parse($firstMove) : null;
     }
 
     /**

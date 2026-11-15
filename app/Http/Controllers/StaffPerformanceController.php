@@ -9,7 +9,9 @@ use Illuminate\Support\Str;
 
 /**
  * How the inspectors under a supervisor are keeping to what they were
- * assigned - marked only once a report is sealed. See InspectorMarks.
+ * assigned - marked once the report leaves the team for the Director of
+ * Inspection, signed and with the letter it travels with, by six in the
+ * evening on the due date. See InspectorMarks.
  *
  * Open to whoever already sees the Overview a district's or the city's
  * work from - the same roles DashboardController routes there. Not to
@@ -75,7 +77,7 @@ class StaffPerformanceController extends Controller
         return $out;
     }
 
-    /** The detail behind one row: every sealed report that built the mark. */
+    /** The detail behind one row: every handed-over report that built the mark. */
     public function show(User $inspector, string $type)
     {
         $user = $this->authoriseSupervisor();

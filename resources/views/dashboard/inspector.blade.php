@@ -295,7 +295,7 @@
                    style="width:{{ min(100, $marks['pct']) }}%"></div></div>
               <span class="st-mv">{{ $marks['pct'] }}%</span>
             @else
-              <span class="st-mnone">nothing sealed against a task yet</span>
+              <span class="st-mnone">nothing handed over against a task yet</span>
             @endif
           </div>
         </div>

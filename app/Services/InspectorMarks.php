@@ -13,14 +13,23 @@ use Illuminate\Support\Str;
 /**
  * How well an inspector has kept to the assignments they were given.
  *
- * A mark is earned once, and only once, a report closes the loop all the
- * way: the inspection was done, the report was written, and the report
- * was signed - sealed. Nothing short of that is marked, because what a
- * Director needs from this screen is not "was the visit made" but "is
- * this finished and can I rely on the paperwork" - and sealed_at is the
- * one fact on the platform that answers that. Work still awaiting a
- * seal is not yet scored either way, favourable or not: the clock on it
- * may belong to a reviewer above the inspector, not to them.
+ * A mark is earned once the inspection was done, the report was written,
+ * and the report left the inspection team for the Director of
+ * Inspection: every officer who attended having signed it, and - where
+ * the findings require something of an owner - the letter saying so
+ * having gone up with it. The report and its letter travel together, so
+ * the handover is the later of the two. That is the last act the team
+ * itself owes, and it is what this screen times; see
+ * Document::handedToDirectorAt().
+ *
+ * It used to be the seal. The seal is the Director's signature, and
+ * waiting for it marked an inspector on somebody else's clock: a team
+ * that handed everything over on the morning of the due date lost ten
+ * marks for every day it then sat on a desk above them, which they
+ * could neither sign for nor reasonably chase. What is theirs is doing
+ * the work and handing the paperwork up, so that is what is timed.
+ * Work still with the team is not scored either way, favourable or
+ * not.
  *
  * Which inspections count toward which assignment is asked the way
  * Assignment itself asks it - by type, by officer or team, by date
@@ -36,24 +45,25 @@ use Illuminate\Support\Str;
  *
  * A mark is timeliness, not quality - compliance and accuracy are a
  * different question, already answered by App\Services\InspectionStats.
- * Sealed on or before the assignment's due date scores 85; sealed after
- * it loses 10 for every day late, down to a floor of nothing. The score
- * shown for a type, and overall, is the mean of every sealed report's
- * own mark.
+ * Handed over by the close of the assignment's due date - six in the
+ * evening, Kigali time, see Assignment::deadlineAt() - scores 85; after
+ * that it loses 10 for every day late, down to a floor of nothing. The
+ * score shown for a type, and overall, is the mean of every handed-over
+ * report's own mark.
  */
 final class InspectorMarks
 {
-    /** The mark a report earns sealed exactly on time - not a perfect 100. */
+    /** The mark a report earns handed over on time - not a perfect 100. */
     private const ON_TIME_MARK = 85;
 
-    /** Lost for every day the seal falls after the assignment's due date. */
+    /** Lost for every day the handover falls after the deadline. */
     private const LATE_PENALTY_PER_DAY = 10;
 
     /**
      * @return array<int, array{
      *   inspector: User,
-     *   byType: array<string, array{name: string, sealed: int, onTime: int, pct: ?float}>,
-     *   overall: array{sealed: int, onTime: int, pct: ?float},
+     *   byType: array<string, array{name: string, handedOver: int, onTime: int, pct: ?float}>,
+     *   overall: array{handedOver: int, onTime: int, pct: ?float},
      * }>
      */
     public static function forInspectors(Collection $inspectors): array
@@ -64,17 +74,17 @@ final class InspectorMarks
     public static function forInspector(User $inspector): array
     {
         $byType = [];
-        $overallSealed = 0;
-        $overallOnTime = 0;
-        $overallMarks  = 0;
+        $overallHandedOver = 0;
+        $overallOnTime     = 0;
+        $overallMarks      = 0;
 
         foreach (self::assignmentsByType($inspector) as $typeCode => $assignments) {
-            $sealed = 0;
-            $onTime = 0;
-            $marks  = 0;
+            $handedOver = 0;
+            $onTime     = 0;
+            $marks      = 0;
 
             foreach (self::reportsFor($assignments, $inspector) as $report) {
-                $sealed++;
+                $handedOver++;
                 $marks += self::mark($report['daysLate']);
 
                 if ($report['daysLate'] === 0) {
@@ -83,24 +93,26 @@ final class InspectorMarks
             }
 
             $byType[$typeCode] = [
-                'name'   => self::typeName($typeCode),
-                'sealed' => $sealed,
-                'onTime' => $onTime,
-                'pct'    => $sealed ? round($marks / $sealed, 1) : null,
+                'name'       => self::typeName($typeCode),
+                'handedOver' => $handedOver,
+                'onTime'     => $onTime,
+                'pct'        => $handedOver ? round($marks / $handedOver, 1) : null,
             ];
 
-            $overallSealed += $sealed;
-            $overallOnTime += $onTime;
-            $overallMarks  += $marks;
+            $overallHandedOver += $handedOver;
+            $overallOnTime     += $onTime;
+            $overallMarks      += $marks;
         }
 
         return [
             'inspector' => $inspector,
             'byType'    => $byType,
             'overall'   => [
-                'sealed' => $overallSealed,
-                'onTime' => $overallOnTime,
-                'pct'    => $overallSealed ? round($overallMarks / $overallSealed, 1) : null,
+                'handedOver' => $overallHandedOver,
+                'onTime'     => $overallOnTime,
+                'pct'        => $overallHandedOver
+                    ? round($overallMarks / $overallHandedOver, 1)
+                    : null,
             ],
         ];
     }
@@ -112,7 +124,7 @@ final class InspectorMarks
      * percentage on faith.
      *
      * @return array<int, array{
-     *   inspection: Inspection, assignment: Assignment, sealedAt: Carbon,
+     *   inspection: Inspection, assignment: Assignment, handedOverAt: Carbon,
      *   daysLate: int, mark: int,
      * }>
      */
@@ -121,7 +133,7 @@ final class InspectorMarks
         $assignments = self::assignmentsByType($inspector)[$typeCode] ?? collect();
 
         return self::reportsFor($assignments, $inspector)
-            ->sortByDesc(fn ($r) => $r['sealedAt'])
+            ->sortByDesc(fn ($r) => $r['handedOverAt'])
             ->values()
             ->all();
     }
@@ -136,8 +148,8 @@ final class InspectorMarks
     }
 
     /**
-     * One sealed report's own mark: full marks sealed on time, ten off
-     * for every day late, never below nothing.
+     * One report's own mark: full marks handed over on time, ten off for
+     * every day late, never below nothing.
      */
     private static function mark(int $daysLate): int
     {
@@ -145,17 +157,31 @@ final class InspectorMarks
     }
 
     /**
-     * Whole days between the due date and the day a report was sealed -
-     * zero for anything sealed on or before it, counted by the calendar
-     * day rather than the clock so a seal at 23:58 is not a day early
-     * and one at 00:02 the next morning is not two days late.
+     * Whole days between the close of the due date and the day the
+     * report reached the Director.
+     *
+     * The due date closes at six in the evening rather than at midnight;
+     * Assignment::deadlineAt() holds that rule and the clock it is read
+     * on. Anything in by then is on time and loses nothing.
+     *
+     * Past it the count is by the calendar day, and never less than one:
+     * a handover at 18:30 on the due date is a day late rather than a
+     * fraction of one, and one at nine the next morning is a day late
+     * too rather than two. The days are counted in Kigali, because an
+     * evening in Kigali is already tomorrow nowhere but in a UTC column.
      */
-    private static function daysLate(Carbon $sealedAt, Carbon $dueOn): int
+    private static function daysLate(Carbon $handedOverAt, Assignment $assignment): int
     {
-        $sealedDate = $sealedAt->copy()->startOfDay();
-        $dueDate    = $dueOn->copy()->startOfDay();
+        $deadline = $assignment->deadlineAt();
 
-        return $sealedDate->greaterThan($dueDate) ? abs($sealedDate->diffInDays($dueDate)) : 0;
+        if ($handedOverAt->lessThanOrEqualTo($deadline)) {
+            return 0;
+        }
+
+        $handedDay = $handedOverAt->copy()->setTimezone(TableExport::ZONE)->startOfDay();
+        $dueDay    = $deadline->copy()->setTimezone(TableExport::ZONE)->startOfDay();
+
+        return max(1, (int) abs($dueDay->diffInDays($handedDay)));
     }
 
     /**
@@ -171,8 +197,13 @@ final class InspectorMarks
      * one of them saves it; the other was no less there, and had been
      * earning nothing for it.
      *
+     * A report the team has not finished - unsigned by one of them, or
+     * waiting on the letter it has to travel with - is left out of the
+     * figure entirely rather than counted as late: it has not been
+     * handed over, so there is nothing yet to time.
+     *
      * @param  Collection<int, Assignment>  $assignments
-     * @return Collection<int, array{inspection: Inspection, assignment: Assignment, sealedAt: Carbon, daysLate: int, mark: int}>
+     * @return Collection<int, array{inspection: Inspection, assignment: Assignment, handedOverAt: Carbon, daysLate: int, mark: int}>
      */
     private static function reportsFor(Collection $assignments, User $inspector): Collection
     {
@@ -191,19 +222,36 @@ final class InspectorMarks
                     ->forAnyOfficer($officers)
                     ->whereBetween('inspection_date', [$assignment->starts_on, $assignment->due_on])
             )
-                ->with(['entity', 'documents' => fn ($q) => $q->where('type', 'report')->whereNotNull('sealed_at')])
+                ->with(['entity', 'team', 'documents' => fn ($q) => $q->where('type', 'report')])
                 ->get()
-                ->flatMap(fn ($inspection) => $inspection->documents->map(function ($report) use ($inspection, $assignment) {
-                    $daysLate = self::daysLate($report->sealed_at, $assignment->due_on);
+                ->flatMap(fn ($inspection) => $inspection->documents
+                    ->map(function ($report) use ($inspection, $assignment) {
+                        /* The inspection is already in hand, and the
+                           handover reads it for the team who had to have
+                           signed. Handing it to the report rather than
+                           letting the report fetch its own saves loading
+                           the inspection, and its team with it, again
+                           for every report. */
+                        $report->setRelation('inspection', $inspection);
 
-                    return [
-                        'inspection' => $inspection,
-                        'assignment' => $assignment,
-                        'sealedAt'   => $report->sealed_at,
-                        'daysLate'   => $daysLate,
-                        'mark'       => self::mark($daysLate),
-                    ];
-                }));
+                        $handedOverAt = $report->handedToDirectorAt();
+
+                        if (! $handedOverAt) {
+                            return null;
+                        }
+
+                        $daysLate = self::daysLate($handedOverAt, $assignment);
+
+                        return [
+                            'inspection'   => $inspection,
+                            'assignment'   => $assignment,
+                            'handedOverAt' => $handedOverAt,
+                            'daysLate'     => $daysLate,
+                            'mark'         => self::mark($daysLate),
+                        ];
+                    })
+                    ->filter()
+                    ->values());
         });
     }
 

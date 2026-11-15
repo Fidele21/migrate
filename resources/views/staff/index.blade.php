@@ -7,9 +7,10 @@
   <div>
     <div class="crumb">{{ $scopeName }}</div>
     <h2>Monitor</h2>
-    <p>How each inspector has kept to what they were assigned &mdash; marked only once a
-       report is sealed: on time scores 85, late loses 10 for every day past the deadline.
-       Work still awaiting a seal is not yet scored either way.</p>
+    <p>How each inspector has kept to what they were assigned &mdash; marked once the report
+       leaves the inspection team for the Director, signed and with the letter it travels with:
+       in by 18:00 on the due date scores 85, late loses 10 for every day past it. Work the team
+       has not yet handed over is not scored either way.</p>
   </div>
   <div class="head-actions">
     <a href="{{ route('assignment.index') }}" class="btn btn-ghost">Assignments / Work Plan</a>
@@ -79,7 +80,7 @@
                 <span class="mini">&mdash;</span>
               @else
                 <a href="{{ route('staff.show', [$row['inspector'], $code]) }}" class="mark-link"
-                   title="{{ $t['onTime'] }} of {{ $t['sealed'] }} on time">
+                   title="{{ $t['onTime'] }} of {{ $t['handedOver'] }} handed over on time">
                   <span class="pill {{ \App\Services\InspectionStats::band($t['pct']) }}">{{ $t['pct'] }}%</span>
                 </a>
               @endif

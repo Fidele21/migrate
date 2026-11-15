@@ -510,7 +510,7 @@ class AssignmentAreaTest extends TestCase
 
         $marks = InspectorMarks::forInspector($inspector);
 
-        $this->assertSame(1, $marks['byType']['building']['sealed']);
+        $this->assertSame(1, $marks['byType']['building']['handedOver']);
     }
 
     /* ==============================================================

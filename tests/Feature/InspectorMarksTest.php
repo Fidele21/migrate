@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Assignment;
 use App\Models\District;
 use App\Models\Document;
+use App\Models\DocumentSignature;
 use App\Models\Entity;
 use App\Models\Inspection;
 use App\Models\User;
@@ -12,13 +13,20 @@ use App\Services\InspectorMarks;
 use Database\Seeders\DistrictSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Tests\TestCase;
 
 /**
- * A mark is earned only once a report closes the loop: assigned, done,
- * and sealed. Sealed on or before the assignment's due date is worth
- * 100, after it is worth 0 - and work not yet sealed is not scored
- * either way, favourable or not.
+ * A mark is earned once a report closes the team's own part of the loop:
+ * assigned, done, and handed up to the Director of Inspection - every
+ * officer who attended having signed it. Handed over by six in the
+ * evening on the due date is worth 85, each day after that costs ten -
+ * and work the team has not yet handed over is not scored either way,
+ * favourable or not.
+ *
+ * Six in the evening is Kigali time, and the column it is compared
+ * against is UTC, so the boundary these tests write is 16:00. See
+ * Assignment::deadlineAt().
  */
 class InspectorMarksTest extends TestCase
 {
@@ -105,6 +113,93 @@ class InspectorMarksTest extends TestCase
         return $inspection;
     }
 
+    /**
+     * A report every officer has signed, with no seal on it and no
+     * letter yet - the team's half of the handover, on its own.
+     *
+     * $signedAt is when the last of them signed. Any earlier member
+     * signs the day before, so the time being read is unmistakably the
+     * last one.
+     *
+     * These inspections score 70, which is not compliant, so a letter is
+     * required on all of them - see Inspection::letterIsRequired(). The
+     * report has therefore not reached the Director on the signatures
+     * alone; letterUp() is the other half.
+     */
+    private function teamSignedReport(
+        User $inspector, string $typeCode, string $inspectionDate, string $signedAt, array $team = []
+    ): Inspection {
+        $team = $team ?: [$inspector];
+
+        $inspection = $this->sealedReport($inspector, $typeCode, $inspectionDate, null, $team);
+
+        $report = Document::create([
+            'type' => 'report', 'inspection_id' => $inspection->id,
+            'status' => 'draft', 'district_id' => $inspector->district_id,
+            'title' => $inspection->entity->name, 'created_by' => $inspector->id,
+            'signature_stage' => 'pending_signatures',
+        ]);
+
+        foreach ($team as $i => $member) {
+            $this->signature($report, $member, $i === count($team) - 1
+                ? $signedAt
+                : Carbon::parse($signedAt)->subDay()->toDateTimeString());
+        }
+
+        return $inspection->fresh();
+    }
+
+    /**
+     * The letter the report travels with, sent up to the Director.
+     *
+     * submitted_at is what the workflow writes the first time a letter
+     * leaves the drafter, so that is what is written here - see
+     * LetterWorkflowController::move() and Document::reachedDirectorAt().
+     */
+    private function letterUp(Inspection $inspection, string $reachedDirectorAt): Document
+    {
+        $letter = Document::create([
+            'type' => 'letter', 'inspection_id' => $inspection->id,
+            'status' => Document::PENDING_DIRECTOR,
+            'district_id' => $inspection->district_id,
+            'title' => 'Letter', 'created_by' => $inspection->inspector_id,
+        ]);
+
+        $letter->forceFill(['submitted_at' => $reachedDirectorAt])->save();
+
+        return $letter;
+    }
+
+    /**
+     * The whole handover: signed by the team and sent up with its
+     * letter, both at the same moment, which is the ordinary case.
+     */
+    private function handedOverReport(
+        User $inspector, string $typeCode, string $inspectionDate, string $handedOverAt, array $team = []
+    ): Inspection {
+        $inspection = $this->teamSignedReport(
+            $inspector, $typeCode, $inspectionDate, $handedOverAt, $team
+        );
+
+        $this->letterUp($inspection, $handedOverAt);
+
+        return $inspection->fresh();
+    }
+
+    /** One officer's signature on the report, as a member of the team. */
+    private function signature(Document $report, User $officer, string $signedAt): DocumentSignature
+    {
+        return DocumentSignature::create([
+            'document_id'  => $report->id,
+            'signer_id'    => $officer->id,
+            'signer_role'  => 'Inspector',
+            'signer_name'  => $officer->name,
+            'stage'        => Document::STAGE_INSPECTOR,
+            'content_hash' => $report->computeHash(),
+            'signed_at'    => $signedAt,
+        ]);
+    }
+
     /** On time is 85, not a perfect 100 - there is no bonus for early. */
     public function test_a_report_sealed_by_the_due_date_scores_85(): void
     {
@@ -116,7 +211,7 @@ class InspectorMarksTest extends TestCase
         $marks = InspectorMarks::forInspector($inspector);
 
         $this->assertSame(85.0, $marks['byType']['building']['pct']);
-        $this->assertSame(1, $marks['byType']['building']['sealed']);
+        $this->assertSame(1, $marks['byType']['building']['handedOver']);
         $this->assertSame(1, $marks['byType']['building']['onTime']);
     }
 
@@ -144,11 +239,11 @@ class InspectorMarksTest extends TestCase
         $marks = InspectorMarks::forInspector($inspector);
 
         $this->assertSame(0.0, $marks['byType']['building']['pct']);
-        $this->assertSame(1, $marks['byType']['building']['sealed']);
+        $this->assertSame(1, $marks['byType']['building']['handedOver']);
         $this->assertSame(0, $marks['byType']['building']['onTime']);
     }
 
-    public function test_an_unsealed_report_is_not_scored_either_way(): void
+    public function test_an_inspection_with_no_report_is_not_scored_either_way(): void
     {
         $inspector = $this->inspector();
         $this->assignment([$inspector]);
@@ -158,7 +253,7 @@ class InspectorMarksTest extends TestCase
         $marks = InspectorMarks::forInspector($inspector);
 
         $this->assertNull($marks['byType']['building']['pct']);
-        $this->assertSame(0, $marks['byType']['building']['sealed']);
+        $this->assertSame(0, $marks['byType']['building']['handedOver']);
     }
 
     public function test_the_percentage_averages_every_sealed_report_s_own_mark(): void
@@ -172,7 +267,7 @@ class InspectorMarksTest extends TestCase
         $marks = InspectorMarks::forInspector($inspector);
 
         $this->assertSame(60.0, $marks['byType']['building']['pct']);
-        $this->assertSame(2, $marks['byType']['building']['sealed']);
+        $this->assertSame(2, $marks['byType']['building']['handedOver']);
         $this->assertSame(1, $marks['byType']['building']['onTime']);
     }
 
@@ -191,6 +286,222 @@ class InspectorMarksTest extends TestCase
 
         $this->assertSame(85.0, $marksFirst['byType']['building']['pct']);
         $this->assertSame(85.0, $marksSecond['byType']['building']['pct']);
+    }
+
+    /* ==============================================================
+       Handed to the Director, not sealed by them
+
+       What the mark is timed from. The seal is the Director's own act,
+       and an inspector who signed on the due date was losing ten marks
+       for every day it then waited on a desk above them.
+       ============================================================== */
+
+    public function test_a_report_handed_to_the_director_is_marked_before_it_is_sealed(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        $inspection = $this->handedOverReport($inspector, 'building', '2026-01-10', '2026-01-12 09:00:00');
+
+        $this->assertNull($inspection->report()->sealed_at, 'The report must still be unsealed.');
+
+        $marks = InspectorMarks::forInspector($inspector);
+
+        $this->assertSame(85.0, $marks['byType']['building']['pct']);
+        $this->assertSame(1, $marks['byType']['building']['handedOver']);
+        $this->assertSame(1, $marks['byType']['building']['onTime']);
+    }
+
+    /**
+     * And it is timed from the handover rather than from the seal that
+     * follows it: a report handed over on time and sealed a fortnight
+     * later still scores full marks.
+     */
+    public function test_a_seal_long_after_the_handover_costs_the_team_nothing(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        $inspection = $this->handedOverReport($inspector, 'building', '2026-01-10', '2026-01-30 09:00:00');
+
+        $inspection->report()->forceFill([
+            'sealed_at' => '2026-02-14 09:00:00', 'status' => 'approved',
+        ])->save();
+
+        $this->assertSame(85.0, InspectorMarks::forInspector($inspector)['byType']['building']['pct']);
+    }
+
+    /** A report the team has not finished signing has not been handed over. */
+    public function test_a_report_a_team_member_has_not_signed_is_not_scored_either_way(): void
+    {
+        $recorder = $this->inspector('First Officer');
+        $teammate = $this->inspector('Second Officer');
+        $this->assignment([$recorder]);
+
+        $inspection = $this->sealedReport(
+            $recorder, 'building', '2026-01-10', null, [$recorder, $teammate]
+        );
+
+        $report = Document::create([
+            'type' => 'report', 'inspection_id' => $inspection->id,
+            'status' => 'draft', 'district_id' => $recorder->district_id,
+            'title' => $inspection->entity->name, 'created_by' => $recorder->id,
+            'signature_stage' => 'pending_signatures',
+        ]);
+
+        $this->signature($report, $recorder, '2026-01-12 09:00:00');
+
+        $marks = InspectorMarks::forInspector($recorder);
+
+        $this->assertNull($marks['byType']['building']['pct']);
+        $this->assertSame(0, $marks['byType']['building']['handedOver']);
+    }
+
+    /* ==============================================================
+       The report arrives with its letter, or it has not arrived
+
+       Where the findings require something of an owner, the report and
+       the letter go up together - Inspection::sealRefusal(). So the
+       team is not finished while either is still with them, and the
+       handover is the later of the two.
+       ============================================================== */
+
+    /** Signed on time, letter still being written: nothing to time yet. */
+    public function test_a_report_whose_letter_has_not_gone_up_is_not_scored_either_way(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        $this->teamSignedReport($inspector, 'building', '2026-01-10', '2026-01-12 09:00:00');
+
+        $marks = InspectorMarks::forInspector($inspector);
+
+        $this->assertNull($marks['byType']['building']['pct']);
+        $this->assertSame(0, $marks['byType']['building']['handedOver']);
+    }
+
+    /** The letter is the later of the two, so the letter sets the clock. */
+    public function test_a_letter_sent_up_after_the_signatures_dates_the_handover(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        $inspection = $this->teamSignedReport($inspector, 'building', '2026-01-10', '2026-01-30 09:00:00');
+
+        // Two days past the close of the due date: 85 - 20.
+        $this->letterUp($inspection, '2026-02-02 09:00:00');
+
+        $marks = InspectorMarks::forInspector($inspector);
+
+        $this->assertSame(65.0, $marks['byType']['building']['pct']);
+        $this->assertSame(0, $marks['byType']['building']['onTime']);
+    }
+
+    /** And where the signatures are the later of the two, they do. */
+    public function test_signatures_given_after_the_letter_date_the_handover(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        $inspection = $this->teamSignedReport($inspector, 'building', '2026-01-10', '2026-02-02 09:00:00');
+
+        $this->letterUp($inspection, '2026-01-20 09:00:00');
+
+        $this->assertSame(65.0, InspectorMarks::forInspector($inspector)['byType']['building']['pct']);
+    }
+
+    /**
+     * A letter returned for revision keeps the date it was first sent
+     * up: a correction the reviewer asked for does not make the officer
+     * late for a deadline they met.
+     */
+    public function test_a_letter_returned_for_revision_keeps_its_first_handover_date(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        $inspection = $this->teamSignedReport($inspector, 'building', '2026-01-10', '2026-01-20 09:00:00');
+
+        $letter = $this->letterUp($inspection, '2026-01-21 09:00:00');
+        $letter->forceFill(['status' => Document::RETURNED])->save();
+
+        $this->assertSame(85.0, InspectorMarks::forInspector($inspector)['byType']['building']['pct']);
+    }
+
+    /** Nothing is owed on a compliant finding, so there is no letter to wait for. */
+    public function test_a_compliant_finding_is_handed_over_on_the_signatures_alone(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        $inspection = $this->teamSignedReport($inspector, 'building', '2026-01-10', '2026-01-12 09:00:00');
+        $inspection->forceFill(['compliance' => 100])->save();
+
+        $marks = InspectorMarks::forInspector($inspector);
+
+        $this->assertSame(85.0, $marks['byType']['building']['pct']);
+        $this->assertSame(1, $marks['byType']['building']['handedOver']);
+    }
+
+    /* ==============================================================
+       Six in the evening, Kigali - 16:00 in the stored column
+       ============================================================== */
+
+    public function test_a_handover_before_six_on_the_due_date_is_on_time(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        // 17:59 in Kigali, on the due date itself.
+        $this->handedOverReport($inspector, 'building', '2026-01-10', '2026-01-31 15:59:00');
+
+        $marks = InspectorMarks::forInspector($inspector);
+
+        $this->assertSame(85.0, $marks['byType']['building']['pct']);
+        $this->assertSame(1, $marks['byType']['building']['onTime']);
+    }
+
+    /** Past six is late, and late is a whole day rather than a fraction. */
+    public function test_a_handover_after_six_on_the_due_date_costs_a_day(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        // 18:01 in Kigali, on the due date itself.
+        $this->handedOverReport($inspector, 'building', '2026-01-10', '2026-01-31 16:01:00');
+
+        $marks = InspectorMarks::forInspector($inspector);
+
+        $this->assertSame(75.0, $marks['byType']['building']['pct']);
+        $this->assertSame(0, $marks['byType']['building']['onTime']);
+    }
+
+    /** The morning after the due date is one day late, not two. */
+    public function test_the_morning_after_the_due_date_is_one_day_late(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        // 08:00 in Kigali, the day after.
+        $this->handedOverReport($inspector, 'building', '2026-01-10', '2026-02-01 06:00:00');
+
+        $this->assertSame(75.0, InspectorMarks::forInspector($inspector)['byType']['building']['pct']);
+    }
+
+    /**
+     * And the evening of the day after is still one day, because the
+     * days are counted by the calendar rather than in rolling
+     * twenty-four hour blocks from the deadline.
+     */
+    public function test_the_evening_after_the_due_date_is_also_one_day_late(): void
+    {
+        $inspector = $this->inspector();
+        $this->assignment([$inspector]); // due 2026-01-31
+
+        // 20:00 in Kigali, the day after.
+        $this->handedOverReport($inspector, 'building', '2026-01-10', '2026-02-01 18:00:00');
+
+        $this->assertSame(75.0, InspectorMarks::forInspector($inspector)['byType']['building']['pct']);
     }
 
     /* ==============================================================
@@ -217,7 +528,7 @@ class InspectorMarksTest extends TestCase
 
         $this->assertSame(85.0, InspectorMarks::forInspector($recorder)['byType']['building']['pct']);
         $this->assertSame(85.0, InspectorMarks::forInspector($teammate)['byType']['building']['pct']);
-        $this->assertSame(1, InspectorMarks::forInspector($teammate)['byType']['building']['sealed']);
+        $this->assertSame(1, InspectorMarks::forInspector($teammate)['byType']['building']['handedOver']);
     }
 
     /** And it is the detail page, not only the figure, that says so. */
@@ -258,7 +569,7 @@ class InspectorMarksTest extends TestCase
 
         $this->sealedReport($recorder, 'building', '2026-01-10', '2026-01-12 09:00:00', [$teammate]);
 
-        $this->assertSame(0, InspectorMarks::forInspector($recorder)['byType']['building']['sealed']);
+        $this->assertSame(0, InspectorMarks::forInspector($recorder)['byType']['building']['handedOver']);
         $this->assertNull(InspectorMarks::forInspector($recorder)['byType']['building']['pct']);
         $this->assertSame(85.0, InspectorMarks::forInspector($teammate)['byType']['building']['pct']);
     }
@@ -309,9 +620,9 @@ class InspectorMarksTest extends TestCase
         $marks = InspectorMarks::forInspector($inspector);
 
         /* The assignment still names the type - that is what makes a
-           Director see "no sealed reports" rather than a blank column -
-           but nothing sealed outside its window counts toward it. */
-        $this->assertSame(0, $marks['byType']['building']['sealed']);
+           Director see "nothing handed over yet" rather than a blank
+           column - but no work outside its window counts toward it. */
+        $this->assertSame(0, $marks['byType']['building']['handedOver']);
         $this->assertNull($marks['byType']['building']['pct']);
     }
 
@@ -327,7 +638,7 @@ class InspectorMarksTest extends TestCase
         $marks = InspectorMarks::forInspector($inspector);
 
         $this->assertSame(80.0, $marks['overall']['pct']);
-        $this->assertSame(2, $marks['overall']['sealed']);
+        $this->assertSame(2, $marks['overall']['handedOver']);
     }
 
     /* ==============================================================
