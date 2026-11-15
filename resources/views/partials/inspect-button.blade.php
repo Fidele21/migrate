@@ -446,10 +446,15 @@
         border-left:3px solid var(--border);
     }
 
+    /* The same two colours the cards beside it use - --secondary is the
+       City's yellow, a brand accent rather than a text colour, and a
+       paragraph set in it cannot be read. */
     .ins-none b{
         display:block;
         font-family:var(--f-head);
         font-size:14px;
+        font-weight:600;
+        color:var(--ink);
         margin-bottom:6px;
     }
 
@@ -457,7 +462,7 @@
         display:block;
         font-size:12.5px;
         line-height:1.6;
-        color:var(--secondary);
+        color:var(--body-text);
     }
 
 
