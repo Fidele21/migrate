@@ -12,8 +12,16 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
-    'password.changed' => \App\Http\Middleware\EnsurePasswordChanged::class,
-]);
+            'password.changed' => \App\Http\Middleware\EnsurePasswordChanged::class,
+        ]);
+
+        /* Appended to the web group rather than replacing it: the
+           Blade application is untouched by this, since a request only
+           becomes an Inertia response when a controller renders one.
+           See App\Http\Middleware\HandleInertiaRequests. */
+        $middleware->web(append: [
+            \App\Http\Middleware\HandleInertiaRequests::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         /* An upload larger than post_max_size reaches the application with

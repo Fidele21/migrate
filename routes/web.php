@@ -102,6 +102,12 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     /* Every figure on an officer's own dashboard opens what it counted. */
     Route::get('/my-work/{set}', [MyWorkController::class, 'show'])->name('mywork');
     Route::get('/',       [DashboardController::class, 'index'])->name('dashboard');
+
+    /* The recovery desk rebuilt on Vue/Inertia, beside the Blade one
+       rather than instead of it - same figures, same service, its own
+       address while it is being judged. See RecoveryPilotController. */
+    Route::get('/recovery', [\App\Http\Controllers\RecoveryPilotController::class, 'index'])
+        ->name('recovery.pilot');
     Route::get('/staff',  [StaffPerformanceController::class, 'index'])->name('staff.index');
     Route::get('/staff/{inspector}/{type}', [StaffPerformanceController::class, 'show'])->name('staff.show');
     /* The Work Plan: the same assignments, read by period instead of by

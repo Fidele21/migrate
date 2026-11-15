@@ -133,6 +133,18 @@
       <a href="{{ route('fine.index') }}" class="btn btn-success btn-sm">Fine Register</a>
     </div>
 
+    {{-- The same desk rebuilt on Vue, at its own address. A link
+         rather than a redirect while it is being judged: whoever is
+         trying it can always come straight back here, and nobody who
+         is not trying it has to see it. --}}
+    <div class="fb-group fb-end">
+      <label>&nbsp;</label>
+      <a href="{{ route('recovery.pilot') }}" class="btn btn-ghost btn-sm" style="gap:6px">
+        New view <span style="font-size:9px;font-weight:700;letter-spacing:.6px;
+          text-transform:uppercase;color:var(--primary)">beta</span>
+      </a>
+    </div>
+
     <noscript>
       <div class="fb-group fb-end">
         <label>&nbsp;</label>

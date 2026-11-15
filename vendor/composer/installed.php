@@ -3,7 +3,7 @@
         'name' => 'laravel/laravel',
         'pretty_version' => 'dev-main',
         'version' => 'dev-main',
-        'reference' => '6c94cab3f3a2961643f97bc199c44df2deb534dc',
+        'reference' => '65f2bf02e56bfaee28d728722a142875eb0067af',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -382,6 +382,15 @@
                 0 => 'v12.65.0',
             ),
         ),
+        'inertiajs/inertia-laravel' => array(
+            'pretty_version' => 'v3.7.0',
+            'version' => '3.7.0.0',
+            'reference' => '9d3f9060c1614565eb4d3a3208015ed01de347bb',
+            'type' => 'library',
+            'install_path' => __DIR__ . '/../inertiajs/inertia-laravel',
+            'aliases' => array(),
+            'dev_requirement' => false,
+        ),
         'kodova/hamcrest-php' => array(
             'dev_requirement' => true,
             'replaced' => array(
@@ -400,7 +409,7 @@
         'laravel/laravel' => array(
             'pretty_version' => 'dev-main',
             'version' => 'dev-main',
-            'reference' => '6c94cab3f3a2961643f97bc199c44df2deb534dc',
+            'reference' => '65f2bf02e56bfaee28d728722a142875eb0067af',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
