@@ -3,6 +3,17 @@
 
   One entry point rather than a button per category.
 
+  What it offers is the work the officer was actually given: the
+  categories they hold an assignment in, and nothing else. Where they
+  hold none it offers nothing and says who dispatches work, rather than
+  opening a menu of eleven things none of which is theirs. See
+  App\Services\AssignedActivities, which the two screens behind this one
+  - Add File and the checklist - ask the same question of, so the menu
+  cannot offer what they would refuse.
+
+  The ranks that hand work down are not narrowed: a Director, a Senior
+  or Chief Inspector, the DEA and the Mayors each keep every category.
+
   Construction inspections require a stage:
     - substructure
     - superstructure
@@ -15,7 +26,7 @@
 @can('inspection.create')
 
 @php
-    $groups = config('inspection_types.groups', []);
+    $groups = \App\Services\AssignedActivities::groupsFor(auth()->user());
 
     $ready = collect($groups)
         ->flatMap(fn ($g) => collect($g['types'] ?? []))
@@ -58,10 +69,14 @@
                 <h3>What are you inspecting?</h3>
 
                 <div class="ins-sub">
-                    {{ $ready }}
-                    {{ Str::plural('category', $ready) }}
-                    ready.
-                    Choose one to open a premises file.
+                    @if($ready)
+                        {{ $ready }}
+                        {{ Str::plural('activity', $ready) }}
+                        assigned to you.
+                        Choose one to open a premises file.
+                    @else
+                        Nothing has been assigned to you yet.
+                    @endif
                 </div>
 
             </div>
@@ -82,6 +97,25 @@
 
         <div class="ins-body"
              id="inspection-category-body">
+
+            {{-- Nothing dispatched to this officer. An empty menu under a
+                 heading reads as a fault in the platform, so the absence is
+                 stated, with where the work comes from. --}}
+            @if(empty($groups))
+
+                <div class="ins-none">
+
+                    <b>No work has been assigned to you</b>
+
+                    <span>
+                        Your Director of Inspection dispatches the work. The moment
+                        an activity is assigned to you it appears here, and on your
+                        dashboard, with the area and the day it is due.
+                    </span>
+
+                </div>
+
+            @endif
 
             @foreach($groups as $key => $group)
 
@@ -401,6 +435,29 @@
         display:grid;
         gap:10px;
         grid-template-columns:repeat(auto-fit,minmax(230px,1fr));
+    }
+
+    /* Nothing assigned. Shaped like the empty states elsewhere on the
+       platform rather than like a card, because it is not something to
+       click. */
+    .ins-none{
+        padding:26px 20px;
+        background:var(--canvas);
+        border-left:3px solid var(--border);
+    }
+
+    .ins-none b{
+        display:block;
+        font-family:var(--f-head);
+        font-size:14px;
+        margin-bottom:6px;
+    }
+
+    .ins-none span{
+        display:block;
+        font-size:12.5px;
+        line-height:1.6;
+        color:var(--secondary);
     }
 
 

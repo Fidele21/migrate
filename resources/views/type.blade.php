@@ -115,7 +115,12 @@
     <span>Nothing recorded for {{ $type['name'] }} in {{ $scopeName }} during {{ strtolower($periodLabel) }}.</span>
     <div style="margin-top:20px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
       @can('inspection.create')
-        <a href="{{ route('entity.add', $type['code']) }}" class="btn btn-success">Add File</a>
+        {{-- Only where this category is the officer's own: see
+             App\Services\AssignedActivities, which the page behind this
+             button asks the same question of. --}}
+        @if(\App\Services\AssignedActivities::mayStart(auth()->user(), $type['code']))
+          <a href="{{ route('entity.add', $type['code']) }}" class="btn btn-success">Add File</a>
+        @endif
       @endcan
       <a href="{{ route('type.show', $type['code']) }}" class="btn btn-ghost">Reset filters</a>
     </div>

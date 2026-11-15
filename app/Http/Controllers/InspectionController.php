@@ -10,6 +10,7 @@ use App\Models\EntityUpi;
 use App\Models\Inspection;
 use App\Models\InspectionAnswer;
 use App\Models\InspectionPhoto;
+use App\Services\AssignedActivities;
 use App\Services\PhotoStore;
 use App\Services\ProposedFine;
 use Illuminate\Http\Request;
@@ -83,6 +84,7 @@ class InspectionController extends Controller
     public function create(Request $request, string $code)
     {
         $this->authorizeAbility('inspection.create');
+        $this->authorizeActivity($code);
 
         $type  = InspectionTypeController::resolve($code);
         $stage = $request->input('stage');
@@ -164,6 +166,7 @@ class InspectionController extends Controller
     public function followUp(string $code, Entity $entity)
     {
         $this->authorizeAbility('inspection.followup');
+        $this->authorizeActivity($code);
 
         $type  = InspectionTypeController::resolve($code);
         $stage = request()->input('stage');
@@ -299,6 +302,8 @@ class InspectionController extends Controller
     {
         
         $this->authorizeAbility('inspection.create');
+        $this->authorizeActivity($code);
+
         $data  = $this->validated($request, $code);
         $stage = $data['stage'] ?? null;
 
@@ -1362,6 +1367,24 @@ class InspectionController extends Controller
     private function authorizeAbility(string $permission): void
     {
         abort_unless(auth()->user()->can($permission), 403);
+    }
+
+    /**
+     * And that this category is one of the officer's own.
+     *
+     * Permission settles whether they record inspections at all; this
+     * settles which inspections are theirs to record - the work
+     * dispatched to them, see App\Services\AssignedActivities. Asked
+     * here as well as in the Inspect menu that leads here: a menu that
+     * does not offer something is not the same as a platform that
+     * refuses it, and an address can be typed.
+     */
+    private function authorizeActivity(string $code): void
+    {
+        $user = auth()->user();
+
+        abort_unless(AssignedActivities::mayStart($user, $code), 403,
+            AssignedActivities::refusalFor($user, $code));
     }
 
     /**

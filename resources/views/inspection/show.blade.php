@@ -153,8 +153,14 @@
     @endif
 
     @can('inspection.followup')
-      <a href="{{ route('inspection.followup', [$inspection->type_code, $inspection->entity_id]) }}"
-         class="btn btn-ghost">New Follow-up</a>
+      {{-- Revisiting is still conducting an inspection, so it is offered
+           only where this category is the officer's own - the page behind
+           the button asks the same question. See
+           App\Services\AssignedActivities. --}}
+      @if(\App\Services\AssignedActivities::mayStart(auth()->user(), $inspection->type_code))
+        <a href="{{ route('inspection.followup', [$inspection->type_code, $inspection->entity_id]) }}"
+           class="btn btn-ghost">New Follow-up</a>
+      @endif
     @endcan
 
     <a href="{{ route('register.index', $inspection->type_code) }}" class="btn btn-ghost">Register</a>

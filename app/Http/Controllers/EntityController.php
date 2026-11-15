@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Entity;
 use App\Models\Inspection;
+use App\Services\AssignedActivities;
 use App\Services\LegacyStats;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -142,6 +143,15 @@ class EntityController extends Controller
     {
         $type  = InspectionTypeController::resolve($code);
         $stage = $request->query('stage');
+
+        /* Opening a premises file is the first step of recording an
+           inspection, so it is held to the same rule as the form behind
+           it: this category has to be one the officer was given. See
+           App\Services\AssignedActivities. */
+        $user = auth()->user();
+
+        abort_unless(AssignedActivities::mayStart($user, $code), 403,
+            AssignedActivities::refusalFor($user, $code));
 
         /* entity_types no longer exists, so getTypeIdFromCode() threw
            for every category. The code itself is on every entity. */

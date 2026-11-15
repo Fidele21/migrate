@@ -56,6 +56,10 @@ class FaultRecordingTest extends TestCase
         ]);
         $user->assignRole('Inspector');
 
+        /* The work is theirs: a field officer may only start the
+           categories dispatched to them. See TestCase. */
+        $this->dispatchEveryActivityTo($user);
+
         return $user->fresh();
     }
 

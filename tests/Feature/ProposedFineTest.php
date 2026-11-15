@@ -440,6 +440,10 @@ class ProposedFineTest extends TestCase
         ]);
         $user->assignRole($role);
 
+        /* The work is theirs: a field officer may only start the
+           categories dispatched to them. See TestCase. */
+        $this->dispatchEveryActivityTo($user->fresh());
+
         $canvas = imagecreatetruecolor(240, 80);
         imagefilledrectangle($canvas, 0, 0, 240, 80, imagecolorallocate($canvas, 255, 255, 255));
         imageline($canvas, 10, 60, 230, 20, imagecolorallocate($canvas, 20, 30, 80));

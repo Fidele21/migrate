@@ -10,9 +10,10 @@
     <p>Inspections started but not yet completed. A draft can be reopened and finished at any time.</p>
   </div>
   <div class="head-actions">
-    @can('inspection.create')
-      <a href="{{ route('entity.add', 'petrol') }}" class="btn btn-success">Add File</a>
-    @endcan
+    {{-- The Inspect menu rather than a link to one hard-coded
+         category: it offers the activities dispatched to this officer,
+         whichever they are. See partials.inspect-button. --}}
+    @include('partials.inspect-button')
   </div>
 </div>
 
