@@ -492,6 +492,17 @@
       @if(auth()->user()->maySeeWorkPlan())
         <a class="nav-link {{ $routeName === 'workplan' ? 'active' : '' }}" href="{{ route('workplan') }}">Work Plan</a>
       @endif
+      {{-- Offered to whoever may request cover, to whoever is holding an
+           office for somebody else, and to anyone with a request waiting -
+           the last so an inspector asked to cover for their Director can
+           find the request without the email. --}}
+      @if(auth()->user()->mayDelegateOffice() || auth()->user()->isActing() || ($leaveRequests ?? 0) > 0)
+        <a class="nav-link {{ str_starts_with($routeName ?? '', 'delegation.') ? 'active' : '' }}"
+           href="{{ route('delegation.index') }}">
+          Leave
+          @if(($leaveRequests ?? 0) > 0) ({{ $leaveRequests }}) @endif
+        </a>
+      @endif
       @can('fine.view')
         <a class="nav-link {{ str_starts_with($routeName, 'appeal.') ? 'active' : '' }}" href="{{ route('appeal.index') }}">Appeals</a>
       @endcan
@@ -559,6 +570,22 @@
 <div class="backdrop" id="backdrop"></div>
 
 <main class="content"><div class="container">
+
+  {{-- Covering for an absent officer.
+       On every page rather than on the Leave screen alone, and not
+       dismissible. An officer carrying somebody else's authority is
+       signing and approving in that office's name, and has to know it
+       without having gone looking - a borrowed signature given in the
+       belief it was one's own is the failure this exists to prevent.
+       See User::actingDelegation(). --}}
+  @if(auth()->check() && ($actingAs = auth()->user()->actingDelegation()))
+    <div class="flash warn">
+      <strong>Acting {{ $actingAs->office }}</strong>
+      For {{ $actingAs->delegator?->name ?? 'a colleague' }} until
+      {{ $actingAs->ends_on->format('j M Y') }}.
+      <a href="{{ route('delegation.index') }}">Leave</a>
+    </div>
+  @endif
 
   @if(session('warning'))
     <div class="flash warn">

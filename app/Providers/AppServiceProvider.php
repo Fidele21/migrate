@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Providers;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
@@ -19,6 +20,37 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        /* An officer standing in for an absent colleague holds that
+           colleague's office for the stated period.
+           ----------------------------------------------------------------
+           Granted here, once, rather than at the places that ask. "May
+           you?" is asked in some hundred and fifty places in this
+           application, and a handover that had to be remembered at each
+           of them would be forgotten at some of them - which is the worse
+           failure of the two, because the forgotten ones are the screens
+           that quietly refuse an acting officer with no explanation.
+
+           This works because of how the Gate composes its answers.
+           Spatie's own check runs as a before callback and returns null
+           rather than false when an account lacks a permission
+           (PermissionRegistrar::registerPermissions), a bare permission
+           string matches no policy and no defined ability so Laravel's
+           fallback returns null too (Gate::resolveAuthCallback), and
+           after callbacks fill in only where the result is still null -
+           $result ??= $afterResult in Gate::callAfterCallbacks. So
+           returning true here adds authority and returning null changes
+           nothing. It must never return false: that would take authority
+           away from an account that had just been granted it.
+
+           Nothing in this path calls can(), so it cannot recurse. */
+        Gate::after(function ($user, string $ability) {
+            if (! $user instanceof \App\Models\User) {
+                return null;
+            }
+
+            return $user->actingGrants($ability) ? true : null;
+        });
+
       /* The topbar's My Box button carries one badge per reason it might
            need a visit - a report owed a signature, a letter sent back
            for revision, work assigned that is not yet done - rather than
@@ -46,6 +78,18 @@ class AppServiceProvider extends ServiceProvider
 
             $view->with('assignmentsDue', $user && \Schema::hasTable('assignments')
                 ? \App\Http\Controllers\AssignmentController::openCountFor($user)
+                : 0);
+
+            /* Cover requests waiting on this person's answer. Counted so
+               the sidebar can offer Leave to somebody asked to cover who
+               holds no office of their own - an Inspector asked to cover
+               for their Director. Without it their only route to the
+               answer is the email, and a request nobody can find is a
+               stage still blocked. */
+            $view->with('leaveRequests', $user && \Schema::hasTable('role_delegations')
+                ? \App\Models\RoleDelegation::where('delegate_id', $user->id)
+                    ->awaitingAnswer()
+                    ->count()
                 : 0);
 
             $view->with('appealsToRespond', $user && \Schema::hasTable('fine_appeals')

@@ -142,8 +142,17 @@ class ReportSignatureController extends Controller
                 'document_id'         => $report->id,
                 'signer_id'           => $user->id,
                 'certificate_id'      => $seal['certificate_id'],
-                'signer_role'         => $user->position
-                                            ?: $user->roles->pluck('name')->first(),
+                /* Names the borrowed office as well as the officer's own,
+                   where a report is being closed by somebody standing in
+                   for an absent Director. A signature has to say whose
+                   authority produced it, and "Inspector" alone would not:
+                   an Inspector cannot approve a report. See
+                   User::roleForRecord(). */
+                'signer_role'         => $user->roleForRecord(
+                                            in_array($stage, Document::APPROVAL_STAGES, true)
+                                                ? 'report.approve'
+                                                : 'document.sign.inspector'
+                                         ),
                 'signer_name'         => $user->name,
                 'stage'               => $stage,
                 'remark'              => $validated['remark'] ?? null,
@@ -156,10 +165,14 @@ class ReportSignatureController extends Controller
                 'signed_at'           => now(),
             ]);
 
+            $acting = $user->actingOffice()
+                ? ', standing in for the ' . $user->actingOffice()
+                : '';
+
             $this->note($report, 'signed', match ($stage) {
-                self::BOTH => 'Signature by ' . $user->name
+                self::BOTH => 'Signature by ' . $user->name . $acting
                     . ', as Director of Inspection and as a member of the inspection team.',
-                self::DIRECTOR => 'Director signature by ' . $user->name . '.',
+                self::DIRECTOR => 'Director signature by ' . $user->name . $acting . '.',
                 default        => 'Inspector signature by ' . $user->name . '.',
             });
 

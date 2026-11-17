@@ -50,6 +50,12 @@ class LetterWorkflowController extends Controller
             'next'       => $this->nextStage($letter),
             'canAct'     => $this->canAct($letter),
             'canReturn'  => auth()->user()->can('transition', [$letter, Document::RETURNED]),
+            /* Whether this officer holds the next stage as well as this
+               one, and so passes both in one act - which the button has
+               to say before it is pressed. Worked out here rather than in
+               the template because it is a question about authority. */
+            'carries'    => $letter->collapsesStagesFor(auth()->user()),
+            'actingAs'   => auth()->user()->actingOffice(),
         ]);
     }
 
@@ -129,8 +135,19 @@ class LetterWorkflowController extends Controller
             $this->assertReportIsSealed($letter);
         }
 
-        // The Chief Inspector's approval is a signature, not merely a move.
-        if ($next === Document::APPROVED) {
+        /* Where one officer holds consecutive stages - a Senior Inspector
+           standing in for an absent Chief, who holds both
+           document.verify.city and document.approve - the whole run is
+           one act rather than two clicks that would read as two
+           independent reviews. Document::reviewPathFor() explains why.
+
+           The path is empty for a submission and for an issue, neither
+           of which is a review stage, and those fall through to the plain
+           single move below exactly as before. */
+        $path = $letter->reviewPathFor(auth()->user());
+
+        // The approval freezes the letter, so it has its own method.
+        if ($path !== [] && end($path) === Document::APPROVED) {
             return $this->approve($request, $letter);
         }
 
@@ -154,12 +171,25 @@ class LetterWorkflowController extends Controller
      */
     public function approve(Request $request, Document $letter)
     {
-        $this->authorise($letter, Document::APPROVED);
+        /* The path is the authorisation. It walks the chain from where
+           the letter actually sits, asking the same three questions
+           DocumentPolicy asks of every hop - legal move, permission
+           held, district covered - so a letter reached from an earlier
+           stage by an officer holding both is authorised for every stage
+           it passes, and one reached by an officer holding none is
+           refused. authorise() could not serve here: it asks only
+           whether APPROVED is legal from the current status, which for a
+           letter still sitting at pending_senior it is not. */
+        $path = $letter->reviewPathFor(auth()->user());
+
+        abort_unless($path !== [] && end($path) === Document::APPROVED, 403,
+            'You cannot approve this letter.');
+
         $this->assertHasWording($letter);
         $this->assertReportIsSealed($letter);
 
-        DB::transaction(function () use ($letter, $request) {
-            $this->move($letter, Document::APPROVED, $request->input('comment'), false);
+        DB::transaction(function () use ($letter, $request, $path) {
+            $this->carry($letter, $path, $request->input('comment'), false);
 
             $letter->forceFill([
                 'approved_at'  => now(),
@@ -330,6 +360,40 @@ class LetterWorkflowController extends Controller
     }
 
     /**
+     * Carry a letter through a run of stages as one act.
+     *
+     * A row per stage, because the letter really did pass each of them
+     * and the trail has to show which authority carried it through each -
+     * for a Senior Inspector standing in for the Chief, that is their own
+     * office at one stage and a borrowed one at the next. Writing a
+     * single row from pending_senior to approved would lose that, and
+     * document_transitions is insert-only precisely so that what it says
+     * cannot be tidied up later.
+     *
+     * The officer's own comment belongs to the act, so it goes on the
+     * first row; the rows after it say instead that the same officer
+     * carried the letter on in the same act, so nobody reading the log
+     * later mistakes a collapsed run for two separate reviews.
+     */
+    private function carry(Document $letter, array $path, ?string $comment, bool $save = true): void
+    {
+        $user   = auth()->user();
+        $office = $user->actingOffice();
+
+        foreach (array_values($path) as $i => $to) {
+            $this->move($letter, $to, $i === 0 ? $comment : sprintf(
+                'Carried on in the same act by %s%s.',
+                $user->name,
+                $office ? ', standing in for the ' . $office : ''
+            ), false);
+        }
+
+        if ($save) {
+            $letter->save();
+        }
+    }
+
+    /**
      * Record the move. The transition row is written first so that the
      * trail exists even if a later step fails.
      */
@@ -343,7 +407,13 @@ class LetterWorkflowController extends Controller
             'from_status' => $from,
             'to_status'   => $to,
             'actor_id'    => $user->id,
-            'actor_role'  => $user->roles->pluck('name')->first() ?? '—',
+            /* Names the borrowed office as well as the officer's own,
+               where this particular move used one. Asked of the move's
+               own permission - read before the status changes, so it is
+               the permission this hop actually required - because a
+               collapsed run uses the officer's own office at one stage
+               and a lent one at the next. See User::roleForRecord(). */
+            'actor_role'  => $user->roleForRecord($letter->permissionFor($to)),
             'comment'     => $comment,
             'ip_address'  => request()->ip(),
         ]);
@@ -382,6 +452,16 @@ class LetterWorkflowController extends Controller
             $query->where('district_id', $letter->district_id);
         }
 
-        return $query->value('id');
+        $holder = $query->value('id');
+
+        /* That office may be handed over right now, in which case the
+           letter lands on the stand-in's desk instead. current_holder_id
+           is what puts a letter in front of somebody, so leaving it
+           pointing at an absent officer would hide the letter from the
+           person who actually holds the authority to deal with it - the
+           chain would be unblocked in permission and still stuck in
+           practice. */
+        return \App\Models\RoleDelegation::standInFor($role, $letter->district_id)
+            ?? $holder;
     }
 }

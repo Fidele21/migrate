@@ -63,6 +63,173 @@ class User extends Authenticatable
                     ->withTimestamps();
     }
 
+    /* ==============================================================
+       Standing in for an absent officer
+       ============================================================== */
+
+    /** Handovers this account has asked colleagues to take on. */
+    public function delegationsGiven(): HasMany
+    {
+        return $this->hasMany(RoleDelegation::class, 'delegator_id')->latest('starts_on');
+    }
+
+    /** Handovers this account has been asked to take on. */
+    public function delegationsReceived(): HasMany
+    {
+        return $this->hasMany(RoleDelegation::class, 'delegate_id')->latest('starts_on');
+    }
+
+    /** Resolved once per instance; see actingDelegation(). */
+    private bool $actingResolved = false;
+    private ?RoleDelegation $acting = null;
+
+    /**
+     * The office this account is standing in for right now, if any.
+     *
+     * Asked by Gate::after on every single permission check, so the
+     * answer is resolved once per instance and kept. Without that, a
+     * screen listing forty documents and asking three permissions of
+     * each would run a hundred and twenty identical queries.
+     *
+     * Deliberately not cached beyond the request. A handover lapses at
+     * midnight Kigali, and an officer signed in through midnight must
+     * lose it then rather than at their next sign-in.
+     *
+     * The table check is for migrations and for a database built up from
+     * scratch, where a permission may well be asked before this table
+     * exists - AppServiceProvider's own composer guards the same way.
+     */
+    public function actingDelegation(): ?RoleDelegation
+    {
+        if ($this->actingResolved) {
+            return $this->acting;
+        }
+
+        $this->actingResolved = true;
+
+        if (! $this->exists || ! self::delegationsTableExists()) {
+            return $this->acting = null;
+        }
+
+        return $this->acting = $this->delegationsReceived()
+            ->active()
+            ->with('delegator')
+            ->first();
+    }
+
+    /** Set once the table has been seen; see delegationsTableExists(). */
+    private static bool $delegationsTableSeen = false;
+
+    /**
+     * Is there a role_delegations table to read?
+     *
+     * Asked because a permission may well be checked before this table
+     * exists - during the migration that creates it, or on a database
+     * being built from scratch - and AppServiceProvider's own composer
+     * guards the same way.
+     *
+     * Only the affirmative answer is remembered. hasTable() queries the
+     * schema, which is too much to repeat for every request when the
+     * answer cannot change within one; but a false must not be cached,
+     * or a test that checks a permission before migrating would poison
+     * the answer for every test after it in the same process.
+     */
+    private static function delegationsTableExists(): bool
+    {
+        if (self::$delegationsTableSeen) {
+            return true;
+        }
+
+        return self::$delegationsTableSeen = \Schema::hasTable('role_delegations');
+    }
+
+    public function isActing(): bool
+    {
+        return $this->actingDelegation() !== null;
+    }
+
+    /** The name of the office being stood in for, if any. */
+    public function actingOffice(): ?string
+    {
+        return $this->actingDelegation()?->office;
+    }
+
+    /**
+     * Does a handover in force give this account the named permission?
+     *
+     * The one question Gate::after asks. Nothing here calls can(), which
+     * is what keeps that hook from recursing into itself.
+     */
+    public function actingGrants(string $permission): bool
+    {
+        return (bool) $this->actingDelegation()?->grants($permission);
+    }
+
+    /**
+     * Does this account hold the permission as itself, setting any
+     * handover aside?
+     *
+     * Spatie's own check, which reads the account's roles directly and
+     * never passes through the Gate - so unlike can(), it cannot see a
+     * handover. Asked where the distinction is the whole point: an
+     * officer may close a report of their own fieldwork if the office is
+     * theirs, and only conditionally if it is merely lent to them. See
+     * Document::signatureOwedBy().
+     */
+    public function holdsInOwnRight(string $permission): bool
+    {
+        return $this->checkPermissionTo($permission);
+    }
+
+    /**
+     * The office this account may hand over while away, if any.
+     *
+     * Only the three single-owner stages of the approval chain, and only
+     * where the account actually holds one of them.
+     */
+    public function officeToDelegate(): ?string
+    {
+        foreach (RoleDelegation::DELEGABLE as $office) {
+            if ($this->hasRole($office)) {
+                return $office;
+            }
+        }
+
+        return null;
+    }
+
+    public function mayDelegateOffice(): bool
+    {
+        return $this->officeToDelegate() !== null;
+    }
+
+    /**
+     * The colleagues this account may ask to stand in.
+     *
+     * Active accounts holding one of the roles RoleDelegation::STAND_INS
+     * names for this office. A district office draws from its own
+     * district, because that is where its work is and its stand-in needs
+     * no reach it does not already have; a city office draws city-wide.
+     */
+    public function standInCandidates(): \Illuminate\Database\Eloquent\Collection
+    {
+        $office = $this->officeToDelegate();
+
+        if (! $office) {
+            return new \Illuminate\Database\Eloquent\Collection();
+        }
+
+        $query = static::role(RoleDelegation::STAND_INS[$office])
+            ->where('is_active', true)
+            ->where('id', '!=', $this->id);
+
+        if (! $this->isCityWide()) {
+            $query->where('district_id', $this->district_id);
+        }
+
+        return $query->orderBy('name')->get();
+    }
+
     /**
      * The certificate this person signs with, if they have registered one.
      *
@@ -84,12 +251,99 @@ class User extends Authenticatable
         return $this->district_id === null;
     }
 
+    /**
+     * Does this account's reach include the given district?
+     *
+     * The single funnel for that question - some two dozen call sites ask
+     * it, and a handover has to be visible at every one of them, so it is
+     * answered here rather than at any of them.
+     *
+     * A handover carries its own reach, snapshotted when it was agreed.
+     * In the pools RoleDelegation::STAND_INS allows it never actually
+     * widens anything - a district's Director is covered by that
+     * district's own inspectors, and the two city offices by each other -
+     * but the reach travels with the office rather than being assumed to
+     * match, so an account is never left holding an office it cannot see
+     * the work of.
+     *
+     * isCityWide() is deliberately left alone. It answers what an account
+     * IS, which the org chart, the Work Plan's scope and account
+     * administration all read, and an eight-day handover does not change
+     * any of those.
+     */
     public function coversDistrict(?int $districtId): bool
     {
         if (! $this->is_active) {
             return false;
         }
-        return $this->isCityWide() || $this->district_id === $districtId;
+
+        if ($this->isCityWide() || $this->district_id === $districtId) {
+            return true;
+        }
+
+        $acting = $this->actingDelegation();
+
+        return $acting !== null
+            && ($acting->district_id === null || $acting->district_id === $districtId);
+    }
+
+    /**
+     * Does this account read the whole city's work, rather than one
+     * district's?
+     *
+     * isCityWide() asks the same thing of the account alone. This asks it
+     * of the authority actually being exercised today, which is what a
+     * listing has to narrow by: an officer standing in for a city office
+     * must see the city's queue, or the office has been handed over in
+     * name only. See Document::scopeAwaitingAction().
+     */
+    public function readsWholeCity(): bool
+    {
+        if ($this->isCityWide()) {
+            return true;
+        }
+
+        $acting = $this->actingDelegation();
+
+        return $acting !== null && $acting->district_id === null;
+    }
+
+    /**
+     * The office this person is acting in, as the record should state it.
+     *
+     * document_signatures.signer_role and document_transitions.actor_role
+     * both store the role held at the moment of acting, stored rather
+     * than derived so that a later change of post cannot rewrite what a
+     * document says about itself. An acting officer is the case that
+     * makes that worth having: the record has to show both who they are
+     * and whose authority they used, because a notice contested two years
+     * from now is answered by this and nothing else.
+     */
+    public function roleForRecord(?string $permission = null): string
+    {
+        $own = $this->position ?: ($this->roles->pluck('name')->first() ?? '—');
+
+        $office = $this->actingOffice();
+
+        if (! $office) {
+            return $own;
+        }
+
+        /* Which authority this particular act used, where the caller can
+           say. Standing in for a neighbouring office does not make every
+           act a borrowed one: a Senior Inspector covering for the Chief
+           still verifies letters at their own stage under their own
+           office, and only the approval that follows is lent. Those are
+           two rows in the log, and labelling both as borrowed would
+           misreport the one thing these columns exist to report.
+
+           With no permission named the handover is stated, since the act
+           cannot be attributed any more precisely than that. */
+        if ($permission !== null && $this->holdsInOwnRight($permission)) {
+            return $own;
+        }
+
+        return $own . ' (acting for ' . $office . ')';
     }
 
     /**

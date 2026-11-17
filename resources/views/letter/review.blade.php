@@ -143,8 +143,21 @@
                 : route('letter.advance', $letter)) }}"
             style="display:inline">
         @csrf
-        <button type="submit" class="btn btn-success">{{ $actionLabel }}</button>
+        {{-- Where this officer is standing in for the office holding the
+             next stage, both stages are theirs and the letter passes
+             through both in one act. Said on the button, so they are not
+             left to work it out from the letter having jumped two stages.
+             See Document::reviewPathFor(). --}}
+        <button type="submit" class="btn btn-success">
+          {{ $carries ? 'Verify and approve' : $actionLabel }}
+        </button>
       </form>
+      @if($carries)
+        <div class="mini" style="margin-top:6px;max-width:34ch">
+          You hold this stage and the next, acting {{ $actingAs }}. Both are
+          passed together and recorded as such.
+        </div>
+      @endif
     @endif
   </div>
 </section>

@@ -208,6 +208,116 @@ class Document extends Model
     }
 
     /**
+     * The one stage that follows this one, leaving RETURNED aside.
+     *
+     * transitions() lists two moves out of every review stage: forward,
+     * and back for revision. Returning a letter is something any reviewer
+     * may do from wherever it sits and is not part of the chain's
+     * progress, so anything walking the chain wants only the other one.
+     *
+     * @return array{0: string, 1: string}|null  the next status and the
+     *         permission it takes
+     */
+    public function forwardFrom(string $status): ?array
+    {
+        foreach (self::transitions()[$status] ?? [] as $to => $permission) {
+            if ($to !== self::RETURNED) {
+                return [$to, $permission];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The review stages this officer may carry the document through in
+     * one act.
+     *
+     * Normally one: a Director verifies and the letter goes to the Senior
+     * Inspector, whose stage is somebody else's. The exception is a
+     * handover between the two city offices. The Senior Inspector holds
+     * document.verify.city and the Chief Inspector holds
+     * document.approve, and those are consecutive stages - so a Senior
+     * standing in for an absent Chief holds both, and could verify a
+     * letter at pending_senior and then approve it themselves on the next
+     * click.
+     *
+     * Two clicks by one person writes two transition rows that read as
+     * two independent reviews. They would not be. A letter contested
+     * later would show a chain that did not happen, which is worse than
+     * showing a shorter chain that did - so where one officer holds
+     * consecutive stages the screen offers a single act that passes them
+     * all, and the log says plainly that one person passed both.
+     *
+     * The letter is not left unreviewed by this: it still passed the
+     * Director at pending_director. Three reviewers become two for the
+     * duration of the absence, which is the honest cost of the handover.
+     *
+     * There is precedent for the shape. signatureOwedBy() already returns
+     * STAGE_BOTH where one officer owes both the team's signature and the
+     * approval, for exactly this reason - one act, said once.
+     *
+     * The run always stops at APPROVED. The Senior Inspector holds
+     * document.issue as well, and issuing a letter is the registry's own
+     * act of sending it to a premises owner; it must never be swept up in
+     * an approval.
+     *
+     * @return string[]  statuses in the order they would be passed, empty
+     *                   where this officer may not move it at all
+     */
+    public function reviewPathFor(?User $user): array
+    {
+        if (! $user || ! $user->is_active || ! $this->isAwaitingReview()) {
+            return [];
+        }
+
+        if (! $user->coversDistrict($this->district_id)) {
+            return [];
+        }
+
+        $path   = [];
+        $status = $this->status;
+
+        while ($status !== self::APPROVED) {
+            [$to, $permission] = $this->forwardFrom($status) ?? [null, null];
+
+            if ($to === null) {
+                break;
+            }
+
+            /* The Mayors' narrow approval, the one thing the transition
+               table cannot express. Asked the same way DocumentPolicy
+               asks it, so the walk and the policy cannot disagree about
+               who may approve a closure notice. */
+            $held = $user->can($permission)
+                || ($permission === 'document.approve'
+                    && $this->isClosureLetter()
+                    && $user->can($this->closureApprovalPermission()));
+
+            if (! $held) {
+                break;
+            }
+
+            $path[]  = $to;
+            $status  = $to;
+        }
+
+        return $path;
+    }
+
+    /**
+     * Is this officer about to pass more than one stage at once?
+     *
+     * Asked by the review screen, so the button says what it will do and
+     * the officer is told that both stages are theirs to pass rather than
+     * finding out by watching the letter jump.
+     */
+    public function collapsesStagesFor(?User $user): bool
+    {
+        return count($this->reviewPathFor($user)) > 1;
+    }
+
+    /**
      * May this person change the wording as it stands today?
      *
      * A letter used to be editable by its drafter and by nobody else, and
@@ -660,7 +770,11 @@ class Document extends Model
             }
         });
 
-        return $user->isCityWide()
+        /* readsWholeCity() rather than isCityWide(), so an officer
+           standing in for one of the two city offices is handed that
+           office's queue. Narrowing by the account's own district_id
+           would hand them an empty box and the office in name only. */
+        return $user->readsWholeCity()
             ? $query
             : $query->where('district_id', $user->district_id);
     }
@@ -698,6 +812,40 @@ class Document extends Model
            being asked to sign work they had no part in. */
         $approves = $user->can('report.approve')
                  && $user->coversDistrict($this->district_id);
+
+        /* An acting Director meeting their own fieldwork.
+           ------------------------------------------------------------
+           An Inspector standing in for an absent Director will find
+           reports from inspections they were on the visit for, and
+           approving one is approving their own work. Where the office is
+           genuinely theirs that is already allowed and already thought
+           about - see STAGE_BOTH below, which is the district's own
+           Director having joined a visit. Where the office is only lent,
+           the line falls on when the work was done.
+
+           Work carried out during the handover is work done by whoever
+           held the office that day, and they held it: they may close it,
+           on the same footing as a Director who went out on a visit.
+           Work they carried out as a plain Inspector before the handover
+           began is a different thing - borrowed authority applied
+           backwards to their own earlier findings - and it waits for the
+           Director to return. Nobody else is given it either; the report
+           simply sits, which is the cost of having been on that visit.
+
+           The visit's own date is the test. There is no completion
+           timestamp on an inspection, and the date of the visit is the
+           better question anyway: it asks who held the office when the
+           work was done, not when somebody got round to typing it up.
+
+           holdsInOwnRight() is what separates the two cases. can() sees
+           a handover by design - that is the whole of Gate::after in
+           AppServiceProvider - so it cannot tell a Director from an
+           acting one, and this is the one place that difference decides
+           the answer. */
+        if ($approves && $onTeam && ! $user->holdsInOwnRight('report.approve')) {
+            $approves = (bool) $user->actingDelegation()
+                ?->covers($this->inspection?->inspection_date);
+        }
 
         /* This officer signed as a team member under the older rule, which
            asked two signatures of one person and then refused the second.

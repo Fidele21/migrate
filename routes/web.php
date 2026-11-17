@@ -27,6 +27,7 @@ use App\Http\Controllers\RegisterController;
 use App\Http\Controllers\ReportDocumentController;
 use App\Http\Controllers\ReportSignatureController;
 use App\Http\Controllers\RoadController;
+use App\Http\Controllers\RoleDelegationController;
 use App\Http\Controllers\CombinedReportController;
 use App\Http\Controllers\MyWorkController;
 use App\Http\Controllers\ReportVerificationController;
@@ -343,6 +344,22 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     /* A certificate is registered and withdrawn by its holder alone. */
     Route::post('/account/certificate',   [ProfileController::class, 'storeCertificate'])->name('profile.certificate.store');
     Route::delete('/account/certificate', [ProfileController::class, 'destroyCertificate'])->name('profile.certificate.destroy');
+
+    /* ---- Leave: covering an office during an absence ----
+       No permission gate on the group. Any account may be asked to cover,
+       so any account needs to reach the list to answer; who may request
+       cover is asked of the office itself, in the controller - see
+       User::officeToDelegate().
+
+       Named delegation.* rather than leave.*: what is recorded is a
+       delegation of authority, which is what RoleDelegation and every
+       permission check call it. Leave is what occasions it, and is the
+       word the screens use. */
+    Route::get('/leave',                      [RoleDelegationController::class, 'index'])->name('delegation.index');
+    Route::get('/leave/new',                  [RoleDelegationController::class, 'create'])->name('delegation.create');
+    Route::post('/leave',                     [RoleDelegationController::class, 'store'])->name('delegation.store');
+    Route::post('/leave/{delegation}/answer', [RoleDelegationController::class, 'respond'])->name('delegation.respond');
+    Route::delete('/leave/{delegation}',      [RoleDelegationController::class, 'revoke'])->name('delegation.revoke');
 
     /* ---- Administration ---- */
     Route::middleware('can:user.manage')->group(function () {
