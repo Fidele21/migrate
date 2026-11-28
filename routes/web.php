@@ -21,6 +21,7 @@ use App\Http\Controllers\LetterTemplateController;
 use App\Http\Controllers\LetterTemplatesController;
 use App\Http\Controllers\LetterWorkflowController;
 use App\Http\Controllers\MyBoxController;
+use App\Http\Controllers\ParcelController;
 use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RegisterController;
@@ -189,6 +190,18 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     // Ownership is the gate, not a permission: the controller admits only
     // an inspector who was on the visit.
     Route::delete('/inspections/{inspection}',   [InspectionController::class, 'destroy'])->name('inspection.destroy');
+
+    /* ---- Parcels ----
+       A UPI is a parcel, not a building, and one parcel may carry
+       several buildings in separate occupancy. The lookup answers the
+       inspection form as the UPI is typed; the page lists what stands
+       on a parcel. Declared before the page so the specific path wins,
+       and the UPI itself is let through whole because it carries
+       slashes. */
+    Route::get('/parcel/lookup', [ParcelController::class, 'lookup'])->name('parcel.lookup');
+    Route::get('/parcel/{upi}',  [ParcelController::class, 'show'])
+        ->where('upi', '[0-9]/[0-9]{2}/[0-9]{2}/[0-9]{2}/[0-9]+(-[0-9]+)?')
+        ->name('parcel.show');
 
     /* ---- Premises ---- */
     Route::get('/entity/{entity}',                     [EntityController::class, 'show'])->name('entity.show');

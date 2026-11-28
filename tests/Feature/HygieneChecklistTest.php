@@ -352,6 +352,12 @@ class HygieneChecklistTest extends TestCase
             'sector'          => 'Remera',
             'cell'            => 'Rukiri I',
             'upis'            => ['1/02/13/02/762'],
+            /* Where the premises stands. Required to complete an
+               inspection: on a parcel carrying several buildings it
+               is the one fact that says which building was seen. A
+               draft still saves without it. */
+            'latitude'        => '-1.9441',
+            'longitude'       => '30.0619',
             'team'            => [['user_id' => $officer->id]],
         ];
     }

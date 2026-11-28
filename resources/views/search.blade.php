@@ -58,7 +58,7 @@
             <tr>
               <td><strong>{{ $c->case_reference ?: '—' }}</strong>
                 @if($c->status === 'draft')<br><span class="pill weak">Draft</span>@endif</td>
-              <td>{{ $c->entity->name }}<br><span class="mini">{{ $c->entity->district }}
+              <td>{{ $c->entity->fullName() }}<br><span class="mini">{{ $c->entity->district }}
                 @if($c->entity->upi) &middot; {{ $c->entity->upi }}@endif</span></td>
               <td style="white-space:nowrap;font-size:12.5px">{{ $c->inspection_date->format('j M Y') }}
                 @if($c->visit_number > 1)<br><span class="mini">Visit {{ $c->visit_number }}</span>@endif</td>
@@ -142,7 +142,12 @@
         <tbody>
           @foreach($premises as $p)
             <tr>
-              <td><strong>{{ $p->name }}</strong></td>
+              {{-- Named with its unit where the parcel carries more than
+                   one building, or two buildings sharing a name are
+                   indistinguishable in a result list. --}}
+              <td><strong>{{ $p->name }}</strong>
+                @if($p->unit_label)<br><span class="mini">{{ $p->unit_label }}</span>@endif
+              </td>
               <td style="font-size:12px">{{ $p->upi ?: '—' }}</td>
               <td>{{ $p->owner ?: '—' }}</td>
               <td style="font-size:12px">

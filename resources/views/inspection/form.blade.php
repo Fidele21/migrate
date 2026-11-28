@@ -92,40 +92,30 @@
     <div class="step-bar"><span class="step-no">1</span> {{ $isProject ? 'Project Information' : 'Premises Information' }}</div>
     <div class="step-body">
 
-      <div class="fgrid">
-        <div class="f2">
-          <label class="fl">{{ $isProject ? 'Project Name' : 'Premises name' }} <span class="req">*</span></label>
-          <input class="fi" name="name" required value="{{ old('name', $entity->name ?? '') }}">
-        </div>
-        <div>
-          <label class="fl">Date of inspection <span class="req">*</span></label>
-          <input class="fi" type="date" name="inspection_date" required max="{{ date('Y-m-d') }}"
-                 value="{{ old('inspection_date', optional($inspection)->inspection_date?->format('Y-m-d') ?? date('Y-m-d')) }}">
-        </div>
-        <div>
-          <label class="fl">Owner <span class="req">*</span></label>
-          <input class="fi" name="owner" required value="{{ old('owner', $entity->owner ?? '') }}">
-        </div>
-        <div>
-          <label class="fl">Telephone <span class="req">*</span></label>
-          <input class="fi" name="telephone" required placeholder="07XXXXXXXX"
-                 value="{{ old('telephone', $entity->telephone ?? '') }}">
-        </div>
-        <div>
-          <label class="fl">Email</label>
-          <input class="fi" type="email" name="email"
-                 value="{{ old('email', $entity->email ?? '') }}">
-          {{-- Optional, and the hint no longer claims otherwise: nothing is
-               sent to this address. Enforcement letters go out on paper,
-               and the column is displayed and no more. --}}
-          <div class="hint">Where one is known.</div>
-        </div>
-      </div>
+      {{-- Arranged in the order the work is actually done.
 
-      {{-- ---- Parcels ---- --}}
-      <div class="sub-head">
+           The parcel comes first, because it is the one thing the officer
+           knows before anything else and because entering it fetches most
+           of what follows: the premises name, the owner, the telephone,
+           the email, the use, the zoning and the location all arrive from
+           whatever is already recorded there. Asking for the premises
+           name first - as this form did - had the officer type what the
+           parcel was about to tell them, and gave them no chance to see
+           that the building was already on the register.
+
+           So: the parcel, then the particulars the parcel fills in, then
+           the two things only this visit can say. --}}
+
+      {{-- ───────── Parcel ───────── --}}
+      <div class="sub-head is-first">
         Parcel identifiers <span class="req">*</span>
-        <span class="sub-note">A premises may span more than one parcel</span>
+        {{-- Said here because it is not obvious that typing a parcel does
+             anything on its own. An officer who does not know it searches
+             by itself will press the button every time, or worse, type the
+             particulars a lookup was about to fill in. --}}
+        <span class="sub-note">
+          Searched as soon as it is complete &middot; a premises may span more than one parcel
+        </span>
       </div>
 
       <div id="upi-list">
@@ -138,16 +128,105 @@
           </div>
         @endforeach
       </div>
+
       <div class="upi-tools">
         <button type="button" id="upi-add" class="btn btn-ghost btn-sm">+ Add another parcel</button>
+
+        {{-- The parcel is looked up as it is typed, and on this button
+             too: a search the officer asked for says something back
+             either way, where one that happens on its own can only stay
+             quiet. Not offered on an edit, which belongs to a building
+             already decided. --}}
+        @if(! $inspection)
+          <button type="button" id="upi-search" class="btn btn-ghost btn-sm">Search this parcel</button>
+        @endif
+
         <span class="hint" id="upi-hint">Format: province / district / sector / cell / parcel. Kigali parcels begin with 1.</span>
       </div>
 
-      {{-- ---- Zoning and use ---- --}}
-      <div class="fgrid" style="margin-top:18px">
+      {{-- What stands on the parcel, directly beneath the parcel it
+           answers for.
+
+           A UPI identifies a parcel of land, not a building, and one
+           parcel often carries several buildings in separate occupancy -
+           three houses behind one gate, each with its own owner, each
+           inspected and served its own letter. The officer picks the
+           building here rather than describing one that is already there.
+
+           Only while recording a visit, never while editing one: an edit
+           writes what this form carries onto a building already decided,
+           so offering the neighbours would let a mis-click save a
+           neighbour's particulars over this building. --}}
+      @if(! $inspection)
+        <input type="hidden" name="entity_id" id="entity-id"
+               value="{{ old('entity_id', $entity->id ?? '') }}">
+
+        <div id="parcel-panel" class="parcel-panel" hidden>
+          <div class="parcel-head">
+            <b id="parcel-count"></b>
+            <span class="sub-note" id="parcel-sub">
+              A parcel may carry several buildings. Choose the one inspected, or add a new one.
+            </span>
+          </div>
+          <div id="parcel-list" class="parcel-list"></div>
+          <button type="button" id="parcel-new" class="btn btn-ghost btn-sm">
+            + None of these &mdash; a new building on this parcel
+          </button>
+          {{-- Says what was carried across from the parcel and which
+               names are already taken on it, so the officer gives the new
+               building one of its own. --}}
+          <div id="parcel-new-note" class="parcel-new-note" hidden></div>
+        </div>
+      @endif
+
+      {{-- ───────── The premises itself ───────── --}}
+      <div class="sub-head">
+        {{ $isProject ? 'Project' : 'Premises' }}
+        <span class="sub-note">Filled in from the parcel where it is already recorded</span>
+      </div>
+
+      <div class="fgrid">
+        <div class="f2">
+          <label class="fl" for="name">{{ $isProject ? 'Project Name' : 'Premises name' }} <span class="req">*</span></label>
+          <input class="fi" id="name" name="name" required value="{{ old('name', $entity->name ?? '') }}">
+        </div>
         <div>
-          <label class="fl">Zoning <span class="req">*</span></label>
-          <select class="fi" name="zoning" required>
+          <label class="fl" for="unit_label">Building or unit</label>
+          <input class="fi" id="unit_label" name="unit_label" maxlength="120"
+                 placeholder="e.g. Block C, House 4, 2nd floor"
+                 value="{{ old('unit_label', $entity->unit_label ?? '') }}">
+          <div class="hint">Only where the parcel carries more than one building.</div>
+        </div>
+      </div>
+
+      <div class="fgrid fgrid-next">
+        <div>
+          <label class="fl" for="owner">Owner <span class="req">*</span></label>
+          <input class="fi" id="owner" name="owner" required value="{{ old('owner', $entity->owner ?? '') }}">
+        </div>
+        <div>
+          <label class="fl" for="telephone">Telephone <span class="req">*</span></label>
+          <input class="fi" id="telephone" name="telephone" required placeholder="07XXXXXXXX"
+                 value="{{ old('telephone', $entity->telephone ?? '') }}">
+        </div>
+        <div>
+          {{-- Optional. Many premises have no address to give, and nothing
+               is ever sent to it: enforcement letters go out on paper and
+               the column is displayed and no more. --}}
+          <label class="fl" for="email">Email</label>
+          <input class="fi" id="email" type="email" name="email"
+                 value="{{ old('email', $entity->email ?? '') }}">
+          <div class="hint">Where one is known.</div>
+        </div>
+      </div>
+
+      {{-- ───────── Zoning and use ───────── --}}
+      <div class="sub-head">Zoning and use <span class="req">*</span></div>
+
+      <div class="fgrid">
+        <div>
+          <label class="fl" for="zoning">Zoning <span class="req">*</span></label>
+          <select class="fi" id="zoning" name="zoning" required>
             <option value="">Select a zone</option>
             @foreach(config('zoning') as $group => $codes)
               <optgroup label="{{ $group }}">
@@ -161,8 +240,8 @@
           </select>
         </div>
         <div>
-          <label class="fl">Use <span class="req">*</span></label>
-          <input class="fi" name="use_type" required list="uses"
+          <label class="fl" for="use_type">Use <span class="req">*</span></label>
+          <input class="fi" id="use_type" name="use_type" required list="uses"
                  value="{{ old('use_type', $entity->use_type ?? '') }}">
           <datalist id="uses">
             <option>Petrol station</option><option>Commercial building</option>
@@ -175,12 +254,15 @@
         </div>
       </div>
 
-      {{-- ---- Location (district/sector/cell) ---- --}}
-      <div class="sub-head">Location <span class="req">*</span></div>
+      {{-- ───────── Where it is ───────── --}}
+      <div class="sub-head">
+        Location <span class="req">*</span>
+        <span class="sub-note">District, sector and cell, and the coordinates if they are known</span>
+      </div>
 
       <div class="fgrid">
         <div>
-          <label class="fl">District <span class="req">*</span></label>
+          <label class="fl" for="district">District <span class="req">*</span></label>
           <select class="fi" name="district" id="district" required>
             <option value="">Select district</option>
             @foreach(array_keys(config('kigali')) as $d)
@@ -189,37 +271,52 @@
           </select>
         </div>
         <div>
-          <label class="fl">Sector <span class="req">*</span></label>
+          <label class="fl" for="sector">Sector <span class="req">*</span></label>
           <select class="fi" name="sector" id="sector" required>
             <option value="">Select sector</option>
           </select>
         </div>
         <div>
-          <label class="fl">Cell <span class="req">*</span></label>
+          <label class="fl" for="cell">Cell <span class="req">*</span></label>
           <select class="fi" name="cell" id="cell" required>
             <option value="">Select cell</option>
           </select>
         </div>
       </div>
 
-      {{-- ---- GPS coordinates (replaced block) ---- --}}
+      {{-- Coordinates, named as such, and required to complete.
+
+           This block was headed "Location" while the sub-head above it
+           read "Location" too, so one section carried the word twice and
+           neither said which was which.
+
+           A parcel number locates a plot on paper; these locate the
+           building the officer stood in front of. Several buildings on
+           one parcel share a UPI and do not share a position, so on a
+           shared parcel this is the one fact that says which building
+           was seen. Needed to complete, not to save a draft: a device
+           that cannot get a fix indoors must not cost an officer the
+           form they have been filling in. --}}
       <div class="gps-block">
-        <label>Location</label>
+        <div class="gps-head">
+          Coordinates <span class="req">*</span>
+          <span class="sub-note">Where this building stands &mdash; needed to complete</span>
+        </div>
 
         <div class="gps-row">
           <div class="gps-field">
-            <span>Latitude</span>
+            <span>Latitude <span class="req">*</span></span>
             <input type="text" name="latitude" id="latitude" inputmode="decimal"
                    placeholder="-1.9441" value="{{ old('latitude', $entity->latitude ?? '') }}">
           </div>
 
           <div class="gps-field">
-            <span>Longitude</span>
+            <span>Longitude <span class="req">*</span></span>
             <input type="text" name="longitude" id="longitude" inputmode="decimal"
                    placeholder="30.0619" value="{{ old('longitude', $entity->longitude ?? '') }}">
           </div>
 
-          <button type="button" class="btn btn-ghost" id="gps-capture">Capture</button>
+          <button type="button" class="btn btn-primary" id="gps-capture">Capture</button>
         </div>
 
         <div class="gps-note" id="gps-note">
@@ -227,16 +324,49 @@
         </div>
       </div>
 
+      {{-- ───────── This visit ─────────
+
+           The two things the parcel cannot tell us: when the visit
+           happened, and the category the building falls in. Grouped at
+           the end so everything above can arrive from the lookup and
+           everything here is the officer's own. --}}
+      <div class="sub-head">This visit <span class="req">*</span></div>
+
+      <div class="fgrid">
+        <div>
+          <label class="fl" for="inspection_date">Date of inspection <span class="req">*</span></label>
+          <input class="fi" id="inspection_date" type="date" name="inspection_date" required max="{{ date('Y-m-d') }}"
+                 value="{{ old('inspection_date', optional($inspection)->inspection_date?->format('Y-m-d') ?? date('Y-m-d')) }}">
+        </div>
+
+        {{-- The building category, for every type whose own fields section
+             does not already carry it. Construction and a desk review keep
+             theirs, beside the permit, where it reads naturally. See
+             App\Support\BuildingCategory. --}}
+        @include('partials.building-category')
+      </div>
+
     </div>
   </div>
+{{-- The building category now sits under "This visit" above, beside the
+     date, rather than in a section of its own. --}}
 @include('partials.construction-fields')
 @include('partials.wastewater-fields')
   @if($template)
 
-  {{-- ═══════════ 2. CHECKLIST ═══════════ --}}
-  <div class="step">
+  {{-- ═══════════ 2. CHECKLIST ═══════════
+
+       The step box used to be opened and closed in the same breath, so
+       the bar reading "2 Assessment Checklist" was an empty card and
+       everything it was meant to head - the progress bar, the sections,
+       a hundred questions - sat loose on the page beneath it. The
+       checklist is inside its step now.
+
+       is-open rather than the ordinary step, because the progress bar
+       within it is sticky and a clipping ancestor would pin it in
+       place. See .step.is-open in the stylesheet. --}}
+  <div class="step is-open">
     <div class="step-bar"><span class="step-no">2</span> Assessment Checklist</div>
-  </div>
 
   {{-- Shown by the stage toggle while no checklist is in use: a blank
        space where a hundred questions should be is alarming, and an empty
@@ -267,9 +397,6 @@
       <span class="score" id="t-score">&mdash;</span>
     </div>
   </div>
-  
-  
-
   {{-- Every checklist the category offers is on the page, and the officer's
        choice shows one of them. Reloading to fetch one discarded whatever
        had already been entered, which for a desk review meant the project,
@@ -320,12 +447,13 @@
         </div>
       @endforeach
     </section>
-  @endforeach
-
+      @endforeach
     </div>
   @endforeach
 
-    @include('partials.faults-panel')
+  </div>{{-- closes the checklist step --}}
+
+  @include('partials.faults-panel')
 
   @endif
   {{-- ═══════════ 3. PHOTOGRAPHS ═══════════ --}}
@@ -367,7 +495,10 @@
   </div>
     {{-- ═══════════ 4. FINDINGS ═══════════ --}}
   <div class="step">
-    <div class="step-bar"><span class="step-no">5</span> Findings</div>
+    {{-- Numbered 4, which is where it reads. Findings was numbered 5 and
+         the team 4, while the team sits below this - so the form counted
+         1, 2, 3, 5, 4 down the page. --}}
+    <div class="step-bar"><span class="step-no">4</span> Findings</div>
     <div class="step-body">
       @php
         /* A desk review is answered by its report and by nothing else: no
@@ -450,7 +581,7 @@
   </div>
 {{-- ═══════════ 5. INSPECTION TEAM ═══════════ --}}
   <div class="step" id="team-block">
-    <div class="step-bar"><span class="step-no">4</span> Inspection Team
+    <div class="step-bar"><span class="step-no">5</span> Inspection Team
       <span class="opt">Those who conducted the site visit</span></div>
     <div class="step-body">
       <div class="hint" style="margin-bottom:14px">
@@ -749,6 +880,357 @@ const KIGALI = @json(config('kigali'));
   });
 })();
 
+/* ---------- Which building on the parcel ----------
+
+   A UPI identifies a parcel, not a building, and one parcel may carry
+   several buildings in separate occupancy. So as soon as a whole UPI is
+   typed we ask what is already recorded there and show it, rather than
+   letting the officer describe a building that already exists - or, as
+   the platform did until now, letting the second building on a parcel
+   be taken for the first and overwrite it.
+
+   Picking a building fills the particulars and sends its id, so the
+   inspection attaches to that record. Saying none of them apply clears
+   the id, and what is typed becomes a new building on the parcel. */
+(function () {
+  const panel   = document.getElementById('parcel-panel');
+  const list    = document.getElementById('parcel-list');
+  const count   = document.getElementById('parcel-count');
+  const sub     = document.getElementById('parcel-sub');
+  const idField = document.getElementById('entity-id');
+  const newBtn  = document.getElementById('parcel-new');
+  const upiList = document.getElementById('upi-list');
+  const searchBtn = document.getElementById('upi-search');
+  const newNote = document.getElementById('parcel-new-note');
+
+  if (!panel || !upiList) return;
+
+  const WHOLE_UPI = /^[1-5]\/\d{2}\/\d{2}\/\d{2}\/\d+(-\d+)?$/;
+  const TYPE_CODE = @json($type['code'] ?? null);
+  const field = name => document.querySelector('[name="' + name + '"]');
+
+  let lastAsked = null;
+
+  /* Shows the panel with a line of its own and nothing to pick - for
+     "searching", for a parcel that holds nothing, and for a lookup that
+     could not be reached. A search the officer asked for has to say
+     something back; one that happens on its own may stay quiet. */
+  function say(headline, detail, offerNew) {
+    list.innerHTML = '';
+    count.textContent = headline;
+    sub.textContent = detail;
+    newBtn.hidden = !offerNew;
+    newNote.hidden = true;
+    panel.hidden = false;
+  }
+
+  /* The particulars a chosen building fills in. The checklist is never
+     touched: what was found on this visit is this visit's own. */
+  const FILLS = ['name', 'unit_label', 'owner', 'telephone', 'email',
+                 'use_type', 'zoning', 'district', 'sector', 'cell'];
+
+  /* What belongs to the parcel rather than to any one building on it, so
+     a new building standing there starts with it already entered. The
+     owner, the telephone and the zoning of a plot are usually the same
+     for every building on it, and typing them again for the second
+     building is work the form can save. All of it stays editable: where
+     a building on a shared parcel does have its own owner, the officer
+     corrects the one field rather than filling in six. */
+  const PARCEL_FACTS = ['owner', 'telephone', 'email', 'zoning', 'use_type',
+                        'district', 'sector', 'cell'];
+
+  /* What a new building has to answer for itself. The name and the unit
+     are how it is told apart from its neighbours - carrying those over
+     would make a second record of the same name, which is the defect
+     this whole panel exists to prevent. The coordinates go too: a
+     neighbour's position is not this building's, and on a shared parcel
+     the position is what says which building was seen. */
+  const OWN_TO_THIS_BUILDING = ['name', 'unit_label', 'latitude', 'longitude'];
+
+  /* The buildings the last lookup found, kept so "a new building on this
+     parcel" can carry the parcel's facts across and name the neighbours
+     it must not be confused with. */
+  let found = [];
+
+  function set(name, value) {
+    const el = field(name);
+    if (! el) return;
+
+    el.value = value;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function choose(b) {
+    idField.value = b.id;
+
+    FILLS.forEach(k => { if (b[k]) set(k, b[k]); });
+
+    Array.from(list.querySelectorAll('.parcel-row'))
+      .forEach(r => r.classList.toggle('is-chosen', r.dataset.id === String(b.id)));
+
+    newBtn.classList.remove('is-chosen');
+    newNote.hidden = true;
+  }
+
+  /* A new building on a parcel already known.
+
+     Everything the parcel can tell us is entered, and the two or three
+     things only this building can answer are cleared and asked for. The
+     neighbours are named so the officer gives this one a name of its
+     own: one UPI carries several buildings, and a name repeated is a
+     building that cannot be told from the one beside it. */
+  function chooseNew() {
+    idField.value = '';
+
+    Array.from(list.querySelectorAll('.parcel-row')).forEach(r => r.classList.remove('is-chosen'));
+    newBtn.classList.add('is-chosen');
+
+    const from = found[0];
+
+    if (from) {
+      PARCEL_FACTS.forEach(k => {
+        const el = field(k);
+        /* Only into a blank. An officer who has already typed something
+           here meant it, and a carried-over value must never sit on top
+           of what they entered. */
+        if (el && ! el.value.trim() && from[k]) set(k, from[k]);
+      });
+    }
+
+    OWN_TO_THIS_BUILDING.forEach(k => set(k, ''));
+
+    if (found.length) {
+      const taken = found.map(b => b.full_name || b.name).filter(Boolean);
+
+      newNote.innerHTML = '';
+
+      const carried = document.createElement('div');
+      carried.textContent = 'The owner, telephone, zoning, use and location of the '
+                          + 'parcel have been entered. Change anything that differs '
+                          + 'for this building.';
+      newNote.appendChild(carried);
+
+      if (taken.length) {
+        const names = document.createElement('div');
+        names.className = 'parcel-new-taken';
+        names.textContent = 'Already named on this parcel: ' + taken.join(', ')
+                          + '. Give this building a name of its own.';
+        newNote.appendChild(names);
+      }
+
+      newNote.hidden = false;
+    }
+
+    const name = field('name');
+    if (name) name.focus();
+  }
+
+  newBtn.addEventListener('click', chooseNew);
+
+  function render(buildings, asked) {
+    list.innerHTML = '';
+    newBtn.hidden = false;
+    newNote.hidden = true;
+
+    /* Kept for "a new building on this parcel", which carries the
+       parcel's facts across and names the neighbours. */
+    found = buildings;
+
+    if (!buildings.length) {
+      /* Nothing on the parcel. Worth saying out loud when the officer
+         pressed Search - a silent panel reads as a search that did not
+         run - and worth staying quiet about while they are still
+         typing. */
+      if (asked) {
+        say('Nothing is recorded on this parcel yet',
+            'Enter the premises details below; they will be recorded against this parcel.',
+            false);
+      } else {
+        panel.hidden = true;
+      }
+      return;
+    }
+
+    count.textContent = buildings.length === 1
+      ? 'One building is already recorded on this parcel'
+      : buildings.length + ' buildings are already recorded on this parcel';
+
+    sub.textContent = buildings.length === 1
+      ? 'Choose it to inspect it, or add another building on this parcel.'
+      : 'A parcel may carry several buildings. Choose the one inspected, or add another.';
+
+    buildings.forEach(b => {
+      const row = document.createElement('div');
+      row.className = 'parcel-row';
+      row.dataset.id = b.id;
+      if (String(b.id) === idField.value) row.classList.add('is-chosen');
+
+      const facts = [b.owner, b.use_type].filter(Boolean).join(' · ');
+      const seen  = b.inspections
+        ? b.inspections + (b.inspections === 1 ? ' inspection' : ' inspections')
+          + (b.last_seen ? ', last ' + b.last_seen : '')
+        : 'not yet inspected';
+
+      row.innerHTML =
+        '<div class="parcel-row-main">'
+        + '<b></b>'
+        + '<span class="parcel-facts"></span>'
+        + '<span class="parcel-seen"></span>'
+        + '</div>'
+        + '<button type="button" class="btn btn-ghost btn-sm parcel-pick">This one</button>';
+
+      row.querySelector('b').textContent = b.full_name || b.name;
+      row.querySelector('.parcel-facts').textContent = facts;
+      row.querySelector('.parcel-seen').textContent = seen;
+      row.querySelector('.parcel-pick').addEventListener('click', () => choose(b));
+
+      /* A record of another kind is still this building - a hotel
+         inspected for hygiene and for wastewater is one hotel - so it is
+         offered, and said to be of another kind so the officer picking
+         it knows that is what they are doing. */
+      if (b.same_type === false && b.type_code) {
+        const tag = document.createElement('span');
+        tag.className = 'parcel-other-type';
+        tag.textContent = 'recorded under ' + b.type_code;
+        row.querySelector('.parcel-row-main').appendChild(tag);
+      }
+
+      list.appendChild(row);
+    });
+
+    panel.hidden = false;
+  }
+
+  /* 'loud' says what happened whatever the answer - searching, found
+     nothing, could not be reached. 'quiet' speaks only when it has
+     buildings to offer, and otherwise leaves the form alone.
+
+     The difference matters while the officer is still typing. A parcel
+     number's last group runs from one digit to six, so 1/02/13/02/7 is
+     already a whole UPI on the way to 1/02/13/02/762 - announcing
+     "nothing is recorded on this parcel" at every keystroke would be
+     wrong three times before it was right. */
+  function ask(volume) {
+    const loud  = volume === 'loud';
+    const first = upiList.querySelector('.upi-input');
+    const upi   = first ? first.value.trim() : '';
+
+    if (!WHOLE_UPI.test(upi)) {
+      /* Half a parcel number is worth saying something about only once
+         the officer has stopped - never while they are mid-way through
+         one. An empty field is not a mistake and says nothing. */
+      if (loud && upi !== '') {
+        say('That is not a whole parcel number',
+            'A UPI reads province / district / sector / cell / parcel — for example 1/02/05/03/4745.',
+            false);
+      } else {
+        panel.hidden = true;
+      }
+      lastAsked = null;
+      return;
+    }
+
+    /* A parcel already looked up is not fetched again, whether the
+       officer typed past it or pressed the button. The button bypasses
+       this only where the panel is not already showing that parcel's
+       answer. */
+    if (upi === lastAsked && !panel.hidden) return;
+    lastAsked = upi;
+
+    if (loud) {
+      say('Searching parcel ' + upi + '…', 'Looking for what is already recorded there.', false);
+    }
+
+    const query = '?upi=' + encodeURIComponent(upi)
+                + (TYPE_CODE ? '&type=' + encodeURIComponent(TYPE_CODE) : '');
+
+    fetch('{{ route('parcel.lookup') }}' + query, {
+        headers: { 'Accept': 'application/json' },
+      })
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('lookup failed')))
+      .then(d => render(d.buildings || [], loud))
+      /* A lookup that cannot be reached leaves the form usable: it is a
+         convenience, and the officer can always type the particulars.
+         Said plainly where they were expecting an answer, so a failure
+         is not mistaken for an empty parcel. */
+      .catch(() => {
+        lastAsked = null;          /* so the next attempt really retries */
+
+        if (loud) {
+          say('The parcel could not be searched just now',
+              'Enter the premises details below — nothing is lost, and the parcel is recorded either way.',
+              false);
+        } else {
+          panel.hidden = true;
+        }
+      });
+  }
+
+  /* ---- When the search runs ----
+
+     Finishing the parcel number searches it, with no button to press.
+     "Finished" is the part that needs care: the last group of a UPI is
+     one to six digits long, so the pattern matches several times on the
+     way to the number the officer means. Waiting out a short pause in
+     the typing is what tells a finished number from a half-typed one.
+
+     The pause is the only thing debounced. The button, Enter and
+     leaving the field all search at once - the officer has already said
+     they are done. */
+  const SETTLED_MS = 600;
+  let settle = null;
+
+  function searchWhenSettled() {
+    clearTimeout(settle);
+    settle = setTimeout(() => ask('loud'), SETTLED_MS);
+  }
+
+  function searchNow() {
+    clearTimeout(settle);
+    ask('loud');
+  }
+
+  upiList.addEventListener('input', e => {
+    if (! e.target.classList.contains('upi-input')) return;
+
+    /* Buildings on screen for a parcel that is being edited no longer
+       answer for what is in the field. Cleared as the first keystroke
+       lands, rather than left to be picked by mistake. */
+    if (! panel.hidden && e.target.value.trim() !== lastAsked) {
+      panel.hidden = true;
+    }
+
+    searchWhenSettled();
+  });
+
+  /* Leaving the field is as plain a statement of "done" as a pause. */
+  upiList.addEventListener('blur', e => {
+    if (e.target.classList.contains('upi-input')) searchNow();
+  }, true);
+
+  if (searchBtn) {
+    searchBtn.addEventListener('click', () => {
+      /* Pressed deliberately, so it searches even where the panel is
+         already showing that parcel - the register may have changed. */
+      lastAsked = null;
+      searchNow();
+    });
+  }
+
+  /* Pressing Enter in a parcel field searches it rather than submitting
+     a form the officer has barely started. */
+  upiList.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.classList.contains('upi-input')) {
+      e.preventDefault();
+      searchNow();
+    }
+  });
+
+  /* On load, quietly: a form reopened with a parcel already in it shows
+     what stands there, and one opened empty says nothing. */
+  ask('quiet');
+})();
+
 /* ---------- Photos ---------- */
 (function () {
   const MAX = 3;
@@ -889,6 +1371,14 @@ const KIGALI = @json(config('kigali'));
       const checked = item.querySelector('input[type=radio]:checked');
       const weight = parseFloat(item.dataset.weight) || 0;
       item.querySelectorAll('.sbtn').forEach(b => b.classList.toggle('on', b.querySelector('input').checked));
+
+      /* The row carries the answer as well as the button, so a section
+         reads down its edge instead of button by button, and the two
+         answers not chosen step back. */
+      item.classList.toggle('is-answered', !! checked);
+      ['yes', 'no', 'na'].forEach(v =>
+        item.classList.toggle('ans-' + v, !! checked && checked.value === v));
+
       if (!checked) return;
       if (checked.value === 'yes') { yes++; earned += weight; possible += weight; }
       else if (checked.value === 'no') { no++; possible += weight; }
@@ -1118,6 +1608,14 @@ const KIGALI = @json(config('kigali'));
   /* ---- Step sections ---- */
   .step{background:#fff;border:1px solid var(--line);border-radius:10px;margin-bottom:18px;
         box-shadow:var(--sh);overflow:hidden}
+  /* A step holding something sticky cannot clip: overflow on an ancestor
+     pins a sticky child in place. So the checklist step rounds its own
+     bar instead of relying on the card to crop it. */
+  .step.is-open{overflow:visible}
+  .step.is-open > .step-bar{border-radius:9px 9px 0 0}
+  .step.is-open > .chk-section:last-child,
+  .step.is-open > .stage-set:last-child .chk-section:last-of-type{
+    border-radius:0 0 9px 9px;overflow:hidden}
   .step-bar{background:var(--blue);color:#fff;padding:13px 20px;font-size:14.5px;font-weight:700;
             letter-spacing:-.01em;display:flex;align-items:center;gap:11px}
   .step-no{display:inline-flex;align-items:center;justify-content:center;width:25px;height:25px;
@@ -1125,25 +1623,40 @@ const KIGALI = @json(config('kigali'));
   .opt{margin-left:auto;font-size:11px;font-weight:600;opacity:.85;letter-spacing:.03em}
   .step-body{padding:20px 22px}
 
-  .sub-head{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;
+  .sub-head{font-size:11.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
             color:var(--blue);margin:22px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line);
-            display:flex;align-items:baseline;gap:10px}
-  .sub-note{font-size:10.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted)}
+            display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  /* The first group in a section needs no gap above it: the step bar is
+     already the rule it would be separating itself from. */
+  .sub-head.is-first{margin-top:0}
+  .sub-note{font-size:11.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted)}
 
   /* ---- Fields ---- */
   .fgrid{display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
   .fgrid .f2{grid-column:span 2}
+  /* A second row of fields under the same heading, spaced as the grid
+     spaces its own columns rather than by an inline margin. Three
+     fgrids carried a hand-written margin-top; they do not now. */
+  .fgrid + .fgrid.fgrid-next{margin-top:15px}
   @media(max-width:660px){.fgrid .f2{grid-column:span 1}}
-  .fl{display:block;font-size:10.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;
+  .fl{display:block;font-family:var(--f-head);font-size:11.5px;font-weight:700;
+      letter-spacing:.06em;text-transform:uppercase;
       color:var(--muted);margin-bottom:5px}
   .req{color:var(--red)}
-  .fi{width:100%;padding:10px 12px;border:1px solid #D3D8E0;border-radius:7px;
-      font-size:14px;font-family:inherit;background:#fff;color:var(--ink)}
-  .fi:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(0,51,160,.11)}
+  /* Montserrat, not the inherited body serif.
+
+     body is Merriweather, so font-family:inherit put every UPI, every
+     telephone number and every premises name into a serif at 14px. A
+     serif is for reading paragraphs; it is the wrong face for typing
+     figures into, and 1, l and 7 are the characters it costs most. The
+     rest of the application's chrome is already Montserrat. */
+  .fi{width:100%;padding:10px 12px;border:1px solid #C9D0D9;border-radius:7px;
+      font-size:14px;font-family:var(--f-head);background:#fff;color:var(--ink)}
+  .fi:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(15,92,140,.16)}
   .fi:invalid:not(:placeholder-shown){border-color:var(--red)}
   .fi.sm{padding:7px 10px;font-size:12.5px}
   textarea.fi{resize:vertical;line-height:1.6}
-  .hint{font-size:11.5px;color:var(--muted);margin-top:5px}
+  .hint{font-family:var(--f-head);font-size:12px;color:var(--muted);margin-top:5px;line-height:1.5}
 
   /* ---- UPI rows ---- */
   .upi-row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
@@ -1153,10 +1666,38 @@ const KIGALI = @json(config('kigali'));
   .upi-tools{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:4px}
   .upi-warn{color:#8A6D00;font-weight:600}
 
+  /* ---- Buildings already on the parcel ----
+     Shown where a typed UPI already carries premises, so the officer
+     picks the building inspected instead of describing one afresh. */
+  .parcel-panel{border:1px solid #D9C98A;background:#FFFBEF;border-radius:9px;
+    padding:14px 16px;margin-bottom:18px}
+  .parcel-head{display:flex;flex-direction:column;gap:3px;margin-bottom:10px}
+  .parcel-head b{font-size:13.5px;color:#6B5600}
+  .parcel-list{display:flex;flex-direction:column;gap:7px;margin-bottom:9px}
+  .parcel-row{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:#fff;border:1px solid var(--line);border-radius:7px;padding:9px 12px}
+  .parcel-row.is-chosen{border-color:var(--blue);box-shadow:0 0 0 2px rgba(15,92,140,.12)}
+  .parcel-row-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .parcel-row-main b{font-size:13.5px}
+  .parcel-facts{font-size:12px;color:var(--ink)}
+  .parcel-seen{font-size:11.5px;color:var(--muted)}
+  .parcel-pick{white-space:nowrap}
+  /* A record of another kind is still this building, and says so. */
+  .parcel-other-type{font-size:11.5px;color:#6B5600;background:#FFF4D6;
+    border-radius:4px;padding:1px 6px;margin-top:3px;align-self:flex-start}
+  #parcel-new.is-chosen{border-color:var(--blue);color:var(--blue);font-weight:600}
+  /* What was carried over from the parcel, and the names already taken
+     on it. Shown only once "a new building" is chosen. */
+  .parcel-new-note{margin-top:9px;font-size:11.5px;line-height:1.6;color:#6B5600}
+  .parcel-new-taken{margin-top:4px;font-weight:600}
+
   /* ---- Progress ---- */
-  .progress-bar{position:sticky;top:var(--topbar-h);z-index:60;background:#fff;
-    border:1px solid var(--line);border-radius:10px;padding:12px 18px;margin-bottom:16px;
-    display:flex;align-items:center;gap:16px;flex-wrap:wrap;box-shadow:var(--sh)}
+  /* Inside the checklist step now, so it is a band across the top of it
+     rather than a floating card: no border of its own, no shadow, no
+     rounding, and it still follows the scroll. */
+  .progress-bar{position:sticky;top:var(--topbar-h);z-index:60;background:#FBFCFE;
+    border-bottom:1px solid var(--line);padding:11px 20px;
+    display:flex;align-items:center;gap:16px;flex-wrap:wrap}
   .pb-left{font-size:12.5px;color:var(--muted);white-space:nowrap}
   .pb-track{flex:1;min-width:110px;height:8px;background:#EEF1F5;border-radius:5px;overflow:hidden}
   .pb-fill{height:100%;width:0;background:var(--blue);border-radius:5px;transition:width .3s}
@@ -1166,9 +1707,15 @@ const KIGALI = @json(config('kigali'));
   .tally.yes b{color:var(--green)} .tally.no b{color:var(--red)} .tally.na b{color:var(--muted)}
   .score{font-size:16px;font-weight:800;color:var(--blue);font-variant-numeric:tabular-nums}
 
-  /* ---- Checklist ---- */
-  .chk-section{background:#fff;border:1px solid var(--line);border-radius:10px;
-               margin-bottom:16px;box-shadow:var(--sh);overflow:hidden;padding:0 0 6px}
+  /* ---- Checklist ----
+
+     The sections are bands inside the checklist step, not cards of their
+     own. They were cards - white, bordered, shadowed, rounded - which
+     was right while they sat loose on the page, and wrong the moment the
+     step box was closed around them: a card inside a card, with two
+     borders and two shadows between every section and the next. */
+  .chk-section{background:#fff;margin:0;border-top:1px solid var(--line)}
+  .chk-section:first-of-type{border-top:none}
   .sec-head{display:flex;justify-content:space-between;align-items:center;gap:12px;
     background:#EDF2FC;color:var(--blue);padding:12px 20px;font-size:13.5px;font-weight:700;
     border-bottom:1px solid #DCE5F7}
@@ -1179,22 +1726,40 @@ const KIGALI = @json(config('kigali'));
             border-top:1px solid #F1F3F6;align-items:start}
   .chk-item:first-of-type{border-top:none}
   .chk-item.carried{background:#FEFBF2}
-  .ci-label{font-size:13.5px;line-height:1.5}
-  .wt{display:inline-block;margin-left:8px;font-size:10px;font-weight:800;color:var(--blue);
+  .ci-label{font-size:14px;line-height:1.55;color:var(--ink)}
+  .wt{display:inline-block;margin-left:8px;font-size:11px;font-weight:800;color:var(--blue);
       background:#EDF2FC;padding:1px 7px;border-radius:10px;vertical-align:1px}
-  .carried-tag{display:inline-block;margin-left:7px;font-size:9.5px;font-weight:800;
-    letter-spacing:.05em;text-transform:uppercase;color:#8A6D00;background:#FFF4D6;
+  .carried-tag{display:inline-block;margin-left:7px;font-size:11px;font-weight:800;
+    letter-spacing:.05em;text-transform:uppercase;color:#6B5600;background:#FFF4D6;
     padding:2px 7px;border-radius:10px;vertical-align:1px}
-  .ci-status{display:flex;gap:5px}
+  .ci-status{display:flex;gap:6px;flex-shrink:0}
   .ci-comment{grid-column:1/-1}
-  .sbtn{border:1px solid #D3D8E0;background:#fff;color:var(--muted);font-size:11px;font-weight:700;
-        padding:7px 14px;border-radius:6px;cursor:pointer;min-width:48px;text-align:center;
-        transition:all .12s;user-select:none}
+  .sbtn{border:1px solid #C9D0D9;background:#fff;color:var(--muted);
+        font-family:var(--f-head);font-size:12px;font-weight:700;
+        padding:8px 15px;border-radius:6px;cursor:pointer;min-width:52px;text-align:center;
+        transition:background .12s,border-color .12s,color .12s;user-select:none;
+        position:relative}
   .sbtn input{position:absolute;opacity:0;width:0;height:0}
-  .sbtn:hover{background:#F6F8FB}
+  .sbtn:hover{background:#F6F8FB;border-color:#B9C1CD}
+  /* Keyboard users get the same ring every other control on the form
+     has. The radio inside is visually hidden, so the focus had nowhere
+     to show and tabbing through a hundred questions was invisible. */
+  .sbtn:focus-within{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(15,92,140,.14)}
   .sbtn.s-yes.on{background:#E4F5EA;border-color:var(--green);color:#00612B}
   .sbtn.s-no.on {background:#FDE8E6;border-color:var(--red);color:var(--red)}
   .sbtn.s-na.on {background:#F1F3F6;border-color:#9AA1AC;color:#4A5361}
+  /* The chosen one is the one that reads as pressed. Three buttons of
+     near-equal weight left the eye to find the tinted one; the unchosen
+     two now step back once an answer is given. */
+  .chk-item.is-answered .sbtn:not(.on){opacity:.5}
+  .chk-item.is-answered .sbtn:not(.on):hover{opacity:1}
+
+  /* And the row says so too, so a section can be scanned down its edge
+     rather than read button by button. */
+  .chk-item.is-answered{background:#FCFDFE}
+  .chk-item.ans-yes{box-shadow:inset 3px 0 0 var(--green)}
+  .chk-item.ans-no {box-shadow:inset 3px 0 0 var(--red)}
+  .chk-item.ans-na {box-shadow:inset 3px 0 0 #9AA1AC}
 
   /* ---- Photos ---- */
   .photo-drop{border:2px dashed #D3D8E0;border-radius:10px;padding:22px;text-align:center;background:#FAFBFC}
@@ -1207,14 +1772,14 @@ const KIGALI = @json(config('kigali'));
   .ph-del{display:block;padding:6px;font-size:11px;color:var(--red);cursor:pointer;text-align:center}
   /* The caption the report prints under the photograph. */
   .ph-cap{display:block;width:100%;box-sizing:border-box;border:none;
-          border-top:1px solid var(--line);padding:6px;font-size:10.5px;
+          border-top:1px solid var(--line);padding:6px;font-size:11.5px;
           font-family:inherit;color:var(--ink);text-align:center;background:#fff}
   .ph-cap:focus{outline:none;background:#F7F9FC}
-  .ph-name{padding:6px;font-size:10.5px;color:var(--muted);text-align:center;
+  .ph-name{padding:6px;font-size:11.5px;color:var(--muted);text-align:center;
            white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-           
-    
-    .prohibited{display:inline-block;margin-left:8px;font-size:9.5px;font-weight:800;
+
+
+    .prohibited{display:inline-block;margin-left:8px;font-size:11px;font-weight:800;
     letter-spacing:.05em;text-transform:uppercase;color:#B71C1C;background:#FDECEA;
     padding:2px 7px;vertical-align:1px}
 
@@ -1250,13 +1815,21 @@ const KIGALI = @json(config('kigali'));
   .item-flag{display:block;margin-top:6px;font-size:11.5px;font-weight:600;color:var(--red)}
   .sec-head.has-gap{background:#FDECEA;color:var(--red);border-bottom-color:#F6C9C4}
   .sec-head.has-gap .sec-no{background:var(--red)}
-  
+
 
   /* New GPS styles */
-  .gps-block{margin-bottom:18px}
+  /* Spaced above, not below: it follows the district/sector/cell grid and
+     the next thing under it is a sub-head, which brings its own gap. The
+     bottom margin left a dead band before that rule. */
+  .gps-block{margin-top:15px;background:#FAFBFC;border:1px solid var(--line);
+             border-radius:9px;padding:13px 15px}
+  .gps-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px;
+            font-size:11.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;
+            color:var(--muted)}
   .gps-row{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
   .gps-field{flex:1;min-width:130px}
-  .gps-field span{display:block;font-family:var(--f-head);font-size:9.5px;font-weight:600;
+  .gps-field input{font-variant-numeric:tabular-nums;letter-spacing:.02em}
+  .gps-field span{display:block;font-family:var(--f-head);font-size:11px;font-weight:600;
                   letter-spacing:.8px;text-transform:uppercase;color:var(--tertiary);margin-bottom:5px}
   .gps-note{font-size:12px;color:var(--body-text);margin-top:7px}
   .gps-note.bad{color:var(--danger)}

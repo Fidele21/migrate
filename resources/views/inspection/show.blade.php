@@ -64,7 +64,7 @@
       Visit {{ $inspection->visit_number }} of {{ count($history) }}
       @if($inspection->isFollowUp()) &middot; Follow-up @endif
     </div>
-    <h2>{{ $entity->name }}</h2>
+    <h2>{{ $entity->fullName() }}</h2>
     <p>
       {{ $inspection->inspection_date->format('j F Y') }} &middot;
       {{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(' · ') }}
@@ -528,6 +528,13 @@
             {{ $entity->upi ?: '—' }}
           @endforelse
         </td></tr>
+        {{-- Which building on the parcel this inspection concerns. A UPI
+             identifies a parcel, not a building, and one parcel may carry
+             several in separate occupancy - each inspected on its own. --}}
+        @if($entity->unit_label)
+          <tr><td class="k">Building or unit</td>
+              <td><strong>{{ $entity->unit_label }}</strong></td></tr>
+        @endif
         <tr><td class="k">Owner</td><td>{{ $entity->owner ?: '—' }}</td></tr>
         @if($ww?->tin_number)
           <tr><td class="k">TIN</td><td>{{ $ww->tin_number }}</td></tr>
@@ -956,11 +963,11 @@
 
 @push('styles')
 <style>
-  /* Names carried over from the earlier stylesheet */
-  :root{
-    --green:var(--success); --red:var(--danger); --gold:var(--warning);
-    --blue:var(--primary);  --muted:var(--tertiary); --line:var(--border);
-  }
+  /* The short names are defined in the layout now, for every screen at
+     once. This bridge used to set them here - and set them to the brand
+     tints, which cannot carry text: white on --primary is 2.70:1 and
+     --danger on white is 3.82:1, both under the 4.5:1 floor. Removing it
+     lets the layout's deepened values through. */
 
   .soft{color:var(--tertiary);font-size:11.5px}
   td.k{color:var(--tertiary);width:34%;font-size:12.5px}

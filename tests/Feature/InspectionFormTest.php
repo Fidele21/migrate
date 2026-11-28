@@ -361,6 +361,12 @@ class InspectionFormTest extends TestCase
             'sector'          => 'Remera',
             'cell'            => 'Rukiri I',
             'upis'            => ['1/02/13/02/762'],
+            /* Where the premises stands. Required to complete an
+               inspection: on a parcel carrying several buildings it
+               is the one fact that says which building was seen. A
+               draft still saves without it. */
+            'latitude'        => '-1.9441',
+            'longitude'       => '30.0619',
             'team'            => [['user_id' => $officer->id]],
         ]);
 
@@ -392,6 +398,12 @@ class InspectionFormTest extends TestCase
             'sector'          => 'Remera',
             'cell'            => 'Rukiri I',
             'upis'            => ['1/02/13/02/762'],
+            /* Where the premises stands. Required to complete an
+               inspection: on a parcel carrying several buildings it
+               is the one fact that says which building was seen. A
+               draft still saves without it. */
+            'latitude'        => '-1.9441',
+            'longitude'       => '30.0619',
             'team'            => [['user_id' => $officer->id]],
         ])->assertSessionHasErrors('email');
     }
@@ -415,6 +427,12 @@ class InspectionFormTest extends TestCase
             'sector'             => 'Remera',
             'cell'               => 'Rukiri I',
             'upis'               => ['1/02/13/02/762'],
+            /* Where the premises stands. Required to complete an
+               inspection: on a parcel carrying several buildings it
+               is the one fact that says which building was seen. A
+               draft still saves without it. */
+            'latitude'        => '-1.9441',
+            'longitude'       => '30.0619',
             'team'               => [['user_id' => $officer->id]],
             'stage'              => $stage,
             'application_number' => 'APP/2026/0114',
@@ -514,6 +532,12 @@ class InspectionFormTest extends TestCase
                 'sector'           => 'Remera',
                 'cell'             => 'Rukiri I',
                 'upis'             => ['1/02/13/02/762'],
+                /* Where the premises stands. Required to complete an
+                   inspection: on a parcel carrying several buildings it
+                   is the one fact that says which building was seen. A
+                   draft still saves without it. */
+                'latitude'        => '-1.9441',
+                'longitude'       => '30.0619',
                 'team'             => [['user_id' => $officer->id]],
                 'building_status'  => 'Substructure',
                 /* permit_issued_on and permit_expiry deliberately absent */
@@ -698,11 +722,21 @@ class InspectionFormTest extends TestCase
             'sector'           => 'Remera',
             'cell'             => 'Rukiri I',
             'upis'             => ['1/02/13/02/762'],
+            /* Where the premises stands. Required to complete an
+               inspection: on a parcel carrying several buildings it
+               is the one fact that says which building was seen. A
+               draft still saves without it. */
+            'latitude'        => '-1.9441',
+            'longitude'       => '30.0619',
             'team'             => [['user_id' => $officer->id]],
             'stage'            => 'substructure',
             'building_status'  => 'Substructure',
             'decision'         => [\App\Models\Inspection::DECISION_COMPLIANT],
             'answers'          => $this->everyItemAnswered($template->id),
+
+            /* Required to complete every inspection but a hygiene one.
+               See App\Support\BuildingCategory. */
+            'building_category' => 'Category 3',
         ];
 
         $this->actingAs($officer)
@@ -727,6 +761,10 @@ class InspectionFormTest extends TestCase
             'decision'        => [\App\Models\Inspection::DECISION_INCOMPLIANT],
             'recommendations' => 'Submit the structural drawings stamped by the engineer.',
             'answers'         => $this->everyItemAnswered($template->id),
+
+            /* Required to complete every inspection but a hygiene one.
+               See App\Support\BuildingCategory. */
+            'building_category' => 'Category 3',
         ]);
     }
 
@@ -756,5 +794,86 @@ class InspectionFormTest extends TestCase
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseHas('inspections', ['type_code' => 'desk_review']);
+    }
+
+    /* ==============================================================
+       How the premises section is arranged
+       ============================================================== */
+
+    /**
+     * The parcel is asked for first, because entering it fills in the
+     * rest.
+     *
+     * Entering a UPI fetches the premises name, the owner, the
+     * telephone, the email, the use, the zoning and the location from
+     * whatever is already recorded on that parcel. Asking for the
+     * premises name first - as this form did - had the officer type what
+     * the parcel was about to tell them, and gave them no chance to see
+     * that the building was already on the register.
+     */
+    public function test_the_parcel_is_asked_for_before_the_premises_particulars(): void
+    {
+        $this->checklist('building', null);
+
+        $body = $this->actingAs($this->officer())
+            ->get(route('inspection.create', 'building'))
+            ->assertOk()->getContent();
+
+        $positions = [
+            'parcel'   => strpos($body, 'name="upis[]"'),
+            'panel'    => strpos($body, 'id="parcel-panel"'),
+            'name'     => strpos($body, 'id="name"'),
+            'owner'    => strpos($body, 'id="owner"'),
+            'district' => strpos($body, 'id="district"'),
+            'date'     => strpos($body, 'id="inspection_date"'),
+        ];
+
+        foreach ($positions as $what => $at) {
+            $this->assertNotFalse($at, $what . ' is missing from the form');
+        }
+
+        $this->assertLessThan($positions['panel'], $positions['parcel'],
+            'The parcel is typed before what stands on it can be offered.');
+
+        $this->assertLessThan($positions['name'], $positions['panel'],
+            'What stands on the parcel is offered before the name is typed.');
+
+        $this->assertLessThan($positions['owner'], $positions['name']);
+        $this->assertLessThan($positions['district'], $positions['owner']);
+
+        /* The date of inspection and the building category are the two
+           things the parcel cannot tell us, so they come last. */
+        $this->assertLessThan($positions['date'], $positions['district']);
+    }
+
+    /**
+     * The sections count 1 to 5 down the page.
+     *
+     * Findings was numbered 5 and the team 4 while the team sits below
+     * findings, so the form counted 1, 2, 3, 5, 4 as it was read.
+     */
+    public function test_the_sections_are_numbered_in_the_order_they_are_read(): void
+    {
+        $this->checklist('building', null);
+
+        $body = $this->actingAs($this->officer())
+            ->get(route('inspection.create', 'building'))
+            ->assertOk()->getContent();
+
+        preg_match_all('/class="step-no">(\d)</', $body, $matches);
+
+        $this->assertSame(['1', '2', '3', '4', '5'], $matches[1]);
+    }
+
+    /** One section, one "Location". It carried the word twice. */
+    public function test_the_premises_section_names_location_once(): void
+    {
+        $this->checklist('building', null);
+
+        $body = $this->actingAs($this->officer())
+            ->get(route('inspection.create', 'building'))
+            ->assertOk()->getContent();
+
+        $this->assertSame(1, preg_match_all('/>\s*Location\s*</', $body));
     }
 }

@@ -179,7 +179,13 @@ class LetterTemplateController extends Controller
             'subject'    => $letter->subject ?: data_get($cfg, "types.{$letter->letter_type}.subject", ''),
 
             'insp_date'  => $inspection?->inspection_date?->format('d/m/Y') ?: '../.../202.',
-            'premises'   => $entity?->name ?: '—',
+            /* Named with its unit where one is recorded. A UPI
+               identifies a parcel, not a building, and one parcel may
+               carry several buildings in separate occupancy - each
+               served its own notice. Two notices citing the same parcel
+               and the same name could not be told apart by the owner
+               who received one, nor in the file afterwards. */
+            'premises'   => $entity?->fullName() ?: '—',
             'sector'     => $entity?->sector ?: '……...',
             'upi'        => $entity?->upi ?: '—',
             'district'   => $entity?->district ?: '……...',

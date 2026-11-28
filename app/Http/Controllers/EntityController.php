@@ -41,6 +41,13 @@ class EntityController extends Controller
             'inspections' => $inspections,
             'latest'      => $latest,
 
+            /* The other buildings standing on the same parcel. A UPI
+               identifies a parcel, not a building, and one parcel often
+               carries several in separate occupancy - each inspected on
+               its own and served its own letter. A reader of this record
+               could not tell that the parcel held anything else. */
+            'neighbours'  => $entity->neighboursOnParcel(),
+
             /* Grouped by section, as the checklist is read. */
             /* Grouped by section, the shape the view reads: a number, a
                title, and the items beneath. LegacyStats assembled this in

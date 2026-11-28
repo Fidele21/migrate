@@ -10,8 +10,11 @@
 <div class="page-head">
   <div>
     <div class="crumb">{{ $entity->type_name }} &middot; {{ $entity->district }}</div>
-    <h2>{{ $entity->name }}</h2>
+    <h2>{{ $entity->fullName() }}</h2>
     <p>{{ $entity->owner ? 'Owner: ' . $entity->owner : 'Owner not recorded' }}
+       {{-- Said here for context and linked once, in the premises record
+            below. The same parcel linked twice on one page is the same
+            link twice. --}}
        @if($entity->upi) &middot; UPI {{ $entity->upi }} @endif</p>
   </div>
   <div class="head-actions">
@@ -30,13 +33,53 @@
   <div class="stat y"><b>{{ $latest?->no_count ?? 0 }}</b><span>Non-compliant items</span></div>
 </div>
 
+{{-- Other buildings standing on the same parcel.
+
+     A UPI identifies a parcel of land, not a building, and one parcel
+     often carries several buildings in separate occupancy - each
+     inspected on its own and served its own letter. Said here so a
+     reader of this record knows the parcel holds more than what is on
+     this page, and so an officer can reach the neighbour directly. --}}
+@if($neighbours->isNotEmpty())
+  <div class="parcel-note">
+    <b>This parcel carries {{ $neighbours->count() }}
+       other {{ Str::plural('building', $neighbours->count()) }}</b>
+    <span class="desc">Each is inspected on its own and served its own correspondence.</span>
+    <ul>
+      @foreach($neighbours as $other)
+        <li>
+          <a href="{{ route('entity.show', $other) }}">{{ $other->fullName() }}</a>
+          @if($other->owner)<span class="muted-inline">&middot; {{ $other->owner }}</span>@endif
+          @if($other->use_type)<span class="muted-inline">&middot; {{ $other->use_type }}</span>@endif
+        </li>
+      @endforeach
+    </ul>
+    @if($entity->upi)
+      <a href="{{ route('parcel.show', $entity->upi) }}" class="btn btn-ghost btn-sm">
+        View the whole parcel
+      </a>
+    @endif
+  </div>
+@endif
+
 <div class="grid2">
   <section>
     <h3>Premises record</h3>
     <div class="desc">As captured during inspection</div>
     <table>
       <tbody>
-        <tr><td style="color:var(--muted);width:38%">UPI</td><td><strong>{{ $entity->upi ?: '—' }}</strong></td></tr>
+        <tr><td style="color:var(--muted);width:38%">UPI</td>
+            <td><strong>
+              @if($entity->upi)
+                <a href="{{ route('parcel.show', $entity->upi) }}">{{ $entity->upi }}</a>
+              @else — @endif
+            </strong></td></tr>
+        {{-- A UPI is a parcel, not a building. Where the parcel carries
+             more than one building, this is which of them this record is. --}}
+        @if($entity->unit_label)
+          <tr><td style="color:var(--muted)">Building or unit</td>
+              <td><strong>{{ $entity->unit_label }}</strong></td></tr>
+        @endif
         <tr><td style="color:var(--muted)">Zoning</td><td>{{ $entity->zoning ?: '—' }}</td></tr>
         <tr><td style="color:var(--muted)">Use</td><td>{{ $entity->use_type ?: '—' }}</td></tr>
         <tr><td style="color:var(--muted)">Owner</td><td>{{ $entity->owner ?: '—' }}</td></tr>
@@ -125,5 +168,14 @@
     border-radius:5px;background:rgba(255,255,255,.2);font-size:11px;margin-right:7px}
   table.chk td{font-size:13px;padding:8px 10px}
   table.chk tr:last-child td{border-bottom:none}
+
+  /* ---- Other buildings on the same parcel ---- */
+  .parcel-note{border:1px solid #D9C98A;background:#FFFBEF;border-radius:9px;
+    padding:13px 16px;margin-bottom:16px}
+  .parcel-note b{font-size:13.5px;color:#6B5600;display:block}
+  .parcel-note .desc{font-size:12px;color:var(--muted);margin-bottom:7px}
+  .parcel-note ul{margin:0 0 9px;padding-left:18px}
+  .parcel-note li{font-size:13px;margin-bottom:3px}
+  .parcel-note .muted-inline{color:var(--muted);font-size:12px}
 </style>
 @endpush

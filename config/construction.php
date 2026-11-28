@@ -69,6 +69,42 @@ return [
     'category_asked_by' => ['construction', 'desk_review'],
 
     /*
+     * Which inspection types do not have to state the building category.
+     *
+     * Every type asks for it - a category set on the visit is what
+     * prices a fault, and a type whose checklist never asked left the
+     * officer no way to give it at all. It is required everywhere
+     * except here, because a hygiene chapter judges how a premises is
+     * kept rather than what was built: the kinds of premises a chapter
+     * covers are chosen on the form already, and the category of the
+     * building they occupy is not a hygiene question.
+     *
+     * Listed by code rather than inferred from the group, so the rule
+     * is changed here in one line and nowhere else. Read through
+     * App\Support\BuildingCategory, which is the one place that decides
+     * whether a given inspection owes a category.
+     */
+    'category_not_required_by' => [
+        /* The six chapters of the hygiene instructions. */
+        'hyg_waste',
+        'hyg_public_places',
+        'hyg_food_plant',
+        'hyg_industrial',
+        'hyg_buildings',
+        'hyg_protected_areas',
+
+        /* The rest of the chapter grouped under Hygiene Inspection.
+           None of them judges a building: a wetland, a dumping site
+           and a quarry have no category in the schedule's sense. */
+        'waste_water',
+        'solid_waste',
+        'public_spaces',
+        'wetland',
+        'quarries_mining',
+        'illegal_dumping',
+    ],
+
+    /*
      * The kinds of application a desk review examines.
      *
      * Each has its own published checklist, keyed by this code in the

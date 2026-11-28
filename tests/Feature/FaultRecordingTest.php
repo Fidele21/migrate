@@ -325,11 +325,14 @@ class FaultRecordingTest extends TestCase
 
         $this->checklist('building');
 
+        /* array_merge, not +: the union operator keeps the left operand's
+           value, so the category the payload already carries would stand
+           and this would be priced against the wrong sanction. */
         $this->actingAs($officer)
-            ->post(route('inspection.store', 'building'), $this->payload($officer) + [
+            ->post(route('inspection.store', 'building'), array_merge($this->payload($officer), [
                 'building_category' => $sanction->scope,
                 'faults'            => [$fault->id => ['selected' => '1']],
-            ])
+            ]))
             ->assertSessionHasNoErrors();
 
         $recorded = Inspection::where('type_code', 'building')->firstOrFail()->faults->first();
@@ -501,22 +504,38 @@ class FaultRecordingTest extends TestCase
         $this->assertSame(1, preg_match_all('/id="building_category"/', $body));
     }
 
-    public function test_the_panel_asks_for_the_category_only_where_the_form_does_not(): void
+    /**
+     * The form asks for the category, and the panel never does.
+     *
+     * The panel used to ask on behalf of types whose own section did
+     * not - but only where a fault schedule had been seeded, so every
+     * type without one offered no way to give the category at all. The
+     * form asks every type now, either in the type's own fields section
+     * or in the shared one, so the panel asks for nothing. A second
+     * select carrying this id would be read by the panel's script
+     * instead of the real one.
+     */
+    public function test_the_panel_never_asks_for_the_category_now_the_form_always_does(): void
     {
         /* The element, not the word: the class name is in the stylesheet
            the panel pushes, which every page carrying the panel has. */
         $element = '/<div class="fx-category"/';
 
-        /* Construction asks in its own section, so the panel must not. */
-        $this->assertSame(0, preg_match_all(
-            $element, $this->open('construction')->assertOk()->getContent()
-        ));
+        foreach (['construction', 'petrol'] as $code) {
+            $body = $this->open($code)->assertOk()->getContent();
 
-        /* A petrol station has no section that asks, so the panel does. */
-        $this->assertSame(1, preg_match_all(
-            $element, $this->open('petrol')->assertOk()->getContent()
-        ));
+            $this->assertSame(0, preg_match_all($element, $body),
+                $code . ': the panel must not ask for the category.');
+
+            $this->assertSame(1, preg_match_all('/id="building_category"/', $body),
+                $code . ': the form asks for it exactly once.');
+        }
     }
+
+    /* A hygiene chapter is not held to a category, and is still offered
+       one. Covered in BuildingCategoryRequiredTest, which seeds a
+       chapter's kind-keyed checklist - checklistsFor() here publishes
+       against a null stage, which a chapter with kinds has none of. */
 
     /* ==============================================================
        A desk review records no fault
@@ -611,7 +630,20 @@ class FaultRecordingTest extends TestCase
             'sector'          => 'Remera',
             'cell'            => 'Rukiri I',
             'upis'            => ['1/02/13/02/762'],
+            /* Where the premises stands. Required to complete an
+               inspection: on a parcel carrying several buildings it
+               is the one fact that says which building was seen. A
+               draft still saves without it. */
+            'latitude'        => '-1.9441',
+            'longitude'       => '30.0619',
             'team'            => [['user_id' => $officer->id]],
+
+            /* Required to complete every inspection but a hygiene one,
+               and a petrol station is not one. Thirty-nine of the
+               fifty-two sanctions are priced by category, so an
+               inspection completed without it can carry a fault with no
+               amount on it. See App\Support\BuildingCategory. */
+            'building_category' => 'Category 3',
         ];
     }
 

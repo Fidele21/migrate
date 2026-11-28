@@ -38,11 +38,16 @@
 
   $category = old('building_category', $inspection->building_category ?? '');
 
-  /* Thirty-nine of the fifty-two sanctions are set by building category.
-     Where the form does not ask for it, this panel does: a fault recorded
-     without it carries no amount, and nothing would say why. */
-  $asksCategory = ! in_array($type['code'] ?? null,
-                             config('construction.category_asked_by', []), true);
+  /* Thirty-nine of the fifty-two sanctions are set by building category,
+     and the form now asks every type for it - either in the type's own
+     fields partial or in the shared one. So this panel asks for nothing:
+     it did so only where a fault schedule had been seeded, which is why
+     most types had no field at all, and a second select with this id
+     would be read instead of the real one by the script below.
+
+     Kept as a name rather than deleted outright because the markup it
+     guards explains where the category now comes from. */
+  $asksCategory = false;
 @endphp
 
 <section class="fx-block">

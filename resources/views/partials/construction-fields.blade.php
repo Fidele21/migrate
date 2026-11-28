@@ -40,17 +40,22 @@
       <div class="cx-note" id="permit-note"></div>
     </div>
 
+    {{-- Required to complete, as it is on every type but a hygiene one:
+         thirty-nine of the fifty-two sanctions are priced by category, so
+         a completed inspection without it can carry a fault with no
+         amount. A draft still saves without it. The rule lives in
+         App\Support\BuildingCategory, read here and by the validation
+         alike so the star and the refusal always agree. --}}
     <div class="cx-field">
-      <label for="building_category">Building category</label>
+      <label for="building_category">
+        Building category
+        @if(\App\Support\BuildingCategory::requiredFor($type['code'] ?? null))
+          <span class="req">*</span>
+        @endif
+      </label>
       <select name="building_category" id="building_category">
-        <option value="">Not established</option>
-        @foreach(config('construction.categories', [
-            'Category 1',
-            'Category 2',
-            'Category 3',
-            'Category 4',
-            'Category 5',
-        ]) as $c)
+        <option value="">Select a category</option>
+        @foreach(\App\Support\BuildingCategory::all() as $c)
           <option value="{{ $c }}" @selected(old('building_category', $inspection->building_category ?? '') === $c)>{{ $c }}</option>
         @endforeach
       </select>

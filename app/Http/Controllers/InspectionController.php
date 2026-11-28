@@ -13,6 +13,7 @@ use App\Models\InspectionPhoto;
 use App\Services\AssignedActivities;
 use App\Services\PhotoStore;
 use App\Services\ProposedFine;
+use App\Support\BuildingCategory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -366,6 +367,13 @@ class InspectionController extends Controller
             $upis = $this->cleanUpis($request->input('upis', []));
 
             $entity = Entity::findOrCreateFrom([
+                /* Which building on the parcel, and whether the officer
+                   named one already recorded there. Without these a
+                   second building on a known parcel was taken for the
+                   first and overwrote it. */
+                'entity_id'  => $data['entity_id']  ?? null,
+                'unit_label' => $data['unit_label'] ?? null,
+
                 'type_code' => $code,
                 'name'      => $data['name'],
                 'upi'       => $upis->first(),
@@ -573,6 +581,21 @@ class InspectionController extends Controller
 
             $entity->fill([
                 'name'      => $data['name'],
+
+                /* Named here as well as at creation, so an edit can
+                   correct or add the unit label without the record
+                   losing it. An edit only ever touches the building this
+                   inspection already belongs to - it never re-matches,
+                   so it cannot stray onto a neighbour on the parcel.
+
+                   A blank field keeps whatever is recorded rather than
+                   erasing it: the label is how two buildings on one
+                   parcel are told apart, and losing it would put them
+                   back to being one record. */
+                'unit_label' => trim((string) ($data['unit_label'] ?? '')) !== ''
+                    ? $data['unit_label']
+                    : $entity->unit_label,
+
                 'upi'       => $upis->first(),
                 'owner'     => $data['owner'],
                 'telephone' => $data['telephone'],
@@ -918,6 +941,22 @@ class InspectionController extends Controller
     {
         return $request->validate([
             'name'            => ['required', 'string', 'max:200'],
+
+            /* Which building on the parcel this is. A UPI identifies a
+               parcel, and one parcel may carry several buildings in
+               separate occupancy - so where it does, this is what tells
+               them apart: a house number, a block, a floor, a shop
+               number, whatever the inspector uses on the ground.
+               Optional, because most parcels carry one building and
+               asking for a label there would be noise. */
+            'unit_label'      => ['nullable', 'string', 'max:120'],
+
+            /* Set when the officer picked a building already recorded on
+               this parcel, rather than describing a new one. Honoured
+               over any matching: it is the one case where which building
+               is meant is not a guess. */
+            'entity_id'       => ['nullable', 'integer', 'exists:entities,id'],
+
             'inspection_date' => ['required', 'date', 'before_or_equal:today'],
             /* Construction has two stages, desk review seven kinds, and
                a hygiene chapter one per kind of premises it covers. They
@@ -946,8 +985,22 @@ class InspectionController extends Controller
             'sector'          => ['required', 'string', 'max:60'],
             'cell'            => ['required', 'string', 'max:60'],
 
-            'latitude'  => ['nullable', 'numeric', 'between:-2.6,-1.4'],
-            'longitude' => ['nullable', 'numeric', 'between:29.4,30.7'],
+            /* Where the premises actually stands, and required to
+               complete.
+
+               A parcel number locates a plot on paper; the coordinates
+               locate the building an officer stood in front of, which is
+               the only record of that once the visit is over. Several
+               buildings on one parcel share a UPI and do not share a
+               position, so on a shared parcel this is the one fact that
+               says which building was seen.
+
+               Required to complete rather than to save: a device that
+               cannot get a fix indoors must not cost the officer the
+               draft they have been filling in. The bounds are Kigali's,
+               so a mistyped figure is refused rather than recorded. */
+            'latitude'  => ['required_if:action,complete', 'nullable', 'numeric', 'between:-2.6,-1.4'],
+            'longitude' => ['required_if:action,complete', 'nullable', 'numeric', 'between:29.4,30.7'],
 
             'upis'            => ['required', 'array', 'min:1', 'max:6'],
             'upis.*'          => ['nullable', 'regex:/^[1-5]\/\d{2}\/\d{2}\/\d{2}\/\d+(-\d+)?$/'],
@@ -994,7 +1047,17 @@ class InspectionController extends Controller
             'building_status'   => ['nullable', 'string', 'max:80'],
             'dwelling_unit'     => ['nullable', 'string', 'max:80'],
             'has_physical_plan' => ['nullable', 'boolean'],
-            'building_category' => ['nullable', 'string', 'max:80'],
+            /* Required to complete every inspection but a hygiene one,
+               which judges how a premises is kept rather than what was
+               built. Thirty-nine of the fifty-two sanctions in the
+               fault schedule are priced by category, so an inspection
+               completed without it can carry a fault with no amount on
+               it. A draft still saves without it: an officer part way
+               through the form has not established it yet.
+               App\Support\BuildingCategory holds the rule, and the form
+               reads the same one to decide whether to star the field. */
+            'building_category' => BuildingCategory::rule($code),
+
                         'faults'                => ['nullable', 'array'],
             'faults.*.selected'     => ['nullable', 'in:1'],
             'faults.*.scope'        => ['nullable', 'string', 'max:80'],
@@ -1078,6 +1141,22 @@ class InspectionController extends Controller
                 : 'Record what the team decided before completing the '
                 . 'inspection. It settles whether a letter is owed: Compliant closes the '
                 . 'matter, anything else is answered by a letter that travels with the report.',
+
+            /* Named plainly, because "The latitude field is required when
+               action is complete" tells an officer nothing about the
+               Capture button they were meant to press. */
+            'latitude.required_if'  => 'Record where the premises stands before completing the '
+                . 'inspection: press Capture under Location, or type the coordinates. Several '
+                . 'buildings can share one parcel number, so this is what says which building '
+                . 'was seen.',
+            'longitude.required_if' => 'Record where the premises stands before completing the '
+                . 'inspection: press Capture under Location, or type the coordinates.',
+            'latitude.between'      => 'That latitude is outside Kigali. Check the figure, or press Capture.',
+            'longitude.between'     => 'That longitude is outside Kigali. Check the figure, or press Capture.',
+
+            'building_category.required_if' => 'Choose the building category before completing the '
+                . 'inspection. Most sanctions in the fault schedule are priced by it, so a fault '
+                . 'recorded without it carries no amount.',
         ]);
     }
 

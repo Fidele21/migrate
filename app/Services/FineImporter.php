@@ -382,7 +382,14 @@ class FineImporter
             'type_code' => 'BUILDING',
             /* The sheet names the owner but never the premises, and a name
                is required. The owner's name is the honest stand-in: it is
-               what the paper file was filed under. */
+               what the paper file was filed under.
+
+               Said so as well, because a stand-in cannot be matched
+               against the real premises names in the register: the
+               parcel has to decide, and where a parcel carries several
+               buildings the owner is the only thing that tells them
+               apart. See Entity::matchOnParcelAlone(). */
+            'name_is_placeholder' => true,
             'name'      => $fallbackName === 'owner' && $data['owner'] !== ''
                                 ? $data['owner']
                                 : ('Premises at ' . ($data['upi'] ?: 'unknown parcel')),
