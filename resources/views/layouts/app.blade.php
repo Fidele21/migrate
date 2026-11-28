@@ -43,6 +43,38 @@
     --border:#E0E0E0;
     --disabled:#9E9E9E;
 
+    /* ----------------------------------------------------------
+       The short names the inspection screens are written against.
+
+       The inspection form, the inspection record and the inspector's
+       dashboard were all styled against --blue, --gold, --red, --green,
+       --muted, --line and --sh. Nothing defined them. On the inspection
+       form that was fifty-six declarations referring to a palette that
+       did not exist, and an undefined custom property is not ignored -
+       it is invalid at computed-value time, so the declaration becomes
+       "unset": inherited for colour, initial for background. So
+
+           .step-bar{background:var(--blue);color:#fff}
+
+       painted no background and kept the white text, and every section
+       heading on the form was white letters on a white card. Defined
+       here, once, rather than bridged per page.
+
+       The values are the brand's, deepened where the brand tint cannot
+       carry text. White on the brand sky blue #34A8DB is 2.70:1, far
+       under the 4.5:1 WCAG floor; --blue below is the same hue taken
+       dark enough to read, at 7.17:1 under white and 6.39:1 on the pale
+       section band. tests/Browser/contrast.mjs has the numbers and will
+       fail if any of this slips.
+       ---------------------------------------------------------- */
+    --blue:#0F5C8C;          /* white on it 7.17:1, on white 7.17:1 */
+    --gold:#FFEB3B;          /* --blue on it 5.87:1 */
+    --red:#C0362C;           /* on white 5.52:1 */
+    --green:#00843D;         /* on white 4.81:1 */
+    --muted:#7A5C2E;         /* = --tertiary, on white 6.18:1 */
+    --line:#E0E0E0;          /* = --border; a rule, never text */
+    --sh:0 2px 8px rgb(0 0 0 / 6%);
+
     --f-head:'Montserrat',sans-serif;
     --f-body:'Merriweather',serif;
 

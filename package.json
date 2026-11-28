@@ -5,7 +5,9 @@
     "scripts": {
         "build": "vite build",
         "dev": "vite",
-        "smoke": "node tests/Browser/smoke.mjs"
+        "smoke": "node tests/Browser/smoke.mjs",
+        "parcel": "node tests/Browser/parcel-lookup.mjs",
+        "contrast": "node tests/Browser/contrast.mjs"
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.0.0",
