@@ -29,7 +29,9 @@ use Spatie\Permission\PermissionRegistrar;
  *
  * SUPPORTING ROLES (outside the approval chain):
  *   Secretary                  letter reference, printing, stamping, scan
- *                                upload and dispatch to the premises owner
+ *                                upload and dispatch to the premises owner,
+ *                                and correction of a reference or a scan
+ *                                already standing, on a stated reason
  *   Recovery Officer           records settlement of fines, city-wide,
  *                                and alone may confirm an Assistant
  *                                Recovery Officer's entries or correct
@@ -45,6 +47,18 @@ use Spatie\Permission\PermissionRegistrar;
  *                                and can never sign or verify a document
  *   District Administrator     the same account management, over the
  *                                accounts of one district alone
+ *
+ * THE ONE STOP CENTER (grants the permit; reads what the Unit made of it):
+ *   Director General           the portal, in full
+ *   Director of OSC            the portal, in full
+ *   OSC Team Leader            the portal, in full
+ *   OSC Officer                the portal, in full
+ *
+ * Those four deliberately hold identical rights - see $oneStopCenter
+ * below for why, and for where the hierarchy goes when it is wanted.
+ * None of them holds an inspection, document, letter or fine permission:
+ * the Center reads a desk review's outcome through the portal and has no
+ * part in the record behind it.
  *
  * Senior roles retain the operational permissions of the roles below
  * them - a Chief Inspector may still record an inspection - but the
@@ -84,6 +98,20 @@ class RolePermissionSeeder extends Seeder
 
             // ---- Letter handling (Secretary) ----
             'letter.reference', 'letter.print', 'letter.upload_scan', 'letter.dispatch',
+            /* Correcting a registry entry that is already standing - a
+               mistyped reference, or a signed copy that turns out to be
+               the wrong page - after the point at which the ordinary
+               steps have closed. Deliberately separate from the four
+               above: recording a reference for the first time and
+               overwriting one that has already gone out on a letter are
+               not the same act, and should not be the same grant. The
+               Secretary alone holds it: the registry is this office's own
+               record, and letter.reference - which gates the registry
+               desk itself - is held by nobody else, so granting it any
+               wider would be a grant that could not be reached. Every
+               use of it takes a written reason and is kept in
+               letter_amendments. See SecretaryController::amendReference(). */
+            'letter.amend',
 
             // ---- Fines ----
             'fine.suggest', 'fine.confirm', 'fine.payment.update', 'fine.view',
@@ -99,6 +127,22 @@ class RolePermissionSeeder extends Seeder
 
             // ---- Fine appeals ----
             'fine.appeal.record', 'fine.appeal.respond',
+
+            // ---- The One Stop Center portal ----
+            /* Reading the portal: the permit register, desk review
+               status, the parcels carrying something, and one page per
+               UPI. Separate from inspection.view.* on purpose - the
+               Center reads a desk review's outcome, not the inspection
+               record, and granting it the Unit's own view permissions
+               would have opened every other inspection screen with it. */
+            'osc.portal',
+            /* Loading a permit the Center granted into the register. */
+            'osc.permit.load',
+            /* Reporting what the Center did about a desk review that
+               came back incompliant. It writes the Center's own row and
+               never touches the Unit's finding - see
+               App\Models\OscAction. */
+            'osc.action.record',
 
             // ---- Search, export, reference data ----
             'entity.search', 'export.excel', 'export.pdf',
@@ -172,9 +216,40 @@ class RolePermissionSeeder extends Seeder
             'export.excel', 'export.pdf',
         ];
 
+        /* The One Stop Center's four offices, and the one thing to say
+           about them: they hold the same rights.
+
+           That is what the office asked for to start with, and it is
+           stated here rather than arranged by four near-identical lists
+           so that nobody has to compare them to see it. A Director
+           General and an Officer open the same portal, load a permit the
+           same way and report on a refused file the same way. The
+           hierarchy is real and lives in the org chart; when the Center
+           wants it enforced - an Officer loading what a Team Leader then
+           confirms, say - it belongs in this list and in the three
+           osc.* permissions, not in a screen quietly hiding a button
+           from somebody who still holds the right to use it.
+
+           export.excel and export.pdf ride along because every list in
+           the portal is something the Center is asked for in a meeting.
+           Nothing else does: these roles hold no inspection, document,
+           letter or fine permission at all, so the Unit's own screens
+           stay shut to them and the portal is the whole of what they
+           can reach. */
+        $oneStopCenter = [
+            'osc.portal', 'osc.permit.load', 'osc.action.record',
+            'export.excel', 'export.pdf',
+        ];
+
         $roles = [
 
             'Inspector' => $field,
+
+            /* ---- The One Stop Center ---- */
+            'Director General' => $oneStopCenter,
+            'Director of OSC'  => $oneStopCenter,
+            'OSC Team Leader'  => $oneStopCenter,
+            'OSC Officer'      => $oneStopCenter,
 
             'Director of Inspection' => array_merge($district, [
                 'inspection.archive',
@@ -216,6 +291,9 @@ class RolePermissionSeeder extends Seeder
             'Secretary' => [
                 'inspection.view.all', 'entity.search', 'checklist.view',
                 'letter.reference', 'letter.print', 'letter.upload_scan', 'letter.dispatch',
+                /* The registry is this office's own record, so correcting
+                   an entry in it belongs to the office that keeps it. */
+                'letter.amend',
                 'fine.suggest', 'fine.view',
                 /* The Secretary confirms a fine in any district, and by the
                    same permission loads the paper register. Stated here

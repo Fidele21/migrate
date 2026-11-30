@@ -185,7 +185,7 @@
             <tr>
               <td style="color:var(--muted)">{{ $n + 1 }}</td>
               <td style="font-size:12px">{{ $r->upi ?? '—' }}</td>
-              <td style="font-size:12.5px">{{ $r->zoning ?? '—' }}</td>
+              <td style="font-size:12.5px">{{ $r->zoningLabel() }}</td>
               <td>{{ $r->owner ?? '—' }}</td>
               <td>
                 <a href="{{ route('inspection.show', $r->last_inspection ?? '') }}" style="font-weight:700;color:var(--blue);text-decoration:none">{{ $r->name ?? '—' }}</a>

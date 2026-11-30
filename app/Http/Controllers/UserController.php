@@ -67,6 +67,16 @@ class UserController extends Controller
     private const CITY_WIDE = [
         'Senior Inspector', 'Chief Inspector', 'Administrator',
         'Lord Mayor', 'Vice Mayor',
+        /* The One Stop Center is one office for the whole city - it
+           grants permits across all three districts - so its four
+           offices are city-wide and are never pinned to one. Named
+           here rather than left out of both lists: a role in neither
+           would keep whatever district_id the form happened to post,
+           and an OSC account pinned to a district reads as
+           district-bound to everything that asks (see
+           User::isCityWide()) while the portal it opens is city-wide
+           regardless. */
+        'Director General', 'Director of OSC', 'OSC Team Leader', 'OSC Officer',
     ];
 
     /** Roles narrower still - bound to one sector within their district. */

@@ -21,6 +21,7 @@ use App\Http\Controllers\LetterTemplateController;
 use App\Http\Controllers\LetterTemplatesController;
 use App\Http\Controllers\LetterWorkflowController;
 use App\Http\Controllers\MyBoxController;
+use App\Http\Controllers\OscController;
 use App\Http\Controllers\ParcelController;
 use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\ProfileController;
@@ -191,6 +192,41 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     // an inspector who was on the visit.
     Route::delete('/inspections/{inspection}',   [InspectionController::class, 'destroy'])->name('inspection.destroy');
 
+    /* ---- The One Stop Center portal ----
+       The office that grants the permit, reading what the Inspection
+       Unit made of the file afterwards. Its own register of permits
+       given, desk review status, the parcels carrying a fine, a removal
+       or a fault, and one page per UPI that carries all of it.
+
+       Order matters twice over here. 'permits/new' is declared before
+       anything binding {permit}, or the word is read as a permit id; and
+       the parcel page is declared last because its {upi} carries
+       slashes and is let through whole, exactly as /parcel/{upi} is
+       below. See App\Http\Controllers\OscController. */
+    Route::prefix('osc')->group(function () {
+        Route::get('/',                    [OscController::class, 'index'])->name('osc.index');
+        Route::get('/search',              [OscController::class, 'search'])->name('osc.search');
+
+        Route::get('/permits',             [OscController::class, 'permits'])->name('osc.permits');
+        Route::get('/permits/new',         [OscController::class, 'createPermit'])->name('osc.permit.create');
+        Route::post('/permits',            [OscController::class, 'storePermit'])->name('osc.permit.store');
+        /* The loaded copy, served through the application and never off
+           the public disk - a permit names an owner and a plot. */
+        Route::get('/permits/{permit}/file', [OscController::class, 'permitFile'])->name('osc.permit.file');
+
+        Route::get('/reviews',             [OscController::class, 'reviews'])->name('osc.reviews');
+        /* Reporting what this office did about a file the review
+           refused. The review itself is never written to from here. */
+        Route::get('/reviews/{inspection}/report',  [OscController::class, 'reportForm'])->name('osc.report');
+        Route::post('/reviews/{inspection}/report', [OscController::class, 'storeAction'])->name('osc.action.store');
+
+        Route::get('/issues',              [OscController::class, 'issues'])->name('osc.issues');
+
+        Route::get('/parcel/{upi}',        [OscController::class, 'upi'])
+            ->where('upi', '[0-9]/[0-9]{2}/[0-9]{2}/[0-9]{2}/[0-9]+(-[0-9]+)?')
+            ->name('osc.upi');
+    });
+
     /* ---- Parcels ----
        A UPI is a parcel, not a building, and one parcel may carry
        several buildings in separate occupancy. The lookup answers the
@@ -254,13 +290,33 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::delete('/reports/{report}',    [ReportSignatureController::class, 'destroy'])->name('report.destroy');
     Route::get('/inspections/{inspection}/report/edit', [ReportDocumentController::class, 'open'])->name('report.edit');
 
-    /* ---- Registry ---- */
-    Route::get('/registry',                     [SecretaryController::class, 'desk'])->name('secretary.desk');
-    Route::get('/registry/entities',            [SecretaryController::class, 'entities'])->name('secretary.entities');
+    /* ---- Registry ----
+       'registry/entities' and 'registry/amendments/...' before anything
+       binding {letter}, or the words are read as letter ids. */
+    Route::get('/registry',          [SecretaryController::class, 'desk'])->name('secretary.desk');
+    Route::get('/registry/entities', [SecretaryController::class, 'entities'])->name('secretary.entities');
+
+    /* A signed copy that has since been replaced - the document that was
+       actually served, which a replacement must not be able to erase.
+       Behind the same policy as the current copy; see
+       SecretaryController::supersededScan(). */
+    Route::get('/registry/amendments/{amendment}/scan',
+        [SecretaryController::class, 'supersededScan'])->name('secretary.amendment.scan');
+
     Route::post('/registry/{letter}/reference', [SecretaryController::class, 'assignReference'])->name('secretary.reference');
     Route::post('/registry/{letter}/printed',   [SecretaryController::class, 'markPrinted'])->name('secretary.printed');
     Route::post('/registry/{letter}/scan',      [SecretaryController::class, 'uploadScan'])->name('secretary.scan');
     Route::post('/registry/{letter}/dispatch',  [SecretaryController::class, 'dispatch'])->name('secretary.dispatch');
+
+    /* Correcting an entry that is already standing - a mistyped
+       reference, or a signed copy that turns out to be the wrong page -
+       after the steps above have closed. PUT rather than POST because
+       each replaces a value that is already there, and separate from
+       the recording routes because the authority is separate: both take
+       letter.amend and a written reason. See the "Correcting an entry"
+       block in SecretaryController. */
+    Route::put('/registry/{letter}/reference', [SecretaryController::class, 'amendReference'])->name('secretary.reference.amend');
+    Route::put('/registry/{letter}/scan',      [SecretaryController::class, 'replaceScan'])->name('secretary.scan.replace');
 
     /* ---- Assignments ----
        'assignments/new' before 'assignments/{assignment}', or "new" is

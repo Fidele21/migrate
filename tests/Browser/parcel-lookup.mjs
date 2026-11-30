@@ -127,6 +127,7 @@ const nodes = {
     'parcel-new':      node('button', 'parcel-new'),
     'upi-list':        node('div', 'upi-list'),
     'upi-search':      node('button', 'upi-search'),
+    'zone-grid':       node('div', 'zone-grid'),
 };
 nodes['parcel-panel'].hidden = true;
 nodes['parcel-new-note'].hidden = true;
@@ -145,12 +146,26 @@ Object.defineProperty(nodes['parcel-count'], 'textContent', {
 });
 nodes['parcel-sub'].textContent = '';
 
+/* The zoning checkboxes. A premises may span more than one zoning, so
+   the lookup ticks a box per code rather than filling a field, and the
+   carry-over has to be read back off them. */
+const zoneBoxes = ['C1', 'R2', 'W3', 'I1'].map(code => {
+    const box = node('input');
+    box.value = code;
+    box.type = 'checkbox';
+    box.checked = false;
+    return box;
+});
+
 globalThis.document = {
     getElementById: id => nodes[id] ?? null,
     querySelector: (sel) => {
+        if (sel === '.zone-grid') return nodes['zone-grid'];
         const m = /^\[name="(.+)"\]$/.exec(sel);
         return m ? fieldNamed(m[1]) : null;
     },
+    querySelectorAll: (sel) =>
+        sel.includes('.zone-grid') ? zoneBoxes : [],
     createElement: tag => node(tag),
 };
 globalThis.Event = class { constructor(type) { this.type = type; } };
@@ -270,6 +285,7 @@ const run = async () => {
         unit_label: null, owner: 'BISAMAZA Private', telephone: '0788000001',
         email: 'sbk@example.rw', use_type: 'Commercial Building', zoning: 'C2',
         district: 'Gasabo', sector: 'Gatsata', cell: 'Nyamugari',
+        zonings: ['C1', 'W3'],
         type_code: 'building', same_type: true, inspections: 1,
         last_seen: '3 Sep 2026', upis: ['1/01/09/03/000'],
     }, {
@@ -295,8 +311,8 @@ const run = async () => {
           fieldNamed('owner').value === 'BISAMAZA Private', fieldNamed('owner').value);
     check('the telephone is carried over',
           fieldNamed('telephone').value === '0788000001', fieldNamed('telephone').value);
-    check('the zoning is carried over',
-          fieldNamed('zoning').value === 'C2', fieldNamed('zoning').value);
+    /* Zoning is checked further down, off the boxes. It stopped being a
+       single field when a premises was allowed more than one. */
     check('the location is carried over',
           fieldNamed('district').value === 'Gasabo'
           && fieldNamed('sector').value === 'Gatsata', fieldNamed('district').value);
@@ -313,6 +329,19 @@ const run = async () => {
           || nodes['parcel-new-note'].children.some(c => /S\.B\.K House/.test(c.textContent)),
           'note was: ' + nodes['parcel-new-note'].children.map(c => c.textContent).join(' | '));
     check('the note is shown', nodes['parcel-new-note'].hidden === false);
+
+    /* The zoning of the parcel is the zoning of anything built on it, so
+       it carries across to a new building there. */
+    check("the parcel's zonings are carried over",
+          zoneBoxes.filter(b => b.checked).map(b => b.value).join(',') === 'C1,W3',
+          'ticked: ' + zoneBoxes.filter(b => b.checked).map(b => b.value).join(',') || 'none');
+
+    /* Unless the officer has already ticked something, which they meant. */
+    zoneBoxes.forEach(b => { b.checked = b.value === 'I1'; });
+    nodes['parcel-new'].fire('click');
+    check('a zoning the officer ticked is left alone',
+          zoneBoxes.filter(b => b.checked).map(b => b.value).join(',') === 'I1',
+          'ticked: ' + zoneBoxes.filter(b => b.checked).map(b => b.value).join(','));
 
     /* What the officer has already typed is never written over. */
     for (const k of Object.keys(fields)) delete fields[k];

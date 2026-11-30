@@ -225,21 +225,6 @@
 
       <div class="fgrid">
         <div>
-          <label class="fl" for="zoning">Zoning <span class="req">*</span></label>
-          <select class="fi" id="zoning" name="zoning" required>
-            <option value="">Select a zone</option>
-            @foreach(config('zoning') as $group => $codes)
-              <optgroup label="{{ $group }}">
-                @foreach($codes as $code => $label)
-                  <option value="{{ $code }}" @selected(old('zoning', $entity->zoning ?? '') === $code)>
-                    {{ $code }} &mdash; {{ $label }}
-                  </option>
-                @endforeach
-              </optgroup>
-            @endforeach
-          </select>
-        </div>
-        <div>
           <label class="fl" for="use_type">Use <span class="req">*</span></label>
           <input class="fi" id="use_type" name="use_type" required list="uses"
                  value="{{ old('use_type', $entity->use_type ?? '') }}">
@@ -252,6 +237,55 @@
             <option>Hotel</option><option>Market</option>
           </datalist>
         </div>
+      </div>
+
+      {{-- Zoning, as many codes as the premises actually spans.
+
+           A plot is zoned by the Master Plan and a premises can sit
+           across a boundary - a commercial frontage on a residential
+           street, a yard reaching into a wetland buffer. One dropdown
+           made the officer pick whichever seemed to matter most, and
+           which mattered was exactly the problem: a petrol station in a
+           wetland zoning is a siting violation whatever it scores
+           elsewhere, so a wetland code that came second was a finding
+           the platform could not see.
+
+           Checkboxes rather than a multiple-select list. Thirty codes
+           in a scrolling listbox hides all but a few, and ctrl-clicking
+           to keep a selection is the kind of thing that loses an
+           officer's work on a phone. --}}
+      @php
+        $chosenZonings = collect(old('zonings', $entity?->zoningList() ?? []))
+            ->filter()->values()->all();
+      @endphp
+
+      <div class="zone-head">
+        Zoning <span class="req">*</span>
+        <span class="sub-note">Choose every zoning this premises spans &mdash; usually one</span>
+        <span class="zone-count" id="zone-count"></span>
+      </div>
+
+      <div class="zone-grid">
+        @foreach(config('zoning') as $group => $codes)
+          <div class="zone-group">
+            <div class="zone-group-name">{{ $group }}</div>
+            @foreach($codes as $code => $label)
+              @php $isWetland = in_array($code, \App\Models\Inspection::PETROL_WETLAND_ZONING_CODES, true); @endphp
+              <label class="zone-opt {{ in_array($code, $chosenZonings, true) ? 'on' : '' }}
+                                    {{ $isWetland ? 'is-wetland' : '' }}">
+                <input type="checkbox" name="zonings[]" value="{{ $code }}"
+                       @checked(in_array($code, $chosenZonings, true))>
+                <b>{{ $code }}</b>
+                <span>{{ $label }}</span>
+              </label>
+            @endforeach
+          </div>
+        @endforeach
+      </div>
+
+      <div class="hint" id="zone-hint">
+        The first one chosen is the premises' primary zoning, and the one
+        the registers and reports show first.
       </div>
 
       {{-- ───────── Where it is ───────── --}}
@@ -880,6 +914,39 @@ const KIGALI = @json(config('kigali'));
   });
 })();
 
+/* ---------- Zoning ----------
+
+   A premises may span more than one, so the codes are checkboxes. This
+   only keeps the chosen ones looking chosen and says how many there
+   are; the set itself posts as zonings[] with no help from script, so a
+   browser with none still records zoning correctly. */
+(function () {
+  const grid  = document.querySelector('.zone-grid');
+  const count = document.getElementById('zone-count');
+
+  if (!grid) return;
+
+  function refresh() {
+    let n = 0;
+
+    grid.querySelectorAll('.zone-opt').forEach(opt => {
+      const on = opt.querySelector('input').checked;
+      opt.classList.toggle('on', on);
+      if (on) n++;
+    });
+
+    count.textContent = n === 0 ? 'None chosen'
+                      : n === 1 ? '1 zoning'
+                      : n + ' zonings';
+  }
+
+  grid.addEventListener('change', e => {
+    if (e.target.type === 'checkbox') refresh();
+  });
+
+  refresh();
+})();
+
 /* ---------- Which building on the parcel ----------
 
    A UPI identifies a parcel, not a building, and one parcel may carry
@@ -927,7 +994,7 @@ const KIGALI = @json(config('kigali'));
   /* The particulars a chosen building fills in. The checklist is never
      touched: what was found on this visit is this visit's own. */
   const FILLS = ['name', 'unit_label', 'owner', 'telephone', 'email',
-                 'use_type', 'zoning', 'district', 'sector', 'cell'];
+                 'use_type', 'district', 'sector', 'cell'];
 
   /* What belongs to the parcel rather than to any one building on it, so
      a new building standing there starts with it already entered. The
@@ -936,7 +1003,7 @@ const KIGALI = @json(config('kigali'));
      building is work the form can save. All of it stays editable: where
      a building on a shared parcel does have its own owner, the officer
      corrects the one field rather than filling in six. */
-  const PARCEL_FACTS = ['owner', 'telephone', 'email', 'zoning', 'use_type',
+  const PARCEL_FACTS = ['owner', 'telephone', 'email', 'use_type',
                         'district', 'sector', 'cell'];
 
   /* What a new building has to answer for itself. The name and the unit
@@ -960,10 +1027,34 @@ const KIGALI = @json(config('kigali'));
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
+  /* Zoning is a set of checkboxes, not a field, because a premises may
+     span more than one. Ticking them fires one change event at the end
+     so the grid's own script recounts once rather than per box. */
+  function setZonings(codes) {
+    const boxes = document.querySelectorAll('.zone-grid input[type=checkbox]');
+    if (! boxes.length) return;
+
+    const wanted = (codes || []).map(String);
+
+    boxes.forEach(b => { b.checked = wanted.includes(b.value); });
+
+    if (boxes[0]) boxes[0].dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  /* Whether the officer has already chosen any zoning, so a carried-over
+     set never lands on top of a choice they made. */
+  function anyZoningChosen() {
+    return Array.from(document.querySelectorAll('.zone-grid input[type=checkbox]'))
+      .some(b => b.checked);
+  }
+
   function choose(b) {
     idField.value = b.id;
 
     FILLS.forEach(k => { if (b[k]) set(k, b[k]); });
+
+    /* Whatever this building is zoned, all of it. */
+    if (b.zonings && b.zonings.length) setZonings(b.zonings);
 
     Array.from(list.querySelectorAll('.parcel-row'))
       .forEach(r => r.classList.toggle('is-chosen', r.dataset.id === String(b.id)));
@@ -995,6 +1086,13 @@ const KIGALI = @json(config('kigali'));
            of what they entered. */
         if (el && ! el.value.trim() && from[k]) set(k, from[k]);
       });
+
+      /* The zoning of the parcel is the zoning of anything built on it,
+         so it carries across - unless the officer has already ticked
+         something, which they meant. */
+      if (! anyZoningChosen() && from.zonings && from.zonings.length) {
+        setZonings(from.zonings);
+      }
     }
 
     OWN_TO_THIS_BUILDING.forEach(k => set(k, ''));
@@ -1665,6 +1763,31 @@ const KIGALI = @json(config('kigali'));
   .upi-row:first-child .upi-remove{visibility:hidden}
   .upi-tools{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:4px}
   .upi-warn{color:#8A6D00;font-weight:600}
+
+  /* ---- Zoning, as a grid of codes ----
+     A premises may span more than one, so these are checkboxes. Thirty
+     codes in a scrolling multiple-select hides all but a few of them. */
+  .zone-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:10px;
+    font-family:var(--f-head);font-size:11.5px;font-weight:700;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--muted)}
+  .zone-count{margin-left:auto;font-size:11.5px;font-weight:700;letter-spacing:0;
+    text-transform:none;color:var(--blue)}
+  .zone-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(215px,1fr))}
+  .zone-group{border:1px solid var(--line);border-radius:8px;padding:9px 10px;background:#FCFDFE}
+  .zone-group-name{font-family:var(--f-head);font-size:11px;font-weight:800;letter-spacing:.07em;
+    text-transform:uppercase;color:var(--blue);margin-bottom:6px}
+  .zone-opt{display:flex;align-items:baseline;gap:7px;padding:5px 7px;border-radius:6px;
+    cursor:pointer;font-size:12.5px;line-height:1.4;color:var(--ink)}
+  .zone-opt:hover{background:#EEF3FA}
+  .zone-opt input{margin:0;accent-color:var(--blue);flex:0 0 auto;position:relative;top:2px}
+  .zone-opt b{font-family:var(--f-head);font-size:12px;font-weight:800;color:var(--blue);
+    flex:0 0 auto;min-width:30px}
+  .zone-opt span{color:var(--ink)}
+  .zone-opt.on{background:#E8F1FB;box-shadow:inset 0 0 0 1px var(--blue)}
+  /* A wetland code is the one that carries a consequence of its own: a
+     petrol station sited in one closes permanently however it scores. */
+  .zone-opt.is-wetland b{color:#8A4B00}
+  .zone-opt.is-wetland.on{background:#FFF4E6;box-shadow:inset 0 0 0 1px #8A4B00}
 
   /* ---- Buildings already on the parcel ----
      Shown where a typed UPI already carries premises, so the officer

@@ -244,11 +244,27 @@ class InspectionStats
         /* Rows are entity+inspection pairs already; the query joined
            entities in, but did not select zoning — pull it separately
            rather than widen every caller's select just for this. */
+        /* Read from entity_zonings, so a premises spanning more than one
+           zoning is caught on any of them. This asked entities.zoning,
+           which holds only the primary code - a station whose wetland
+           zoning was recorded second counted as correctly sited. */
         $wetlandEntities = $sitingItems
             ? DB::table('entities')
-                ->whereIn('id', $rows->pluck('entity_id'))
-                ->whereIn('zoning', \App\Models\Inspection::PETROL_WETLAND_ZONING_CODES)
-                ->pluck('id')
+                ->whereIn('entities.id', $rows->pluck('entity_id'))
+                ->where(function ($q) {
+                    $codes = \App\Models\Inspection::PETROL_WETLAND_ZONING_CODES;
+
+                    /* The set, and the primary column beside it. The
+                       column is still what a direct write sets, so
+                       reading only the table would miss such a
+                       premises - see Entity::zoningList(). */
+                    $q->whereExists(fn ($e) => $e->selectRaw(1)
+                            ->from('entity_zonings')
+                            ->whereColumn('entity_zonings.entity_id', 'entities.id')
+                            ->whereIn('entity_zonings.code', $codes))
+                      ->orWhereIn('entities.zoning', $codes);
+                })
+                ->pluck('entities.id')
                 ->flip()
             : collect();
 

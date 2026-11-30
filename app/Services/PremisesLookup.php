@@ -99,7 +99,11 @@ class PremisesLookup
             'telephone'  => $entity->telephone,
             'email'      => $entity->email,
             'use_type'   => $entity->use_type,
+            /* The primary code, and the whole set beside it. A premises
+               may span more than one zoning, and the form ticks a box
+               per code rather than filling a single field. */
             'zoning'     => $entity->zoning,
+            'zonings'    => $entity->zoningList(),
             'district'   => $entity->district,
             'sector'     => $entity->sector,
             'cell'       => $entity->cell,

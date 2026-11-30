@@ -624,7 +624,7 @@ class FaultRecordingTest extends TestCase
             'inspection_date' => '2026-09-20',
             'owner'           => 'MURERWA ANNET',
             'telephone'       => '0788123456',
-            'zoning'          => 'R1',
+            'zonings'          => ['R1'],
             'use_type'        => 'Commercial',
             'district'        => 'Gasabo',
             'sector'          => 'Remera',

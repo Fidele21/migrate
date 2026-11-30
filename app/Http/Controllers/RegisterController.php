@@ -151,11 +151,21 @@ class RegisterController extends Controller
             $wetlandCodes = "'" . implode("','", Inspection::PETROL_WETLAND_ZONING_CODES) . "'";
 
             $query->addSelect(['siting_violation' => Inspection::selectRaw(
+                    /* The second clause reads entity_zonings, so a
+                       premises spanning more than one zoning is caught
+                       on any of them. It asked entities.zoning, which
+                       holds only the primary code, so a station whose
+                       wetland zoning was recorded second showed here as
+                       correctly sited. */
                     "EXISTS (
                         SELECT 1 FROM inspection_answers ia
                         WHERE ia.inspection_id = inspections.id
                         AND ia.item_id IN ({$itemIds})
                         AND ia.status = 'no'
+                    ) OR EXISTS (
+                        SELECT 1 FROM entity_zonings ez
+                        WHERE ez.entity_id = entities.id
+                        AND ez.code IN ({$wetlandCodes})
                     ) OR entities.zoning IN ({$wetlandCodes})"
                 )
                 ->whereColumn('entity_id', 'entities.id')
@@ -332,7 +342,9 @@ class RegisterController extends Controller
                 fputcsv($out, [
                     $n + 1,
                     $r->upi ?: '',
-                    $r->zoning ?: '',
+                    /* Every zoning the premises spans, not just the
+                       primary code. */
+                    implode(', ', $r->zoningList()),
                     $r->owner ?: '',
                     $r->name,
                     $r->district ?: '',

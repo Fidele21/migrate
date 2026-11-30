@@ -541,12 +541,25 @@
         @endif
         <tr><td class="k">Telephone</td><td>{{ $entity->telephone ?: '—' }}</td></tr>
         <tr><td class="k">Email</td><td>{{ $entity->email ?: '—' }}</td></tr>
+        {{-- Every zoning the premises spans, each with its name. A
+             premises can sit across a Master Plan boundary, and on a
+             petrol station a wetland code among them is what makes the
+             siting a permanent-closure matter however it scored. --}}
         <tr><td class="k">Zoning</td><td>
-          @if($entity->zoning)
-            <strong>{{ $entity->zoning }}</strong>
-            @php $z = collect(config('zoning'))->flatMap(fn($g) => $g)->get($entity->zoning); @endphp
-            @if($z)<br><span class="soft">{{ $z }}</span>@endif
-          @else — @endif
+          @forelse($entity->zonings as $z)
+            <div @class(['soft-row' => ! $loop->first])>
+              <strong>{{ $z->code }}</strong>
+              @if($z->isWetland())<span class="pill warn" style="margin-left:7px;font-size:9.5px">wetland</span>@endif
+              @php $name = collect(config('zoning'))->flatMap(fn($g) => $g)->get($z->code); @endphp
+              @if($name)<br><span class="soft">{{ $name }}</span>@endif
+            </div>
+          @empty
+            @if($entity->zoning)
+              <strong>{{ $entity->zoning }}</strong>
+              @php $z = collect(config('zoning'))->flatMap(fn($g) => $g)->get($entity->zoning); @endphp
+              @if($z)<br><span class="soft">{{ $z }}</span>@endif
+            @else — @endif
+          @endforelse
         </td></tr>
         <tr><td class="k">Use</td><td>{{ $entity->use_type ?: '—' }}</td></tr>
         <tr><td class="k">Location</td><td>{{ collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(' · ') ?: '—' }}</td></tr>
@@ -980,6 +993,14 @@
   .note.ok{border-left-color:var(--success);background:#E9F5EE}
   .note.ok strong{color:#00612B}
   .note.warn{border-left-color:var(--warning);background:#FFF8E5}
+
+  /* A premises may span more than one zoning, so the codes stack. The
+     second and later ones are spaced off the first rather than running
+     together, and a wetland code is called out: on a petrol station it
+     is what makes the siting a permanent-closure matter however the
+     station scored. */
+  .soft-row{margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}
+  .pill.warn{background:#FFF4E6;color:#8A4B00}
   .note.warn strong{color:#8A6D00}
   .note.bad{border-left-color:var(--danger);background:#FDECEA}
   .note.bad strong{color:#C62828}

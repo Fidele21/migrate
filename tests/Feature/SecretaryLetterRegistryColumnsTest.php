@@ -296,9 +296,9 @@ class SecretaryLetterRegistryColumnsTest extends TestCase
             ->assertOk()
             ->assertSee(route('letter.scan', $letter), false)
             ->assertDontSee('href="' . route('letter.show', $letter) . '"', false)
-            // "Open the Registry" is a different, legitimate button on this
-            // page - only the per-row "Open" link to the letter itself
-            // is gone.
+            // The per-row "Open" link to the letter itself. The page's
+            // own button into the registry is now labelled "Registry",
+            // so there is no longer any "Open" on this screen at all.
             ->assertDontSee('btn-ghost btn-sm">Open<', false);
     }
 }

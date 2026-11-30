@@ -235,7 +235,7 @@
   @if($inspection->dwelling_unit || $e->use_type)
     <tr>
       <td class="k">Use / units</td><td>{{ $inspection->dwelling_unit ?: ($e->use_type ?: '—') }}</td>
-      <td class="k">Zoning</td><td>{{ $e->zoning ?: '—' }}</td>
+      <td class="k">Zoning</td><td>{{ $e->zoningLabel() }}</td>
     </tr>
   @endif
   @if($inspection->permit_number || $inspection->permit_expiry)

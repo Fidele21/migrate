@@ -113,6 +113,19 @@ class DashboardController extends Controller
             // one sector is never silently treated as a plain Inspector.
             'Hygiene and Sanitation Officer' => $this->inspector($user, $role),
 
+            /* The One Stop Center's four offices open on their own
+               portal, which is a whole screen of its own rather than a
+               seventh variant of this one - the Center's figures are
+               permits given and files answered, and none of the
+               dashboards here counts either. Sent there rather than
+               rebuilt here, so the portal has one definition and
+               /osc is the address an officer can bookmark. See
+               OscController and the osc.* permissions. */
+            'Director General',
+            'Director of OSC',
+            'OSC Team Leader',
+            'OSC Officer'      => redirect()->route('osc.index'),
+
             default            => $this->inspector($user, $role),
         };
     }
@@ -1677,23 +1690,54 @@ class DashboardController extends Controller
     /* ==============================================================
        Secretary — the registry, nothing else
        ============================================================== */
+    /**
+     * The Secretary's desk, read as figures.
+     *
+     * The stages are Document::REGISTRY_STAGES and nothing else - this
+     * screen used to carry its own copy of them, in an older order where
+     * the reference came before the printing, so a letter printed but
+     * not yet referenced was counted twice here (as awaiting a reference
+     * and again as awaiting its scan) and the dashboard's totals
+     * disagreed with the registry's own. Counted in SQL rather than by
+     * loading every approved letter in the city and filtering it.
+     *
+     * Every figure on the page opens the queue it counted, at the
+     * registry stage it belongs to, so a number is something to act on
+     * rather than only to read.
+     */
     private function secretary(User $user)
     {
-        $letters = $this->docs(fn ($q) => $q->where('type', 'letter')
-            ->whereIn('status', [Document::APPROVED, Document::ISSUED])
-            ->orderByDesc('approved_at'))->get();
+        $registry = fn () => Document::inTheRegistry();
+
+        $counts = collect(Document::REGISTRY_STAGES)
+            ->map(fn ($label, $stage) => $registry()->atRegistryStage($stage)->count());
+
+        /* The queue in hand, oldest first: what has been waiting longest
+           is what is most overdue, which a list ordered newest-first
+           hides at the bottom. Approval is the clock - it is the moment
+           the letter became the Secretary's to handle. */
+        $waiting = $registry()
+            ->whereNotNull('approved_at')
+            ->where(fn ($q) => $q->whereNull('dispatched_at')->orWhere('dispatched_at', ''))
+            ->with('inspection.entity')
+            ->orderBy('approved_at')
+            ->limit(6)
+            ->get();
 
         return view('dashboard.secretary', [
-            'role'       => 'Secretary',
-            'awaiting'   => $letters->filter(fn ($l) => blank($l->reference_number)),
-            'toPrint'    => $letters->filter(fn ($l) => $l->reference_number && ! $l->printed_at),
-            'toScan'     => $letters->filter(fn ($l) => $l->printed_at && ! $l->scan_path),
-            'toDispatch' => $letters->filter(fn ($l) => $l->scan_path && ! $l->dispatched_at),
-            'issuedMonth'=> $letters->filter(fn ($l) => $l->dispatched_at
-                                && $l->dispatched_at->isSameMonth(now()))->count(),
-            'issuedTotal'=> $letters->filter(fn ($l) => $l->dispatched_at)->count(),
-            'recent'     => $letters->filter(fn ($l) => $l->dispatched_at)->take(8),
-            'nextRef'    => $this->lastSerial(),
+            'role'        => 'Secretary',
+            'stages'      => Document::REGISTRY_STAGES,
+            'counts'      => $counts,
+            'pending'     => $counts->except('issued')->sum(),
+            'waiting'     => $waiting,
+            'issuedMonth' => $registry()->atRegistryStage('issued')
+                ->whereBetween('dispatched_at', [now()->startOfMonth(), now()->endOfMonth()])->count(),
+            'issuedYear'  => $registry()->atRegistryStage('issued')
+                ->whereYear('dispatched_at', now()->year)->count(),
+            'recent'      => $registry()->atRegistryStage('issued')
+                ->with('inspection.entity')
+                ->orderByDesc('dispatched_at')->limit(6)->get(),
+            'nextRef'     => $this->lastSerial(),
         ]);
     }
 

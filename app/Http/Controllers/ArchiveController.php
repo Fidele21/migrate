@@ -92,7 +92,12 @@ class ArchiveController extends Controller
                   ->when($sector,   fn ($q) => $q->where('sector', 'like', "%{$sector}%"))
                   ->when($cell,     fn ($q) => $q->where('cell', 'like', "%{$cell}%"))
                   ->when($upi,      fn ($q) => $q->where('upi', 'like', "%{$upi}%"))
-                  ->when($zoning,   fn ($q) => $q->where('zoning', 'like', "%{$zoning}%"))
+                  /* Any zoning the premises spans, not just its
+                     primary one. A premises can sit across a Master Plan
+                     boundary, and filtering the archive by a zoning it
+                     holds second should find it. */
+                  ->when($zoning,   fn ($q) => $q->whereHas('zonings',
+                        fn ($z) => $z->where('code', $zoning)))
                   ->when($usage,    fn ($q) => $q->where('use_type', 'like', "%{$usage}%"));
             });
         }
@@ -125,7 +130,12 @@ class ArchiveController extends Controller
                   ->when($sector,   fn ($q) => $q->where('sector', 'like', "%{$sector}%"))
                   ->when($cell,     fn ($q) => $q->where('cell', 'like', "%{$cell}%"))
                   ->when($upi,      fn ($q) => $q->where('upi', 'like', "%{$upi}%"))
-                  ->when($zoning,   fn ($q) => $q->where('zoning', 'like', "%{$zoning}%"))
+                  /* Any zoning the premises spans, not just its
+                     primary one. A premises can sit across a Master Plan
+                     boundary, and filtering the archive by a zoning it
+                     holds second should find it. */
+                  ->when($zoning,   fn ($q) => $q->whereHas('zonings',
+                        fn ($z) => $z->where('code', $zoning)))
                   ->when($usage,    fn ($q) => $q->where('use_type', 'like', "%{$usage}%"));
             });
         }
@@ -258,7 +268,10 @@ class ArchiveController extends Controller
 
         // ---- DROPDOWN DATA ----
         $districts = Entity::whereNotNull('district')->distinct()->orderBy('district')->pluck('district');
-        $zonings = Entity::whereNotNull('zoning')->distinct()->orderBy('zoning')->pluck('zoning');
+        /* Every zoning in use, read from the set rather than the
+           primary column, so a code only ever recorded second still
+           appears in the filter. */
+        $zonings = \App\Models\EntityZoning::distinct()->orderBy('code')->pluck('code');
         $usages = Entity::whereNotNull('use_type')->distinct()->orderBy('use_type')->pluck('use_type');
 
         // Activities from config

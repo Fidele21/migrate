@@ -72,11 +72,48 @@
     --red:#C0362C;           /* on white 5.52:1 */
     --green:#00843D;         /* on white 4.81:1 */
     --muted:#7A5C2E;         /* = --tertiary, on white 6.18:1 */
+    /* The same reasoning applied to the warning amber. --warning
+       #F39C12 is 2.19:1 on white: fine as a border or a band, and
+       unreadable as text - the registry's own stage counts were drawn
+       in it, so the one number on the screen that says there is work
+       waiting was the hardest thing on it to read. This is that hue
+       taken dark enough: 4.92:1 on white, 4.66:1 on the canvas. */
+    --amber:#8A6D00;         /* on white 4.92:1 */
     --line:#E0E0E0;          /* = --border; a rule, never text */
     --sh:0 2px 8px rgb(0 0 0 / 6%);
 
     --f-head:'Montserrat',sans-serif;
     --f-body:'Merriweather',serif;
+
+    /* ----------------------------------------------------------
+       One type scale and one set of spacings.
+
+       Every screen here was sized by hand - font-size:12.5px on this
+       cell, 13.5px on that one, 11px on a label, inline on the element -
+       so the same kind of thing was a different size on each page and
+       nothing could be adjusted in one place. These are the sizes
+       already in use, named: a screen picks the step that fits what it
+       is showing rather than inventing a number.
+
+       --fs-fig and --fs-head-fig are the two figure sizes: a tile's own
+       number, and the one headline number a page is allowed.
+       ---------------------------------------------------------- */
+    --fs-micro:10.5px;   /* the uppercase label under a figure */
+    --fs-cap:11.5px;     /* caption, meta line, table head */
+    --fs-sm:12.5px;      /* a dense table cell */
+    --fs-base:13.5px;    /* the body of a list or table */
+    --fs-md:15px;        /* a form field, a paragraph */
+    --fs-lg:17px;        /* a panel heading */
+    --fs-fig:22px;       /* a figure */
+    --fs-head-fig:30px;  /* the headline figure */
+
+    /* Spacing. --pad is a panel's own padding, --gap the space between
+       two of them; the -tight pair is for a screen that is read rather
+       than filled in, where the roomier pair wastes a third of it. */
+    --pad:18px;
+    --pad-tight:14px;
+    --gap:14px;
+    --gap-tight:10px;
 
     --shadow:0.5084rem 1.1419rem 2.5rem 0 rgb(0 0 0 / 8%);
     --shadow-sm:0 2px 8px rgb(0 0 0 / 6%);
@@ -170,6 +207,9 @@
   .page-head h2{font-family:var(--f-head);font-size:28px;font-weight:700;color:var(--ink);
                 line-height:1.25;margin-bottom:4px}
   .page-head p{font-size:15px;color:var(--body-text);max-width:660px}
+  /* A head with no paragraph under it needs less room beneath it than
+     one that explains the screen. */
+  .page-head.ph-tight{margin-bottom:var(--gap)}
   .head-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start}
 
   /* ---------- Buttons ---------- */
@@ -317,8 +357,50 @@
   .stat span{display:block;font-family:var(--f-head);font-size:11px;font-weight:600;
              letter-spacing:.8px;text-transform:uppercase;color:var(--tertiary);margin-top:5px}
 
+  /* ---------- The registry pipeline ----------
+     Five stages as one strip, shared by the Secretary's dashboard and
+     the registry desk itself - see resources/views/secretary/partials/
+     pipeline.blade.php. It lived in the registry's own style block,
+     which is why the dashboard grew a different-looking set of tiles
+     for the same five numbers. */
+  .flow{display:flex;align-items:stretch;background:var(--white);
+        box-shadow:var(--shadow-sm);overflow-x:auto;margin-bottom:var(--gap)}
+  .flow-step{flex:1;min-width:118px;padding:var(--pad-tight);text-align:center;
+             text-decoration:none;color:var(--tertiary);border-bottom:3px solid transparent;
+             transition:background .15s}
+  .flow-step:hover{background:var(--canvas)}
+  .flow-step:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+  .flow-step b{display:block;font-family:var(--f-head);font-size:var(--fs-head-fig);
+               font-weight:800;color:var(--ink);line-height:1.1}
+  .flow-step span{display:block;font-family:var(--f-head);font-size:var(--fs-micro);
+                  font-weight:600;letter-spacing:.4px;text-transform:uppercase;
+                  margin-top:4px;line-height:1.3}
+  /* The border keeps the brand amber - a 3px rule carries no text - and
+     the count takes the readable one. See --amber in the palette. */
+  .flow-step.due{border-bottom-color:var(--warning)}
+  .flow-step.due b{color:var(--amber)}
+  .flow-step.done{border-bottom-color:var(--success)}
+  .flow-step.done b{color:var(--success)}
+  /* The stage being read: filled, so there is no doubt which panel
+     below belongs to which step. Overrides the two above. */
+  .flow-step.on,.flow-step.on:hover{background:var(--blue);border-bottom-color:var(--blue)}
+  .flow-step.on b,.flow-step.on span{color:#fff}
+  .flow-arrow{display:flex;align-items:center;color:var(--border);
+              font-size:var(--fs-fig);flex-shrink:0;padding:0 2px}
+  @media(max-width:760px){.flow{flex-wrap:wrap}.flow-arrow{display:none}.flow-step{flex:1 1 45%}}
+
   /* ---------- Cards ---------- */
   section{background:var(--white);padding:26px 28px;margin-bottom:22px;box-shadow:var(--shadow-sm)}
+  /* A panel on a screen that is read at a glance rather than filled in.
+     The roomy default is right for a form and wastes a third of a
+     dashboard, which is then scrolled to see figures that would all
+     have fitted. .tbl-wrap's negative margin has to follow the padding
+     it was cancelling, or a table inside a dense panel overhangs it. */
+  section.dense{padding:var(--pad);margin-bottom:var(--gap)}
+  /* A dense panel has no explaining paragraph under its heading, so the
+     heading carries the gap the paragraph used to. */
+  section.dense h3{font-size:var(--fs-lg);margin-bottom:var(--gap-tight)}
+  section.dense .tbl-wrap{margin:0 calc(-1 * var(--pad));padding:0 var(--pad)}
   h3{font-family:var(--f-head);font-size:16px;font-weight:600;color:var(--ink);margin-bottom:4px}
   .desc{font-size:13.5px;color:var(--body-text);margin-bottom:20px}
   .grid2{display:grid;gap:22px;grid-template-columns:1fr 1fr}
@@ -352,6 +434,9 @@
   td{padding:12px;border-bottom:1px solid var(--border);color:var(--body-text)}
   td strong{font-family:var(--f-head);color:var(--ink);font-weight:600}
   tbody tr:hover{background:var(--canvas)}
+  /* A numeric column's heading lines up with its figures. th was left
+     out, so every such column had its values right and its label left. */
+  th.num{text-align:right}
   td.num{text-align:right;font-family:var(--f-head);font-weight:700;color:var(--ink);
          font-variant-numeric:tabular-nums;white-space:nowrap}
 
@@ -503,7 +588,21 @@
     <div class="nav-body">
       <a class="nav-link {{ $routeName === 'dashboard' ? 'active' : '' }}" href="{{ route('dashboard') }}">Dashboard</a>
       <a class="nav-link {{ $routeName === 'entity.search' ? 'active' : '' }}" href="{{ route('entity.search') }}">Search</a>
-      <a class="nav-link {{ Str::startsWith($routeName, 'archive.') ? 'active' : '' }}" href="{{ route('archive.index') }}">E-Archive</a>
+      {{-- The E-Archive and the inspection-type screens below both gate
+           on inspection.view.own - see ArchiveController::index() and
+           InspectionTypeController::show() - so an account without it
+           was being offered a menu of links that answered 403. The
+           Secretary is the one role that holds inspection.view.all
+           without .own, so it was the one role for which most of this
+           menu did nothing.
+
+           Hidden rather than widened: whether a Secretary should read
+           the inspection record is a question about authority, and the
+           answer to it belongs in the role's permissions, not in a
+           menu. --}}
+      @can('inspection.view.own')
+        <a class="nav-link {{ Str::startsWith($routeName, 'archive.') ? 'active' : '' }}" href="{{ route('archive.index') }}">E-Archive</a>
+      @endcan
       @can('letter.reference')
         <a class="nav-link {{ $routeName === 'secretary.desk' ? 'active' : '' }}" href="{{ route('secretary.desk') }}">Registry</a>
       @endcan
@@ -548,6 +647,27 @@
     </div>
   </details>
 
+  {{-- The One Stop Center: the office that grants the permit, reading
+       what the Inspection Unit made of the file afterwards. Its own
+       group rather than links scattered through Overview, because for
+       the Center's four offices this is the whole application - they
+       hold no inspection, letter or fine permission at all, so every
+       other group here is correctly empty for them. --}}
+  @can('osc.portal')
+    <details class="nav-group" {{ Str::startsWith($routeName, 'osc.') ? 'open' : '' }}>
+      <summary>One Stop Center</summary>
+      <div class="nav-body">
+        <a class="nav-link {{ $routeName === 'osc.index' ? 'active' : '' }}" href="{{ route('osc.index') }}">OSC Portal</a>
+        <a class="nav-link {{ Str::startsWith($routeName, 'osc.permit') ? 'active' : '' }}" href="{{ route('osc.permits') }}">Permits</a>
+        <a class="nav-link {{ Str::startsWith($routeName, ['osc.reviews', 'osc.report', 'osc.action']) ? 'active' : '' }}" href="{{ route('osc.reviews') }}">Desk Reviews</a>
+        <a class="nav-link {{ $routeName === 'osc.issues' ? 'active' : '' }}" href="{{ route('osc.issues') }}">UPIs with Issues</a>
+        {{-- The parcel page has no menu entry of its own: it is only
+             ever reached by searching a UPI, which every screen above
+             carries at the top. --}}
+      </div>
+    </details>
+  @endcan
+
   {{-- Enforcement is its own work, not an overview of anything: money owed,
        the register it was loaded from, and the premises ordered demolished.
        Grouped so an officer collecting fines is not hunting through the
@@ -583,19 +703,21 @@
        config keeps the group, so a road_inspection or road_register
        record from before this still resolves its type name correctly
        wherever one is shown; it is only the sidebar that skips it. --}}
-  @foreach(config('inspection_types.groups') as $key => $group)
-    @continue($key === 'road')
-    @php $open = array_key_exists($activeType ?? '', $group['types']); @endphp
-    <details class="nav-group" {{ $open ? 'open' : '' }}>
-      <summary>{{ $group['label'] }}</summary>
-      <div class="nav-body">
-        @foreach($group['types'] as $code => $t)
-          <a class="nav-link {{ $t['live'] ? '' : 'planned' }} {{ $activeType === $code ? 'active' : '' }}"
-             href="{{ route('type.show', $code) }}">{{ $t['name'] }}</a>
-        @endforeach
-      </div>
-    </details>
-  @endforeach
+  @can('inspection.view.own')
+    @foreach(config('inspection_types.groups') as $key => $group)
+      @continue($key === 'road')
+      @php $open = array_key_exists($activeType ?? '', $group['types']); @endphp
+      <details class="nav-group" {{ $open ? 'open' : '' }}>
+        <summary>{{ $group['label'] }}</summary>
+        <div class="nav-body">
+          @foreach($group['types'] as $code => $t)
+            <a class="nav-link {{ $t['live'] ? '' : 'planned' }} {{ $activeType === $code ? 'active' : '' }}"
+               href="{{ route('type.show', $code) }}">{{ $t['name'] }}</a>
+          @endforeach
+        </div>
+      </details>
+    @endforeach
+  @endcan
 
 </nav>
 

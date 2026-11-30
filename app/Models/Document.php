@@ -448,6 +448,122 @@ class Document extends Model
     {
         return $this->hasMany(DocumentSignature::class)->orderBy('signed_at');
     }
+
+    /* --------------------------------------------------------------
+       The registry's stages
+
+       One definition, because there were two and they disagreed. The
+       registry desk read the steps in the order the work happens -
+       print, then reference, then scan, then dispatch - and the
+       Secretary's dashboard read them in an older order where the
+       reference came before the printing. So a letter printed but not
+       yet referenced was counted twice on the dashboard, once as
+       "awaiting reference" and again as "awaiting scan", and the two
+       screens gave different totals for the same queue.
+
+       Held on the model rather than on either controller: the stage a
+       letter stands at is a fact about the letter.
+       -------------------------------------------------------------- */
+
+    /** The stages, in the order a letter passes through them. */
+    public const REGISTRY_STAGES = [
+        'print'     => 'To print',
+        'reference' => 'Awaiting reference',
+        'scan'      => 'Awaiting signed copy',
+        'dispatch'  => 'Ready to dispatch',
+        'issued'    => 'Issued',
+    ];
+
+    /**
+     * The correspondence the registry handles at all.
+     *
+     * appeal_response is kept a distinct type from 'letter' so it never
+     * confuses Fine::letter()/Inspection::activeLetter() (see
+     * FineAppeal), but it goes through the same registry as any other
+     * letter.
+     */
+    public function scopeInTheRegistry($query)
+    {
+        return $query->whereIn('type', ['letter', 'appeal_response'])
+            ->whereIn('status', [self::APPROVED, self::ISSUED]);
+    }
+
+    /**
+     * Narrow to the letters standing at one stage.
+     *
+     * The five are mutually exclusive, because each step gates the next:
+     * nothing carries a reference before it is printed, and nothing is
+     * scanned before it carries a reference. So a letter is at exactly
+     * one stage at any moment, which is what lets a screen show them
+     * separately without a letter falling between two or appearing in
+     * both.
+     *
+     * Written against the columns rather than filtered in PHP after the
+     * fact, so a screen can count a stage without loading it. The
+     * blank-string arms matter for letters recorded before these columns
+     * were consistently nulled - the version of this that filtered in
+     * PHP used blank(), and dropping to whereNull() alone would strand
+     * those rows at a stage they had already left.
+     */
+    public function scopeAtRegistryStage($query, string $stage)
+    {
+        $blank = fn (string $column) => fn ($q) => $q
+            ->whereNull($column)->orWhere($column, '');
+
+        $filled = fn ($q, string $column) => $q
+            ->whereNotNull($column)->where($column, '!=', '');
+
+        return match ($stage) {
+            'print'     => $query->where($blank('printed_at')),
+            'reference' => $filled($query, 'printed_at')->where($blank('reference_number')),
+            'scan'      => $filled($query, 'reference_number')->where($blank('scan_path')),
+            'dispatch'  => $filled($query, 'scan_path')->where($blank('dispatched_at')),
+            'issued'    => $filled($query, 'dispatched_at'),
+            /* A stage that does not exist holds nothing, rather than
+               quietly holding everything. */
+            default     => $query->whereRaw('1 = 0'),
+        };
+    }
+
+    /**
+     * Which stage this one letter stands at.
+     *
+     * The same five conditions scopeAtRegistryStage() asks of the
+     * database, asked of a letter already in hand - so a list can label
+     * each row without a query per row. The two are written as one pair
+     * and tested as one: see the stage-agreement test in
+     * tests/Feature/SecretaryDashboardTest.php.
+     */
+    public function registryStage(): string
+    {
+        return match (true) {
+            blank($this->printed_at)       => 'print',
+            blank($this->reference_number) => 'reference',
+            blank($this->scan_path)        => 'scan',
+            blank($this->dispatched_at)    => 'dispatch',
+            default                        => 'issued',
+        };
+    }
+
+    /** That stage in the registry's own words. */
+    public function registryStageLabel(): string
+    {
+        return self::REGISTRY_STAGES[$this->registryStage()];
+    }
+
+    /**
+     * Corrections made to this letter's registry entry, newest first.
+     *
+     * Most letters have none. Where there are any, the registry shows
+     * them against the letter rather than tucking them away: a reference
+     * that has been changed, or a signed copy that has been replaced,
+     * is something the next reader of this letter needs to know without
+     * having to go looking. See LetterAmendment.
+     */
+    public function amendments(): HasMany
+    {
+        return $this->hasMany(LetterAmendment::class)->orderByDesc('created_at');
+    }
     
     /** A report whose content is fixed by signature. */
     public function isSealed(): bool

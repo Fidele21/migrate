@@ -6,6 +6,8 @@ use App\Models\Entity;
 use App\Models\Fine;
 use App\Models\Document;
 use App\Models\DocumentTransition;
+use App\Models\Inspection;
+use App\Models\LetterAmendment;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -27,7 +29,19 @@ use Illuminate\Support\Facades\Storage;
  */
 class SecretaryController extends Controller
 {
-    /** The registry desk: everything awaiting handling. */
+    /**
+     * The registry's stages. Defined on the Document, which is where the
+     * stage a letter stands at belongs and where the Secretary's
+     * dashboard reads it from too - see Document::REGISTRY_STAGES.
+     *
+     * The desk shows one at a time, and the keys appear in the address
+     * bar, so they are part of this screen's contract: a Secretary
+     * working the dispatch queue can bookmark ?stage=dispatch and come
+     * back to it.
+     */
+    public const STAGES = Document::REGISTRY_STAGES;
+
+    /** The registry desk: one stage of the queue at a time. */
     public function desk(Request $request)
     {
         abort_unless(auth()->user()->can('letter.reference'), 403);
@@ -37,13 +51,11 @@ class SecretaryController extends Controller
             'district' => $request->query('district'),
         ];
 
-        $letters = Document::with(['creator', 'signatures.signer', 'inspection.entity'])
-            /* appeal_response is kept a distinct type from 'letter' so
-               it never confuses Fine::letter()/Inspection::activeLetter()
-               (see FineAppeal), but it still goes through the same
-               reference/print/scan/dispatch registry as any other letter. */
-            ->whereIn('type', ['letter', 'appeal_response'])
-            ->whereIn('status', [Document::APPROVED, Document::ISSUED])
+        /* A closure rather than one shared builder: every stage's count
+           and the single list actually rendered all start from the same
+           filtered set, and a builder reused across them would carry one
+           stage's constraints into the next. */
+        $registry = fn () => Document::inTheRegistry()
             ->when($filters['district'], fn ($q, $v) => $q->whereHas(
                 'inspection.entity', fn ($e) => $e->where('district', $v)
             ))
@@ -52,25 +64,40 @@ class SecretaryController extends Controller
                 ->orWhere('title', 'like', "%{$v}%")
                 ->orWhereHas('inspection.entity', fn ($e) => $e
                     ->where('owner', 'like', "%{$v}%")
-                    ->orWhere('upi', 'like', "%{$v}%"))))
-            ->orderByDesc('approved_at')
-            ->get();
+                    ->orWhere('upi', 'like', "%{$v}%"))));
+
+        $counts = collect(self::STAGES)
+            ->map(fn ($label, $stage) => $registry()->atRegistryStage($stage)->count());
+
+        $stage = (string) $request->query('stage', '');
+
+        /* An unrecognised stage is a first visit rather than an error:
+           open on the first queue that has work in it, so the desk lands
+           on something to do instead of an empty panel, and settle on
+           Issued only once every queue is clear. */
+        if (! array_key_exists($stage, self::STAGES)) {
+            $stage = $counts->filter()->keys()->first() ?? 'issued';
+        }
+
+        $letters = $registry()->atRegistryStage($stage)
+            /* inspection.fines so the reference stage can show the fine
+               each letter is about to confirm without a query per row;
+               amendments so an entry that has been corrected says so
+               wherever it is read, not only on the letter's own page. */
+            ->with(['inspection.entity', 'inspection.fines', 'amendments.actor'])
+            ->orderByDesc($stage === 'issued' ? 'dispatched_at' : 'approved_at')
+            ->paginate(25)
+            ->withQueryString();
 
         return view('secretary.desk', [
-            'filters' => $filters,
-            'active'  => collect($filters)->filter()->count(),
-            'districts' => Entity::whereNotNull('district')
+            'filters'    => $filters,
+            'active'     => collect($filters)->filter()->count(),
+            'districts'  => Entity::whereNotNull('district')
                 ->distinct()->orderBy('district')->pluck('district'),
-            /* Print, then reference, then sign and stamp off-system, then
-               scan the proof of both back in, then dispatch. Each step
-               gates the next: a letter cannot be referenced before it is
-               printed, and cannot be scanned in before it carries a
-               reference - see assignReference() and markPrinted(). */
-            'toPrint'    => $letters->filter(fn ($l) => blank($l->printed_at)),
-            'awaiting'   => $letters->filter(fn ($l) => $l->printed_at && blank($l->reference_number)),
-            'toScan'     => $letters->filter(fn ($l) => $l->reference_number && ! $l->scan_path),
-            'toDispatch' => $letters->filter(fn ($l) => $l->scan_path && ! $l->dispatched_at),
-            'issued'     => $letters->whereNotNull('dispatched_at'),
+            'stages'     => self::STAGES,
+            'stage'      => $stage,
+            'counts'     => $counts,
+            'letters'    => $letters,
             'lastSerial' => $this->previewReference(),
         ]);
     }
@@ -347,7 +374,273 @@ class SecretaryController extends Controller
             ->with('status', 'Letter ' . $letter->reference_number . ' dispatched to ' . $data['to'] . '.');
     }
 
+    /* ==============================================================
+       Correcting an entry that is already standing
+
+       The registry's ordinary steps each run once and then close:
+       assignReference() refuses a letter that already carries a
+       reference, and uploadScan() is only reached while there is no
+       signed copy on file. That is the right shape for the normal
+       case and leaves no remedy for the abnormal one. The reference is
+       typed by hand off a paper book kept outside this platform, so a
+       mistyped number is ordinary; so is a scan that turns out to be
+       the wrong page or unreadable, which is usually noticed after the
+       letter has gone out. Previously the only way to fix either was to
+       have the whole letter redrafted and re-approved, so wrong numbers
+       were left standing instead.
+
+       These two methods are that remedy, and they are deliberately not
+       cheap. Each takes letter.amend - a grant of its own, held by the
+       Secretary, and not implied by any of the four permissions that
+       drive the ordinary steps. Each takes a written
+       reason. Each writes an insert-only row to letter_amendments
+       alongside the usual document_transitions entry, so the registry
+       can always say what the entry said before, who changed it, from
+       which address, and why. And replaceScan() never destroys the file
+       it displaces.
+
+       What they do not do is reopen the approval chain: the letter's
+       wording, its signatures and its approval are untouched. Only the
+       registry's own record of it changes.
+       ============================================================== */
+
+    /**
+     * Correct a reference already recorded.
+     *
+     * The corrected number faces the same rule a first recording does -
+     * no two letters may carry one reference - so a correction cannot be
+     * a way round the only rule the registry has. It is also refused if
+     * it is the number the letter already carries, so a resubmitted form
+     * cannot manufacture a correction that changed nothing but sits in
+     * the trail as though it had.
+     */
+    public function amendReference(Request $request, Document $letter)
+    {
+        abort_unless(auth()->user()->can('letter.amend'), 403);
+        abort_unless(in_array($letter->type, ['letter', 'appeal_response'], true), 404);
+
+        abort_unless(filled($letter->reference_number), 422,
+            'This letter carries no reference yet. Record one first.');
+
+        /* The year the number was taken out of the registry book, not
+           today's. A letter referenced in December and corrected in
+           January keeps December's series - moving it into the new
+           year's would put on it a number that book never issued. */
+        $taken = $letter->referenced_at ?? $letter->issued_at ?? $letter->created_at;
+        $code  = config('letters.reference.registry_code');
+        $year  = $taken->format('y');
+
+        /* A bag of this letter's own, so a page listing twenty-five
+           letters shows the failure against the one it belongs to
+           rather than in a banner at the top that names no row. */
+        $data = $request->validateWithBag('letter' . $letter->id, [
+            'serial' => [
+                'required', 'integer', 'min:1', 'max:999999',
+                function ($attribute, $value, $fail) use ($letter, $code, $year) {
+                    if ((int) $value === (int) $letter->serial) {
+                        $fail('That is the number already recorded on this letter.');
+
+                        return;
+                    }
+
+                    /* Checked against the composed reference rather than
+                       the serial and the year separately, because that is
+                       the column the registry is actually unique on. A
+                       serial-and-year test reads the same for most rows
+                       and misses the one case that matters: a letter
+                       holding the same serial with no issued_at to be
+                       found by, which passes the check and then fails on
+                       the index. */
+                    $taken = Document::where('reference_number',
+                            $value . '/' . $code . '/' . $year)
+                        ->whereKeyNot($letter->getKey())
+                        ->exists();
+
+                    if ($taken) {
+                        $fail('Number ' . $value . ' is already recorded against another letter.');
+                    }
+                },
+            ],
+            /* Long enough to be a reason rather than a keystroke. What
+               goes in here is what a reader two years from now has to
+               understand the change from. */
+            'reason' => ['required', 'string', 'min:10', 'max:500'],
+        ], [
+            'serial.required' => 'Enter the corrected number from the registry.',
+            'serial.integer'  => 'The registry number must be a whole number.',
+            'reason.required' => 'State why the reference is being corrected.',
+            'reason.min'      => 'Give a fuller reason - at least ten characters.',
+        ]);
+
+        $old    = $letter->reference_number;
+        $serial = (int) $data['serial'];
+        $new    = $serial . '/' . $code . '/' . $year;
+
+        DB::transaction(function () use ($letter, $old, $new, $serial, $data, $code, $year) {
+            $letter->forceFill([
+                'serial'           => $serial,
+                'reference_number' => $new,
+                /* Only where this letter is what opened the case. A case
+                   reference carried over from earlier correspondence is
+                   not this letter's to rewrite. */
+                'case_reference'   => $letter->case_reference === $old
+                    ? $new
+                    : $letter->case_reference,
+            ])->save();
+
+            $this->cascadeReference($letter, $old, $new, $code, $year);
+
+            $this->record($letter, LetterAmendment::REFERENCE, $old, $new, $data['reason']);
+
+            $this->log($letter, 'reference.amended',
+                'Reference corrected from ' . $old . ' to ' . $new . ' — ' . $data['reason']);
+        });
+
+        return back()->with('status',
+            'Reference corrected from ' . $old . ' to ' . $new . '. The change is on the record.');
+    }
+
+    /**
+     * Replace the signed and stamped copy on file.
+     *
+     * The copy being replaced is kept. uploadScan() deletes what it
+     * overwrites, which is right for a first upload corrected seconds
+     * later and wrong here: the file on record when the letter was
+     * dispatched is what was served on the owner, and destroying it
+     * would destroy the only evidence of what that was. It is displaced
+     * onto the amendment instead, and still served - through
+     * supersededScan(), behind the same gate as the current one.
+     */
+    public function replaceScan(Request $request, Document $letter)
+    {
+        abort_unless(auth()->user()->can('letter.amend'), 403);
+        abort_unless(in_array($letter->type, ['letter', 'appeal_response'], true), 404);
+
+        abort_unless(filled($letter->scan_path), 422,
+            'This letter carries no signed copy yet. Upload one first.');
+
+        $data = $request->validateWithBag('letter' . $letter->id, [
+            'scan'   => ['required', 'file', 'mimes:pdf,jpeg,jpg,png', 'max:15360'],
+            'reason' => ['required', 'string', 'min:10', 'max:500'],
+        ], [
+            'scan.required' => 'Choose the replacement copy to upload.',
+            'scan.mimes'    => 'The scan must be a PDF or an image.',
+            'scan.max'      => 'The file must be no larger than 15 MB.',
+            'reason.required' => 'State why the signed copy is being replaced.',
+            'reason.min'      => 'Give a fuller reason - at least ten characters.',
+        ]);
+
+        $superseded = $letter->scan_path;
+
+        /* Stored under a name of the framework's choosing, in the
+           letter's own folder, so the new file can never land on top of
+           the one it is replacing. */
+        $path = $request->file('scan')->store('letters/' . $letter->id, 'local');
+
+        DB::transaction(function () use ($letter, $path, $superseded, $data) {
+            $letter->forceFill(['scan_path' => $path])->save();
+
+            $this->record($letter, LetterAmendment::SCAN,
+                basename($superseded), basename($path), $data['reason'], $superseded);
+
+            $this->log($letter, 'letter.scan.replaced',
+                'Signed copy replaced — ' . $data['reason']);
+        });
+
+        return back()->with('status',
+            'The signed copy has been replaced. The copy it replaced is kept on the record.');
+    }
+
+    /**
+     * Serve a scan that has since been replaced.
+     *
+     * Behind DocumentPolicy::view(), which is the gate
+     * LetterController::scan() asks for the current copy, and for the
+     * same reason: a superseded copy still names a person and what they
+     * were accused of. It is if anything the more sensitive of the two,
+     * since it is the document that was actually served.
+     */
+    public function supersededScan(LetterAmendment $amendment)
+    {
+        $letter = $amendment->document;
+
+        abort_unless($letter, 404);
+        abort_unless(auth()->user()->can('view', $letter), 403);
+
+        $disk = $amendment->supersededDisk();
+
+        abort_unless($disk, 404, 'The copy this correction replaced is no longer on file.');
+
+        return Storage::disk($disk)->response(
+            $amendment->superseded_path,
+            basename($amendment->superseded_path),
+            [
+                /* The officer's own browser and nothing in between, as
+                   for the current copy. */
+                'Cache-Control' => 'private, max-age=3600, no-transform',
+            ]
+        );
+    }
+
     /* ============================================================== */
+
+    /**
+     * Carry a corrected reference through to whatever took its value.
+     *
+     * assignReference() opens a case on the letter's own reference where
+     * the inspection had none, and stamps that case on every fine the
+     * inspection raised; a fine also takes the letter's reference as the
+     * stem of its own. Correcting the letter and leaving those behind
+     * would leave the fine register pointing at a number that exists
+     * nowhere - so everything that was given the old value follows it,
+     * and anything whose value came from elsewhere is left alone.
+     */
+    private function cascadeReference(Document $letter, string $old, string $new,
+                                      string $code, string $year): void
+    {
+        $inspection = Inspection::find($letter->inspection_id);
+
+        if ($inspection && $inspection->case_reference === $old) {
+            $inspection->forceFill(['case_reference' => $new])->save();
+        }
+
+        Fine::where('inspection_id', $letter->inspection_id)
+            ->where('case_reference', $old)
+            ->update(['case_reference' => $new]);
+
+        /* A fine's own reference is composed from the letter's - see
+           fineReferenceFor() - so the stem that came from the letter is
+           replaced and the -F2, -F3 tail distinguishing a second fine on
+           the same inspection is kept. A fine whose reference does not
+           begin with the old stem took it from somewhere else and is
+           not touched. */
+        $oldStem = $old . '/' . $code . '/' . $year;
+        $newStem = $new . '/' . $code . '/' . $year;
+
+        Fine::where('inspection_id', $letter->inspection_id)
+            ->where('reference', 'like', $oldStem . '%')
+            ->get()
+            ->each(fn (Fine $fine) => $fine->forceFill([
+                'reference' => $newStem . \Illuminate\Support\Str::after($fine->reference, $oldStem),
+            ])->save());
+    }
+
+    /** Keep a correction, with its reason, in the registry's own trail. */
+    private function record(Document $letter, string $field, ?string $old, ?string $new,
+                            string $reason, ?string $supersededPath = null): void
+    {
+        LetterAmendment::create([
+            'document_id'     => $letter->id,
+            'field'           => $field,
+            'old_value'       => $old,
+            'new_value'       => $new,
+            'superseded_path' => $supersededPath,
+            'reason'          => $reason,
+            'actor_id'        => auth()->id(),
+            'actor_role'      => auth()->user()->roles->pluck('name')->first() ?? 'Secretary',
+            'ip_address'      => request()->ip(),
+        ]);
+    }
 
     /**
      * Attempt delivery. A failure is recorded rather than thrown — the

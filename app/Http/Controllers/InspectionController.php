@@ -7,6 +7,7 @@ use App\Models\Document;
 use App\Models\DocumentTransition;
 use App\Models\Entity;
 use App\Models\EntityUpi;
+use App\Models\EntityZoning;
 use App\Models\Inspection;
 use App\Models\InspectionAnswer;
 use App\Models\InspectionPhoto;
@@ -14,6 +15,7 @@ use App\Services\AssignedActivities;
 use App\Services\PhotoStore;
 use App\Services\ProposedFine;
 use App\Support\BuildingCategory;
+use Illuminate\Validation\Rule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -364,7 +366,8 @@ class InspectionController extends Controller
 
         return DB::transaction(function () use ($request, $data, $code, $stage, $template) {
 
-            $upis = $this->cleanUpis($request->input('upis', []));
+            $upis    = $this->cleanUpis($request->input('upis', []));
+            $zonings = $this->cleanZonings($request->input('zonings', []));
 
             $entity = Entity::findOrCreateFrom([
                 /* Which building on the parcel, and whether the officer
@@ -381,7 +384,11 @@ class InspectionController extends Controller
                 'telephone' => $data['telephone'],
                 'email'     => $data['email'] ?? null,
                 'use_type'  => $data['use_type'],
-                'zoning'    => $data['zoning'],
+                /* The first code chosen. The whole set goes to
+                   entity_zonings just below; this column keeps the
+                   primary so every existing reader is untouched. */
+                'zoning'    => $zonings->first(),
+
                 'district'  => $data['district'],
                 'sector'    => $data['sector'],
                 'cell'      => $data['cell'],
@@ -390,6 +397,7 @@ class InspectionController extends Controller
             ]);
 
             $this->saveUpis($entity, $upis);
+            $this->saveZonings($entity, $zonings);
 
             // Clash check (unchanged)
             $clash = Inspection::where('entity_id', $entity->id)
@@ -576,8 +584,9 @@ class InspectionController extends Controller
 
         return DB::transaction(function () use ($request, $data, $inspection, $newTemplateId) {
 
-            $upis   = $this->cleanUpis($request->input('upis', []));
-            $entity = $inspection->entity;
+            $upis    = $this->cleanUpis($request->input('upis', []));
+            $zonings = $this->cleanZonings($request->input('zonings', []));
+            $entity  = $inspection->entity;
 
             $entity->fill([
                 'name'      => $data['name'],
@@ -601,7 +610,8 @@ class InspectionController extends Controller
                 'telephone' => $data['telephone'],
                 'email'     => $data['email'] ?? null,
                 'use_type'  => $data['use_type'],
-                'zoning'    => $data['zoning'],
+                'zoning'    => $zonings->first() ?: $entity->zoning,
+
                 'district'  => $data['district'],
                 'sector'    => $data['sector'],
                 'cell'      => $data['cell'],
@@ -610,6 +620,7 @@ class InspectionController extends Controller
             ])->save();
 
             $this->saveUpis($entity, $upis);
+            $this->saveZonings($entity, $zonings);
 
                         $inspection->fill([
                 'inspection_date' => $data['inspection_date'],
@@ -979,7 +990,18 @@ class InspectionController extends Controller
                being judged. A wastewater inspection is not a zoning
                judgement, and the paper form this follows does not ask
                for it — required everywhere else, not here. */
-            'zoning'          => ['required', 'string', 'max:20'],
+            /* A premises may span more than one zoning: a plot is zoned
+               by the Master Plan and a premises can sit across a
+               boundary - a commercial frontage on a residential street,
+               a yard reaching into a wetland buffer. At least one is
+               required, as a single zoning always was.
+
+               Codes are checked against config/zoning.php rather than
+               taken on trust, so what is recorded is always an official
+               category. entities.zoning keeps the first of them, so
+               every existing reader is untouched. */
+            'zonings'         => ['required', 'array', 'min:1', 'max:6'],
+            'zonings.*'       => ['required', 'string', Rule::in(EntityZoning::codes())],
             'use_type'        => ['required', 'string', 'max:120'],
             'district'        => ['required', 'string', 'max:60'],
             'sector'          => ['required', 'string', 'max:60'],
@@ -1254,6 +1276,42 @@ class InspectionController extends Controller
         foreach ($upis as $i => $upi) {
             EntityUpi::updateOrCreate(
                 ['entity_id' => $entity->id, 'upi' => $upi],
+                ['is_primary' => $i === 0]
+            );
+        }
+    }
+
+    /** The zoning codes chosen, in order, each one official. */
+    private function cleanZonings(array $zonings)
+    {
+        return collect($zonings)
+            ->map(fn ($z) => trim((string) $z))
+            ->filter(fn ($z) => $z !== '' && EntityZoning::isValid($z))
+            ->unique()
+            ->values();
+    }
+
+    /**
+     * Record every zoning this premises spans.
+     *
+     * The same shape as saveUpis: the set replaces what was there, the
+     * first chosen is the primary, and a code dropped from the form is
+     * dropped from the premises. An empty set changes nothing - that is
+     * only reachable on an old draft submitted without the field, and
+     * silently clearing a premises' zoning would be worse than leaving
+     * what it had.
+     */
+    private function saveZonings(Entity $entity, $zonings): void
+    {
+        if ($zonings->isEmpty()) {
+            return;
+        }
+
+        $entity->zonings()->whereNotIn('code', $zonings->all())->delete();
+
+        foreach ($zonings as $i => $code) {
+            EntityZoning::updateOrCreate(
+                ['entity_id' => $entity->id, 'code' => $code],
                 ['is_primary' => $i === 0]
             );
         }

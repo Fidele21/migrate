@@ -1,0 +1,410 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Entity;
+use App\Models\EntityUpi;
+use App\Models\Inspection;
+use App\Models\OscAction;
+use App\Models\OscPermit;
+use App\Services\OscRegister;
+use App\Services\PremisesLookup;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+
+/**
+ * The One Stop Center portal.
+ *
+ * The Center grants the permit. The Inspection Unit reads the file
+ * afterwards and says whether what was submitted holds up. Until now
+ * those were two offices with one platform between them and no screen
+ * where both halves could be seen, so the Center could not answer either
+ * of the questions it is actually asked at the counter: has this permit
+ * been reviewed, and what became of the files the review refused.
+ *
+ * Four screens and a parcel page:
+ *
+ *   PORTAL    the figures and the charts, and what this office owes
+ *   PERMITS   the register of what was given out, and loading into it
+ *   REVIEWS   desk review status, as done by the Inspectors
+ *   ISSUES    the parcels carrying a fine, a removal or a fault
+ *   PARCEL    one UPI, whole - every one of the above for that plot
+ *
+ * All four of the Center's roles - Director General, Director of OSC,
+ * Team Leader and Officer - hold exactly the same rights here, which is
+ * how the office asked for it to start. The hierarchy exists in the org
+ * chart and not yet in the permissions; when it is wanted, it belongs in
+ * RolePermissionSeeder and in the three osc.* permissions, not in a
+ * screen quietly hiding a button.
+ *
+ * Nothing here writes to an inspection, a fine or a report. The Center's
+ * record of a review is its own row - see App\Models\OscAction - and the
+ * Unit's finding stays exactly as the Unit recorded it.
+ */
+class OscController extends Controller
+{
+    public function __construct(private OscRegister $register) {}
+
+    /** Reading the portal. Every screen below but the two that write. */
+    private function mayRead(): void
+    {
+        abort_unless(auth()->user()->can('osc.portal'), 403);
+    }
+
+    /* ==============================================================
+       The portal
+       ============================================================== */
+
+    public function index(Request $request)
+    {
+        $this->mayRead();
+
+        $filters = OscRegister::filters($request);
+
+        return view('osc.portal', [
+            'filters'    => $filters,
+            'active'     => collect($filters)->filter()->count(),
+            'districts'  => $this->register->districts(),
+            'kinds'      => OscPermit::kinds(),
+            'figures'    => $this->register->figures($filters),
+            'byKind'     => $this->register->permitsByKind($filters),
+            'outcomes'   => $this->register->outcomeMix($filters),
+            'trend'      => $this->register->monthlyTrend($filters),
+            'byDistrict' => $this->register->issuesByDistrict($filters),
+            'owed'       => $this->register->reportsOwed($filters),
+            'recent'     => $this->register->permits($filters, 6),
+        ]);
+    }
+
+    /* ==============================================================
+       The permit register
+       ============================================================== */
+
+    public function permits(Request $request)
+    {
+        $this->mayRead();
+
+        $filters = OscRegister::filters($request);
+
+        return view('osc.permits', [
+            'filters'   => $filters,
+            'active'    => collect($filters)->filter()->count(),
+            'districts' => $this->register->districts(),
+            'kinds'     => OscPermit::kinds(),
+            'permits'   => $this->register->permits($filters),
+        ]);
+    }
+
+    /** The form for loading a permit the Center has given. */
+    public function createPermit(Request $request)
+    {
+        abort_unless(auth()->user()->can('osc.permit.load'), 403);
+
+        /* A UPI may arrive in the address - from the parcel page, where
+           an officer has just seen that a plot carries no permit. */
+        $upi = trim((string) $request->query('upi', ''));
+
+        return view('osc.permit-new', [
+            'kinds'     => OscPermit::kinds(),
+            'districts' => $this->register->districts(),
+            'upi'       => PremisesLookup::isWholeUpi($upi) ? $upi : '',
+            'premises'  => PremisesLookup::isWholeUpi($upi) ? Entity::onParcel($upi) : collect(),
+        ]);
+    }
+
+    public function storePermit(Request $request)
+    {
+        abort_unless(auth()->user()->can('osc.permit.load'), 403);
+
+        $data = $request->validate([
+            /* The whole parcel, never part of one. Half a UPI matches a
+               good part of the city, and a permit filed against a
+               fragment is a permit nobody can find again. */
+            'upi'                => ['required', 'string', 'max:32', 'regex:' . EntityUpi::PATTERN],
+            'permit_number'      => ['required', 'string', 'max:60', Rule::unique('osc_permits', 'permit_number')],
+            'kind'               => ['required', Rule::in(array_keys(OscPermit::kinds()))],
+            'application_number' => ['nullable', 'string', 'max:60'],
+            'applicant'          => ['nullable', 'string', 'max:255'],
+            'telephone'          => ['nullable', 'string', 'max:40'],
+            'email'              => ['nullable', 'email', 'max:255'],
+            'project'            => ['nullable', 'string', 'max:255'],
+            'use_type'           => ['nullable', 'string', 'max:80'],
+            'district'           => ['nullable', 'string', 'max:60'],
+            'sector'             => ['nullable', 'string', 'max:60'],
+            'cell'               => ['nullable', 'string', 'max:60'],
+            'issued_on'          => ['required', 'date', 'before_or_equal:today'],
+            /* A permit that expires before it was granted is one of the
+               two dates being wrong, and the register would carry it as
+               expired for ever. */
+            'expires_on'         => ['nullable', 'date', 'after:issued_on'],
+            'note'               => ['nullable', 'string', 'max:2000'],
+            'permit_file'        => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:8192'],
+        ], [
+            'upi.regex' => 'A whole UPI is needed — province/district/sector/cell/parcel, '
+                         . 'as 1/02/05/03/4745.',
+            'permit_number.unique' => 'That permit number is already in the register. '
+                                    . 'Search for it rather than loading it twice.',
+            'expires_on.after' => 'A permit cannot run out before the day it was given.',
+        ]);
+
+        $permit = DB::transaction(function () use ($data, $request) {
+            $permit = new OscPermit($data);
+
+            /* Linked to the premises where the parcel carries exactly
+               one. Where it carries several - which is ordinary, and the
+               reason entity_upis exists - the permit is left on the
+               parcel alone rather than attached to whichever building
+               happened to be first. Guessing there is how a record gets
+               written against the wrong building, and the parcel page
+               shows every premises on the plot regardless. */
+            $standing = Entity::onParcel($data['upi']);
+
+            if ($standing->count() === 1) {
+                $only = $standing->first();
+                $permit->entity_id = $only->id;
+                $permit->district ??= $only->district;
+                $permit->sector   ??= $only->sector;
+                $permit->cell     ??= $only->cell;
+            }
+
+            $permit->loaded_by = auth()->id();
+            $permit->save();
+
+            /* The file after the row, because its directory is named
+               after the permit's own id. The local disk, never the
+               public one: a permit names an owner and a plot. */
+            if ($request->hasFile('permit_file')) {
+                $file = $request->file('permit_file');
+                $permit->forceFill([
+                    'file_path' => $file->store('osc/permits/' . $permit->id, 'local'),
+                    'file_name' => $file->getClientOriginalName(),
+                ])->save();
+            }
+
+            return $permit;
+        });
+
+        return redirect()
+            ->route('osc.upi', ['upi' => $permit->upi])
+            ->with('status', 'Permit ' . $permit->permit_number . ' is in the register.');
+    }
+
+    /** The loaded permit itself, served through the application. */
+    public function permitFile(OscPermit $permit)
+    {
+        $this->mayRead();
+
+        abort_unless($permit->hasFile(), 404, 'No copy of this permit was loaded.');
+        abort_unless(Storage::disk('local')->exists($permit->file_path), 404,
+            'The copy of this permit is no longer on file.');
+
+        return Storage::disk('local')->response(
+            $permit->file_path,
+            $permit->file_name ?: ('permit-' . $permit->permit_number . '.pdf')
+        );
+    }
+
+    /* ==============================================================
+       Desk review status
+       ============================================================== */
+
+    public function reviews(Request $request)
+    {
+        $this->mayRead();
+
+        $filters = OscRegister::filters($request);
+
+        /* One of four states, or all of them. The key appears in the
+           address, so it is part of this screen's contract: an officer
+           working the files still to answer can bookmark ?standing=owed
+           and come back to it. An unrecognised word is read as "all"
+           rather than refused - a stale bookmark should show the
+           register, not an error. */
+        $standing = $request->query('standing');
+        $standing = array_key_exists((string) $standing, OscRegister::STANDINGS) ? $standing : null;
+
+        return view('osc.reviews', [
+            'filters'   => $filters,
+            'active'    => collect($filters)->filter()->count(),
+            'districts' => $this->register->districts(),
+            'kinds'     => OscPermit::kinds(),
+            'standings' => OscRegister::STANDINGS,
+            'standing'  => $standing,
+            'counts'    => $this->register->standingCounts($filters),
+            /* Counted rather than summed from the four states above.
+               They do not quite partition the register - a review
+               completed with no decision recorded belongs to none of
+               them - and a strip whose "All" was the sum of its parts
+               would quietly disagree with the list it opens. */
+            'total'     => $this->register->standingQuery($filters, null)->count(),
+            'reviews'   => $this->register->deskReviews($filters, $standing),
+        ]);
+    }
+
+    /** The form for reporting what was done about a refused file. */
+    public function reportForm(Inspection $inspection)
+    {
+        abort_unless(auth()->user()->can('osc.action.record'), 403);
+
+        $this->mustBeADeskReview($inspection);
+
+        return view('osc.report', [
+            'review'  => $inspection->load(['entity.upis', 'inspector', 'oscActions.actor']),
+            'permit'  => $this->permitFor($inspection),
+            'actions' => OscAction::ACTIONS,
+        ]);
+    }
+
+    public function storeAction(Request $request, Inspection $inspection)
+    {
+        abort_unless(auth()->user()->can('osc.action.record'), 403);
+
+        $this->mustBeADeskReview($inspection);
+
+        $data = $request->validate([
+            'action'   => ['required', Rule::in(OscAction::codes())],
+            /* A length floor, not a formality. What this table is for is
+               the answer to "what became of the files we refused", and
+               "done" is not an answer to it. */
+            'detail'   => ['required', 'string', 'min:15', 'max:4000'],
+            'acted_on' => ['required', 'date', 'before_or_equal:today'],
+            'resolved' => ['nullable', 'boolean'],
+        ], [
+            'detail.min' => 'Say what was actually done — this is the record of it.',
+        ]);
+
+        $permit = $this->permitFor($inspection);
+
+        $action = OscAction::create([
+            'inspection_id' => $inspection->id,
+            'permit_id'     => $permit?->id,
+            /* The parcel as the premises records it, copied so the UPI
+               search reaches this row directly. */
+            'upi'           => $inspection->entity?->upiList()[0] ?? null,
+            'action'        => $data['action'],
+            'detail'        => $data['detail'],
+            'acted_on'      => $data['acted_on'],
+            'resolved'      => (bool) ($data['resolved'] ?? false),
+            'actor_id'      => auth()->id(),
+            /* The office held at the moment of acting, stored rather
+               than derived - the same reason a signature stores it. A
+               later change of post must not rewrite who answered for
+               this file. */
+            'actor_role'    => auth()->user()->roleForRecord(),
+        ]);
+
+        return redirect()
+            ->route('osc.reviews')
+            ->with('status', $action->label() . ' recorded against '
+                 . ($inspection->entity?->fullName() ?: 'the review') . '.');
+    }
+
+    /* ==============================================================
+       Parcels carrying something
+       ============================================================== */
+
+    public function issues(Request $request)
+    {
+        $this->mayRead();
+
+        $filters = OscRegister::filters($request);
+
+        return view('osc.issues', [
+            'filters'   => $filters,
+            'active'    => collect($filters)->filter()->count(),
+            'districts' => $this->register->districts(),
+            'kinds'     => OscPermit::kinds(),
+            'issues'    => $this->register->issues($filters),
+            'figures'   => $this->register->figures($filters),
+        ]);
+    }
+
+    /* ==============================================================
+       One parcel, and the way to it
+       ============================================================== */
+
+    /**
+     * The search box on every screen in the portal.
+     *
+     * A whole UPI goes straight to that parcel. Anything else - half a
+     * parcel number, an owner, a permit number, a premises name - comes
+     * back as the parcels it could mean, because sending an officer to a
+     * plot the platform guessed at is how the wrong plot gets acted on.
+     */
+    public function search(Request $request)
+    {
+        $this->mayRead();
+
+        $term = trim((string) $request->query('upi', $request->query('q', '')));
+
+        if (PremisesLookup::isWholeUpi($term)) {
+            return redirect()->route('osc.upi', ['upi' => $term]);
+        }
+
+        $candidates = $this->register->candidates($term);
+
+        /* Exactly one parcel answers: there is nothing to choose
+           between, so go there. */
+        if ($candidates->count() === 1) {
+            return redirect()->route('osc.upi', ['upi' => $candidates->first()]);
+        }
+
+        return view('osc.search', [
+            'term'       => $term,
+            /* Described rather than listed: a column of parcel numbers
+               is not a choice anybody can make. */
+            'candidates' => $this->register->describeCandidates($candidates),
+        ]);
+    }
+
+    /** One UPI, whole. */
+    public function upi(string $upi)
+    {
+        $this->mayRead();
+
+        abort_unless(PremisesLookup::isWholeUpi($upi), 404,
+            'A whole UPI is needed — 1/02/05/03/4745.');
+
+        return view('osc.upi', $this->register->upiFile($upi) + [
+            'mayLoad'   => auth()->user()->can('osc.permit.load'),
+            'mayReport' => auth()->user()->can('osc.action.record'),
+        ]);
+    }
+
+    /* ==============================================================
+       Shared
+       ============================================================== */
+
+    /**
+     * This portal answers desk reviews and nothing else.
+     *
+     * A 404 rather than a 403: the Center has no business reporting on a
+     * site inspection at all, so the address is not a thing that exists
+     * for it rather than a thing it is refused.
+     */
+    private function mustBeADeskReview(Inspection $inspection): void
+    {
+        abort_unless($inspection->type_code === 'desk_review', 404,
+            'Only a desk review is answered from this portal.');
+    }
+
+    /** The permit a review examined, where the register holds it. */
+    private function permitFor(Inspection $inspection): ?OscPermit
+    {
+        if (filled($inspection->permit_number)) {
+            $byNumber = OscPermit::where('permit_number', $inspection->permit_number)->first();
+
+            if ($byNumber) {
+                return $byNumber;
+            }
+        }
+
+        $upis = $inspection->entity?->upiList() ?? [];
+
+        return $upis
+            ? OscPermit::whereIn('upi', $upis)->orderByDesc('issued_on')->first()
+            : null;
+    }
+}

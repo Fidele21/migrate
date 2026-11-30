@@ -80,7 +80,11 @@
           <tr><td style="color:var(--muted)">Building or unit</td>
               <td><strong>{{ $entity->unit_label }}</strong></td></tr>
         @endif
-        <tr><td style="color:var(--muted)">Zoning</td><td>{{ $entity->zoning ?: '—' }}</td></tr>
+        {{-- Every zoning the premises spans. A plot is zoned by the
+             Master Plan and a premises can sit across a boundary, so one
+             code is the common case and not the only one. --}}
+        <tr><td style="color:var(--muted)">Zoning</td>
+            <td>{{ $entity->zoningLabel() }}</td></tr>
         <tr><td style="color:var(--muted)">Use</td><td>{{ $entity->use_type ?: '—' }}</td></tr>
         <tr><td style="color:var(--muted)">Owner</td><td>{{ $entity->owner ?: '—' }}</td></tr>
         <tr><td style="color:var(--muted)">Telephone</td><td>{{ $entity->telephone ?: '—' }}</td></tr>

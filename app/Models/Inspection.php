@@ -162,6 +162,20 @@ class Inspection extends Model
      */
     public ?bool $sitingVerdict = null;
 
+    /**
+     * The permit the One Stop Center gave for this file, and where the
+     * review stands with that office - both hung on the row by
+     * App\Services\OscRegister for a whole page at once.
+     *
+     * Declared properties for the same reason $sitingVerdict above is
+     * one: assigning to an undeclared property on an Eloquent model
+     * makes it an attribute, and an attribute is something the model
+     * will try to persist. Neither of these is stored, neither is mass
+     * assignable, and neither is part of the record.
+     */
+    public ?OscPermit $oscPermit = null;
+    public ?string $oscStanding = null;
+
     protected $fillable = [
         'import_id',
         'case_reference',
@@ -579,7 +593,12 @@ class Inspection extends Model
             return false;
         }
 
-        if (in_array($this->entity?->zoning, self::PETROL_WETLAND_ZONING_CODES, true)) {
+        /* Every zoning the premises spans, not just the primary one.
+           A premises can sit across a Master Plan boundary, and a
+           station whose wetland zoning was the officer's second choice
+           is sited just as wrongly as one whose wetland zoning came
+           first. Asked of the set. */
+        if ($this->entity?->hasWetlandZoning()) {
             return true;
         }
 
@@ -1124,6 +1143,19 @@ class Inspection extends Model
     public function faults(): HasMany
     {
         return $this->hasMany(InspectionFault::class);
+    }
+
+    /**
+     * What the One Stop Center did about this review.
+     *
+     * Only a desk review ever carries any: it is the Center's answer to
+     * a file the Inspection Unit refused, written from the OSC portal
+     * and never from an inspection screen. The finding itself is not
+     * touched by it - see App\Models\OscAction.
+     */
+    public function oscActions(): HasMany
+    {
+        return $this->hasMany(OscAction::class)->orderByDesc('acted_on')->orderByDesc('id');
     }
 
     /** What the schedule says is owed for the faults found. */

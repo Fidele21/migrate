@@ -1,0 +1,709 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\District;
+use App\Models\Entity;
+use App\Models\Fine;
+use App\Models\Inspection;
+use App\Models\OscAction;
+use App\Models\OscPermit;
+use App\Models\User;
+use Database\Seeders\DistrictSeeder;
+use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * The One Stop Center portal.
+ *
+ * The Center grants the permit and the Inspection Unit reads the file
+ * afterwards. What is tested here is the join between those two, which is
+ * the whole of what the portal adds: a permit register of the Center's
+ * own, desk review status read from the Unit's findings without touching
+ * them, the Center's answer to a file the Unit refused, and one page per
+ * parcel carrying all of it.
+ *
+ * Four things are worth stating about what these tests pin down.
+ *
+ * The four OSC roles hold identical rights. That is what the office
+ * asked for to start with, and it is asserted rather than assumed so
+ * that narrowing one of them later is a deliberate act with a failing
+ * test behind it.
+ *
+ * The portal is sealed off from the Unit's screens and the Unit from the
+ * portal: an Inspector holds no osc.* permission and an OSC officer
+ * holds no inspection permission, so neither can reach the other's work.
+ *
+ * A review is never written to. The Center's answer is its own row, and
+ * the finding reads exactly as the Inspector recorded it afterwards.
+ *
+ * And the worklist turns on the officer's own judgement, not on the
+ * finding: a review leaves "to answer" when somebody says the matter is
+ * closed, and an action that merely reports progress leaves it there.
+ */
+class OscPortalTest extends TestCase
+{
+    use RefreshDatabase;
+
+    /** The Center's four offices, which hold the same rights. */
+    private const OSC_ROLES = [
+        'Director General', 'Director of OSC', 'OSC Team Leader', 'OSC Officer',
+    ];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(DistrictSeeder::class);
+        $this->seed(RolePermissionSeeder::class);
+    }
+
+    /* ==============================================================
+       Fixtures
+       ============================================================== */
+
+    private function osc(string $role = 'OSC Officer'): User
+    {
+        $user = User::factory()->create(['is_active' => true, 'district_id' => null]);
+        $user->assignRole($role);
+
+        return $user->fresh();
+    }
+
+    private function inspector(): User
+    {
+        $user = User::factory()->create([
+            'is_active'   => true,
+            'district_id' => District::where('code', 'GASABO')->value('id'),
+        ]);
+        $user->assignRole('Inspector');
+
+        return $user->fresh();
+    }
+
+    private function premises(string $upi, array $overrides = []): Entity
+    {
+        return Entity::create(array_merge([
+            'type_code' => 'BUILDING',
+            'name'      => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
+            'owner'     => 'MUKAMANA Alice',
+            'upi'       => $upi,
+            'district'  => 'Gasabo',
+            'sector'    => 'Remera',
+            'cell'      => 'Rukiri I',
+        ], $overrides))->recordPrimaryParcel();
+    }
+
+    /** A desk review as an Inspector records one. */
+    private function review(Entity $entity, array $overrides = []): Inspection
+    {
+        $inspector = $this->inspector();
+
+        return Inspection::create(array_merge([
+            'entity_id'       => $entity->id,
+            'type_code'       => 'desk_review',
+            'stage'           => 'ncp',
+            'inspection_date' => now()->subDays(20)->toDateString(),
+            'reviewed_on'     => now()->subDays(20)->toDateString(),
+            'inspector_id'    => $inspector->id,
+            'inspector_name'  => $inspector->name,
+            'district_id'     => $inspector->district_id,
+            'status'          => Inspection::COMPLETED,
+            'decision'        => [Inspection::DECISION_INCOMPLIANT],
+            'observations'    => 'The structural drawings were not stamped by an engineer.',
+        ], $overrides));
+    }
+
+    /** A fine as the register records one: somebody proposed it. */
+    private function fine(Entity $premises, array $overrides = []): Fine
+    {
+        return Fine::create(array_merge([
+            'entity_id'   => $premises->id,
+            'district_id' => District::where('code', 'GASABO')->value('id'),
+            'status'      => Fine::CONFIRMED,
+            'amount'      => 0,
+            'proposed_by' => $this->inspector()->id,
+            'proposed_at' => now(),
+        ], $overrides));
+    }
+
+    private function permit(string $upi, array $overrides = []): OscPermit
+    {
+        return OscPermit::create(array_merge([
+            'upi'           => $upi,
+            'permit_number' => 'CoK/OSC/' . fake()->unique()->numerify('####'),
+            'kind'          => 'ncp',
+            'applicant'     => 'MUKAMANA Alice',
+            'issued_on'     => now()->subMonths(2)->toDateString(),
+            'loaded_by'     => $this->osc()->id,
+        ], $overrides));
+    }
+
+    /* ==============================================================
+       The four offices hold the same rights
+       ============================================================== */
+
+    public function test_the_four_osc_roles_hold_identical_permissions(): void
+    {
+        $sets = collect(self::OSC_ROLES)->mapWithKeys(fn (string $name) => [
+            $name => Role::findByName($name, 'web')
+                ->permissions->pluck('name')->sort()->values()->all(),
+        ]);
+
+        $first = $sets->first();
+
+        foreach ($sets as $role => $permissions) {
+            $this->assertSame($first, $permissions,
+                "{$role} does not hold the same rights as the other OSC offices.");
+        }
+
+        /* And the three the portal is actually gated on are in there. */
+        foreach (['osc.portal', 'osc.permit.load', 'osc.action.record'] as $permission) {
+            $this->assertContains($permission, $first);
+        }
+    }
+
+    /**
+     * The Center reads a desk review's outcome and has no part in the
+     * record behind it, so none of these roles may reach an inspection,
+     * a letter, a report or a fine.
+     */
+    public function test_an_osc_role_holds_no_inspection_or_enforcement_permission(): void
+    {
+        $held = Role::findByName('Director General', 'web')->permissions->pluck('name');
+
+        foreach (['inspection.create', 'inspection.view.own', 'inspection.view.all',
+                  'document.draft', 'document.approve', 'letter.reference',
+                  'fine.view', 'fine.confirm', 'user.manage'] as $permission) {
+            $this->assertNotContains($permission, $held,
+                "The One Stop Center should not hold {$permission}.");
+        }
+    }
+
+    public function test_an_inspector_cannot_reach_the_portal(): void
+    {
+        $this->actingAs($this->inspector())->get('/osc')->assertForbidden();
+        $this->actingAs($this->inspector())->get('/osc/permits')->assertForbidden();
+        $this->actingAs($this->inspector())->get('/osc/reviews')->assertForbidden();
+        $this->actingAs($this->inspector())->get('/osc/issues')->assertForbidden();
+    }
+
+    public function test_every_osc_office_opens_the_portal(): void
+    {
+        foreach (self::OSC_ROLES as $role) {
+            $this->actingAs($this->osc($role))
+                ->get('/osc')
+                ->assertOk()
+                ->assertSee('One Stop Center Portal');
+        }
+    }
+
+    /** Their dashboard is the portal, not an Inspector's. */
+    public function test_the_dashboard_opens_the_portal_for_an_osc_office(): void
+    {
+        $this->actingAs($this->osc('Director of OSC'))
+            ->get('/')
+            ->assertRedirect(route('osc.index'));
+    }
+
+    /**
+     * An Administrator can actually create one of these accounts, and
+     * what they get is a city-wide one.
+     *
+     * The One Stop Center is one office for the whole city - it grants
+     * permits across all three districts - so its roles belong in
+     * UserController::CITY_WIDE. A role in neither of that controller's
+     * lists keeps whatever district_id the form happened to post, and an
+     * OSC account pinned to a district reads as district-bound to
+     * everything that asks while the portal it opens is city-wide
+     * regardless.
+     */
+    public function test_an_administrator_creates_a_city_wide_osc_account(): void
+    {
+        $admin = User::factory()->create(['is_active' => true, 'district_id' => null]);
+        $admin->assignRole('Administrator');
+
+        $this->actingAs($admin->fresh())->post('/users', [
+            'name'        => 'Uwimana Diane',
+            'email'       => 'diane.uwimana@example.rw',
+            'role'        => 'Director of OSC',
+            /* Posted deliberately: the controller must drop it. */
+            'district_id' => District::where('code', 'GASABO')->value('id'),
+        ])->assertRedirect(route('users.index'));
+
+        $created = User::where('email', 'diane.uwimana@example.rw')->firstOrFail();
+
+        $this->assertTrue($created->hasRole('Director of OSC'));
+        $this->assertNull($created->district_id);
+        $this->assertTrue($created->isCityWide());
+        $this->assertTrue($created->can('osc.portal'));
+    }
+
+    /* ==============================================================
+       Loading a permit
+       ============================================================== */
+
+    public function test_the_loading_form_opens_and_prefills_a_parcel(): void
+    {
+        $this->premises('1/02/05/03/4744', ['name' => 'KIMIHURURA HOUSE']);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/permits/new?upi=1/02/05/03/4744')
+            ->assertOk()
+            ->assertSee('Load a permit')
+            ->assertSee('1/02/05/03/4744')
+            /* What already stands on the parcel, shown before anything
+               is described. See App\Services\PremisesLookup. */
+            ->assertSee('KIMIHURURA HOUSE');
+    }
+
+    /**
+     * Reading the portal and writing to it are separate grants.
+     *
+     * The four offices happen to hold both today, so the separation is
+     * pinned down with a role that holds neither - otherwise narrowing
+     * one of them later would silently open every screen to whoever
+     * could already read one.
+     */
+    public function test_loading_and_reporting_are_refused_without_their_own_permission(): void
+    {
+        $inspector = $this->inspector();
+
+        $this->actingAs($inspector)->get('/osc/permits/new')->assertForbidden();
+        $this->actingAs($inspector)->post('/osc/permits', [])->assertForbidden();
+
+        $review = $this->review($this->premises('1/02/05/03/4743'));
+        $this->actingAs($inspector)->get(route('osc.report', $review))->assertForbidden();
+        $this->actingAs($inspector)->post(route('osc.action.store', $review), [])->assertForbidden();
+    }
+
+    public function test_a_permit_is_loaded_against_a_parcel(): void
+    {
+        $officer  = $this->osc();
+        $premises = $this->premises('1/02/05/03/4745');
+
+        $this->actingAs($officer)->post('/osc/permits', [
+            'upi'                => '1/02/05/03/4745',
+            'permit_number'      => 'CoK/OSC/2026/0881',
+            'kind'               => 'ncp',
+            'application_number' => 'APP-2026-311',
+            'applicant'          => 'MUKAMANA Alice',
+            'project'            => 'Four-storey commercial block',
+            'issued_on'          => now()->subMonth()->toDateString(),
+            'expires_on'         => now()->addYear()->toDateString(),
+        ])->assertRedirect(route('osc.upi', ['upi' => '1/02/05/03/4745']));
+
+        $permit = OscPermit::where('permit_number', 'CoK/OSC/2026/0881')->firstOrFail();
+
+        $this->assertSame('1/02/05/03/4745', $permit->upi);
+        $this->assertSame($officer->id, $permit->loaded_by);
+
+        /* One premises stands on the parcel, so the permit is linked to
+           it and takes its location. */
+        $this->assertSame($premises->id, $permit->entity_id);
+        $this->assertSame('Gasabo', $permit->district);
+        $this->assertSame('Rukiri I', $permit->cell);
+    }
+
+    /**
+     * A parcel carrying two buildings leaves the permit on the parcel.
+     *
+     * Guessing which of them a permit belongs to is how a record gets
+     * written against the wrong building.
+     */
+    public function test_a_shared_parcel_leaves_the_permit_on_the_parcel(): void
+    {
+        $this->premises('1/02/05/03/4746', ['name' => 'BLOCK A']);
+        $this->premises('1/02/05/03/4746', ['name' => 'BLOCK B']);
+
+        $this->actingAs($this->osc())->post('/osc/permits', [
+            'upi'           => '1/02/05/03/4746',
+            'permit_number' => 'CoK/OSC/2026/0882',
+            'kind'          => 'op',
+            'issued_on'     => now()->subMonth()->toDateString(),
+        ])->assertRedirect();
+
+        $this->assertNull(OscPermit::where('permit_number', 'CoK/OSC/2026/0882')->value('entity_id'));
+    }
+
+    public function test_the_same_permit_number_is_refused_twice(): void
+    {
+        $this->permit('1/02/05/03/4747', ['permit_number' => 'CoK/OSC/2026/0900']);
+
+        $this->actingAs($this->osc())
+            ->post('/osc/permits', [
+                'upi'           => '1/02/05/03/4748',
+                'permit_number' => 'CoK/OSC/2026/0900',
+                'kind'          => 'ncp',
+                'issued_on'     => now()->subMonth()->toDateString(),
+            ])
+            ->assertSessionHasErrors('permit_number');
+
+        $this->assertSame(1, OscPermit::where('permit_number', 'CoK/OSC/2026/0900')->count());
+    }
+
+    public function test_half_a_upi_is_refused(): void
+    {
+        $this->actingAs($this->osc())
+            ->post('/osc/permits', [
+                'upi'           => '1/02/05',
+                'permit_number' => 'CoK/OSC/2026/0901',
+                'kind'          => 'ncp',
+                'issued_on'     => now()->subMonth()->toDateString(),
+            ])
+            ->assertSessionHasErrors('upi');
+
+        $this->assertSame(0, OscPermit::count());
+    }
+
+    public function test_a_permit_cannot_run_out_before_it_was_given(): void
+    {
+        $this->actingAs($this->osc())
+            ->post('/osc/permits', [
+                'upi'           => '1/02/05/03/4749',
+                'permit_number' => 'CoK/OSC/2026/0902',
+                'kind'          => 'ncp',
+                'issued_on'     => now()->subMonth()->toDateString(),
+                'expires_on'    => now()->subMonths(2)->toDateString(),
+            ])
+            ->assertSessionHasErrors('expires_on');
+    }
+
+    /** The copy is kept on the private disk and served by the application. */
+    public function test_the_loaded_copy_is_kept_off_the_public_disk(): void
+    {
+        Storage::fake('local');
+
+        $this->actingAs($this->osc())->post('/osc/permits', [
+            'upi'           => '1/02/05/03/4750',
+            'permit_number' => 'CoK/OSC/2026/0903',
+            'kind'          => 'fence',
+            'issued_on'     => now()->subMonth()->toDateString(),
+            'permit_file'   => UploadedFile::fake()->create('permit.pdf', 40, 'application/pdf'),
+        ])->assertRedirect();
+
+        $permit = OscPermit::where('permit_number', 'CoK/OSC/2026/0903')->firstOrFail();
+
+        $this->assertNotNull($permit->file_path);
+        $this->assertSame('permit.pdf', $permit->file_name);
+        Storage::disk('local')->assertExists($permit->file_path);
+
+        $this->actingAs($this->osc())
+            ->get(route('osc.permit.file', $permit))
+            ->assertOk();
+    }
+
+    /* ==============================================================
+       Desk review status
+       ============================================================== */
+
+    public function test_an_incompliant_review_waits_for_this_office_to_answer(): void
+    {
+        $premises = $this->premises('1/02/05/03/4751');
+        $review   = $this->review($premises);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/reviews?standing=owed')
+            ->assertOk()
+            ->assertSee('1/02/05/03/4751');
+
+        /* And it is the figure the portal opens on. */
+        $this->actingAs($this->osc())
+            ->get('/osc')
+            ->assertOk()
+            ->assertSee('Files we still owe an answer on');
+
+        $this->assertSame(1, app(\App\Services\OscRegister::class)
+            ->reportsOwedQuery(['q' => '', 'district' => null, 'kind' => null])
+            ->count());
+
+        $this->assertSame('desk_review', $review->type_code);
+    }
+
+    public function test_a_compliant_review_is_never_on_the_worklist(): void
+    {
+        $premises = $this->premises('1/02/05/03/4752');
+        $this->review($premises, ['decision' => [Inspection::DECISION_COMPLIANT]]);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/reviews?standing=owed')
+            ->assertOk()
+            ->assertDontSee('1/02/05/03/4752');
+
+        $this->actingAs($this->osc())
+            ->get('/osc/reviews?standing=clear')
+            ->assertOk()
+            ->assertSee('1/02/05/03/4752');
+    }
+
+    public function test_a_review_still_in_draft_is_not_waiting_on_anybody(): void
+    {
+        $premises = $this->premises('1/02/05/03/4753');
+        $this->review($premises, ['status' => Inspection::DRAFT, 'decision' => null]);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/reviews?standing=owed')
+            ->assertOk()
+            ->assertDontSee('1/02/05/03/4753');
+
+        $this->actingAs($this->osc())
+            ->get('/osc/reviews?standing=draft')
+            ->assertOk()
+            ->assertSee('1/02/05/03/4753');
+    }
+
+    /* ==============================================================
+       Reporting what was done
+       ============================================================== */
+
+    public function test_the_office_reports_what_it_did_and_may_close_the_matter(): void
+    {
+        $officer  = $this->osc('OSC Team Leader');
+        $premises = $this->premises('1/02/05/03/4754');
+        $permit   = $this->permit('1/02/05/03/4754');
+        $review   = $this->review($premises, ['permit_number' => $permit->permit_number]);
+
+        $this->actingAs($officer)
+            ->get(route('osc.report', $review))
+            ->assertOk()
+            ->assertSee('What did this office do?')
+            ->assertSee($permit->permit_number);
+
+        $this->actingAs($officer)->post(route('osc.action.store', $review), [
+            'action'   => 'permit_withheld',
+            'detail'   => 'The applicant was told on 2 November and no permit issues '
+                        . 'until the stamped structural drawings are supplied.',
+            'acted_on' => now()->toDateString(),
+            'resolved' => '1',
+        ])->assertRedirect(route('osc.reviews'));
+
+        $action = OscAction::where('inspection_id', $review->id)->firstOrFail();
+
+        $this->assertSame('permit_withheld', $action->action);
+        $this->assertTrue($action->resolved);
+        $this->assertSame($officer->id, $action->actor_id);
+        $this->assertSame($permit->id, $action->permit_id);
+        $this->assertSame('1/02/05/03/4754', $action->upi);
+        /* The office held at the moment of acting, stored on the row. */
+        $this->assertNotEmpty($action->actor_role);
+
+        /* Answered now, and off the worklist. */
+        $this->actingAs($officer)->get('/osc/reviews?standing=owed')
+            ->assertDontSee('1/02/05/03/4754');
+        $this->actingAs($officer)->get('/osc/reviews?standing=answered')
+            ->assertSee('1/02/05/03/4754');
+    }
+
+    /**
+     * Progress is not an answer.
+     *
+     * Telling the applicant is worth recording and does not finish the
+     * matter, so the review stays on the worklist until somebody says it
+     * is closed.
+     */
+    public function test_an_action_that_reports_progress_leaves_the_review_waiting(): void
+    {
+        $officer  = $this->osc();
+        $premises = $this->premises('1/02/05/03/4755');
+        $review   = $this->review($premises);
+
+        $this->actingAs($officer)->post(route('osc.action.store', $review), [
+            'action'   => 'applicant_informed',
+            'detail'   => 'Telephoned the applicant and sent the review by email.',
+            'acted_on' => now()->toDateString(),
+        ])->assertRedirect();
+
+        $this->assertFalse(OscAction::where('inspection_id', $review->id)->firstOrFail()->resolved);
+
+        $this->actingAs($officer)->get('/osc/reviews?standing=owed')
+            ->assertSee('1/02/05/03/4755');
+    }
+
+    public function test_the_review_itself_is_never_touched(): void
+    {
+        $officer  = $this->osc();
+        $premises = $this->premises('1/02/05/03/4756');
+        $review   = $this->review($premises);
+
+        /* Read as values rather than as the model's own objects: two
+           Carbon instances holding the same moment are not the same
+           instance, and the question here is whether the record
+           changed. */
+        $state = fn (Inspection $i) => [
+            'status'       => $i->status,
+            'decisions'    => $i->decisions(),
+            'observations' => $i->observations,
+            'updated_at'   => $i->updated_at?->toDateTimeString(),
+        ];
+
+        $before = $state($review);
+
+        $this->actingAs($officer)->post(route('osc.action.store', $review), [
+            'action'   => 'permit_revoked',
+            'detail'   => 'The permit granted in error was withdrawn by the Director of OSC.',
+            'acted_on' => now()->toDateString(),
+            'resolved' => '1',
+        ])->assertRedirect();
+
+        $this->assertSame($before, $state($review->fresh()));
+        $this->assertSame([Inspection::DECISION_INCOMPLIANT], $review->fresh()->decisions());
+    }
+
+    public function test_a_report_with_nothing_said_is_refused(): void
+    {
+        $review = $this->review($this->premises('1/02/05/03/4757'));
+
+        $this->actingAs($this->osc())
+            ->post(route('osc.action.store', $review), [
+                'action'   => 'other',
+                'detail'   => 'done',
+                'acted_on' => now()->toDateString(),
+            ])
+            ->assertSessionHasErrors('detail');
+
+        $this->assertSame(0, OscAction::count());
+    }
+
+    /** This portal answers desk reviews and nothing else. */
+    public function test_a_site_inspection_cannot_be_reported_on_here(): void
+    {
+        $premises = $this->premises('1/02/05/03/4758');
+        $visit    = $this->review($premises, ['type_code' => 'building', 'stage' => null]);
+
+        $this->actingAs($this->osc())
+            ->get(route('osc.report', $visit))
+            ->assertNotFound();
+
+        $this->actingAs($this->osc())
+            ->post(route('osc.action.store', $visit), [
+                'action'   => 'no_action',
+                'detail'   => 'Nothing about this visit bears on a permit we hold.',
+                'acted_on' => now()->toDateString(),
+            ])
+            ->assertNotFound();
+    }
+
+    /* ==============================================================
+       Parcels carrying something
+       ============================================================== */
+
+    public function test_a_parcel_with_a_confirmed_fine_is_on_the_issue_register(): void
+    {
+        $premises = $this->premises('1/02/05/03/4759');
+
+        $this->fine($premises, [
+            'reference'   => 'FINE/2026/41',
+            'status'      => Fine::CONFIRMED,
+            'amount'      => 500000,
+            'amount_paid' => 100000,
+            'reason'      => 'Building without a permit.',
+        ]);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/issues')
+            ->assertOk()
+            ->assertSee('1/02/05/03/4759')
+            /* The balance, not the amount imposed: a fine part paid is
+               chased for what is left. */
+            ->assertSee('FRW 400,000');
+    }
+
+    public function test_a_proposed_fine_is_not_yet_owed(): void
+    {
+        $premises = $this->premises('1/02/05/03/4760');
+
+        $this->fine($premises, [
+            'reference' => 'FINE/2026/42',
+            'status'    => Fine::PROPOSED,
+            'amount'    => 500000,
+            'reason'    => 'Suggested by the inspection team, not yet confirmed.',
+        ]);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/issues')
+            ->assertOk()
+            ->assertDontSee('1/02/05/03/4760');
+    }
+
+    public function test_a_removal_order_puts_a_parcel_on_the_register(): void
+    {
+        $premises = $this->premises('1/02/05/03/4761');
+
+        $this->fine($premises, [
+            'reference'       => 'FINE/2026/43',
+            'status'          => Fine::PAID,
+            'amount'          => 0,
+            'removal_ordered' => true,
+            'reason'          => 'Structure in a road reserve.',
+        ]);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/issues')
+            ->assertOk()
+            ->assertSee('1/02/05/03/4761');
+    }
+
+    /* ==============================================================
+       One parcel, and the way to it
+       ============================================================== */
+
+    public function test_a_whole_upi_opens_that_parcel(): void
+    {
+        $this->actingAs($this->osc())
+            ->get('/osc/search?upi=1/02/05/03/4762')
+            ->assertRedirect(route('osc.upi', ['upi' => '1/02/05/03/4762']));
+    }
+
+    public function test_a_partial_term_lists_the_parcels_it_could_mean(): void
+    {
+        $this->premises('1/02/05/03/4763', ['owner' => 'NSHIMIYIMANA Jean']);
+        $this->premises('1/02/05/03/4764', ['owner' => 'NSHIMIYIMANA Jean']);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/search?upi=NSHIMIYIMANA')
+            ->assertOk()
+            ->assertSee('1/02/05/03/4763')
+            ->assertSee('1/02/05/03/4764');
+    }
+
+    public function test_the_parcel_page_carries_the_permit_the_review_and_the_answer(): void
+    {
+        $officer  = $this->osc();
+        $premises = $this->premises('1/02/05/03/4765');
+        $permit   = $this->permit('1/02/05/03/4765', ['permit_number' => 'CoK/OSC/2026/0999']);
+        $review   = $this->review($premises, ['permit_number' => 'CoK/OSC/2026/0999']);
+
+        OscAction::create([
+            'inspection_id' => $review->id,
+            'permit_id'     => $permit->id,
+            'upi'           => '1/02/05/03/4765',
+            'action'        => 'file_returned',
+            'detail'        => 'The submission went back for the engineer\'s stamp.',
+            'acted_on'      => now()->toDateString(),
+            'resolved'      => false,
+            'actor_id'      => $officer->id,
+            'actor_role'    => 'OSC Officer',
+        ]);
+
+        $this->actingAs($officer)
+            ->get(route('osc.upi', ['upi' => '1/02/05/03/4765']))
+            ->assertOk()
+            ->assertSee('CoK/OSC/2026/0999')
+            ->assertSee('New Construction Permit')
+            ->assertSee('File returned for correction')
+            ->assertSee('the engineer&#039;s stamp', false)
+            /* And it says the office still owes an answer: the action
+               recorded reports progress without closing the matter. */
+            ->assertSee('This office owes an answer');
+    }
+
+    public function test_a_malformed_parcel_is_not_a_page(): void
+    {
+        $this->actingAs($this->osc())
+            ->get('/osc/parcel/not-a-upi')
+            ->assertNotFound();
+    }
+}

@@ -102,7 +102,7 @@
       <tr>
         <td>{{ $n + 1 }}</td>
         <td>{{ $r->upi ?: '—' }}</td>
-        <td>{{ $r->zoning ?: '—' }}</td>
+        <td>{{ $r->zoningLabel() }}</td>
         <td>{{ $r->owner ?: '—' }}</td>
         <td><strong>{{ $r->name }}</strong></td>
         <td>{{ $r->district ?: '—' }}</td>

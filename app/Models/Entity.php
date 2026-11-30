@@ -11,6 +11,19 @@ class Entity extends Model
 {
     use SoftDeletes;
 
+    /**
+     * Hung on the row by App\Services\OscRegister::issues() - how many
+     * faults stand against this premises, and what is still owed on its
+     * confirmed fines.
+     *
+     * Declared rather than simply assigned, the same reason
+     * Inspection::$sitingVerdict is: an undeclared property set on an
+     * Eloquent model becomes an attribute, and an attribute is a column
+     * the model will try to write. Neither of these is stored.
+     */
+    public ?int $faultCount = null;
+    public ?float $owedBalance = null;
+
     protected $fillable = [
         'type_code', 'name', 'unit_label', 'upi', 'owner', 'telephone', 'email',
         'use_type', 'zoning', 'district_id', 'district', 'sector', 'cell',
@@ -50,6 +63,78 @@ class Entity extends Model
     public function fullName(): string
     {
         return trim($this->name . ($this->unit_label ? ' — ' . $this->unit_label : ''));
+    }
+
+    /**
+     * Every zoning this premises spans, primary first.
+     *
+     * A plot is zoned by the Master Plan and a premises can sit across
+     * a boundary, so this is a set rather than a single code.
+     */
+    public function zonings(): HasMany
+    {
+        return $this->hasMany(EntityZoning::class)->orderByDesc('is_primary')->orderBy('code');
+    }
+
+    /** The zoning codes this premises spans, primary first. */
+    public function zoningList(): array
+    {
+        $listed = $this->relationLoaded('zonings')
+            ? $this->zonings->pluck('code')->all()
+            : $this->zonings()->pluck('code')->all();
+
+        /* Falls back to the primary column, so a premises recorded
+           before entity_zonings existed still answers. */
+        return $listed ?: array_filter([$this->zoning]);
+    }
+
+    /** "R1, C1" - the codes as a reader sees them. */
+    public function zoningLabel(): string
+    {
+        return implode(', ', $this->zoningList()) ?: '—';
+    }
+
+    /**
+     * Does any of this premises' zonings sit in a wetland?
+     *
+     * Asked of every code, not just the primary. A petrol station in a
+     * wetland zoning is a siting violation and a siting violation means
+     * permanent closure whatever the station scores elsewhere - so a
+     * wetland code recorded second must weigh exactly as much as one
+     * recorded first. See Inspection::hasSitingViolation().
+     */
+    public function hasWetlandZoning(): bool
+    {
+        return (bool) array_intersect(
+            $this->zoningList(),
+            Inspection::PETROL_WETLAND_ZONING_CODES
+        );
+    }
+
+    /**
+     * Keep entity_zonings in step with the primary zoning.
+     *
+     * Three paths create a premises - the inspection form, the legacy
+     * import and the fine import - and only the form writes the full
+     * set. Done here, every path records at least the primary, so
+     * nothing that reads zoning from the table can miss a premises.
+     *
+     * Additive and idempotent, the same as recordPrimaryParcel().
+     */
+    public function recordPrimaryZoning(): self
+    {
+        $code = trim((string) $this->zoning);
+
+        if ($code === '') {
+            return $this;
+        }
+
+        EntityZoning::firstOrCreate(
+            ['entity_id' => $this->getKey(), 'code' => $code],
+            ['is_primary' => ! $this->zonings()->where('is_primary', true)->exists()],
+        );
+
+        return $this;
     }
 
     /** Every parcel this premises stands on, primary first. */
@@ -151,7 +236,7 @@ class Entity extends Model
         if ($chosenId && $chosen = static::find($chosenId)) {
             $chosen->fill($data)->save();
 
-            return $chosen->recordPrimaryParcel();
+            return $chosen->recordPrimaryParcel()->recordPrimaryZoning();
         }
 
         $placeholderName = (bool) ($data['name_is_placeholder'] ?? false);
@@ -190,10 +275,10 @@ class Entity extends Model
         if ($found) {
             $found->fill($data)->save();
 
-            return $found->recordPrimaryParcel();
+            return $found->recordPrimaryParcel()->recordPrimaryZoning();
         }
 
-        return static::create($data)->recordPrimaryParcel();
+        return static::create($data)->recordPrimaryParcel()->recordPrimaryZoning();
     }
 
     /**
@@ -224,7 +309,7 @@ class Entity extends Model
                 === self::identityKey($data['owner'] ?? null, null));
 
         if (! $found) {
-            return static::create($data)->recordPrimaryParcel();
+            return static::create($data)->recordPrimaryParcel()->recordPrimaryZoning();
         }
 
         /* Only the gaps. The sheet is a payment record, not a survey:
@@ -241,7 +326,7 @@ class Entity extends Model
 
         $found->save();
 
-        return $found->recordPrimaryParcel();
+        return $found->recordPrimaryParcel()->recordPrimaryZoning();
     }
 
     /**

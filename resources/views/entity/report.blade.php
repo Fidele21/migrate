@@ -38,7 +38,7 @@
   <table class="meta">
     <tbody>
       <tr><th>Premises</th><td>{{ $entity->fullName() }}</td><th>UPI</th><td>{{ $entity->upi ?: '—' }}</td></tr>
-      <tr><th>Owner</th><td>{{ $entity->owner ?: '—' }}</td><th>Zoning</th><td>{{ $entity->zoning ?: '—' }}</td></tr>
+      <tr><th>Owner</th><td>{{ $entity->owner ?: '—' }}</td><th>Zoning</th><td>{{ $entity->zoningLabel() }}</td></tr>
       <tr><th>Telephone</th><td>{{ $entity->telephone ?: '—' }}</td><th>Email</th><td>{{ $entity->email ?: '—' }}</td></tr>
       <tr><th>District</th><td>{{ $entity->district ?: '—' }}</td><th>Sector</th><td>{{ $entity->sector ?: '—' }}</td></tr>
       <tr><th>Date of inspection</th><td>{{ $inspection->inspection_date }}</td>

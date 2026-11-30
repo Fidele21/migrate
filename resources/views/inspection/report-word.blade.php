@@ -123,7 +123,14 @@
     }
   }
 
-  $zoneLabel = collect(config('zoning'))->flatMap(fn($g) => $g)->get($e->zoning);
+  /* Every zoning the premises spans, each with its name. A premises can
+     sit across a Master Plan boundary, and the printed report should say
+     so rather than naming only the primary code. */
+  $zoneLines = collect($e->zoningList())
+      ->map(function ($code) {
+          $name = collect(config('zoning'))->flatMap(fn ($g) => $g)->get($code);
+          return $name ? $code . ' — ' . $name : $code;
+      });
 
   $faults      = $inspection->faults ?? collect();
   $faultTotal  = (float) $faults->sum('amount');
@@ -195,7 +202,13 @@
     <td class="k">Parcel (UPI)</td>
     <td>@forelse($e->upis as $u){{ $u->upi }}@if(!$loop->last)<br>@endif @empty {{ $e->upi ?: '—' }} @endforelse</td>
     <td class="k">Zoning</td>
-    <td>{{ $e->zoning ?: '—' }}@if($zoneLabel)<br><span class="cmt">{{ $zoneLabel }}</span>@endif</td>
+    <td>
+      @forelse($zoneLines as $line)
+        {{ $line }}@if(! $loop->last)<br>@endif
+      @empty
+        —
+      @endforelse
+    </td>
   </tr>
   <tr>
     <td class="k">Owner</td><td>{{ $e->owner ?: '—' }}</td>

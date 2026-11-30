@@ -105,7 +105,7 @@ class SharedParcelFormTest extends TestCase
             'inspection_date' => '2026-09-20',
             'owner'           => 'OWNER OF ' . $name,
             'telephone'       => '0788123456',
-            'zoning'          => 'R1',
+            'zonings'          => ['R1'],
             'use_type'        => 'Residential',
             'district'        => 'Gasabo',
             'sector'          => 'Remera',

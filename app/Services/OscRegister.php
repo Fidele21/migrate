@@ -1,0 +1,665 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Entity;
+use App\Models\Fine;
+use App\Models\Inspection;
+use App\Models\OscAction;
+use App\Models\OscPermit;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+
+/**
+ * What the One Stop Center portal reads.
+ *
+ * Every figure, chart, list and parcel file on the portal is answered
+ * here, so the dashboard's tiles and the lists they open cannot disagree
+ * about what they counted - which is the fault the executive dashboard
+ * was built with and spent a release having taken out of it.
+ *
+ * Three facts make up the whole of it:
+ *
+ *   PERMITS       what the Center gave out, from its own register
+ *   DESK REVIEWS  what the Inspection Unit made of the files afterwards
+ *   ISSUES        what is outstanding on a parcel - a confirmed fine not
+ *                 yet settled, a removal ordered, a fault on the record
+ *
+ * The three meet on the UPI and nowhere else, which is why the portal is
+ * searched by UPI and why every list here carries one.
+ *
+ * On how a decision is matched. inspections.decision holds a JSON array
+ * in a varchar - see the inspection_decision_is_a_set migration - so
+ * there is no clean way to ask the database for one code. LIKE is used
+ * for 'incompliant' only, where it is safe: no other decision code
+ * contains that string. It is deliberately NOT used for 'compliant',
+ * which is a substring of 'incompliant' and would match the very rows it
+ * was meant to exclude. Compliant reviews are counted as "completed, and
+ * not incompliant" instead.
+ */
+class OscRegister
+{
+    /** A fine that is real and not yet settled: what the city is owed. */
+    public const OWED = [Fine::CONFIRMED, Fine::PART_PAID];
+
+    /* ==============================================================
+       Narrowing
+       ============================================================== */
+
+    /**
+     * The filters every screen in the portal accepts, read off the
+     * request in one place so each screen narrows by the same words and
+     * the links between them can carry the narrowing along.
+     */
+    public static function filters(Request $request): array
+    {
+        return [
+            'q'        => trim((string) $request->query('q', '')),
+            'district' => $request->query('district') ?: null,
+            'kind'     => array_key_exists((string) $request->query('kind'), OscPermit::kinds())
+                ? $request->query('kind')
+                : null,
+        ];
+    }
+
+    private function permitQuery(array $f): Builder
+    {
+        return OscPermit::query()
+            ->when($f['district'] ?? null, fn ($q, $v) => $q->where('district', $v))
+            ->when($f['kind'] ?? null, fn ($q, $v) => $q->where('kind', $v))
+            ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
+                ->where('upi', 'like', "%{$v}%")
+                ->orWhere('permit_number', 'like', "%{$v}%")
+                ->orWhere('application_number', 'like', "%{$v}%")
+                ->orWhere('applicant', 'like', "%{$v}%")
+                ->orWhere('project', 'like', "%{$v}%")));
+    }
+
+    /**
+     * Desk reviews, narrowed the same way.
+     *
+     * A review carries no district of its own that a reader would
+     * recognise - inspections.district_id is the officer's district, not
+     * the plot's - so the narrowing goes through the premises, exactly
+     * as the registry desk's own district filter does.
+     */
+    private function reviewQuery(array $f): Builder
+    {
+        return Inspection::query()
+            ->where('type_code', 'desk_review')
+            ->when($f['district'] ?? null, fn ($q, $v) => $q->whereHas(
+                'entity', fn ($e) => $e->where('district', $v)
+            ))
+            ->when($f['kind'] ?? null, fn ($q, $v) => $q->where('stage', $v))
+            ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
+                ->where('permit_number', 'like', "%{$v}%")
+                ->orWhere('application_number', 'like', "%{$v}%")
+                ->orWhere('case_reference', 'like', "%{$v}%")
+                ->orWhereHas('entity', fn ($e) => $e
+                    ->where('upi', 'like', "%{$v}%")
+                    ->orWhere('name', 'like', "%{$v}%")
+                    ->orWhere('owner', 'like', "%{$v}%"))));
+    }
+
+    /** Completed reviews that found the submission wanting. */
+    private function incompliant(array $f): Builder
+    {
+        return $this->reviewQuery($f)
+            ->where('status', Inspection::COMPLETED)
+            ->where('decision', 'like', '%' . Inspection::DECISION_INCOMPLIANT . '%');
+    }
+
+    /* ==============================================================
+       The dashboard
+       ============================================================== */
+
+    /**
+     * The six figures the portal opens on.
+     *
+     * Each is a question the Center is asked rather than a number that
+     * happened to be available: how much have we given out, how much of
+     * it has been read, how much of it failed, how much of that is still
+     * on our desk, how many parcels are carrying something, and what is
+     * about to run out.
+     */
+    public function figures(array $f): array
+    {
+        return [
+            'permits'      => $this->permitQuery($f)->count(),
+            'reviewed'     => $this->reviewQuery($f)->where('status', Inspection::COMPLETED)->count(),
+            'incompliant'  => $this->incompliant($f)->count(),
+            'owed'         => $this->reportsOwedQuery($f)->count(),
+            'issues'       => $this->issueQuery($f)->count(),
+            'expiring'     => $this->permitQuery($f)
+                                  ->whereNotNull('expires_on')
+                                  ->whereBetween('expires_on', [now()->toDateString(), now()->addDays(30)->toDateString()])
+                                  ->count(),
+        ];
+    }
+
+    /**
+     * Permits given out, by kind of application.
+     *
+     * Zero-filled from the config list, so the seven kinds always read
+     * in the same order and a kind with nothing in it reads as nought
+     * rather than vanishing - a chart whose bars move about between
+     * weeks cannot be compared with last week's.
+     */
+    public function permitsByKind(array $f): Collection
+    {
+        $counts = $this->permitQuery($f)
+            ->selectRaw('kind, COUNT(*) AS n')
+            ->groupBy('kind')
+            ->pluck('n', 'kind');
+
+        return collect(OscPermit::kinds())->map(fn ($label, $kind) => [
+            'kind'  => $kind,
+            'label' => $label,
+            'n'     => (int) ($counts[$kind] ?? 0),
+        ])->values();
+    }
+
+    /**
+     * What the reviews decided: compliant, incompliant, still in draft.
+     *
+     * Three states and not two, because a review that has been started
+     * and not finished is the commonest thing the Center is waiting on,
+     * and folding it into either answer would overstate that answer.
+     */
+    public function outcomeMix(array $f): array
+    {
+        /* Counted through the same four definitions the review list's own
+           tabs are counted by - see standingQuery(). The chart and the
+           tab under it giving different totals for one word is the whole
+           class of defect this service exists to prevent. */
+        return [
+            'compliant'   => $this->standingQuery($f, 'clear')->count(),
+            'incompliant' => $this->incompliant($f)->count(),
+            'draft'       => $this->standingQuery($f, 'draft')->count(),
+        ];
+    }
+
+    /**
+     * Twelve months of permits given out against reviews recorded.
+     *
+     * The two series on one axis is the point: a month where the Center
+     * issued thirty permits and the Unit read four of them is the thing
+     * this portal exists to make visible, and neither series says it
+     * alone.
+     */
+    public function monthlyTrend(array $f): array
+    {
+        $start  = now()->startOfMonth()->subMonths(11);
+        $months = collect(range(0, 11))->map(fn ($i) => $start->copy()->addMonths($i));
+
+        $permits = $this->permitQuery($f)
+            ->where('issued_on', '>=', $start->toDateString())
+            ->get(['issued_on'])
+            ->groupBy(fn ($p) => $p->issued_on->format('Y-m'))
+            ->map->count();
+
+        $reviews = $this->reviewQuery($f)
+            ->where('status', Inspection::COMPLETED)
+            ->where('inspection_date', '>=', $start->toDateString())
+            ->get(['inspection_date'])
+            ->groupBy(fn ($i) => $i->inspection_date->format('Y-m'))
+            ->map->count();
+
+        return [
+            'labels'  => $months->map(fn ($m) => $m->format('M y'))->all(),
+            'permits' => $months->map(fn ($m) => (int) ($permits[$m->format('Y-m')] ?? 0))->all(),
+            'reviews' => $months->map(fn ($m) => (int) ($reviews[$m->format('Y-m')] ?? 0))->all(),
+        ];
+    }
+
+    /**
+     * Parcels carrying something, by district, with what is owed on them.
+     *
+     * Drawn as bars on the portal rather than as a map: the question
+     * behind it is which district's files need working through, and a
+     * ranked list answers that in one glance where a map needs reading.
+     */
+    public function issuesByDistrict(array $f): Collection
+    {
+        return $this->issueQuery($f)
+            ->selectRaw('entities.district, COUNT(*) AS n')
+            ->groupBy('entities.district')
+            ->orderByDesc('n')
+            ->pluck('n', 'district')
+            ->map(fn ($n, $d) => ['district' => $d ?: 'Not recorded', 'n' => (int) $n])
+            ->values();
+    }
+
+    /* ==============================================================
+       The three lists
+       ============================================================== */
+
+    public function permits(array $f, int $perPage = 25)
+    {
+        return $this->permitQuery($f)
+            ->with(['entity', 'loader'])
+            ->orderByDesc('issued_on')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+    }
+
+    /**
+     * Desk review status, as the Center reads it.
+     *
+     * Each row carries the review, the parcel it was about, what it
+     * decided, and whether this office has answered it - the last being
+     * the column the Center actually works from, and the one nothing in
+     * the platform could show before.
+     */
+    public function deskReviews(array $f, ?string $standing = null, int $perPage = 25)
+    {
+        $reviews = $this->standingQuery($f, $standing)
+            ->with(['entity.upis', 'inspector'])
+            ->withCount('oscActions')
+            ->orderByDesc('inspection_date')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        /* One query for the whole page's permits and one for its closing
+           actions, rather than two per row. A page of twenty-five was
+           fifty round trips otherwise, which is how a list like this
+           becomes the slowest screen in an application. */
+        $this->attachPermits($reviews->getCollection());
+        $this->attachStandings($reviews->getCollection());
+
+        return $reviews;
+    }
+
+    /**
+     * The four states a review can be in, as the Center reads them.
+     *
+     * Asked of the database rather than worked out per row, so the strip
+     * above the list can count each state over the whole register and
+     * the list can be narrowed to one of them and still be paged. The
+     * definitions live here once; attachStandings() labels a row with
+     * the same four words.
+     */
+    public const STANDINGS = [
+        'owed'     => 'To answer',
+        'answered' => 'Answered',
+        'clear'    => 'Compliant',
+        'draft'    => 'In draft',
+    ];
+
+    public function standingQuery(array $f, ?string $standing): Builder
+    {
+        return match ($standing) {
+            'owed'     => $this->reportsOwedQuery($f),
+            'answered' => $this->incompliant($f)
+                               ->whereHas('oscActions', fn ($q) => $q->where('resolved', true)),
+            /* Completed and not incompliant. Asked this way round
+               deliberately: 'compliant' is a substring of 'incompliant',
+               so a LIKE for it would match the rows it must exclude. */
+            'clear'    => $this->reviewQuery($f)
+                               ->where('status', Inspection::COMPLETED)
+                               ->where('decision', 'not like', '%' . Inspection::DECISION_INCOMPLIANT . '%'),
+            'draft'    => $this->reviewQuery($f)->where('status', Inspection::DRAFT),
+            default    => $this->reviewQuery($f),
+        };
+    }
+
+    public function standingCounts(array $f): Collection
+    {
+        return collect(self::STANDINGS)
+            ->map(fn ($label, $standing) => $this->standingQuery($f, $standing)->count());
+    }
+
+    /**
+     * The reviews this office still owes an answer on.
+     *
+     * Incompliant, and with no action recorded against them that the
+     * officer marked as closing the matter. An action that merely
+     * reports progress - the applicant was told, corrections are
+     * expected - leaves the review on this list, which is correct: it is
+     * not finished until somebody says it is.
+     */
+    public function reportsOwedQuery(array $f): Builder
+    {
+        return $this->incompliant($f)
+            ->whereDoesntHave('oscActions', fn ($q) => $q->where('resolved', true));
+    }
+
+    public function reportsOwed(array $f, int $limit = 8): Collection
+    {
+        $rows = $this->reportsOwedQuery($f)
+            ->with(['entity', 'inspector'])
+            ->withCount('oscActions')
+            ->orderBy('inspection_date')
+            ->limit($limit)
+            ->get();
+
+        $this->attachPermits($rows);
+
+        return $rows;
+    }
+
+    /**
+     * Premises carrying an issue: a confirmed fine not yet settled, a
+     * removal ordered, or a fault on the record.
+     *
+     * Those three and nothing else. A severe decision on a report is
+     * deliberately not a fourth - every one of them results in a fine, a
+     * removal or a recorded fault, so counting it as well would list the
+     * same parcel twice for one event and overstate the register.
+     */
+    public function issueQuery(array $f): Builder
+    {
+        return Entity::query()
+            ->when($f['district'] ?? null, fn ($q, $v) => $q->where('entities.district', $v))
+            ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
+                ->where('entities.upi', 'like', "%{$v}%")
+                ->orWhere('entities.name', 'like', "%{$v}%")
+                ->orWhere('entities.owner', 'like', "%{$v}%")
+                ->orWhereHas('upis', fn ($u) => $u->where('upi', 'like', "%{$v}%"))))
+            ->where(fn (Builder $q) => $q
+                ->whereHas('fines', fn ($x) => $x->whereIn('status', self::OWED))
+                ->orWhereHas('fines', fn ($x) => $x->where('removal_ordered', true))
+                ->orWhereHas('inspections.faults'));
+    }
+
+    public function issues(array $f, int $perPage = 25)
+    {
+        $rows = $this->issueQuery($f)
+            ->withCount([
+                'fines as owed_count'    => fn ($q) => $q->whereIn('status', self::OWED),
+                'fines as removal_count' => fn ($q) => $q->where('removal_ordered', true),
+            ])
+            ->withSum(['fines as owed_amount' => fn ($q) => $q->whereIn('status', self::OWED)], 'amount')
+            ->withSum(['fines as paid_amount' => fn ($q) => $q->whereIn('status', self::OWED)], 'amount_paid')
+            ->with(['upis'])
+            ->orderByDesc('owed_count')
+            ->orderByDesc('removal_count')
+            ->orderBy('entities.name')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        $faults = $this->faultCounts($rows->getCollection()->pluck('id'));
+
+        foreach ($rows as $row) {
+            $row->faultCount  = (int) ($faults[$row->id] ?? 0);
+            $row->owedBalance = max(0, (float) $row->owed_amount - (float) $row->paid_amount);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Faults recorded against each of the given premises, in one query.
+     *
+     * Not a fifth conditional aggregate on the list above: a fault hangs
+     * off an inspection rather than off the premises, so counting it
+     * there would mean a has-many-through aggregate beside four others.
+     * One grouped lookup for the whole page instead of one per row -
+     * what this list is read for is the parcels worth chasing, and
+     * twenty-five extra round trips to draw them is how that stops
+     * being worth opening.
+     */
+    private function faultCounts(Collection $entityIds): Collection
+    {
+        if ($entityIds->isEmpty()) {
+            return collect();
+        }
+
+        return \App\Models\InspectionFault::query()
+            ->join('inspections', 'inspections.id', '=', 'inspection_faults.inspection_id')
+            ->whereIn('inspections.entity_id', $entityIds)
+            /* An inspection that was withdrawn takes its faults with it:
+               they are findings of a visit that is no longer on the
+               record, and the register must not chase a premises for
+               one. */
+            ->whereNull('inspections.deleted_at')
+            ->selectRaw('inspections.entity_id AS entity_id, COUNT(*) AS n')
+            ->groupBy('inspections.entity_id')
+            ->pluck('n', 'entity_id');
+    }
+
+    /* ==============================================================
+       One parcel, whole
+       ============================================================== */
+
+    /**
+     * Everything the platform knows about one UPI.
+     *
+     * This is the portal's answer to its own search box, and the reason
+     * the search box is the first thing on every screen: an officer at
+     * the counter has a parcel number in front of them and needs the
+     * permit, the review of it, what is owed and what has been done
+     * about it - on one page, without knowing which of four screens any
+     * of it lives on.
+     */
+    public function upiFile(string $upi): array
+    {
+        $upi = trim($upi);
+
+        $premises = Entity::onParcel($upi);
+
+        $permits = OscPermit::onParcel($upi)
+            ->with(['entity', 'loader'])
+            ->orderByDesc('issued_on')
+            ->get();
+
+        $ids = $premises->pluck('id');
+
+        $inspections = Inspection::query()
+            ->whereIn('entity_id', $ids)
+            ->with(['entity', 'inspector', 'faults.fault'])
+            ->withCount('oscActions')
+            ->orderByDesc('inspection_date')
+            ->get();
+
+        $this->attachPermits($inspections->where('type_code', 'desk_review'));
+
+        $fines = Fine::query()
+            ->whereIn('entity_id', $ids)
+            ->with('entity')
+            ->orderByDesc('created_at')
+            ->get();
+
+        $actions = OscAction::query()
+            ->where(fn (Builder $q) => $q
+                ->where('upi', $upi)
+                ->orWhereIn('inspection_id', $inspections->pluck('id')))
+            ->with(['actor', 'inspection.entity', 'permit'])
+            ->orderByDesc('acted_on')
+            ->orderByDesc('id')
+            ->get();
+
+        $reviews = $inspections->where('type_code', 'desk_review')->values();
+
+        return [
+            'upi'         => $upi,
+            'premises'    => $premises,
+            'permits'     => $permits,
+            'reviews'     => $reviews,
+            'inspections' => $inspections->where('type_code', '!=', 'desk_review')->values(),
+            'fines'       => $fines,
+            'faults'      => $inspections->flatMap->faults,
+            'actions'     => $actions,
+            'owed'        => $fines->whereIn('status', self::OWED)->sum(fn (Fine $x) => $x->outstanding()),
+            'removals'    => $fines->where('removal_ordered', true)->count(),
+            /* Incompliant reviews with nothing closing them: what this
+               office still owes on this parcel, said on the parcel's own
+               page so it is not something a reader has to work out. */
+            'owedReports' => $reviews->filter(fn (Inspection $i) => $i->status === Inspection::COMPLETED
+                && $i->hasDecision(Inspection::DECISION_INCOMPLIANT)
+                && ! $i->oscActions()->where('resolved', true)->exists())->values(),
+        ];
+    }
+
+    /**
+     * Whichever UPIs the typed term could mean.
+     *
+     * A whole UPI goes straight to that parcel's page. Anything else -
+     * half a parcel number, an owner, a permit number, a premises name -
+     * comes back as candidates, because sending a reader to a parcel the
+     * platform guessed at is how the wrong plot gets acted on.
+     */
+    public function candidates(string $term, int $limit = 25): Collection
+    {
+        $term = trim($term);
+
+        if ($term === '') {
+            return collect();
+        }
+
+        $like = "%{$term}%";
+
+        $fromPermits = OscPermit::query()
+            ->where(fn (Builder $q) => $q
+                ->where('upi', 'like', $like)
+                ->orWhere('permit_number', 'like', $like)
+                ->orWhere('application_number', 'like', $like)
+                ->orWhere('applicant', 'like', $like))
+            ->limit($limit)
+            ->pluck('upi');
+
+        $fromPremises = Entity::query()
+            ->where(fn (Builder $q) => $q
+                ->where('upi', 'like', $like)
+                ->orWhere('name', 'like', $like)
+                ->orWhere('owner', 'like', $like)
+                ->orWhere('telephone', 'like', $like)
+                ->orWhereHas('upis', fn ($u) => $u->where('upi', 'like', $like)))
+            ->with('upis')
+            ->limit($limit)
+            ->get()
+            ->flatMap->upiList();
+
+        return $fromPermits->merge($fromPremises)
+            ->filter()
+            ->unique()
+            ->sort()
+            ->take($limit)
+            ->values();
+    }
+
+    /**
+     * The candidates, with enough on each row to choose between them.
+     *
+     * A column of parcel numbers is not a choice anybody can make: two
+     * UPIs differing in the last digit tell a reader nothing about which
+     * plot they meant. So each row carries what stands there, who owns
+     * it, and how many permits this office has given for it.
+     *
+     * Two queries for the whole list rather than two per row - the
+     * premises on all the parcels at once, and the permits on all of
+     * them at once.
+     */
+    public function describeCandidates(Collection $upis): Collection
+    {
+        if ($upis->isEmpty()) {
+            return collect();
+        }
+
+        $premises = Entity::whereHas('upis', fn ($q) => $q->whereIn('upi', $upis))
+            ->with('upis')
+            ->orderBy('name')
+            ->get();
+
+        $permits = OscPermit::whereIn('upi', $upis)
+            ->get(['upi', 'permit_number'])
+            ->groupBy('upi');
+
+        return $upis->map(function (string $upi) use ($premises, $permits) {
+            $standing = $premises->filter(fn (Entity $e) => in_array($upi, $e->upiList(), true));
+
+            return [
+                'upi'      => $upi,
+                'premises' => $standing->map->fullName()->take(3)->all(),
+                'more'     => max(0, $standing->count() - 3),
+                'owner'    => $standing->pluck('owner')->filter()->unique()->take(2)->join(', '),
+                'district' => $standing->pluck('district')->filter()->first(),
+                'permits'  => ($permits[$upi] ?? collect())->count(),
+            ];
+        })->values();
+    }
+
+    /** The districts the portal's own records actually mention. */
+    public function districts(): Collection
+    {
+        return OscPermit::whereNotNull('district')->distinct()->pluck('district')
+            ->merge(Entity::whereNotNull('district')->distinct()->pluck('district'))
+            ->filter()->unique()->sort()->values();
+    }
+
+    /* ==============================================================
+       Stitching
+       ============================================================== */
+
+    /**
+     * The permit each desk review examined, hung on the review.
+     *
+     * Two lookups for a whole page: the permit numbers the reviews
+     * recorded, and the parcels of the ones that recorded none. Matched
+     * on the number first - it is the reviewer's own statement of which
+     * permit they read - and on the parcel otherwise.
+     */
+    private function attachPermits(Collection $reviews): void
+    {
+        if ($reviews->isEmpty()) {
+            return;
+        }
+
+        $numbers = $reviews->pluck('permit_number')->filter()->unique();
+        $upis    = $reviews->flatMap(fn (Inspection $i) => $i->entity?->upiList() ?? [])
+                           ->filter()->unique();
+
+        $byNumber = $numbers->isEmpty() ? collect()
+            : OscPermit::whereIn('permit_number', $numbers)->get()->keyBy('permit_number');
+
+        $byUpi = $upis->isEmpty() ? collect()
+            : OscPermit::whereIn('upi', $upis)->orderByDesc('issued_on')->get()->groupBy('upi');
+
+        foreach ($reviews as $review) {
+            $permit = $byNumber[$review->permit_number] ?? null;
+
+            if (! $permit) {
+                foreach ($review->entity?->upiList() ?? [] as $upi) {
+                    if ($found = ($byUpi[$upi] ?? collect())->first()) {
+                        $permit = $found;
+                        break;
+                    }
+                }
+            }
+
+            $review->oscPermit = $permit;
+        }
+    }
+
+    /**
+     * Where each review stands with this office, hung on the review.
+     *
+     * Three answers: nothing owed (it was compliant), answered (an
+     * action closes it), or still owed. The list's own column reads this
+     * rather than working it out per row, which would be a query each.
+     */
+    private function attachStandings(Collection $reviews): void
+    {
+        if ($reviews->isEmpty()) {
+            return;
+        }
+
+        $closed = OscAction::whereIn('inspection_id', $reviews->pluck('id'))
+            ->where('resolved', true)
+            ->pluck('inspection_id')
+            ->unique()
+            ->all();
+
+        foreach ($reviews as $review) {
+            $review->oscStanding = match (true) {
+                $review->status !== Inspection::COMPLETED => 'draft',
+                ! $review->hasDecision(Inspection::DECISION_INCOMPLIANT) => 'clear',
+                in_array($review->id, $closed, true) => 'answered',
+                default => 'owed',
+            };
+        }
+    }
+}

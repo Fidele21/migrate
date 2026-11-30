@@ -7,6 +7,7 @@
         "dev": "vite",
         "smoke": "node tests/Browser/smoke.mjs",
         "parcel": "node tests/Browser/parcel-lookup.mjs",
+        "osc": "node tests/Browser/osc-portal.mjs",
         "contrast": "node tests/Browser/contrast.mjs"
     },
     "devDependencies": {
