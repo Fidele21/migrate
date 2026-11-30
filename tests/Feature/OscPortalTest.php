@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\District;
+use App\Models\Document;
 use App\Models\Entity;
 use App\Models\Fine;
 use App\Models\Inspection;
@@ -125,6 +126,8 @@ class OscPortalTest extends TestCase
             'district_id' => District::where('code', 'GASABO')->value('id'),
             'status'      => Fine::CONFIRMED,
             'amount'      => 0,
+            /* Not nullable on the table, so the fixture carries one. */
+            'reason'      => 'Building beyond what the permit allowed.',
             'proposed_by' => $this->inspector()->id,
             'proposed_at' => now(),
         ], $overrides));
@@ -698,6 +701,150 @@ class OscPortalTest extends TestCase
             /* And it says the office still owes an answer: the action
                recorded reports progress without closing the matter. */
             ->assertSee('This office owes an answer');
+    }
+
+    /* ==============================================================
+       The letter a fine was served on
+       ============================================================== */
+
+    /**
+     * A fine names the letter it went out on, and the reference opens
+     * the signed copy.
+     *
+     * "What is this fine on my plot" is asked at this counter, and the
+     * answer is the letter the owner was served. The Unit's own route
+     * for that scan gates on the document policy, which no OSC office
+     * passes by design, so the portal serves the same file behind its
+     * own gate - see OscController::letterScan().
+     */
+    public function test_a_fine_names_its_letter_and_opens_the_signed_copy(): void
+    {
+        Storage::fake('local');
+
+        $officer   = $this->osc();
+        $premises  = $this->premises('1/02/05/03/4766');
+        $inspector = $this->inspector();
+
+        $visit = Inspection::create([
+            'entity_id' => $premises->id, 'type_code' => 'building',
+            'inspection_date' => now()->subMonth()->toDateString(),
+            'inspector_id' => $inspector->id, 'inspector_name' => $inspector->name,
+            'district_id' => $inspector->district_id,
+            'status' => Inspection::COMPLETED, 'compliance' => 51,
+        ]);
+
+        $letter = Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement',
+            'inspection_id' => $visit->id, 'status' => Document::ISSUED,
+            'district_id' => $inspector->district_id, 'title' => $premises->name,
+            'created_by' => $inspector->id,
+        ]);
+
+        $letter->forceFill([
+            'reference_number' => '4821/07.01.14/26',
+            'scan_path'        => 'letters/' . $letter->id . '/signed.pdf',
+        ])->save();
+
+        Storage::disk('local')->put($letter->scan_path, 'a signed and stamped copy');
+
+        $this->fine($premises, [
+            'reference'     => 'CoK/FINE/2026/77',
+            'inspection_id' => $visit->id,
+            'document_id'   => $letter->id,
+            'amount'        => 300000,
+            'reason'        => 'Building beyond what the permit allowed.',
+        ]);
+
+        $this->actingAs($officer)
+            ->get(route('osc.upi', ['upi' => '1/02/05/03/4766']))
+            ->assertOk()
+            ->assertSee('4821/07.01.14/26')
+            ->assertSee(e(route('osc.letter.scan', $letter)), false);
+
+        $this->actingAs($officer)
+            ->get(route('osc.letter.scan', $letter))
+            ->assertOk();
+    }
+
+    /** A letter with no signed copy on file is named, not offered. */
+    public function test_a_letter_with_no_signed_copy_is_not_offered(): void
+    {
+        $letter = Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement',
+            'status' => Document::APPROVED, 'title' => 'NO SCAN',
+            'created_by' => $this->inspector()->id,
+        ]);
+
+        $letter->forceFill(['reference_number' => '4900/07.01.14/26'])->save();
+
+        $this->actingAs($this->osc())
+            ->get(route('osc.letter.scan', $letter))
+            ->assertNotFound();
+    }
+
+    /** And the portal's own gate holds on it, like every other screen. */
+    public function test_an_inspector_cannot_use_the_portals_letter_route(): void
+    {
+        Storage::fake('local');
+
+        $letter = Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement',
+            'status' => Document::ISSUED, 'title' => 'ANOTHER OFFICE LETTER',
+            'created_by' => $this->inspector()->id,
+        ]);
+
+        $letter->forceFill(['scan_path' => 'letters/' . $letter->id . '/signed.pdf'])->save();
+        Storage::disk('local')->put($letter->scan_path, 'a signed and stamped copy');
+
+        $this->actingAs($this->inspector())
+            ->get(route('osc.letter.scan', $letter))
+            ->assertForbidden();
+    }
+
+    /* ==============================================================
+       Narrowing
+       ============================================================== */
+
+    /** The permit register narrows to one standing, and the pill agrees. */
+    public function test_the_permit_register_narrows_by_standing(): void
+    {
+        $this->permit('1/02/05/03/4767', [
+            'permit_number' => 'CoK/OSC/EXPIRED', 'expires_on' => now()->subMonth()->toDateString(),
+        ]);
+        $this->permit('1/02/05/03/4768', [
+            'permit_number' => 'CoK/OSC/VALID', 'expires_on' => now()->addYear()->toDateString(),
+        ]);
+
+        $this->actingAs($this->osc())->get('/osc/permits?validity=expired')
+            ->assertOk()->assertSee('CoK/OSC/EXPIRED')->assertDontSee('CoK/OSC/VALID');
+
+        $this->actingAs($this->osc())->get('/osc/permits?validity=valid')
+            ->assertOk()->assertSee('CoK/OSC/VALID')->assertDontSee('CoK/OSC/EXPIRED');
+    }
+
+    /**
+     * And the issue register narrows to one kind of issue.
+     *
+     * The key is 'validity' on the permit register and not 'standing',
+     * because the review list already spends ?standing= on its four
+     * tabs and the tabs carry the whole narrowing between screens.
+     */
+    public function test_the_issue_register_narrows_by_kind_of_issue(): void
+    {
+        $fined = $this->premises('1/02/05/03/4769', ['name' => 'FINED ONLY']);
+        $this->fine($fined, ['reference' => 'F/1', 'amount' => 100000]);
+
+        $removed = $this->premises('1/02/05/03/4770', ['name' => 'REMOVAL ONLY']);
+        $this->fine($removed, [
+            'reference' => 'F/2', 'status' => Fine::PAID,
+            'amount' => 0, 'removal_ordered' => true,
+        ]);
+
+        $this->actingAs($this->osc())->get('/osc/issues?issue=removals')
+            ->assertOk()->assertSee('REMOVAL ONLY')->assertDontSee('FINED ONLY');
+
+        $this->actingAs($this->osc())->get('/osc/issues?issue=fines')
+            ->assertOk()->assertSee('FINED ONLY')->assertDontSee('REMOVAL ONLY');
     }
 
     public function test_a_malformed_parcel_is_not_a_page(): void

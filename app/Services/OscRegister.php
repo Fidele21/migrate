@@ -43,6 +43,19 @@ class OscRegister
     /** A fine that is real and not yet settled: what the city is owed. */
     public const OWED = [Fine::CONFIRMED, Fine::PART_PAID];
 
+    /**
+     * The three things that put a parcel on the issue register, as the
+     * filter offers them.
+     *
+     * The same three issueQuery() looks for, named once so the filter
+     * and the query cannot come to mean different things.
+     */
+    public const ISSUE_KINDS = [
+        'fines'    => 'A fine not yet settled',
+        'removals' => 'A removal ordered',
+        'faults'   => 'A fault on the record',
+    ];
+
     /* ==============================================================
        Narrowing
        ============================================================== */
@@ -60,6 +73,22 @@ class OscRegister
             'kind'     => array_key_exists((string) $request->query('kind'), OscPermit::kinds())
                 ? $request->query('kind')
                 : null,
+            /* Each meaningful on one screen only - a permit's validity
+               on the permit register, a kind of issue on the issue
+               register - but read here with the rest, so every screen
+               carries the whole narrowing in its links and a reader who
+               sets one does not lose it by moving tab.
+
+               'validity' and not 'standing': the review list already
+               spends ?standing= on its own four tabs, and two filters
+               sharing one key in a query string the tabs carry between
+               them would silently narrow each other. */
+            'validity' => array_key_exists((string) $request->query('validity'), OscPermit::STANDINGS)
+                ? $request->query('validity')
+                : null,
+            'issue'    => array_key_exists((string) $request->query('issue'), self::ISSUE_KINDS)
+                ? $request->query('issue')
+                : null,
         ];
     }
 
@@ -68,6 +97,7 @@ class OscRegister
         return OscPermit::query()
             ->when($f['district'] ?? null, fn ($q, $v) => $q->where('district', $v))
             ->when($f['kind'] ?? null, fn ($q, $v) => $q->where('kind', $v))
+            ->when($f['validity'] ?? null, fn ($q, $v) => $q->atStanding($v))
             ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
                 ->where('upi', 'like', "%{$v}%")
                 ->orWhere('permit_number', 'like', "%{$v}%")
@@ -359,10 +389,18 @@ class OscRegister
                 ->orWhere('entities.name', 'like', "%{$v}%")
                 ->orWhere('entities.owner', 'like', "%{$v}%")
                 ->orWhereHas('upis', fn ($u) => $u->where('upi', 'like', "%{$v}%"))))
-            ->where(fn (Builder $q) => $q
-                ->whereHas('fines', fn ($x) => $x->whereIn('status', self::OWED))
-                ->orWhereHas('fines', fn ($x) => $x->where('removal_ordered', true))
-                ->orWhereHas('inspections.faults'));
+            /* Narrowed to one kind of issue where the reader asked for
+               one, and to any of the three otherwise. */
+            ->when($f['issue'] ?? null, fn ($q, $v) => match ($v) {
+                'fines'    => $q->whereHas('fines', fn ($x) => $x->whereIn('status', self::OWED)),
+                'removals' => $q->whereHas('fines', fn ($x) => $x->where('removal_ordered', true)),
+                'faults'   => $q->whereHas('inspections.faults'),
+                default    => $q,
+            }, fn ($q) => $q
+                ->where(fn (Builder $w) => $w
+                    ->whereHas('fines', fn ($x) => $x->whereIn('status', self::OWED))
+                    ->orWhereHas('fines', fn ($x) => $x->where('removal_ordered', true))
+                    ->orWhereHas('inspections.faults')));
     }
 
     public function issues(array $f, int $perPage = 25)
@@ -457,9 +495,15 @@ class OscRegister
 
         $this->attachPermits($inspections->where('type_code', 'desk_review'));
 
+        /* document and inspection.documents are both loaded because
+           Fine::letter() reads whichever of the two the fine actually
+           hangs off - a fine raised here carries its letter directly,
+           one loaded from the paper register finds it through the
+           inspection. Loaded, so the parcel page can print a reference
+           per row without a query per row. */
         $fines = Fine::query()
             ->whereIn('entity_id', $ids)
-            ->with('entity')
+            ->with(['entity', 'document', 'inspection.documents'])
             ->orderByDesc('created_at')
             ->get();
 

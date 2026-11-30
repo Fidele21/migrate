@@ -21,6 +21,13 @@
       'q'        => $filters['q']        ?? null,
       'district' => $filters['district'] ?? null,
       'kind'     => $filters['kind']     ?? null,
+      /* Each belongs to one screen, and travels anyway: a reader who
+         narrowed the permit register to the expired ones and then
+         opened the issue register should find it still narrowed when
+         they come back. The screen that has no use for a key ignores
+         it. */
+      'validity' => $filters['validity'] ?? null,
+      'issue'    => $filters['issue']    ?? null,
   ]);
 
   /* Which route names belong to each tab, stated rather than guessed

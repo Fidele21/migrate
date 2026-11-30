@@ -100,6 +100,50 @@ class OscPermit extends Model
         return filled($this->file_path);
     }
 
+    /**
+     * The three standings, in the register's own words.
+     *
+     * Named here so the filter offering them, the pill on each row and
+     * the query behind the filter all read one list.
+     */
+    public const STANDINGS = [
+        'valid'    => 'Valid',
+        'expiring' => 'Expiring within 30 days',
+        'expired'  => 'Expired',
+    ];
+
+    /**
+     * Permits at one standing, asked of the database.
+     *
+     * The same three answers standing() gives for a permit already in
+     * hand, and they have to agree exactly: a filter that returns rows
+     * whose own pill contradicts it is a filter nobody trusts twice.
+     *
+     * expires_on is a date, so it reads as midnight. A permit running
+     * out today is therefore already past by the time anybody looks at
+     * it, which is what standing() answers and what '<= today' asks
+     * for here.
+     */
+    public function scopeAtStanding(Builder $query, string $standing): Builder
+    {
+        $today = now()->startOfDay();
+        $soon  = $today->copy()->addDays(30);
+
+        return match ($standing) {
+            'expired'  => $query->whereNotNull('expires_on')
+                                ->whereDate('expires_on', '<=', $today),
+            'expiring' => $query->whereNotNull('expires_on')
+                                ->whereDate('expires_on', '>', $today)
+                                ->whereDate('expires_on', '<=', $soon),
+            'valid'    => $query->where(fn (Builder $q) => $q
+                                ->whereNull('expires_on')
+                                ->orWhereDate('expires_on', '>', $soon)),
+            /* An unrecognised standing narrows nothing, so a stale
+               bookmark shows the register rather than an empty page. */
+            default    => $query,
+        };
+    }
+
     /** Permits on one parcel. */
     public function scopeOnParcel(Builder $query, string $upi): Builder
     {

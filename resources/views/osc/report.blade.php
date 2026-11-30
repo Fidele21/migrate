@@ -76,16 +76,21 @@
     <div><dt>Case reference</dt><dd>{{ $review->case_reference ?: '—' }}</dd></div>
   </dl>
 
+  {{-- The register's own two words for these, and the same two the
+       inspection form asks for them under - observations and
+       recommendations. "What the reviewer found" and "What the reviewer
+       required" were this screen's invention, and an office reading a
+       finding should see it called what the record calls it. --}}
   @if($review->observations)
     <div class="rev-text">
-      <b>What the reviewer found</b>
+      <b>Observation</b>
       <p>{{ $review->observations }}</p>
     </div>
   @endif
 
   @if($review->recommendations)
     <div class="rev-text">
-      <b>What the reviewer required</b>
+      <b>Recommendation</b>
       <p>{{ $review->recommendations }}</p>
     </div>
   @endif

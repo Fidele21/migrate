@@ -23,7 +23,9 @@
 ])
 
 @include('osc.partials.filters', [
-    'reset' => route('osc.permits'),
+    'reset'     => route('osc.permits'),
+    'kinds'     => $kinds,
+    'standings' => $standings,
 ])
 
 <section class="dense">

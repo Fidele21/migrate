@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Document;
 use App\Models\Entity;
 use App\Models\EntityUpi;
 use App\Models\Inspection;
@@ -93,6 +94,9 @@ class OscController extends Controller
             'active'    => collect($filters)->filter()->count(),
             'districts' => $this->register->districts(),
             'kinds'     => OscPermit::kinds(),
+            /* Offered only here: a permit's standing means nothing on
+               the review list or the issue register. */
+            'standings' => OscPermit::STANDINGS,
             'permits'   => $this->register->permits($filters),
         ]);
     }
@@ -206,6 +210,41 @@ class OscController extends Controller
         );
     }
 
+    /**
+     * The signed copy of an enforcement letter, for this portal.
+     *
+     * The Unit's own route for this gates on the document policy, which
+     * no OSC office passes and none should: they hold no document
+     * permission at all, deliberately. But a letter that has been
+     * signed, stamped and scanned has already been served on the owner,
+     * and the owner brings it to this counter - "what is this fine on
+     * my plot" is the question the portal exists to answer.
+     *
+     * So the same file is served here behind this portal's own gate,
+     * and only ever where a scan exists. A letter still in draft or
+     * standing with a reviewer has none, and is none of this office's
+     * business until it has gone out.
+     */
+    public function letterScan(Document $letter)
+    {
+        $this->mayRead();
+
+        abort_unless($letter->hasScan(), 404,
+            'No signed copy of this letter has been uploaded.');
+
+        return Storage::disk($letter->scanDisk())->response(
+            $letter->scan_path,
+            basename($letter->scan_path),
+            [
+                /* Cached by the officer's own browser and nothing in
+                   between, exactly as the Unit's own route serves it -
+                   a shared cache holding a signed letter would undo the
+                   point of serving it privately. */
+                'Cache-Control' => 'private, max-age=3600, no-transform',
+            ]
+        );
+    }
+
     /* ==============================================================
        Desk review status
        ============================================================== */
@@ -312,12 +351,13 @@ class OscController extends Controller
         $filters = OscRegister::filters($request);
 
         return view('osc.issues', [
-            'filters'   => $filters,
-            'active'    => collect($filters)->filter()->count(),
-            'districts' => $this->register->districts(),
-            'kinds'     => OscPermit::kinds(),
-            'issues'    => $this->register->issues($filters),
-            'figures'   => $this->register->figures($filters),
+            'filters'    => $filters,
+            'active'     => collect($filters)->filter()->count(),
+            'districts'  => $this->register->districts(),
+            'kinds'      => OscPermit::kinds(),
+            'issueKinds' => OscRegister::ISSUE_KINDS,
+            'issues'     => $this->register->issues($filters),
+            'figures'    => $this->register->figures($filters),
         ]);
     }
 

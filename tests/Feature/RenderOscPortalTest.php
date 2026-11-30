@@ -47,6 +47,13 @@ class RenderOscPortalTest extends TestCase
 
     public function test_it_writes_the_osc_portal(): void
     {
+        /* Faked so the scanned letter below actually exists: a scan is
+           only a scan if the file is on a disk - see
+           Document::hasScan() - and without one the parcel page draws
+           the reference without the link, which is the state this
+           fixture is not trying to show. */
+        \Illuminate\Support\Facades\Storage::fake('local');
+
         $this->seed(DistrictSeeder::class);
         $this->seed(RolePermissionSeeder::class);
 
@@ -202,6 +209,36 @@ class RenderOscPortalTest extends TestCase
                 'confirmed_at'    => now()->subMonths(2)->addDays(3),
             ]);
         }
+
+        /* One fine served on a letter that was referenced, signed and
+           scanned, so the parcel page's Letter column has a reference
+           to link and a copy to open. */
+        $served = Entity::where('upi', '1/01/02/03/1201')->firstOrFail();
+
+        $letter = \App\Models\Document::create([
+            'type' => 'letter', 'letter_type' => 'enforcement',
+            'inspection_id' => $served->inspections()->first()?->id,
+            'status' => \App\Models\Document::ISSUED,
+            'district_id' => District::where('name', 'Gasabo')->value('id'),
+            'title' => $served->name, 'created_by' => $inspector->id,
+        ]);
+
+        $letter->forceFill([
+            'approved_at'      => now()->subDays(30),
+            'printed_at'       => now()->subDays(29),
+            'reference_number' => '4821/07.01.14/' . now()->format('y'),
+            'serial'           => 4821,
+            'referenced_at'    => now()->subDays(28),
+            'scan_path'        => 'letters/' . $letter->id . '/signed.pdf',
+            'dispatched_at'    => now()->subDays(27),
+            'dispatched_to'    => 'owner@example.rw',
+            'issued_at'        => now()->subDays(27),
+        ])->save();
+
+        \Illuminate\Support\Facades\Storage::disk('local')
+            ->put($letter->scan_path, 'a signed and stamped copy');
+
+        Fine::where('entity_id', $served->id)->update(['document_id' => $letter->id]);
 
         /* A fault on the record, so the third kind of issue is drawn too.
            Seeded from the schedule where it is available; recorded

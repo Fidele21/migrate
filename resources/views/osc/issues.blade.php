@@ -29,7 +29,8 @@
 ])
 
 @include('osc.partials.filters', [
-    'reset' => route('osc.issues'),
+    'reset'      => route('osc.issues'),
+    'issueKinds' => $issueKinds,
 ])
 
 <div class="osc-stats">

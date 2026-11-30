@@ -29,6 +29,7 @@
 
 @include('osc.partials.filters', [
     'reset' => route('osc.reviews', $standing ? ['standing' => $standing] : []),
+    'kinds' => $kinds,
     'extra' => $standing ? ['standing' => $standing] : [],
 ])
 

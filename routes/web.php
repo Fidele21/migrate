@@ -214,6 +214,13 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
            the public disk - a permit names an owner and a plot. */
         Route::get('/permits/{permit}/file', [OscController::class, 'permitFile'])->name('osc.permit.file');
 
+        /* The signed copy of an enforcement letter. The Unit's own
+           /letters/{letter}/scan gates on the document policy, which no
+           OSC office passes by design; this serves the same file behind
+           the portal's own gate, and only where a scan exists. See
+           OscController::letterScan(). */
+        Route::get('/letters/{letter}/scan', [OscController::class, 'letterScan'])->name('osc.letter.scan');
+
         Route::get('/reviews',             [OscController::class, 'reviews'])->name('osc.reviews');
         /* Reporting what this office did about a file the review
            refused. The review itself is never written to from here. */

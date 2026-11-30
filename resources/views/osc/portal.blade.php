@@ -33,6 +33,7 @@
 
 @include('osc.partials.filters', [
     'reset' => route('osc.index'),
+    'kinds' => $kinds,
 ])
 
 {{-- What the Center is measured on. Each tile opens the rows behind it,
