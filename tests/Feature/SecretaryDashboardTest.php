@@ -116,6 +116,30 @@ class SecretaryDashboardTest extends TestCase
         return $letter->fresh();
     }
 
+    /**
+     * A letter that went out without ever passing this desk.
+     *
+     * LetterWorkflowController::issue() records a letter as issued and
+     * writes no registry column at all - no printed_at, no reference,
+     * no scan, no dispatched_at. So does the import that carried the
+     * old system's correspondence in. Hundreds of letters on the live
+     * platform are in exactly this state, and the registry read every
+     * one of them as "To print": the first step of a journey they had
+     * already finished, which invites a Secretary to print and serve
+     * again a letter the owner already holds.
+     */
+    private function letterIssuedOutsideTheRegistry(string $owner): Document
+    {
+        $letter = $this->letterAt('print', $owner);
+
+        $letter->forceFill([
+            'status'    => Document::ISSUED,
+            'issued_at' => now()->subDays(5),
+        ])->save();
+
+        return $letter->fresh();
+    }
+
     /* ==============================================================
        One definition of the stages
        ============================================================== */
@@ -158,6 +182,77 @@ class SecretaryDashboardTest extends TestCase
 
         $this->assertSame(5, $total);
         $this->assertSame($total, $counted);
+    }
+
+    /**
+     * A letter issued outside the registry stands at Issued.
+     *
+     * The status column is the record's own statement that the letter
+     * went out. The four registry columns say how this office handled
+     * it, which for these letters is: not at all. Read from the columns
+     * alone the answer was "To print", and both the per-letter reading
+     * and the query have to agree on the correction - see
+     * Document::registryStage() and the 'issued' arm of
+     * scopeAtRegistryStage().
+     */
+    public function test_a_letter_issued_outside_the_registry_is_issued_not_waiting_to_print(): void
+    {
+        $letter = $this->letterIssuedOutsideTheRegistry('ISSUED ELSEWHERE');
+
+        $this->assertNull($letter->dispatched_at, 'the fixture must carry no dispatch');
+        $this->assertSame('issued', $letter->registryStage());
+
+        $this->assertTrue(
+            Document::inTheRegistry()->atRegistryStage('issued')->whereKey($letter->id)->exists(),
+            'the query does not find it at Issued'
+        );
+
+        $this->assertFalse(
+            Document::inTheRegistry()->atRegistryStage('print')->whereKey($letter->id)->exists(),
+            'it is still being counted as waiting to be printed'
+        );
+    }
+
+    /** It is counted once, not once at Issued and again at To print. */
+    public function test_a_letter_issued_outside_the_registry_is_counted_once(): void
+    {
+        $this->letterIssuedOutsideTheRegistry('ISSUED ELSEWHERE');
+
+        foreach (array_keys(Document::REGISTRY_STAGES) as $stage) {
+            $this->letterAt($stage, 'AT ' . strtoupper($stage));
+        }
+
+        $total = Document::inTheRegistry()->count();
+
+        $counted = collect(array_keys(Document::REGISTRY_STAGES))
+            ->sum(fn ($stage) => Document::inTheRegistry()->atRegistryStage($stage)->count());
+
+        $this->assertSame(6, $total);
+        $this->assertSame($total, $counted);
+    }
+
+    /**
+     * And the dashboard's own figures agree with the pipeline.
+     *
+     * issuedMonth, issuedYear and the "last issued" list all read the
+     * dispatch date, which these letters do not carry. Counted on
+     * dispatched_at alone they fell out of all three, which is how a
+     * register of hundreds came to show nought issued this year beside
+     * an In hand figure carrying every one of them.
+     */
+    public function test_the_dashboard_counts_a_letter_issued_outside_the_registry(): void
+    {
+        $this->letterIssuedOutsideTheRegistry('ISSUED ELSEWHERE');
+
+        $html = $this->actingAs($this->secretary())->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('id="count-issued">1<', $html);
+        $this->assertStringContainsString('id="count-print">0<', $html);
+
+        /* Nothing is in hand, and the year's figure has it. */
+        $this->assertStringContainsString('ISSUED ELSEWHERE', $html,
+            'the letter is missing from the "last issued" list');
     }
 
     /**

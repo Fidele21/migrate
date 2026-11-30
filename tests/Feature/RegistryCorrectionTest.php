@@ -474,9 +474,22 @@ class RegistryCorrectionTest extends TestCase
         $sent = $this->dispatched(8300);
         $sent->inspection->entity->update(['name' => 'ALREADY SENT ARCADE', 'owner' => 'SENT OWNER']);
 
-        /* The same letter one step back: scanned, not yet dispatched. */
+        /* The same letter one step back: scanned, not yet dispatched.
+           The status goes back with the two dispatch columns, because
+           SecretaryController::dispatch() writes all three together and
+           nothing in the platform ever un-dispatches a letter. Left at
+           Issued this fixture described a state the application cannot
+           produce - a letter the record calls issued with no dispatch
+           behind it - which is the real and different case of a letter
+           the reviewer issued without it ever passing this desk. The
+           registry now reads that case as Issued, correctly, so the
+           fixture has to say which of the two it means. */
         $waiting = $this->dispatched(8400);
-        $waiting->forceFill(['dispatched_at' => null, 'dispatched_to' => null])->save();
+        $waiting->forceFill([
+            'status'        => Document::APPROVED,
+            'dispatched_at' => null,
+            'dispatched_to' => null,
+        ])->save();
         $waiting->inspection->entity->update(['name' => 'NOT YET SENT ARCADE', 'owner' => 'WAITING OWNER']);
 
         $secretary = $this->secretary();

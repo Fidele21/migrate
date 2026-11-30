@@ -70,7 +70,13 @@
                 <td><span class="sp">{{ $l->registryStageLabel() }}</span></td>
                 {{-- The number alone. "3 days ago" in every row is six
                      repetitions of the word to read three digits. --}}
-                <td class="num nm-fig">{{ $l->approved_at->diffInDays(now()) }}</td>
+                {{-- Whole days, counted midnight to midnight. Carbon 3
+                     answers diffInDays() as a float, so this column read
+                     "10.000009235729" against a letter approved ten days
+                     ago - the clock inside the figure, to twelve decimal
+                     places. How long a letter has waited is a number of
+                     days, not a duration. --}}
+                <td class="num nm-fig">{{ (int) $l->approved_at->startOfDay()->diffInDays(now()->startOfDay()) }}</td>
               </tr>
             @endforeach
           </tbody>
@@ -101,9 +107,13 @@
                 </td>
                 <td>
                   {{ $l->inspection?->entity?->owner ?: $l->title }}
-                  <small>{{ $l->dispatched_to }}</small>
+                  {{-- Blank for a letter issued by the reviewer rather
+                       than dispatched from this desk: nobody recorded an
+                       address because the registry never handled it. --}}
+                  <small>{{ $l->dispatched_to ?: 'Issued outside the registry' }}</small>
                 </td>
-                <td class="num nowrap">{{ $l->dispatched_at?->timezone(\App\Support\Kigali::ZONE)->format('j M') }}</td>
+                {{-- wentOutAt(), not dispatched_at - see Document. --}}
+                <td class="num nowrap">{{ $l->wentOutAt()?->timezone(\App\Support\Kigali::ZONE)->format('j M') ?: '—' }}</td>
               </tr>
             @endforeach
           </tbody>

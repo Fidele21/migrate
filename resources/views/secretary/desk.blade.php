@@ -337,9 +337,16 @@
               <td class="t-sm">
                 {{ $entity ? (collect([$entity->district, $entity->sector, $entity->cell])->filter()->implode(', ') ?: '—') : '—' }}
               </td>
-              <td class="t-sm">{{ $l->dispatched_to }}</td>
+              {{-- Both blank for a letter the reviewer recorded as
+                   issued: it went out without passing this desk, so the
+                   registry holds no address and no dispatch time for
+                   it. Said, rather than left as two empty cells. --}}
+              <td class="t-sm">{{ $l->dispatched_to ?: '—' }}</td>
               <td class="t-sm">
-                {{ $l->dispatched_at?->timezone(\App\Support\Kigali::ZONE)->format('j M Y, H:i') }}
+                {{ $l->wentOutAt()?->timezone(\App\Support\Kigali::ZONE)->format('j M Y, H:i') ?: '—' }}
+                @unless($l->dispatched_at)
+                  <small class="t-out">issued outside the registry</small>
+                @endunless
               </td>
             </tr>
             @php $panel = view('secretary.partials.correct', ['l' => $l])->render(); @endphp
@@ -380,6 +387,10 @@
         font-size:var(--fs-sm);color:var(--ink);margin:14px 0 4px}
   .mini{font-size:var(--fs-cap);color:var(--tertiary)}
   .t-sm{font-size:var(--fs-sm)}
+  /* A letter the reviewer recorded as issued: it never passed this
+     desk, so the registry holds no dispatch particulars for it. */
+  .t-out{display:block;font-size:var(--fs-micro);color:var(--tertiary);
+         font-style:italic;margin-top:2px}
 
   /* One letter's whole block - the step's own form and, folded shut
      beneath it, the corrections panel. */

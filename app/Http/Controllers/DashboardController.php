@@ -1718,11 +1718,28 @@ class DashboardController extends Controller
            the letter became the Secretary's to handle. */
         $waiting = $registry()
             ->whereNotNull('approved_at')
+            /* A letter the record calls issued is not waiting on
+               anybody, whether or not it was this desk that sent it -
+               the same rule Document::registryStage() reads by. Without
+               it the queue was headed by letters served months ago. */
+            ->where('status', '!=', Document::ISSUED)
             ->where(fn ($q) => $q->whereNull('dispatched_at')->orWhere('dispatched_at', ''))
             ->with('inspection.entity')
             ->orderBy('approved_at')
             ->limit(6)
             ->get();
+
+        /* The day a letter actually went out, wherever that was
+           recorded: dispatched_at where this desk sent it, issued_at
+           where it went out by the reviewer's own hand. Counted and
+           ordered through the one expression, or every letter issued
+           outside the registry falls out of the month and year figures
+           and off the "last issued" list - which is how those three
+           came to read nought beside a register of hundreds.
+
+           BETWEEN on a date range rather than YEAR(), which MySQL has
+           and SQLite does not; the tests run on SQLite. */
+        $wentOut = 'COALESCE(dispatched_at, issued_at)';
 
         return view('dashboard.secretary', [
             'role'        => 'Secretary',
@@ -1731,12 +1748,14 @@ class DashboardController extends Controller
             'pending'     => $counts->except('issued')->sum(),
             'waiting'     => $waiting,
             'issuedMonth' => $registry()->atRegistryStage('issued')
-                ->whereBetween('dispatched_at', [now()->startOfMonth(), now()->endOfMonth()])->count(),
+                ->whereRaw("{$wentOut} BETWEEN ? AND ?",
+                    [now()->startOfMonth(), now()->endOfMonth()])->count(),
             'issuedYear'  => $registry()->atRegistryStage('issued')
-                ->whereYear('dispatched_at', now()->year)->count(),
+                ->whereRaw("{$wentOut} BETWEEN ? AND ?",
+                    [now()->startOfYear(), now()->endOfYear()])->count(),
             'recent'      => $registry()->atRegistryStage('issued')
                 ->with('inspection.entity')
-                ->orderByDesc('dispatched_at')->limit(6)->get(),
+                ->orderByRaw("{$wentOut} DESC")->limit(6)->get(),
             'nextRef'     => $this->lastSerial(),
         ]);
     }

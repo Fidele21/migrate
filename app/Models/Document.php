@@ -513,12 +513,41 @@ class Document extends Model
         $filled = fn ($q, string $column) => $q
             ->whereNotNull($column)->where($column, '!=', '');
 
+        /* A letter the record already calls issued has left the registry,
+           whatever the four columns above say, so the four earlier stages
+           exclude it - otherwise one letter stands at two stages and is
+           counted twice.
+
+           The orWhereNull arm keeps a row carrying no status at all
+           inside the pipeline rather than dropping it out of every
+           stage: in SQL, `status != 'issued'` is NULL for a NULL status,
+           which excludes the row, and a letter nobody can see is worse
+           than a letter at the wrong step. */
+        $notIssued = fn ($q) => $q->where(fn ($w) => $w
+            ->where('status', '!=', self::ISSUED)->orWhereNull('status'));
+
         return match ($stage) {
-            'print'     => $query->where($blank('printed_at')),
-            'reference' => $filled($query, 'printed_at')->where($blank('reference_number')),
-            'scan'      => $filled($query, 'reference_number')->where($blank('scan_path')),
-            'dispatch'  => $filled($query, 'scan_path')->where($blank('dispatched_at')),
-            'issued'    => $filled($query, 'dispatched_at'),
+            'print'     => $notIssued($query)->where($blank('printed_at')),
+            'reference' => $filled($notIssued($query), 'printed_at')->where($blank('reference_number')),
+            'scan'      => $filled($notIssued($query), 'reference_number')->where($blank('scan_path')),
+            'dispatch'  => $filled($notIssued($query), 'scan_path')->where($blank('dispatched_at')),
+
+            /* Dispatched by this office, or recorded as issued somewhere
+               else. Both, because there are two ways a letter goes out
+               and only one of them passes this desk: the Secretary's own
+               dispatch (SecretaryController::dispatch(), which writes
+               dispatched_at), and the reviewer's "record as issued"
+               (LetterWorkflowController::issue(), which writes the
+               status and no registry column at all). Read on
+               dispatched_at alone, every letter issued the second way -
+               and every letter carried in from the old system - sat in
+               "To print" for ever while the Issued queue read nought.
+               That is not a display nicety: it invites a Secretary to
+               print and serve again a letter the owner already has. */
+            'issued'    => $query->where(fn ($q) => $q
+                ->where('status', self::ISSUED)
+                ->orWhere(fn ($w) => $filled($w, 'dispatched_at'))),
+
             /* A stage that does not exist holds nothing, rather than
                quietly holding everything. */
             default     => $query->whereRaw('1 = 0'),
@@ -536,6 +565,17 @@ class Document extends Model
      */
     public function registryStage(): string
     {
+        /* The record's own statement that the letter went out settles
+           it, before any registry column is consulted. A letter issued
+           by the reviewer rather than dispatched by this office carries
+           no printed_at, and read from the columns alone it answered
+           'print' - the first step of a journey it had already
+           finished. See the 'issued' arm of scopeAtRegistryStage(),
+           which this has to agree with exactly. */
+        if ($this->status === self::ISSUED) {
+            return 'issued';
+        }
+
         return match (true) {
             blank($this->printed_at)       => 'print',
             blank($this->reference_number) => 'reference',
@@ -549,6 +589,23 @@ class Document extends Model
     public function registryStageLabel(): string
     {
         return self::REGISTRY_STAGES[$this->registryStage()];
+    }
+
+    /**
+     * The day this letter actually went out.
+     *
+     * dispatched_at where this office sent it, issued_at where the
+     * reviewer recorded it as issued instead. One accessor rather than
+     * the same fallback written out on each screen that shows it, and
+     * the same expression the Secretary's own month and year figures
+     * are counted through - see DashboardController::secretary().
+     *
+     * Null only for a letter that has not gone out at all, which is
+     * every letter at one of the four earlier stages.
+     */
+    public function wentOutAt(): ?Carbon
+    {
+        return $this->dispatched_at ?? $this->issued_at;
     }
 
     /**

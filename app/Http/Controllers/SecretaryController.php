@@ -85,7 +85,17 @@ class SecretaryController extends Controller
                amendments so an entry that has been corrected says so
                wherever it is read, not only on the letter's own page. */
             ->with(['inspection.entity', 'inspection.fines', 'amendments.actor'])
-            ->orderByDesc($stage === 'issued' ? 'dispatched_at' : 'approved_at')
+            /* Newest first, and for the issued queue "newest" is the day
+               the letter went out - dispatched_at where this desk sent
+               it, issued_at where the reviewer recorded it as issued
+               instead. See Document::wentOutAt(). Ordered on
+               dispatched_at alone, every letter issued the second way
+               carried a null and sorted to the very bottom of the
+               queue, which on a register of hundreds is the same as
+               not being there. */
+            ->orderByRaw($stage === 'issued'
+                ? 'COALESCE(dispatched_at, issued_at) DESC'
+                : 'approved_at DESC')
             ->paginate(25)
             ->withQueryString();
 
