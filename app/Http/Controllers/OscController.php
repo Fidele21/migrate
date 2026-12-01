@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * The One Stop Center portal.
@@ -301,6 +302,73 @@ class OscController extends Controller
         ]);
     }
 
+    /**
+     * The same list as a spreadsheet.
+     *
+     * CSV with a byte order mark rather than through a library, exactly
+     * as the fine register is exported: Excel opens it, the Center can
+     * sort and total it in a meeting, and it needs no dependency on a
+     * host where composer cannot run. The mark is not decoration -
+     * without it Excel reads the file as Latin-1 and every Kinyarwanda
+     * name with an apostrophe comes out wrong.
+     *
+     * The narrowing and the tab in force come along, because the sheet
+     * somebody asks for is the list they are looking at. Columns in the
+     * order the screen draws them, and the same values: a figure that
+     * disagrees with the screen it was exported from is worse than no
+     * export at all.
+     */
+    public function reviewsExport(Request $request): StreamedResponse
+    {
+        $this->mayRead();
+        abort_unless(auth()->user()->can('export.excel'), 403);
+
+        $filters = OscRegister::filters($request);
+
+        $standing = $request->query('standing');
+        $standing = array_key_exists((string) $standing, OscRegister::STANDINGS) ? $standing : null;
+
+        $rows = $this->register->deskReviewRows($filters, $standing);
+
+        $name = 'OSC-Desk-Reviews-'
+              . ($standing ? strtolower(OscRegister::STANDINGS[$standing]) . '-' : '')
+              . now()->format('Y-m-d') . '.csv';
+
+        return response()->streamDownload(function () use ($rows) {
+            $out = fopen('php://output', 'w');
+
+            /* Excel reads a file without this as Latin-1. */
+            fwrite($out, "\xEF\xBB\xBF");
+
+            fputcsv($out, [
+                'No', 'UPI', 'Owner', 'Project', 'Type of permit',
+                'Application number', 'Building category', 'Zoning',
+                'Reviewed', 'Status', 'Actions recorded',
+            ]);
+
+            foreach ($rows as $n => $review) {
+                fputcsv($out, [
+                    $n + 1,
+                    $review->entity?->upiList()[0] ?? '—',
+                    $review->entity?->owner ?: '—',
+                    $review->oscPermit?->project ?: ($review->entity?->fullName() ?: '—'),
+                    config('construction.desk_review_kinds.' . $review->stage,
+                        $review->oscPermit?->kindLabel() ?: '—'),
+                    $review->application_number ?: ($review->oscPermit?->application_number ?: '—'),
+                    $review->building_category ?: ($review->oscPermit?->building_category ?: '—'),
+                    implode(', ', $review->entity?->zoningList() ?? []) ?: '—',
+                    $review->inspection_date?->format('Y-m-d') ?: '—',
+                    OscRegister::STANDINGS[$review->oscStanding] ?? ucfirst($review->oscStanding),
+                    (int) $review->osc_actions_count,
+                ]);
+            }
+
+            fclose($out);
+        }, $name, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+        ]);
+    }
+
     /** The form for reporting what was done about a refused file. */
     public function reportForm(Inspection $inspection)
     {
@@ -309,7 +377,11 @@ class OscController extends Controller
         $this->mustBeADeskReview($inspection);
 
         return view('osc.report', [
-            'review'  => $inspection->load(['entity.upis', 'inspector', 'oscActions.actor']),
+            /* No inspector. The reviewer is not named anywhere in this
+               portal - see the note at the head of
+               osc/reviews.blade.php - so loading the user behind the
+               review would be a query for something nothing draws. */
+            'review'  => $inspection->load(['entity.upis', 'oscActions.actor']),
             'permit'  => $this->permitFor($inspection),
             'actions' => OscAction::ACTIONS,
         ]);
@@ -442,16 +514,25 @@ class OscController extends Controller
        ============================================================== */
 
     /**
-     * This portal answers desk reviews and nothing else.
+     * This portal answers sealed desk reviews and nothing else.
      *
      * A 404 rather than a 403: the Center has no business reporting on a
      * site inspection at all, so the address is not a thing that exists
      * for it rather than a thing it is refused.
+     *
+     * The seal is the same gate every list in the portal reads through -
+     * see OscRegister::reviewQuery(). An unsealed review is not on any
+     * of those lists, so this address can only be reached by guessing
+     * at an id; refusing it here is what stops the office recording an
+     * answer to a finding that can still be signed the other way.
      */
     private function mustBeADeskReview(Inspection $inspection): void
     {
         abort_unless($inspection->type_code === 'desk_review', 404,
             'Only a desk review is answered from this portal.');
+
+        abort_unless($inspection->hasSealedReport(), 404,
+            'This review has not been signed off by the Inspection Unit yet.');
     }
 
     /** The permit a review examined, where the register holds it. */

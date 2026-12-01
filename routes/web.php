@@ -222,6 +222,10 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
         Route::get('/letters/{letter}/scan', [OscController::class, 'letterScan'])->name('osc.letter.scan');
 
         Route::get('/reviews',             [OscController::class, 'reviews'])->name('osc.reviews');
+        /* The same list as a spreadsheet, carrying the narrowing and the
+           tab in force. Declared before anything binding {inspection}
+           so the word is never read as an inspection id. */
+        Route::get('/reviews/export',      [OscController::class, 'reviewsExport'])->name('osc.reviews.export');
         /* Reporting what this office did about a file the review
            refused. The review itself is never written to from here. */
         Route::get('/reviews/{inspection}/report',  [OscController::class, 'reportForm'])->name('osc.report');

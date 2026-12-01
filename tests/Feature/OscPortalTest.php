@@ -98,12 +98,23 @@ class OscPortalTest extends TestCase
         ], $overrides))->recordPrimaryParcel();
     }
 
-    /** A desk review as an Inspector records one. */
+    /**
+     * A desk review as an Inspector records one, with its report sealed.
+     *
+     * Sealed by default, and that is not a detail of the fixture. An
+     * unsealed review does not reach this portal at all - see
+     * OscRegister::reviewQuery() - so a review created without a sealed
+     * report is a fixture for a screen that shows nothing. Pass
+     * ['sealed' => false] for the review that is meant to be invisible.
+     */
     private function review(Entity $entity, array $overrides = []): Inspection
     {
+        $sealed = $overrides['sealed'] ?? true;
+        unset($overrides['sealed']);
+
         $inspector = $this->inspector();
 
-        return Inspection::create(array_merge([
+        $review = Inspection::create(array_merge([
             'entity_id'       => $entity->id,
             'type_code'       => 'desk_review',
             'stage'           => 'ncp',
@@ -116,6 +127,17 @@ class OscPortalTest extends TestCase
             'decision'        => [Inspection::DECISION_INCOMPLIANT],
             'observations'    => 'The structural drawings were not stamped by an engineer.',
         ], $overrides));
+
+        $review->documents()->create([
+            'type'        => 'report',
+            'status'      => $sealed ? 'approved' : 'draft',
+            'district_id' => $inspector->district_id,
+            'title'       => 'Desk review report',
+            'created_by'  => $inspector->id,
+            'sealed_at'   => $sealed ? now() : null,
+        ]);
+
+        return $review;
     }
 
     /** A fine as the register records one: somebody proposed it. */
@@ -454,20 +476,217 @@ class OscPortalTest extends TestCase
             ->assertSee('1/02/05/03/4752');
     }
 
-    public function test_a_review_still_in_draft_is_not_waiting_on_anybody(): void
+    /**
+     * An unsealed review is not presented in this portal at all.
+     *
+     * Not on the list, not in the figures, not on the parcel page, and
+     * not reportable. Until the Director of Inspection has closed the
+     * report the finding is the reviewer's working draft: it can still
+     * be signed the other way, and a permit withheld on the strength of
+     * one that is would be the Center answering for a decision the Unit
+     * never made.
+     */
+    public function test_an_unsealed_review_is_nowhere_in_the_portal(): void
     {
         $premises = $this->premises('1/02/05/03/4753');
-        $this->review($premises, ['status' => Inspection::DRAFT, 'decision' => null]);
+        $review   = $this->review($premises, ['sealed' => false]);
+
+        $officer = $this->osc('OSC Team Leader');
+
+        foreach ([null, 'owed', 'answered', 'clear'] as $standing) {
+            $this->actingAs($officer)
+                ->get('/osc/reviews' . ($standing ? '?standing=' . $standing : ''))
+                ->assertOk()
+                ->assertDontSee('1/02/05/03/4753');
+        }
+
+        /* Nor in what the dashboard counts. */
+        $this->assertSame(0, app(\App\Services\OscRegister::class)
+            ->standingQuery(['q' => '', 'district' => null, 'kind' => null], null)
+            ->count());
+
+        /* Nor on the parcel's own page, where a sealed review would be. */
+        $this->actingAs($officer)
+            ->get(route('osc.upi', ['upi' => '1/02/05/03/4753']))
+            ->assertOk()
+            ->assertDontSee('The structural drawings were not stamped by an engineer.');
+
+        /* And the office cannot record an answer to it by guessing at
+           the address the list does not offer. */
+        $this->actingAs($officer)->get(route('osc.report', $review))->assertNotFound();
+
+        $this->actingAs($officer)->post(route('osc.action.store', $review), [
+            'action'   => 'permit_withheld',
+            'detail'   => 'Withheld the permit on the strength of a review nobody has signed.',
+            'acted_on' => now()->toDateString(),
+        ])->assertNotFound();
+
+        $this->assertSame(0, OscAction::count());
+    }
+
+    /** And once it is sealed, the same review is all three of those. */
+    public function test_a_sealed_review_is_read_by_the_portal(): void
+    {
+        $premises = $this->premises('1/02/05/03/4759');
+        $this->review($premises);
 
         $this->actingAs($this->osc())
             ->get('/osc/reviews?standing=owed')
             ->assertOk()
-            ->assertDontSee('1/02/05/03/4753');
+            ->assertSee('1/02/05/03/4759');
+    }
 
-        $this->actingAs($this->osc())
-            ->get('/osc/reviews?standing=draft')
+    /**
+     * The reviewer is not named on this screen.
+     *
+     * The finding is the Unit's, recorded in the Unit's name and carried
+     * on a report the Unit has signed off. Which officer held the pen is
+     * the Unit's own business, and the Center has never had to answer
+     * for it at the counter.
+     */
+    public function test_the_list_does_not_name_the_reviewer(): void
+    {
+        $premises = $this->premises('1/02/05/03/4760');
+        $review   = $this->review($premises);
+
+        $officer = $this->osc('OSC Team Leader');
+
+        $this->actingAs($officer)->get('/osc/reviews')
             ->assertOk()
-            ->assertSee('1/02/05/03/4753');
+            ->assertSee('1/02/05/03/4760')
+            ->assertDontSee($review->inspector_name)
+            ->assertDontSee('Reviewer');
+
+        /* Nor on the parcel page, nor on the form the office reports
+           what it did on. */
+        $this->actingAs($officer)->get(route('osc.upi', ['upi' => '1/02/05/03/4760']))
+            ->assertOk()
+            ->assertDontSee($review->inspector_name);
+
+        $this->actingAs($officer)->get(route('osc.report', $review))
+            ->assertOk()
+            ->assertDontSee($review->inspector_name);
+    }
+
+    /**
+     * The column the office reads down, in the Center's own three words.
+     *
+     * Compliant, Pending, Incompliant - and no fourth word for a review
+     * still in draft, because one of those does not reach this screen.
+     */
+    public function test_the_status_column_reads_in_three_words(): void
+    {
+        $officer = $this->osc('OSC Team Leader');
+
+        /* Compliant. */
+        $this->review($this->premises('1/02/05/03/4770'),
+            ['decision' => [Inspection::DECISION_COMPLIANT]]);
+
+        /* Incompliant, and nothing recorded that closes it. */
+        $this->review($this->premises('1/02/05/03/4771'));
+
+        /* Incompliant, reported, and back with the Unit to read again. */
+        $pending = $this->review($this->premises('1/02/05/03/4772'));
+
+        OscAction::create([
+            'inspection_id' => $pending->id,
+            'upi'           => '1/02/05/03/4772',
+            'action'        => 'file_returned',
+            'detail'        => 'The submission went back to the applicant for the stamp.',
+            'acted_on'      => now()->toDateString(),
+            'resolved'      => true,
+            'actor_id'      => $officer->id,
+            'actor_role'    => 'OSC Team Leader',
+        ]);
+
+        $html = $this->actingAs($officer)->get('/osc/reviews')->assertOk()->getContent();
+
+        foreach (['Compliant', 'Pending', 'Incompliant'] as $word) {
+            $this->assertStringContainsString('>' . $word . '</span>', $html,
+                "The list does not read \"{$word}\" anywhere.");
+        }
+
+        $this->assertStringNotContainsString('In draft', $html);
+
+        /* One tab per word and no more. */
+        $this->assertSame(
+            ['clear' => 'Compliant', 'answered' => 'Pending', 'owed' => 'Incompliant'],
+            \App\Services\OscRegister::STANDINGS
+        );
+    }
+
+    /**
+     * The list as a spreadsheet, carrying the narrowing in force.
+     *
+     * Not the page of twenty-five that happened to be on screen: a sheet
+     * the Center takes into a meeting is the whole of the list it was
+     * exported from.
+     */
+    public function test_the_review_list_is_exported_as_a_spreadsheet(): void
+    {
+        $premises = $this->premises('1/02/05/03/4773', ['owner' => 'NSENGIYUMVA Felix']);
+        $this->permit('1/02/05/03/4773', [
+            'permit_number'      => 'CoK/OSC/2026/0775',
+            'application_number' => 'APP-2026-775',
+            'project'            => 'Four-storey commercial block',
+        ]);
+        $this->review($premises, [
+            'permit_number'     => 'CoK/OSC/2026/0775',
+            'building_category' => 'Category 3',
+        ]);
+
+        /* And one the narrowing must leave out. */
+        $this->review($this->premises('1/02/05/03/4774', ['district' => 'Kicukiro']));
+
+        $body = $this->actingAs($this->osc())
+            ->get(route('osc.reviews.export', ['district' => 'Gasabo']))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'text/csv; charset=UTF-8')
+            ->streamedContent();
+
+        /* The byte order mark, without which Excel reads the file as
+           Latin-1 and every Kinyarwanda name comes out wrong. */
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $body);
+
+        foreach (['No,UPI,Owner,Project', '1/02/05/03/4773', 'NSENGIYUMVA Felix',
+                  'Four-storey commercial block', 'New Construction Permit',
+                  'APP-2026-775', 'Category 3', 'Incompliant'] as $expected) {
+            $this->assertStringContainsString($expected, $body);
+        }
+
+        $this->assertStringNotContainsString('1/02/05/03/4774', $body);
+
+        /* Numbered from one, across the whole list. */
+        $this->assertStringContainsString("\n1,1/02/05/03/4773", $body);
+    }
+
+    /** An unsealed review is not in the sheet either. */
+    public function test_the_export_leaves_out_an_unsealed_review(): void
+    {
+        $this->review($this->premises('1/02/05/03/4775'), ['sealed' => false]);
+
+        $body = $this->actingAs($this->osc())
+            ->get(route('osc.reviews.export'))
+            ->assertOk()
+            ->streamedContent();
+
+        $this->assertStringNotContainsString('1/02/05/03/4775', $body);
+    }
+
+    /** The sheet is behind the portal's gate and the export right. */
+    public function test_the_export_is_refused_without_the_rights_for_it(): void
+    {
+        $this->actingAs($this->inspector())
+            ->get(route('osc.reviews.export'))
+            ->assertForbidden();
+
+        $officer = $this->osc();
+        $officer->revokePermissionTo('export.excel');
+        $officer->roles->each(fn ($role) => $role->revokePermissionTo('export.excel'));
+
+        $this->actingAs($officer->fresh())
+            ->get(route('osc.reviews.export'))
+            ->assertForbidden();
     }
 
     /* ==============================================================
@@ -945,7 +1164,7 @@ class OscPortalTest extends TestCase
 
         /* And the rings open the review list at the matching state. */
         $this->assertStringContainsString('standing=owed', $html);
-        $this->assertStringContainsString('standing=draft', $html);
+        $this->assertStringContainsString('standing=clear', $html);
     }
 
     /**

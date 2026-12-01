@@ -76,11 +76,13 @@
       'districts' => $byDistrict->map(fn ($row) => route('osc.issues',
           $carry + ['district' => $row['district']]))->all(),
 
-      /* The three outcomes, in the order the ring draws them. */
+      /* The two outcomes, in the order the ring draws them. There was
+         a third - "in draft" - and it went when the portal stopped
+         presenting unsealed reviews at all; see
+         OscRegister::reviewQuery(). */
       'outcome' => [
           route('osc.reviews', $carry + ['standing' => 'clear']),
           route('osc.reviews', $carry + ['standing' => 'owed']),
-          route('osc.reviews', $carry + ['standing' => 'draft']),
       ],
 
       'answer' => [
@@ -105,7 +107,13 @@
       [
           'n' => $figures['incompliant'], 'label' => 'INCOMPLIANT',
           'tone' => $figures['incompliant'] ? 'warn' : 'good',
-          'url' => route('osc.reviews', $carry + ['standing' => 'answered']),
+          /* The refused files, which is where the incompliant slice of
+             the outcome ring goes too - the tile and the picture beside
+             it opening different rows for one word is the thing this
+             dashboard was rebuilt to stop. It used to open the answered
+             tab, which is now headed "Pending": a subset of these,
+             under a word that does not read as this tile's own. */
+          'url' => route('osc.reviews', $carry + ['standing' => 'owed']),
           'note' => 'Found incompliant',
       ],
       [
@@ -216,7 +224,7 @@
       <div class="ring">
         <div class="plot plot-ring">
           <canvas id="oscOutcome"
-            aria-label="Compliant {{ $outcomes['compliant'] }}, incompliant {{ $outcomes['incompliant'] }}, in draft {{ $outcomes['draft'] }}"></canvas>
+            aria-label="Compliant {{ $outcomes['compliant'] }}, incompliant {{ $outcomes['incompliant'] }}"></canvas>
           <div class="ring-mid">
             <b>{{ $clearPct !== null ? $clearPct . '%' : '—' }}</b>
             <span>compliant</span>
@@ -225,7 +233,6 @@
         <ul class="key">
           <li><i class="sw sw-good"></i><span>Compliant</span><em>{{ number_format($outcomes['compliant']) }}</em></li>
           <li><i class="sw sw-bad"></i><span>Incompliant</span><em>{{ number_format($outcomes['incompliant']) }}</em></li>
-          <li><i class="sw sw-idle"></i><span>In draft</span><em>{{ number_format($outcomes['draft']) }}</em></li>
         </ul>
       </div>
     </section>
@@ -466,7 +473,6 @@
   .sw-bad{background:var(--red);
           background-image:repeating-linear-gradient(135deg,
             rgb(255 255 255 / 45%) 0 2px, transparent 2px 4px)}
-  .sw-idle{background:#9AA7B4}
 
   /* ---------- Full view ---------- */
   .h3-right{display:flex;align-items:center;gap:7px}
@@ -524,7 +530,6 @@
   var BLUE  = '#0F5C8C';
   var GREEN = '#00843D';
   var RED   = '#C0362C';
-  var IDLE  = '#9AA7B4';
   var GRID  = '#E8EDF2';
 
   /* A diagonal hatch in the given colour, as a canvas pattern. This is
@@ -684,9 +689,9 @@
   }
 
   ring('oscOutcome', 'outcome',
-    ['Compliant', 'Incompliant', 'In draft'],
-    [{{ (int) $outcomes['compliant'] }}, {{ (int) $outcomes['incompliant'] }}, {{ (int) $outcomes['draft'] }}],
-    [GREEN, RED_HATCH, IDLE]);
+    ['Compliant', 'Incompliant'],
+    [{{ (int) $outcomes['compliant'] }}, {{ (int) $outcomes['incompliant'] }}],
+    [GREEN, RED_HATCH]);
 
   ring('oscAnswer', 'answer',
     ['Answered', 'Still to answer'],

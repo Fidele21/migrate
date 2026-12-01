@@ -31,11 +31,12 @@ use Tests\TestCase;
  * Not an assertion about the page so much as a fixture for one. The
  * register is seeded with a spread that exercises every panel: permits
  * across several kinds and several months so both chart series have
- * more than one point; reviews compliant, incompliant and still in
- * draft so the outcome bar has three segments; one incompliant review
- * answered and two not, so the worklist and the "answered" tab are
- * both populated; and fines, a removal order and a fault so the issue
- * register is not empty.
+ * more than one point; reviews compliant and incompliant so the outcome
+ * ring has both its segments; one incompliant review answered and two
+ * not, so the worklist and the "Pending" tab are both populated; one
+ * review left unsealed, which must appear on none of these pages at
+ * all; and fines, a removal order and a fault so the issue register is
+ * not empty.
  *
  * Grouped as 'render' so it stays out of the ordinary run - it exists to
  * produce a file, and a build server has no browser to open it with.
@@ -70,7 +71,12 @@ class RenderOscPortalTest extends TestCase
             ['1/01/02/03/1201', 'KIMIHURURA PLAZA',  'MUGISHA Patrick', 'Gasabo',     'Kacyiru',     'ncp',   1, 'incompliant'],
             ['1/01/02/03/1202', 'REMERA COURT',      'MUKAMANA Alice',  'Gasabo',     'Remera',      'op',    2, 'compliant'],
             ['1/01/02/03/1203', 'GISOZI WORKS',      'NDAYISABA Jean',  'Gasabo',     'Gisozi',      'renew', 3, 'incompliant'],
-            ['1/02/05/03/4745', 'GAHANGA STORES',    'UWASE Clarisse',  'Kicukiro',   'Gahanga',     'mod',   4, 'draft'],
+            /* Unsealed: the Unit has started reading this file and
+               nobody has signed it off, so the portal must not present
+               it - see OscRegister::reviewQuery(). The permit is still
+               loaded, and the register is meant to show a permit
+               nobody has read yet. */
+            ['1/02/05/03/4745', 'GAHANGA STORES',    'UWASE Clarisse',  'Kicukiro',   'Gahanga',     'mod',   4, 'unsealed'],
             ['1/02/05/03/4746', 'NIBOYE RESIDENCE',  'KAYITESI Grace',  'Kicukiro',   'Niboye',      'rwi',   5, 'compliant'],
             ['1/03/01/02/0881', 'NYAMIRAMBO HOUSE',  'BIZIMANA Eric',   'Nyarugenge', 'Nyamirambo',  'fence', 6, 'incompliant'],
             ['1/03/01/02/0882', 'KIYOVU OFFICES',    'MUTONI Sandrine', 'Nyarugenge', 'Nyarugenge',  'ncp',   8, 'compliant'],
@@ -138,17 +144,32 @@ class RenderOscPortalTest extends TestCase
                 'inspector_id'    => $inspector->id,
                 'inspector_name'  => $inspector->name,
                 'district_id'     => District::where('name', $district)->value('id'),
-                'status'          => $outcome === 'draft' ? Inspection::DRAFT : Inspection::COMPLETED,
+                'status'          => $outcome === 'unsealed' ? Inspection::DRAFT : Inspection::COMPLETED,
                 'decision'        => match ($outcome) {
                     'compliant'   => [Inspection::DECISION_COMPLIANT],
                     'incompliant' => [Inspection::DECISION_INCOMPLIANT],
                     default       => null,
                 },
+                'application_number' => sprintf('APP-2026-%03d', 100 + $i),
+                'building_category'  => 'Category ' . (($i % 4) + 1),
                 'observations'    => 'The structural drawings submitted with the application '
                                    . 'carry no engineer\'s stamp, and the site plan does not '
                                    . 'show the setback from the road reserve.',
                 'recommendations' => 'Resubmit the stamped structural drawings and a site plan '
                                    . 'showing the setback before the permit is acted upon.',
+            ]);
+
+            /* The report behind the review, sealed for everything the
+               portal is meant to show and left open for the one it is
+               not. The seal is what admits a review to this portal at
+               all - see OscRegister::reviewQuery(). */
+            $review->documents()->create([
+                'type'        => 'report',
+                'status'      => $outcome === 'unsealed' ? 'draft' : 'approved',
+                'district_id' => District::where('name', $district)->value('id'),
+                'title'       => 'Desk review report',
+                'created_by'  => $inspector->id,
+                'sealed_at'   => $outcome === 'unsealed' ? null : now()->subMonths($ago)->addDays(12),
             ]);
 
             if ($outcome === 'incompliant') {

@@ -72,7 +72,6 @@
     <div><dt>Application number</dt><dd>{{ $review->application_number ?: '—' }}</dd></div>
     <div><dt>Permit the reviewer read</dt><dd>{{ $review->permit_number ?: '—' }}</dd></div>
     <div><dt>Reviewed on</dt><dd>{{ $review->reviewed_on?->format('j M Y') ?? $review->inspection_date?->format('j M Y') }}</dd></div>
-    <div><dt>Reviewer</dt><dd>{{ $review->inspector?->name ?? $review->inspector_name ?: '—' }}</dd></div>
     <div><dt>Case reference</dt><dd>{{ $review->case_reference ?: '—' }}</dd></div>
   </dl>
 

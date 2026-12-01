@@ -230,9 +230,10 @@
             <small>
               {{ $review->entity?->fullName() }}
               &middot; reviewed {{ ($review->reviewed_on ?? $review->inspection_date)?->format('j M Y') }}
-              @if($review->inspector?->name || $review->inspector_name)
-                by {{ $review->inspector?->name ?? $review->inspector_name }}
-              @endif
+              {{-- Not by whom. The finding is the Unit's, carried on a
+                   report the Unit has signed off, and which officer
+                   held the pen is the Unit's business - the Center has
+                   never had to answer it at the counter. --}}
               @if($review->case_reference) &middot; {{ $review->case_reference }} @endif
             </small>
           </div>

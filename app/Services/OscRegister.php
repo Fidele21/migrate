@@ -203,11 +203,34 @@ class OscRegister
      * recognise - inspections.district_id is the officer's district, not
      * the plot's - so the narrowing goes through the premises, exactly
      * as the registry desk's own district filter does.
+     *
+     * Sealed, or it is not here at all. A desk review the Center can
+     * read is one whose report the Director of Inspection has closed;
+     * until then the finding is the reviewer's working draft, it can
+     * still change, and the Center has nothing it can act on - a permit
+     * withheld on the strength of a draft that is then signed the other
+     * way is the Center answering for a decision the Unit never made.
+     *
+     * This sits at the root of every desk review figure in the portal
+     * rather than on the list that shows them, so the dashboard's
+     * tiles, its charts, the review list and the parcel page all count
+     * the same reviews. A portal where the tile says eleven and the
+     * list it opens shows nine is the whole class of defect this
+     * service exists to prevent.
+     *
+     * The seal is asked of the documents rather than of the latest one
+     * - Inspection::hasSealedReport() reads report(), the newest row -
+     * so a review that was sealed and then had a further report started
+     * on it stays visible. That is the right way round: what was sealed
+     * was sealed, and the Center was already entitled to read it.
      */
     private function reviewQuery(array $f): Builder
     {
         return Inspection::query()
             ->where('type_code', 'desk_review')
+            ->whereHas('documents', fn ($d) => $d
+                ->where('type', 'report')
+                ->whereNotNull('sealed_at'))
             ->when($f['district'] ?? null, fn ($q, $v) => $q->whereHas(
                 'entity', fn ($e) => $e->where('district', $v)
             ))
@@ -305,22 +328,23 @@ class OscRegister
     }
 
     /**
-     * What the reviews decided: compliant, incompliant, still in draft.
+     * What the reviews decided: compliant, or incompliant.
      *
-     * Three states and not two, because a review that has been started
-     * and not finished is the commonest thing the Center is waiting on,
-     * and folding it into either answer would overstate that answer.
+     * Two states, where there were three. The third was "still in
+     * draft", and it went when the portal stopped presenting unsealed
+     * reviews at all - see reviewQuery(). A review the Center can read
+     * is a review somebody has signed off, so it has decided one way or
+     * the other and there is no third slice to draw.
      */
     public function outcomeMix(array $f): array
     {
-        /* Counted through the same four definitions the review list's own
+        /* Counted through the same definitions the review list's own
            tabs are counted by - see standingQuery(). The chart and the
            tab under it giving different totals for one word is the whole
            class of defect this service exists to prevent. */
         return [
             'compliant'   => $this->standingQuery($f, 'clear')->count(),
             'incompliant' => $this->incompliant($f)->count(),
-            'draft'       => $this->standingQuery($f, 'draft')->count(),
         ];
     }
 
@@ -495,7 +519,12 @@ class OscRegister
     public function deskReviews(array $f, ?string $standing = null, int $perPage = 25)
     {
         $reviews = $this->standingQuery($f, $standing)
-            ->with(['entity.upis', 'inspector'])
+            /* The parcel, and the zonings it spans. No inspector: the
+               reviewer is not named on this screen - see the note at
+               the head of osc/reviews.blade.php - so loading the user
+               behind every row would be a join for a column that is
+               not drawn. */
+            ->with(['entity.upis', 'entity.zonings'])
             ->withCount('oscActions')
             ->orderByDesc('inspection_date')
             ->orderByDesc('id')
@@ -513,19 +542,59 @@ class OscRegister
     }
 
     /**
-     * The four states a review can be in, as the Center reads them.
+     * The same list, whole, for the spreadsheet.
+     *
+     * Not paged, because a sheet the Center takes into a meeting is the
+     * list they were looking at and not the twenty-five rows that
+     * happened to be on screen. Everything else is identical to
+     * deskReviews() - the same narrowing, the same standing, the same
+     * order - so a row in the file and a row on the screen say the same
+     * thing about the same review.
+     */
+    public function deskReviewRows(array $f, ?string $standing = null): Collection
+    {
+        $rows = $this->standingQuery($f, $standing)
+            ->with(['entity.upis', 'entity.zonings'])
+            ->withCount('oscActions')
+            ->orderByDesc('inspection_date')
+            ->orderByDesc('id')
+            ->get();
+
+        $this->attachPermits($rows);
+        $this->attachStandings($rows);
+
+        return $rows;
+    }
+
+    /**
+     * The three states a review can be in, as the Center reads them.
      *
      * Asked of the database rather than worked out per row, so the strip
      * above the list can count each state over the whole register and
      * the list can be narrowed to one of them and still be paged. The
      * definitions live here once; attachStandings() labels a row with
-     * the same four words.
+     * the same three words.
+     *
+     * Three and not four. "In draft" was the fourth, and it is gone
+     * because an unsealed review no longer reaches this portal at all -
+     * see reviewQuery(). Nothing is lost by its going: a tab counting
+     * the reviews the Center cannot read was a tab that could only ever
+     * be empty.
+     *
+     * The words are the Center's own, and they are the words on the
+     * list's Status column rather than a second vocabulary beside it:
+     *
+     *   COMPLIANT    the submission met the requirements
+     *   PENDING      found incompliant, this office has reported what it
+     *                did, and the Unit has still to review it again
+     *   INCOMPLIANT  found incompliant with nothing on record that
+     *                closes it. This is the office's own worklist, and
+     *                the only state the list offers a Report button on
      */
     public const STANDINGS = [
-        'owed'     => 'To answer',
-        'answered' => 'Answered',
         'clear'    => 'Compliant',
-        'draft'    => 'In draft',
+        'answered' => 'Pending',
+        'owed'     => 'Incompliant',
     ];
 
     public function standingQuery(array $f, ?string $standing): Builder
@@ -540,7 +609,6 @@ class OscRegister
             'clear'    => $this->reviewQuery($f)
                                ->where('status', Inspection::COMPLETED)
                                ->where('decision', 'not like', '%' . Inspection::DECISION_INCOMPLIANT . '%'),
-            'draft'    => $this->reviewQuery($f)->where('status', Inspection::DRAFT),
             default    => $this->reviewQuery($f),
         };
     }
@@ -711,6 +779,21 @@ class OscRegister
 
         $inspections = Inspection::query()
             ->whereIn('entity_id', $ids)
+            /* A desk review only once its report is sealed, the same
+               rule the rest of the portal reads them by - see
+               reviewQuery(). Written here as well rather than drawn
+               from there because this query is not only desk reviews:
+               a site visit is a different instrument, answered by what
+               the officer saw rather than by a signed-off reading of a
+               file, and the parcel page has always shown those as they
+               stand. The parcel page is the one screen where a review
+               and a visit sit in the same list, so the condition has to
+               name which of the two it applies to. */
+            ->where(fn (Builder $q) => $q
+                ->where('type_code', '!=', 'desk_review')
+                ->orWhereHas('documents', fn ($d) => $d
+                    ->where('type', 'report')
+                    ->whereNotNull('sealed_at')))
             ->with(['entity', 'inspector', 'faults.fault'])
             ->withCount('oscActions')
             ->orderByDesc('inspection_date')
@@ -904,9 +987,17 @@ class OscRegister
     /**
      * Where each review stands with this office, hung on the review.
      *
-     * Three answers: nothing owed (it was compliant), answered (an
-     * action closes it), or still owed. The list's own column reads this
-     * rather than working it out per row, which would be a query each.
+     * Three answers, the same three as STANDINGS: compliant and so
+     * nothing owed, pending because this office has reported and the
+     * Unit has to look again, or incompliant and still unanswered. The
+     * list's own Status column reads this rather than working it out per
+     * row, which would be a query each.
+     *
+     * There is no fourth answer for a review still in draft, and there
+     * cannot be one here: every row reaching this method came through
+     * reviewQuery(), which requires a sealed report, and a report
+     * cannot seal on an inspection that has not been completed - see
+     * Inspection::sealRefusal().
      */
     private function attachStandings(Collection $reviews): void
     {
@@ -922,7 +1013,6 @@ class OscRegister
 
         foreach ($reviews as $review) {
             $review->oscStanding = match (true) {
-                $review->status !== Inspection::COMPLETED => 'draft',
                 ! $review->hasDecision(Inspection::DECISION_INCOMPLIANT) => 'clear',
                 in_array($review->id, $closed, true) => 'answered',
                 default => 'owed',
