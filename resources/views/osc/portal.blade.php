@@ -57,7 +57,7 @@
      clicking "Fence Permit" on a dashboard already narrowed to Gasabo
      opens the fence permits in Gasabo and not the city's. */
   $drill = [
-      /* A month on the trend: the permits given in that month. The
+      /* A month on the trend: the permits approved in that month. The
          chart hands back the index, and the dates are worked out here
          so the two cannot disagree about which month is which. */
       'trend' => collect($trend['labels'])->map(function ($label, $i) use ($carry, $trend) {
@@ -89,25 +89,25 @@
 
   $kpis = [
       [
-          'n' => $figures['permits'], 'label' => 'Permits given',
+          'n' => $figures['permits'], 'label' => 'Permits Approved',
           'tone' => '', 'url' => route('osc.permits', $carry),
           'note' => 'In the Center\'s register',
       ],
       [
-          'n' => $figures['reviewed'], 'label' => 'Read by the Unit',
+          'n' => $figures['reviewed'], 'label' => 'Reviewed Permits',
           'tone' => '', 'url' => route('osc.reviews', $carry + ['standing' => 'clear']),
           'note' => $figures['permits']
-              ? round($figures['reviewed'] / max(1, $figures['permits']) * 100) . '% of permits given'
+              ? round($figures['reviewed'] / max(1, $figures['permits']) * 100) . '% of permits approved'
               : 'No permit loaded yet',
       ],
       [
-          'n' => $figures['incompliant'], 'label' => 'Refused',
+          'n' => $figures['incompliant'], 'label' => 'INCOMPLIANT',
           'tone' => $figures['incompliant'] ? 'warn' : 'good',
           'url' => route('osc.reviews', $carry + ['standing' => 'answered']),
           'note' => 'Found incompliant',
       ],
       [
-          'n' => $figures['owed'], 'label' => 'We owe an answer',
+          'n' => $figures['owed'], 'label' => 'ACTION NEEDED',
           'tone' => $figures['owed'] ? 'bad' : 'good',
           'url' => route('osc.reviews', $carry + ['standing' => 'owed']),
           'note' => $oldest !== null
@@ -115,7 +115,7 @@
               : 'Nothing waiting',
       ],
       [
-          'n' => $figures['issues'], 'label' => 'Parcels with an issue',
+          'n' => $figures['issues'], 'label' => 'Parcels with fine issue',
           'tone' => $figures['issues'] ? 'bad' : 'good',
           'url' => route('osc.issues', $carry),
           'note' => 'Fine, removal or fault',
@@ -215,21 +215,54 @@
 
     {{-- One series each, so neither needs a legend: the title names it. --}}
     <section class="card card-half">
-      <h3>Permits by kind of application
+      <h3>Permits by type of application
         <button type="button" class="expand" data-chart="oscKinds"
                 title="Full view" aria-label="Open this chart in full view">&#x2922;</button></h3>
       <div class="plot"><canvas id="oscKinds"
-        aria-label="Permits given, by kind of application"></canvas></div>
+        aria-label="Permits Approved, by kind of application"></canvas></div>
     </section>
 
-    <section class="card card-half">
-      <h3>Parcels with an issue, by district
+    <section class="card card-quarter">
+      <h3>By district
         <span class="h3-right"><small>current</small>
           <button type="button" class="expand" data-chart="oscDistricts"
                   title="Full view" aria-label="Open this chart in full view">&#x2922;</button>
         </span></h3>
       <div class="plot"><canvas id="oscDistricts"
         aria-label="Parcels carrying a fine, a removal order or a fault, by district"></canvas></div>
+    </section>
+
+    {{-- Where, on the ground.
+
+         A district is a quarter of the city, so a bar chart by district
+         answers "where" at a grain that tells nobody which way to
+         drive. The map answers it at the grain the work happens on.
+
+         Two kinds of pin and no more: a parcel carrying something, and
+         a parcel the Center permitted that is carrying nothing. A
+         parcel this platform has never surveyed has no pin at all,
+         which is honest - better than a marker dropped at the centre of
+         a district - and the panel says how many that leaves out. --}}
+    <section class="card card-map">
+      <h3>Where they are
+        <span class="h3-right">
+          <small>{{ number_format($map['plotted']) }}
+            {{ Str::plural('parcel', $map['plotted']) }} plotted</small>
+        </span></h3>
+
+      @if($map['points']->count())
+        <div class="plot plot-map"><div id="oscMap"
+          aria-label="A map of the parcels carrying an issue and the parcels the Center has permitted"></div></div>
+        <ul class="key map-key">
+          <li><i class="sw sw-bad"></i><span>Carrying something</span></li>
+          <li><i class="sw sw-blue"></i><span>Permitted, nothing outstanding</span></li>
+        </ul>
+      @else
+        <div class="plot plot-map map-empty">
+          <b>Nothing to plot</b>
+          <span>No parcel in this scope carries coordinates on the premises register.</span>
+        </div>
+      @endif
     </section>
 
   </div>
@@ -278,7 +311,10 @@
      ========================================================== */
 
   .dash{font-family:var(--f-head);
-        --d-gap:8px;
+        /* Tighter than the platform's own --gap. A dashboard is read
+           across rather than down, and every pixel between two panels
+           is a pixel not spent on the picture inside them. */
+        --d-gap:6px;
         /* The two chart rows divide what is left of the window once the
            head, the tab band, the filters and the six figures have had
            theirs - about 548px of chrome on this page. So the charts
@@ -324,14 +360,16 @@
   /* ---------- The charts ---------- */
   .dash-grid{display:grid;gap:var(--d-gap);grid-template-columns:repeat(12,1fr)}
   .card{grid-column:span 3;background:var(--white);box-shadow:var(--shadow-sm);
-        padding:9px 13px 10px;min-width:0;display:flex;flex-direction:column}
+        padding:8px 11px 9px;min-width:0;display:flex;flex-direction:column}
   .card-wide{grid-column:span 6}
-  .card-half{grid-column:span 6}
+  .card-half{grid-column:span 5}
+  .card-quarter{grid-column:span 3}
+  .card-map{grid-column:span 4}
   @media(max-width:1200px){
-    .card,.card-wide,.card-half{grid-column:span 6}
+    .card,.card-wide,.card-half,.card-quarter,.card-map{grid-column:span 6}
   }
   @media(max-width:760px){
-    .card,.card-wide,.card-half{grid-column:span 12}
+    .card,.card-wide,.card-half,.card-quarter,.card-map{grid-column:span 12}
   }
 
   .card h3{font-size:12.5px;font-weight:700;letter-spacing:.4px;color:var(--ink);
@@ -341,6 +379,22 @@
                  text-transform:uppercase;color:var(--tertiary)}
 
   .plot{position:relative;height:var(--d-plot)}
+
+  /* Leaflet needs a sized box before it will lay a tile. */
+  .plot-map{overflow:hidden}
+  .plot-map>div{position:absolute;inset:0}
+  .map-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;
+             gap:3px;background:var(--canvas);text-align:center;padding:0 12px}
+  .map-empty b{font-size:12px;font-weight:700;color:var(--ink)}
+  .map-empty span{font-size:10.5px;color:var(--tertiary);line-height:1.4;max-width:34ch}
+  .map-key{margin-top:6px}
+  .sw-blue{background:var(--blue)}
+
+  /* The platform's own popup styling is sized for the Overview map,
+     which is a page rather than a panel. */
+  .plot-map .leaflet-popup-content{margin:9px 11px;font-size:11px}
+  .plot-map .leaflet-popup-content b{font-size:12px}
+  .plot-map .leaflet-container{font-family:var(--f-head)}
 
   .dash-hint{font-size:10.5px;color:var(--tertiary);letter-spacing:.3px;
              margin:-2px 0 var(--d-gap)}
@@ -684,6 +738,80 @@
        @json($byDistrict->pluck('district')),
        @json($byDistrict->pluck('n')),
        RED);
+
+  /* ---------- Where they are ----------
+     Leaflet and the City's basemaps are loaded by the layout for every
+     screen in the platform, so this only has to place the pins. A
+     circle marker rather than a pin graphic: at this size a teardrop is
+     mostly point and the thing a reader is judging is where the colour
+     clusters. */
+  (function () {
+    var holder = document.getElementById('oscMap');
+    if (! holder || ! window.L) return;
+
+    var points = @json($map['points']);
+    if (! points.length) return;
+
+    var map = L.map(holder, {
+      zoomControl: true,
+      /* The panel is small and sits inside a scrolling page: a wheel
+         that zoomed the map would steal the page's scroll. Ctrl and the
+         wheel still zooms, and so do the buttons. */
+      scrollWheelZoom: false,
+      attributionControl: false,
+    });
+
+    if (window.CoK && CoK.addBasemaps) {
+      CoK.addBasemaps(map, 'Gray');
+    } else {
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+        { maxZoom: 16 }).addTo(map);
+    }
+
+    var TONE = { issue: '#C0362C', permit: '#0F5C8C' };
+
+    var bounds = [];
+
+    points.forEach(function (p) {
+      bounds.push([p.lat, p.lng]);
+
+      var marker = L.circleMarker([p.lat, p.lng], {
+        radius: p.kind === 'issue' ? 6 : 4.5,
+        color: '#fff',
+        weight: 1.5,
+        fillColor: TONE[p.kind] || TONE.permit,
+        fillOpacity: p.kind === 'issue' ? 0.92 : 0.75,
+      }).addTo(map);
+
+      /* The parcel's own page, which is where every other figure on
+         this dashboard eventually goes too. */
+      var url = @json(route('osc.upi', ['upi' => '__UPI__'])).replace(
+        '__UPI__', encodeURI(p.upi)
+      );
+
+      marker.bindPopup(
+        '<b>' + (p.name || p.upi) + '</b>' +
+        (p.owner ? p.owner + '<br>' : '') +
+        (p.where ? p.where + '<br>' : '') +
+        '<a href="' + url + '">' + p.upi + '</a>'
+      );
+
+      marker.on('click', function () { marker.openPopup(); });
+    });
+
+    map.fitBounds(bounds, { padding: [18, 18], maxZoom: 15 });
+
+    /* A map laid out while its panel was still being sized draws its
+       tiles against the wrong box. One nudge once the grid has
+       settled. */
+    setTimeout(function () { map.invalidateSize(); }, 120);
+
+    /* And again whenever the panel itself changes size - the plot
+       height is a vh clamp, so a resized window resizes the map. */
+    if (window.ResizeObserver) {
+      new ResizeObserver(function () { map.invalidateSize(); }).observe(holder);
+    }
+  })();
 
   /* ---------- Full view ----------
      Any chart, large, in one dialog. The chart is rebuilt from the

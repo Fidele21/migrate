@@ -200,11 +200,14 @@ class OscPortalTest extends TestCase
             $this->actingAs($this->osc($role))
                 ->get('/osc')
                 ->assertOk()
-                /* A figure and a chart the dashboard always carries,
-                   rather than its heading: the heading is wording and
-                   these are the thing the screen is for. */
-                ->assertSee('We owe an answer')
-                ->assertSee('Review outcomes');
+                /* The structure, not the wording. The tiles and the
+                   panels are the office's own to name - and have been
+                   renamed twice already - so what is pinned here is
+                   that the strip of figures and the charts are drawn at
+                   all, which is what the screen is for. */
+                ->assertSee('class="kpi', false)
+                ->assertSee('id="oscTrend"', false)
+                ->assertSee('id="oscOutcome"', false);
         }
     }
 
@@ -424,7 +427,8 @@ class OscPortalTest extends TestCase
         $this->actingAs($this->osc())
             ->get('/osc')
             ->assertOk()
-            ->assertSee('We owe an answer')
+            /* The way through to the rows, not the words on the tile:
+               the tile's label is the office's to choose. */
             ->assertSee(e(route('osc.reviews', ['standing' => 'owed'])), false);
 
         $this->assertSame(1, app(\App\Services\OscRegister::class)
@@ -958,6 +962,76 @@ class OscPortalTest extends TestCase
         $this->assertStringNotContainsString('name="q"', $html);
         /* The one that remains is the parcel search, in the tab band. */
         $this->assertStringContainsString('name="upi"', $html);
+    }
+
+    /* ==============================================================
+       Where they are
+       ============================================================== */
+
+    /**
+     * The map plots what is carrying something and what has been
+     * permitted, and plots nothing it cannot place.
+     *
+     * Coordinates come from the premises register and from nowhere
+     * else. A permit is filed against a parcel rather than a point, so
+     * a parcel this platform has never surveyed gets no pin - which is
+     * honest, and visible in the figure beside the panel, rather than a
+     * marker dropped at the centre of a district.
+     */
+    public function test_the_map_plots_issues_and_permits_but_never_guesses_a_position(): void
+    {
+        $carrying = $this->premises('1/02/05/03/4781', [
+            'name' => 'PLOTTED ISSUE', 'latitude' => -1.944, 'longitude' => 30.061,
+        ]);
+        $this->fine($carrying, ['reference' => 'F/MAP/1', 'amount' => 200000]);
+
+        $permitted = $this->premises('1/02/05/03/4782', [
+            'name' => 'PLOTTED PERMIT', 'latitude' => -1.951, 'longitude' => 30.072,
+        ]);
+        $this->permit('1/02/05/03/4782', ['permit_number' => 'CoK/OSC/MAPPED']);
+
+        /* Carrying something, but the register has never placed it. */
+        $unplaced = $this->premises('1/02/05/03/4783', ['name' => 'NO COORDINATES']);
+        $this->fine($unplaced, ['reference' => 'F/MAP/2', 'amount' => 300000]);
+
+        $map = app(\App\Services\OscRegister::class)->mapPoints(
+            ['q' => '', 'district' => null, 'kind' => null]
+        );
+
+        $byUpi = $map['points']->keyBy('upi');
+
+        $this->assertSame('issue', $byUpi['1/02/05/03/4781']['kind'] ?? null,
+            'a parcel carrying a fine should be pinned as an issue');
+        $this->assertSame('permit', $byUpi['1/02/05/03/4782']['kind'] ?? null,
+            'a permitted parcel with nothing outstanding should be pinned as a permit');
+
+        $this->assertArrayNotHasKey('1/02/05/03/4783', $byUpi->all(),
+            'a parcel with no coordinates must not be plotted');
+
+        /* And the panel can say what it is leaving out: two parcels
+           carry something, only one of them can be placed. */
+        $this->assertSame(2, $map['issues']);
+        $this->assertSame(2, $map['plotted']);
+    }
+
+    /** The dashboard draws the map panel when there is anything to plot. */
+    public function test_the_dashboard_carries_the_map(): void
+    {
+        $carrying = $this->premises('1/02/05/03/4784', [
+            'name' => 'ON THE MAP', 'latitude' => -1.944, 'longitude' => 30.061,
+        ]);
+        $this->fine($carrying, ['reference' => 'F/MAP/3', 'amount' => 200000]);
+
+        $this->actingAs($this->osc())
+            ->get('/osc')
+            ->assertOk()
+            ->assertSee('Where they are')
+            ->assertSee('id="oscMap"', false)
+            /* The count and the word are on separate lines in the
+               markup, so the phrase is asserted in the two pieces the
+               reader actually sees rather than as one string that only
+               exists after the browser collapses the whitespace. */
+            ->assertSee('parcel plotted');
     }
 
     public function test_a_malformed_parcel_is_not_a_page(): void

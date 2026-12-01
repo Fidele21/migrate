@@ -91,6 +91,10 @@ class RenderOscPortalTest extends TestCase
                 'cell'      => $sector . ' I',
                 'use_type'  => $i % 2 ? 'Commercial' : 'Residential',
                 'zoning'    => $i % 2 ? 'C1' : 'R1',
+                /* Spread across Kigali so the map has something with
+                   real extent to fit its bounds to. */
+                'latitude'  => -1.935 - ($i * 0.006),
+                'longitude' => 30.055 + ($i * 0.009),
             ])->recordPrimaryParcel()->recordPrimaryZoning();
 
             $permitNumber = sprintf('CoK/OSC/2026/%04d', 800 + $i);

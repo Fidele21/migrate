@@ -77,6 +77,7 @@ class OscController extends Controller
             'outcomes'   => $this->register->outcomeMix($filters),
             'trend'      => $this->register->monthlyTrend($filters),
             'byDistrict' => $this->register->issuesByDistrict($filters),
+            'map'        => $this->register->mapPoints($filters),
             /* One number, not the list it came from. The worklist has a
                screen of its own, one tab away, and the dashboard's job
                is to say whether anything on it has waited too long -

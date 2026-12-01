@@ -393,6 +393,83 @@ class OscRegister
             ->values();
     }
 
+    /**
+     * The parcels this dashboard is about, as points on a map.
+     *
+     * Two kinds and no more: a parcel carrying something, and a parcel
+     * the Center has permitted that is carrying nothing. The first is
+     * what the office chases and the second is what it has given out,
+     * and seeing them on the same ground is the one question a bar
+     * chart by district can only answer three bars' worth of - a
+     * district is a quarter of the city, and "where" at that grain
+     * tells nobody which way to drive.
+     *
+     * Coordinates come from the premises register and from nowhere
+     * else. A permit is filed against a parcel rather than a point, so
+     * a permit whose parcel this platform has never surveyed simply has
+     * no pin - which is honest, and visible, rather than a marker
+     * dropped at the centre of a district.
+     *
+     * Capped, because a map is read at a glance and ten thousand
+     * overlapping pins is a coloured rectangle. The cap is reported
+     * alongside so the panel can say it is showing part of the set.
+     */
+    public function mapPoints(array $f, int $limit = 400): array
+    {
+        $withCoordinates = fn ($q) => $q
+            ->whereNotNull('entities.latitude')
+            ->whereNotNull('entities.longitude');
+
+        /* The parcels carrying something. These matter most, so they
+           are taken first and the cap bites on the permitted ones. */
+        $issues = $withCoordinates($this->issueQuery($f))
+            ->with('upis')
+            ->limit($limit)
+            ->get(['entities.id', 'entities.name', 'entities.owner', 'entities.upi',
+                   'entities.district', 'entities.sector',
+                   'entities.latitude', 'entities.longitude']);
+
+        $room = max(0, $limit - $issues->count());
+
+        /* Everything the Center has permitted, minus what is already
+           pinned as an issue - a parcel is one pin, and the heavier of
+           the two meanings wins. */
+        $permitted = $room === 0 ? collect() : $withCoordinates(
+                Entity::query()
+                    ->whereKeyNot($issues->pluck('id')->all() ?: [0])
+                    ->whereIn('entities.upi', $this->permitQuery($f)->select('upi'))
+            )
+            ->with('upis')
+            ->limit($room)
+            ->get(['entities.id', 'entities.name', 'entities.owner', 'entities.upi',
+                   'entities.district', 'entities.sector',
+                   'entities.latitude', 'entities.longitude']);
+
+        $point = fn (Entity $e, string $kind) => [
+            'upi'      => $e->upiList()[0] ?? $e->upi,
+            'name'     => $e->fullName(),
+            'owner'    => $e->owner,
+            'where'    => collect([$e->sector, $e->district])->filter()->join(', '),
+            'lat'      => (float) $e->latitude,
+            'lng'      => (float) $e->longitude,
+            'kind'     => $kind,
+        ];
+
+        $points = $issues->map(fn (Entity $e) => $point($e, 'issue'))
+            ->merge($permitted->map(fn (Entity $e) => $point($e, 'permit')))
+            ->values();
+
+        return [
+            'points'  => $points,
+            /* What the map cannot show, said rather than left to be
+               discovered: parcels with no coordinates on the register,
+               and anything past the cap. */
+            'plotted' => $points->count(),
+            'issues'  => $this->issueQuery($f)->count(),
+            'capped'  => $points->count() >= $limit,
+        ];
+    }
+
     /* ==============================================================
        The three lists
        ============================================================== */
