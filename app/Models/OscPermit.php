@@ -25,6 +25,7 @@ class OscPermit extends Model
     protected $fillable = [
         'upi', 'entity_id', 'permit_number', 'kind', 'application_number',
         'applicant', 'telephone', 'email', 'project', 'use_type',
+        'building_category', 'zoning',
         'district', 'sector', 'cell', 'issued_on', 'expires_on',
         'file_path', 'file_name', 'note', 'loaded_by',
     ];
@@ -53,6 +54,24 @@ class OscPermit extends Model
     public function kindLabel(): string
     {
         return self::kinds()[$this->kind] ?? $this->kind;
+    }
+
+    /**
+     * The Master Plan zonings a permit may be given in, flattened out of
+     * the grouped config into one code-to-name list.
+     *
+     * Grouped where a reader is choosing - the filter keeps the
+     * optgroups - and flat where something only needs to put a name to a
+     * code it already has.
+     */
+    public static function zonings(): array
+    {
+        return collect(config('zoning', []))->flatMap(fn ($codes) => $codes)->all();
+    }
+
+    public function zoningLabel(): ?string
+    {
+        return $this->zoning ? (self::zonings()[$this->zoning] ?? $this->zoning) : null;
     }
 
     public function entity(): BelongsTo

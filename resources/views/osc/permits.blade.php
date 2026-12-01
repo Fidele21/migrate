@@ -23,9 +23,12 @@
 ])
 
 @include('osc.partials.filters', [
-    'reset'     => route('osc.permits'),
-    'kinds'     => $kinds,
-    'standings' => $standings,
+    'reset'      => route('osc.permits'),
+    'kinds'      => $kinds,
+    'categories' => $categories,
+    'zonings'    => $zonings,
+    'standings'  => $standings,
+    'dates'      => true,
 ])
 
 <section class="dense">
@@ -42,6 +45,7 @@
         <thead>
           <tr>
             <th>Permit</th><th>UPI</th><th>Kind</th><th>Applicant</th>
+            <th>Category</th><th>Zoning</th>
             <th>Where</th><th>Issued</th><th>Expires</th><th>Standing</th><th>Copy</th>
           </tr>
         </thead>
@@ -64,6 +68,15 @@
               <td>
                 {{ $permit->applicant ?: '—' }}
                 @if($permit->project)<small class="osc-sub">{{ $permit->project }}</small>@endif
+              </td>
+              <td class="nowrap">{{ $permit->building_category ?: '—' }}</td>
+              <td>
+                @if($permit->zoning)
+                  <strong>{{ $permit->zoning }}</strong>
+                  <small class="osc-sub">{{ $permit->zoningLabel() }}</small>
+                @else
+                  —
+                @endif
               </td>
               <td>
                 {{ $permit->district ?: '—' }}

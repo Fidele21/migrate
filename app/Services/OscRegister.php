@@ -9,7 +9,7 @@ use App\Models\OscAction;
 use App\Models\OscPermit;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
-use App\Support\FiscalPeriod;
+use App\Support\BuildingCategory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -79,11 +79,26 @@ class OscRegister
                here has to know the city's administrative tree. */
             'sector'   => $request->query('sector') ?: null,
             'cell'     => $request->query('cell') ?: null,
-            /* A named window, resolved by the platform's own fiscal
-               calendar: the Rwandan financial year runs July to June and
-               every other period screen on this platform counts by it.
-               Null, or an unrecognised key, means all time. */
-            'period'   => $request->query('period') ?: null,
+            /* Two dates and nothing else. A named-period dropdown read
+               well on a dashboard and answered badly at a counter: the
+               office is asked for a window somebody else chose - a
+               council meeting, a quarter that is not the fiscal one -
+               far more often than for "this month". Either may be given
+               alone: a from with no to runs to today, a to with no from
+               runs from the beginning of the register. */
+            'from'     => self::asDate($request->query('from')),
+            'to'       => self::asDate($request->query('to')),
+            /* Both facts about the permitted plot, and both now carried
+               by the permit as well as by the review - see the
+               a_permit_records_the_category_and_the_zoning migration -
+               so narrowing by either narrows both halves of the
+               dashboard rather than one. */
+            'category' => in_array((string) $request->query('category'), BuildingCategory::all(), true)
+                ? $request->query('category')
+                : null,
+            'zoning'   => array_key_exists((string) $request->query('zoning'), OscPermit::zonings())
+                ? $request->query('zoning')
+                : null,
             'kind'     => array_key_exists((string) $request->query('kind'), OscPermit::kinds())
                 ? $request->query('kind')
                 : null,
@@ -107,18 +122,52 @@ class OscRegister
     }
 
     /**
-     * The window a named period asks for, as [from, to], or nulls where
-     * no period is set.
+     * A typed date, or null where nothing usable was given.
      *
-     * Resolved once per query rather than per screen, so the permits,
-     * the reviews and the figures drawn from both always mean the same
-     * thing by "this quarter".
+     * A date input hands back 'YYYY-MM-DD' and an edited address hands
+     * back anything at all, so what cannot be read as a date narrows
+     * nothing rather than throwing a parse error at somebody who
+     * mistyped a bookmark.
+     */
+    private static function asDate(?string $value): ?string
+    {
+        $value = trim((string) $value);
+
+        if ($value === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value)->toDateString();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * The window the two dates ask for, as [from, to].
+     *
+     * Either end may be open: a from with no to runs to today, a to with
+     * no from runs from the beginning of the register. Resolved once
+     * rather than per screen, so the permits, the reviews and every
+     * figure drawn from both mean the same thing by the same two dates.
      */
     private function window(array $f): array
     {
-        [$from, $to] = FiscalPeriod::resolve($f['period'] ?? null);
+        $from = $f['from'] ?? null;
+        $to   = $f['to']   ?? null;
 
-        return [$from, $to];
+        if (! $from && ! $to) {
+            return [null, null];
+        }
+
+        /* Given back to front, they are read as the window the reader
+           plainly meant rather than as an empty one. */
+        if ($from && $to && $from > $to) {
+            [$from, $to] = [$to, $from];
+        }
+
+        return [$from ?: '1900-01-01', $to ?: now()->toDateString()];
     }
 
     private function permitQuery(array $f): Builder
@@ -128,13 +177,15 @@ class OscRegister
             ->when($f['kind'] ?? null, fn ($q, $v) => $q->where('kind', $v))
             ->when($f['sector'] ?? null, fn ($q, $v) => $q->where('sector', $v))
             ->when($f['cell'] ?? null, fn ($q, $v) => $q->where('cell', $v))
+            ->when($f['category'] ?? null, fn ($q, $v) => $q->where('building_category', $v))
+            ->when($f['zoning'] ?? null, fn ($q, $v) => $q->where('zoning', $v))
             ->when($f['validity'] ?? null, fn ($q, $v) => $q->atStanding($v))
             ->tap(function (Builder $q) use ($f) {
-                /* The day the permit was given is the date a period
+                /* The day the permit was given is the date a window
                    means here. */
                 [$from, $to] = $this->window($f);
                 if ($from) {
-                    $q->whereBetween('issued_on', [$from->toDateString(), $to->toDateString()]);
+                    $q->whereBetween('issued_on', [$from, $to]);
                 }
             })
             ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
@@ -167,11 +218,22 @@ class OscRegister
                 'entity', fn ($e) => $e->where('cell', $v)
             ))
             ->when($f['kind'] ?? null, fn ($q, $v) => $q->where('stage', $v))
+            /* The category the reviewer recorded on the review itself. */
+            ->when($f['category'] ?? null, fn ($q, $v) => $q->where('building_category', $v))
+            /* Zoning belongs to the plot, not to the review, and a
+               premises may span more than one - so a review counts if
+               any of its premises' zonings is the one asked for. See
+               entity_zonings. */
+            ->when($f['zoning'] ?? null, fn ($q, $v) => $q->whereHas(
+                'entity', fn ($e) => $e
+                    ->where('zoning', $v)
+                    ->orWhereHas('zonings', fn ($z) => $z->where('code', $v))
+            ))
             ->tap(function (Builder $q) use ($f) {
                 /* The day the review was carried out. */
                 [$from, $to] = $this->window($f);
                 if ($from) {
-                    $q->whereBetween('inspection_date', [$from->toDateString(), $to->toDateString()]);
+                    $q->whereBetween('inspection_date', [$from, $to]);
                 }
             })
             ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
@@ -462,6 +524,12 @@ class OscRegister
             ->when($f['district'] ?? null, fn ($q, $v) => $q->where('entities.district', $v))
             ->when($f['sector'] ?? null, fn ($q, $v) => $q->where('entities.sector', $v))
             ->when($f['cell'] ?? null, fn ($q, $v) => $q->where('entities.cell', $v))
+            /* Zoning is the plot's own, so it applies here. A building
+               category is not - it belongs to what was built and to the
+               review of it, and entities carry none. */
+            ->when($f['zoning'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
+                ->where('entities.zoning', $v)
+                ->orWhereHas('zonings', fn ($z) => $z->where('code', $v))))
             ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
                 ->where('entities.upi', 'like', "%{$v}%")
                 ->orWhere('entities.name', 'like', "%{$v}%")

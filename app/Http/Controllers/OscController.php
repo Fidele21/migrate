@@ -10,7 +10,7 @@ use App\Models\OscAction;
 use App\Models\OscPermit;
 use App\Services\OscRegister;
 use App\Services\PremisesLookup;
-use App\Support\FiscalPeriod;
+use App\Support\BuildingCategory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -70,7 +70,8 @@ class OscController extends Controller
             'active'     => collect($filters)->filter()->count(),
             'districts'  => $this->register->districts(),
             'kinds'      => OscPermit::kinds(),
-            'periods'    => FiscalPeriod::options(),
+            'categories' => BuildingCategory::all(),
+            'zonings'    => config('zoning', []),
             'figures'    => $this->register->figures($filters),
             'byKind'     => $this->register->permitsByKind($filters),
             'outcomes'   => $this->register->outcomeMix($filters),
@@ -100,7 +101,8 @@ class OscController extends Controller
             'active'    => collect($filters)->filter()->count(),
             'districts' => $this->register->districts(),
             'kinds'     => OscPermit::kinds(),
-            'periods'   => FiscalPeriod::options(),
+            'categories' => BuildingCategory::all(),
+            'zonings'    => config('zoning', []),
             /* Offered only here: a permit's standing means nothing on
                the review list or the issue register. */
             'standings' => OscPermit::STANDINGS,
@@ -142,6 +144,13 @@ class OscController extends Controller
             'email'              => ['nullable', 'email', 'max:255'],
             'project'            => ['nullable', 'string', 'max:255'],
             'use_type'           => ['nullable', 'string', 'max:80'],
+            /* Both nullable: the Center's older files do not always
+               state them, and a register that refused a permit for want
+               of a zoning code is one that would be kept elsewhere. Both
+               checked against the platform's own vocabulary, so the
+               register can be grouped by either. */
+            'building_category'  => ['nullable', Rule::in(BuildingCategory::all())],
+            'zoning'             => ['nullable', Rule::in(array_keys(OscPermit::zonings()))],
             'district'           => ['nullable', 'string', 'max:60'],
             'sector'             => ['nullable', 'string', 'max:60'],
             'cell'               => ['nullable', 'string', 'max:60'],
@@ -276,7 +285,8 @@ class OscController extends Controller
             'active'    => collect($filters)->filter()->count(),
             'districts' => $this->register->districts(),
             'kinds'     => OscPermit::kinds(),
-            'periods'   => FiscalPeriod::options(),
+            'categories' => BuildingCategory::all(),
+            'zonings'    => config('zoning', []),
             'standings' => OscRegister::STANDINGS,
             'standing'  => $standing,
             'counts'    => $this->register->standingCounts($filters),
@@ -362,9 +372,12 @@ class OscController extends Controller
             'filters'    => $filters,
             'active'     => collect($filters)->filter()->count(),
             'districts'  => $this->register->districts(),
-            /* No period on the issue register: an issue is a state a
-               parcel is in now, not an event with a date. See the note
-               on OscRegister::issueQuery(). */
+            /* Zoning but no category, and no dates: a building
+               category belongs to what was built and to the review of
+               it, and an issue is a state a parcel is in now rather
+               than an event with a date. See the notes on
+               OscRegister::issueQuery(). */
+            'zonings'    => config('zoning', []),
             'issueKinds' => OscRegister::ISSUE_KINDS,
             'issues'     => $this->register->issues($filters),
             'figures'    => $this->register->figures($filters),

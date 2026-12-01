@@ -30,6 +30,7 @@
 
 @include('osc.partials.filters', [
     'reset'      => route('osc.issues'),
+    'zonings'    => $zonings,
     'issueKinds' => $issueKinds,
 ])
 

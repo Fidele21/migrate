@@ -855,6 +855,111 @@ class OscPortalTest extends TestCase
             ->assertOk()->assertSee('FINED ONLY')->assertDontSee('REMOVAL ONLY');
     }
 
+    /**
+     * The register narrows by building category and by zoning.
+     *
+     * Both are now carried by the permit as well as by the review - see
+     * the a_permit_records_the_category_and_the_zoning migration - so
+     * narrowing by either narrows both halves of the dashboard rather
+     * than leaving the permits untouched beside the reviews.
+     */
+    public function test_the_permit_register_narrows_by_category_and_zoning(): void
+    {
+        $this->permit('1/02/05/03/4771', [
+            'permit_number' => 'CoK/OSC/CAT1', 'building_category' => 'Category 1', 'zoning' => 'R1',
+        ]);
+        $this->permit('1/02/05/03/4772', [
+            'permit_number' => 'CoK/OSC/CAT3', 'building_category' => 'Category 3', 'zoning' => 'C1',
+        ]);
+
+        $this->actingAs($this->osc())->get('/osc/permits?category=' . urlencode('Category 1'))
+            ->assertOk()->assertSee('CoK/OSC/CAT1')->assertDontSee('CoK/OSC/CAT3');
+
+        $this->actingAs($this->osc())->get('/osc/permits?zoning=C1')
+            ->assertOk()->assertSee('CoK/OSC/CAT3')->assertDontSee('CoK/OSC/CAT1');
+    }
+
+    /**
+     * And by a window of two dates, either end of which may be left
+     * open.
+     *
+     * The named-period dropdown it replaces answered "this quarter"
+     * well and the question the office is actually asked - a window
+     * somebody else chose - not at all.
+     */
+    public function test_the_permit_register_narrows_by_a_date_window(): void
+    {
+        $this->permit('1/02/05/03/4773', [
+            'permit_number' => 'CoK/OSC/OLD', 'issued_on' => '2026-01-15',
+        ]);
+        $this->permit('1/02/05/03/4774', [
+            'permit_number' => 'CoK/OSC/NEW', 'issued_on' => '2026-11-15',
+        ]);
+
+        $this->actingAs($this->osc())->get('/osc/permits?from=2026-01-01&to=2026-01-31')
+            ->assertOk()->assertSee('CoK/OSC/OLD')->assertDontSee('CoK/OSC/NEW');
+
+        /* A from with no to runs to today. */
+        $this->actingAs($this->osc())->get('/osc/permits?from=2026-06-01')
+            ->assertOk()->assertSee('CoK/OSC/NEW')->assertDontSee('CoK/OSC/OLD');
+
+        /* A to with no from runs from the beginning of the register. */
+        $this->actingAs($this->osc())->get('/osc/permits?to=2026-06-01')
+            ->assertOk()->assertSee('CoK/OSC/OLD')->assertDontSee('CoK/OSC/NEW');
+    }
+
+    /** Given back to front, the two dates still mean the window meant. */
+    public function test_a_window_given_back_to_front_is_read_as_meant(): void
+    {
+        $this->permit('1/02/05/03/4775', [
+            'permit_number' => 'CoK/OSC/MID', 'issued_on' => '2026-05-10',
+        ]);
+
+        $this->actingAs($this->osc())->get('/osc/permits?from=2026-06-30&to=2026-05-01')
+            ->assertOk()->assertSee('CoK/OSC/MID');
+    }
+
+    /**
+     * Every chart on the dashboard opens the rows behind it.
+     *
+     * The targets are built in PHP, where the route helper lives, and
+     * handed to the chart code as plain addresses - so this asserts the
+     * addresses are there and carry the narrowing in force.
+     */
+    public function test_the_dashboard_charts_carry_their_drill_down_targets(): void
+    {
+        $this->permit('1/02/05/03/4776', ['kind' => 'fence']);
+
+        $html = $this->actingAs($this->osc())
+            ->get('/osc?district=Gasabo')
+            ->assertOk()->getContent();
+
+        /* The permit-kind bars open the register at that kind, still
+           narrowed to the district the dashboard was reading. */
+        $this->assertStringContainsString('osc\/permits?district=Gasabo', $html);
+        $this->assertStringContainsString('kind=fence', $html);
+
+        /* And the rings open the review list at the matching state. */
+        $this->assertStringContainsString('standing=owed', $html);
+        $this->assertStringContainsString('standing=draft', $html);
+    }
+
+    /**
+     * The filter bar carries no search box of its own.
+     *
+     * The band above it already has one, and two inputs on consecutive
+     * rows asking for roughly the same thing is how a parcel number
+     * ends up typed into the wrong one.
+     */
+    public function test_the_filter_bar_carries_no_second_search_box(): void
+    {
+        $html = $this->actingAs($this->osc())->get('/osc')->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('name="q"', $html);
+        /* The one that remains is the parcel search, in the tab band. */
+        $this->assertStringContainsString('name="upi"', $html);
+    }
+
     public function test_a_malformed_parcel_is_not_a_page(): void
     {
         $this->actingAs($this->osc())

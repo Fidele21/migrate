@@ -48,6 +48,45 @@
       ? round($answered / $figures['incompliant'] * 100)
       : null;
 
+  /* Where a click on each chart goes. Built here, where the route
+     helper lives, and handed to the chart code as plain addresses: a
+     dashboard whose figures open the rows behind them should let a
+     reader open them from the picture as readily as from the tile.
+
+     Every one of them carries the narrowing currently in force, so
+     clicking "Fence Permit" on a dashboard already narrowed to Gasabo
+     opens the fence permits in Gasabo and not the city's. */
+  $drill = [
+      /* A month on the trend: the permits given in that month. The
+         chart hands back the index, and the dates are worked out here
+         so the two cannot disagree about which month is which. */
+      'trend' => collect($trend['labels'])->map(function ($label, $i) use ($carry, $trend) {
+          $month = \Illuminate\Support\Carbon::createFromFormat('M y', $label)->startOfMonth();
+
+          return route('osc.permits', $carry + [
+              'from' => $month->toDateString(),
+              'to'   => $month->copy()->endOfMonth()->toDateString(),
+          ]);
+      })->all(),
+
+      'kinds' => $byKind->map(fn ($row) => route('osc.permits', $carry + ['kind' => $row['kind']]))->all(),
+
+      'districts' => $byDistrict->map(fn ($row) => route('osc.issues',
+          $carry + ['district' => $row['district']]))->all(),
+
+      /* The three outcomes, in the order the ring draws them. */
+      'outcome' => [
+          route('osc.reviews', $carry + ['standing' => 'clear']),
+          route('osc.reviews', $carry + ['standing' => 'owed']),
+          route('osc.reviews', $carry + ['standing' => 'draft']),
+      ],
+
+      'answer' => [
+          route('osc.reviews', $carry + ['standing' => 'answered']),
+          route('osc.reviews', $carry + ['standing' => 'owed']),
+      ],
+  ];
+
   $kpis = [
       [
           'n' => $figures['permits'], 'label' => 'Permits given',
@@ -97,9 +136,11 @@
   @include('osc.partials.find')
 
   @include('osc.partials.filters', [
-      'reset'   => route('osc.index'),
-      'kinds'   => $kinds,
-      'periods' => $periods,
+      'reset'      => route('osc.index'),
+      'kinds'      => $kinds,
+      'categories' => $categories,
+      'zonings'    => $zonings,
+      'dates'      => true,
   ])
 
   {{-- Every tile opens the rows behind it. A figure nobody can get
@@ -113,6 +154,8 @@
       </a>
     @endforeach
   </div>
+
+  <p class="dash-hint">Every figure and every chart opens the rows behind it.</p>
 
   <div class="dash-grid">
 
@@ -299,6 +342,9 @@
 
   .plot{position:relative;height:var(--d-plot)}
 
+  .dash-hint{font-size:10.5px;color:var(--tertiary);letter-spacing:.3px;
+             margin:-2px 0 var(--d-gap)}
+
   /* ---------- A ring, and the key that names its parts ---------- */
   /* The ring above its key, not beside it.
 
@@ -435,6 +481,29 @@
      second definition to keep in step. */
   var CONFIGS = {};
 
+  /* Where a click on each chart's nth element goes. */
+  var DRILL = @json($drill);
+
+  /* Every chart is clickable: a click on a bar, a slice or a month
+     opens the rows behind it, narrowed exactly as the dashboard is.
+     The cursor says so on the way in, because a chart that is clickable
+     and does not look it is a chart nobody clicks. */
+  function clickable(key) {
+    return {
+      onHover: function (event, elements, chart) {
+        chart.canvas.style.cursor = elements.length ? 'pointer' : 'default';
+      },
+      onClick: function (event, elements) {
+        if (! elements.length) return;
+
+        var urls = DRILL[key] || [];
+        var url  = urls[elements[0].index];
+
+        if (url) window.location.href = url;
+      },
+    };
+  }
+
   function draw(id, config) {
     var el = document.getElementById(id);
     if (!el) return;
@@ -473,10 +542,12 @@
           },
         ],
       },
-      options: {
+      options: Object.assign(clickable('trend'), {
         responsive: true, maintainAspectRatio: false,
         /* One crosshair reading both series at the hovered month,
-           rather than whichever line the cursor happened to land on. */
+           rather than whichever line the cursor happened to land on.
+           It is also what makes the whole column clickable rather than
+           the two-pixel point on the line. */
         interaction: { mode: 'index', intersect: false },
         layout: { padding: { top: 4 } },
         plugins: {
@@ -497,7 +568,7 @@
             ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 },
           },
         },
-      },
+      }),
     });
   }
 
@@ -505,7 +576,7 @@
      Cut thin and opened at the top: a ring reads as a proportion, and
      the figure in the middle says which proportion without anybody
      having to estimate an angle. */
-  function ring(id, labels, values, colours) {
+  function ring(id, key, labels, values, colours) {
     var total = values.reduce(function (a, b) { return a + b; }, 0);
 
     draw(id, {
@@ -520,7 +591,7 @@
           borderColor: '#fff', borderWidth: 2, hoverOffset: 4,
         }],
       },
-      options: {
+      options: Object.assign(clickable(key), {
         responsive: true, maintainAspectRatio: false,
         cutout: '76%',
         plugins: {
@@ -535,16 +606,16 @@
             },
           },
         },
-      },
+      }),
     });
   }
 
-  ring('oscOutcome',
+  ring('oscOutcome', 'outcome',
     ['Compliant', 'Incompliant', 'In draft'],
     [{{ (int) $outcomes['compliant'] }}, {{ (int) $outcomes['incompliant'] }}, {{ (int) $outcomes['draft'] }}],
     [GREEN, RED_HATCH, IDLE]);
 
-  ring('oscAnswer',
+  ring('oscAnswer', 'answer',
     ['Answered', 'Still to answer'],
     [{{ (int) $answered }}, {{ (int) $figures['owed'] }}],
     [GREEN, RED_HATCH]);
@@ -552,7 +623,7 @@
   /* ---------- The two bar charts ----------
      Horizontal, because the categories have long names and a rotated
      label is a label nobody reads. One series each, so no legend. */
-  function bars(id, labels, values, colour) {
+  function bars(id, key, labels, values, colour) {
     draw(id, {
       type: 'bar',
       data: {
@@ -568,7 +639,7 @@
           barPercentage: 0.78, categoryPercentage: 0.84,
         }],
       },
-      options: {
+      options: Object.assign(clickable(key), {
         indexAxis: 'y',
         responsive: true, maintainAspectRatio: false,
         plugins: { legend: { display: false } },
@@ -600,15 +671,16 @@
             },
           },
         },
-      },
+      }),
     });
   }
 
-  bars('oscKinds', @json($byKind->pluck('label')), @json($byKind->pluck('n')), BLUE);
+  bars('oscKinds', 'kinds',
+       @json($byKind->pluck('label')), @json($byKind->pluck('n')), BLUE);
   /* Solid, not hatched. The hatch is there to separate red from green
      where the two meet; one series has nothing to be told apart from,
      and a hatch on every bar is noise. */
-  bars('oscDistricts',
+  bars('oscDistricts', 'districts',
        @json($byDistrict->pluck('district')),
        @json($byDistrict->pluck('n')),
        RED);

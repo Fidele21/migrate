@@ -22,7 +22,10 @@
       'district' => $filters['district'] ?? null,
       'sector'   => $filters['sector']   ?? null,
       'cell'     => $filters['cell']     ?? null,
-      'period'   => $filters['period']   ?? null,
+      'from'     => $filters['from']     ?? null,
+      'to'       => $filters['to']       ?? null,
+      'category' => $filters['category'] ?? null,
+      'zoning'   => $filters['zoning']   ?? null,
       'kind'     => $filters['kind']     ?? null,
       /* Each belongs to one screen, and travels anyway: a reader who
          narrowed the permit register to the expired ones and then
@@ -129,6 +132,17 @@
   .fbar-slim input[type=search]{flex:1 1 170px;max-width:none}
   .fbar-slim select:disabled{color:var(--disabled);background:var(--canvas)}
   .fbar-slim select:focus,.fbar-slim input:focus{outline:none;border-color:var(--primary)}
+  /* The two dates read as one control: one border around the pair,
+     with a rule between them, so the bar does not look like it grew two
+     more unrelated boxes at the end. */
+  .fb-dates{display:flex;align-items:center;gap:0;border:1px solid var(--border);
+            background:var(--white);height:31px}
+  .fb-dates input[type=date]{border:0;height:29px;padding:0 6px;width:auto;
+            font-family:var(--f-head);font-size:11.5px;color:var(--ink);background:transparent}
+  .fb-dates input[type=date]:focus{outline:none}
+  .fb-dates:focus-within{border-color:var(--primary)}
+  .fb-dates i{font-style:normal;color:var(--tertiary);font-size:11px;padding:0 1px}
+
   .fbar-slim .fb-reset{height:31px;padding:0 11px;margin-left:auto}
   @media(max-width:700px){
     .fbar-slim select,.fbar-slim input[type=search]{flex:1 1 130px;max-width:none}

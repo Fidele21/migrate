@@ -134,6 +134,36 @@
         <input type="text" name="use_type" id="use_type" maxlength="80"
                value="{{ old('use_type') }}" placeholder="Commercial, residential, mixed">
       </div>
+
+      {{-- Both are facts about the permitted plot that the Center's own
+           file carries, and both are things the office is reported by -
+           how many Category 1 permits this quarter, how much of what we
+           permitted sits in a commercial zoning. The vocabularies are
+           the platform's own: the five categories of the Urban Planning
+           Code, and the Master Plan codes. --}}
+      <div class="pf-field">
+        <label for="building_category">Building category</label>
+        <select name="building_category" id="building_category">
+          <option value="">Not stated</option>
+          @foreach(\App\Support\BuildingCategory::all() as $c)
+            <option value="{{ $c }}" @selected(old('building_category') === $c)>{{ $c }}</option>
+          @endforeach
+        </select>
+      </div>
+
+      <div class="pf-field">
+        <label for="zoning">Zoning</label>
+        <select name="zoning" id="zoning">
+          <option value="">Not stated</option>
+          @foreach(config('zoning', []) as $group => $codes)
+            <optgroup label="{{ $group }}">
+              @foreach($codes as $code => $name)
+                <option value="{{ $code }}" @selected(old('zoning') === $code)>{{ $code }} &mdash; {{ $name }}</option>
+              @endforeach
+            </optgroup>
+          @endforeach
+        </select>
+      </div>
     </div>
   </section>
 

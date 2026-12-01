@@ -28,9 +28,12 @@
 ])
 
 @include('osc.partials.filters', [
-    'reset' => route('osc.reviews', $standing ? ['standing' => $standing] : []),
-    'kinds' => $kinds,
-    'extra' => $standing ? ['standing' => $standing] : [],
+    'reset'      => route('osc.reviews', $standing ? ['standing' => $standing] : []),
+    'kinds'      => $kinds,
+    'categories' => $categories,
+    'zonings'    => $zonings,
+    'dates'      => true,
+    'extra'      => $standing ? ['standing' => $standing] : [],
 ])
 
 {{-- The four states as one strip. No arrows between them: these are not
