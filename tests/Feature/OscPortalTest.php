@@ -155,6 +155,48 @@ class OscPortalTest extends TestCase
         ], $overrides));
     }
 
+    /**
+     * A site visit with a fault on the record, and no letter yet.
+     *
+     * The stage before a fine, and the second of the two things that put
+     * a parcel on the Center's issue register. The fault schedule is not
+     * seeded for these tests - what is being checked is the register's
+     * own narrowing, not which contravention was found - so one fault is
+     * created directly to hang the InspectionFault off.
+     */
+    private function faultOn(Entity $premises, array $overrides = []): Inspection
+    {
+        $inspector = $this->inspector();
+
+        $visit = Inspection::create(array_merge([
+            'entity_id'       => $premises->id,
+            'type_code'       => 'construction',
+            'stage'           => 'superstructure',
+            'inspection_date' => now()->subDays(10)->toDateString(),
+            'inspector_id'    => $inspector->id,
+            'inspector_name'  => $inspector->name,
+            'district_id'     => $inspector->district_id,
+            'status'          => Inspection::COMPLETED,
+            'decision'        => [Inspection::DECISION_INCOMPLIANT],
+        ], $overrides));
+
+        $fault = \App\Models\Fault::firstOrCreate(
+            ['type_code' => 'construction', 'code' => 'T1'],
+            ['title' => 'Building beyond what the permit allowed', 'is_active' => true, 'sort_order' => 1]
+        );
+
+        \App\Models\InspectionFault::create([
+            'inspection_id' => $visit->id,
+            'fault_id'      => $fault->id,
+            'scope'         => 'whole site',
+            'amount'        => 1_000_000,
+            'action'        => 'Stop work and regularise',
+            'recorded_by'   => $inspector->id,
+        ]);
+
+        return $visit;
+    }
+
     private function permit(string $upi, array $overrides = []): OscPermit
     {
         return OscPermit::create(array_merge([
@@ -946,7 +988,20 @@ class OscPortalTest extends TestCase
             ->assertDontSee('1/02/05/03/4760');
     }
 
-    public function test_a_removal_order_puts_a_parcel_on_the_register(): void
+    /**
+     * A removal is drawn on the fine it was ordered on, and is no longer
+     * a way onto the register by itself.
+     *
+     * The Center narrowed this register to what it is actually asked
+     * about at the counter: money owed, and a fault whose letter has
+     * not gone out. A removal is ordered on a fine, so a parcel with one
+     * outstanding is on the list already under the first of those. What
+     * leaves is the case below - a fine settled in full with the removal
+     * never executed - and it leaves this LIST only: the parcel's own
+     * page still carries it, which is where an officer with a UPI in
+     * front of them is looking.
+     */
+    public function test_a_removal_on_a_settled_fine_is_read_on_the_parcel_not_the_register(): void
     {
         $premises = $this->premises('1/02/05/03/4761');
 
@@ -961,7 +1016,12 @@ class OscPortalTest extends TestCase
         $this->actingAs($this->osc())
             ->get('/osc/issues')
             ->assertOk()
-            ->assertSee('1/02/05/03/4761');
+            ->assertDontSee('1/02/05/03/4761');
+
+        $this->actingAs($this->osc())
+            ->get(route('osc.upi', ['upi' => '1/02/05/03/4761']))
+            ->assertOk()
+            ->assertSee('Removals ordered');
     }
 
     /* ==============================================================
@@ -1144,22 +1204,55 @@ class OscPortalTest extends TestCase
      * because the review list already spends ?standing= on its four
      * tabs and the tabs carry the whole narrowing between screens.
      */
+    /**
+     * The register narrows by its two kinds: money owed, and a fault
+     * whose letter has not gone out.
+     *
+     * The second is the stage before the first. There is nothing to
+     * chase and nothing to quote at the counter, and an owner is told a
+     * matter is in hand rather than being read a finding the Unit has
+     * not yet served on them.
+     */
     public function test_the_issue_register_narrows_by_kind_of_issue(): void
     {
         $fined = $this->premises('1/02/05/03/4769', ['name' => 'FINED ONLY']);
         $this->fine($fined, ['reference' => 'F/1', 'amount' => 100000]);
 
-        $removed = $this->premises('1/02/05/03/4770', ['name' => 'REMOVAL ONLY']);
-        $this->fine($removed, [
-            'reference' => 'F/2', 'status' => Fine::PAID,
-            'amount' => 0, 'removal_ordered' => true,
-        ]);
+        $ongoing = $this->premises('1/02/05/03/4770', ['name' => 'FAULT ONLY']);
+        $this->faultOn($ongoing);
 
-        $this->actingAs($this->osc())->get('/osc/issues?issue=removals')
-            ->assertOk()->assertSee('REMOVAL ONLY')->assertDontSee('FINED ONLY');
+        $this->actingAs($this->osc())->get('/osc/issues?issue=ongoing')
+            ->assertOk()->assertSee('FAULT ONLY')->assertDontSee('FINED ONLY');
 
         $this->actingAs($this->osc())->get('/osc/issues?issue=fines')
-            ->assertOk()->assertSee('FINED ONLY')->assertDontSee('REMOVAL ONLY');
+            ->assertOk()->assertSee('FINED ONLY')->assertDontSee('FAULT ONLY');
+
+        /* Both, with neither kind asked for. */
+        $this->actingAs($this->osc())->get('/osc/issues')
+            ->assertOk()->assertSee('FAULT ONLY')->assertSee('FINED ONLY');
+    }
+
+    /**
+     * And a fault whose letter HAS gone out is off the register: the
+     * owner has been told, and what follows is a fine or nothing.
+     */
+    public function test_a_fault_whose_letter_was_served_leaves_the_register(): void
+    {
+        $premises = $this->premises('1/02/05/03/4778', ['name' => 'LETTER SERVED']);
+        $visit    = $this->faultOn($premises);
+
+        $visit->documents()->create([
+            'type'          => 'letter',
+            'letter_type'   => 'enforcement',
+            'status'        => Document::ISSUED,
+            'district_id'   => $visit->district_id,
+            'title'         => 'LETTER SERVED',
+            'created_by'    => $visit->inspector_id,
+            'dispatched_at' => now(),
+        ]);
+
+        $this->actingAs($this->osc())->get('/osc/issues')
+            ->assertOk()->assertDontSee('LETTER SERVED');
     }
 
     /**

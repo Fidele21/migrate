@@ -198,13 +198,28 @@ class RolePermissionSeeder extends Seeder
             'fine.confirm',
             'checklist.publish',
             'audit.view.all',
+            /* Reading the One Stop Center's portal, which is the only
+               place the permits the Unit's desk reviews are about can be
+               seen at all. Reading and nothing else: osc.permit.load and
+               osc.action.record stay with the Center, because loading a
+               permit and answering for a refused file are the Center's
+               acts and not this office's. See the note beside
+               $oneStopCenter below. */
+            'osc.portal',
         ]);
 
         /* The Mayors and the DEA work from the same reach as the Chief
            Inspector, with final approval withheld: that signature is the
            Chief Inspector's, and giving it away would leave the approval
-           step with no single owner. */
-        $oversight = array_values(array_diff($chief, ['document.approve']));
+           step with no single owner.
+
+           The Center's portal is withheld as well, and only because
+           nobody has asked for it. The two offices that did ask - Chief
+           Inspector and Senior Inspector - work the files the Center's
+           permits are about; a Mayor reads the city from the executive
+           dashboard. Add 'osc.portal' to this list the day the question
+           is put, rather than it having arrived here by inheritance. */
+        $oversight = array_values(array_diff($chief, ['document.approve', 'osc.portal']));
 
         /* What a Recovery Officer, and its district- and sector-bound
            counterparts, may do - collect what is owed and nothing else.
@@ -274,6 +289,11 @@ class RolePermissionSeeder extends Seeder
                 'fine.confirm',
                 'audit.view.all',
                 'fine.appeal.record',
+                /* As the Chief Inspector: the Center's portal, read
+                   only. Verification at the CoK office is the work this
+                   office does, and what the Center granted is half of
+                   what a desk review is checking. */
+                'osc.portal',
             ]),
 
             'Chief Inspector' => $chief,

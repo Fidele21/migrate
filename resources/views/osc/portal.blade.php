@@ -111,7 +111,7 @@
               : 'No permit loaded yet',
       ],
       [
-          'n' => $figures['incompliant'], 'label' => 'INCOMPLIANT',
+          'n' => $figures['incompliant'], 'label' => 'Incompliant',
           'tone' => $figures['incompliant'] ? 'warn' : 'good',
           /* The refused files, which is where the incompliant slice of
              the outcome ring goes too - the tile and the picture beside
@@ -123,7 +123,7 @@
           'note' => 'Found incompliant',
       ],
       [
-          'n' => $figures['owed'], 'label' => 'ACTION NEEDED',
+          'n' => $figures['owed'], 'label' => 'Action needed',
           'tone' => $figures['owed'] ? 'bad' : 'good',
           'url' => route('osc.reviews', $carry + ['standing' => 'owed']),
           'note' => $oldest !== null
@@ -131,10 +131,10 @@
               : 'Nothing waiting',
       ],
       [
-          'n' => $figures['issues'], 'label' => 'Parcels with fine issue',
+          'n' => $figures['issues'], 'label' => 'Parcels with an issue',
           'tone' => $figures['issues'] ? 'bad' : 'good',
           'url' => route('osc.issues', $carry),
-          'note' => 'Fine, removal or fault',
+          'note' => 'A fine owed, or a fault awaiting a letter',
       ],
   ];
 @endphp
@@ -196,8 +196,37 @@
         </span></h3>
 
       @if($map['points']->count())
-        <div class="plot plot-map"><div id="oscMap"
-          aria-label="A map of the parcels carrying an issue and the parcels the Center has permitted"></div></div>
+        <div class="plot plot-map">
+          <div id="oscMap"
+            aria-label="A map of the parcels carrying an issue and the parcels the Center has permitted"></div>
+
+          {{-- Symbols only, and each one a button the map itself carries
+               rather than a labelled control above it - the executive
+               dashboard's own arrangement, so a reader who knows one
+               map on this platform knows the other. Leaflet's basemap
+               switcher joins this stack underneath them. --}}
+          <div class="map-btns" id="osc-map-btns">
+            <button type="button" id="osc-map-home"
+                    title="Home &mdash; the whole scope again" aria-label="Home">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M8 1.5 1.3 7.3h1.9V14h3.3v-3.9h3V14h3.3V7.3h1.9z"/>
+              </svg>
+            </button>
+
+            {{-- Where the reader is standing. The browser asks their
+                 permission the first time, and refuses outright unless
+                 the page is served over HTTPS - both of which the
+                 script says plainly rather than leaving the button
+                 looking broken. --}}
+            <button type="button" id="osc-map-locate"
+                    title="Show my location" aria-label="Show my location">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M8 4.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zm0 5a1.6 1.6 0 1 1 0-3.2 1.6 1.6 0 0 1 0 3.2z"/>
+                <path d="M14.8 7.1h-1.2A5.7 5.7 0 0 0 8.9 2.4V1.2H7.1v1.2A5.7 5.7 0 0 0 2.4 7.1H1.2v1.8h1.2A5.7 5.7 0 0 0 7.1 13.6v1.2h1.8v-1.2a5.7 5.7 0 0 0 4.7-4.7h1.2zM8 11.9A3.9 3.9 0 1 1 11.9 8 3.9 3.9 0 0 1 8 11.9z"/>
+              </svg>
+            </button>
+          </div>
+        </div>
         <ul class="key map-key">
           <li><i class="sw sw-bad"></i><span>Carrying something</span></li>
           <li><i class="sw sw-blue"></i><span>Permitted, nothing outstanding</span></li>
@@ -280,7 +309,7 @@
                   title="Full view" aria-label="Open this chart in full view">&#x2922;</button>
         </span></h3>
       <div class="plot"><canvas id="oscDistricts"
-        aria-label="Parcels carrying a fine, a removal order or a fault, by district"></canvas></div>
+        aria-label="Parcels carrying a fine owed or a fault awaiting a letter, by district"></canvas></div>
     </section>
 
   </div>
@@ -304,35 +333,95 @@
 @endsection
 
 @push('styles')
+{{-- Inter, for the same reason the executive dashboard wears it: this
+     page is almost entirely numbers, the face was drawn for screen
+     interfaces, and its figures are the same width as each other, which
+     is what makes a column of them line up. Montserrat was here before
+     and is the City's heading face; it is a display face, and at eleven
+     pixels in a tile caption it reads as decoration. --}}
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
   /* ==========================================================
      The One Stop Center dashboard.
 
-     One screen, and it is allowed to be denser than the rest of the
-     platform because a dashboard is read at a glance rather than worked
-     in. Three departures from the house style, all of them deliberate
-     and all of them confined to this page:
+     Skinned as the executive dashboard is skinned, because the two
+     screens are read the same way and by some of the same people: the
+     Chief Inspector and the Senior Inspector now open both. Two
+     dashboards in one platform that answer at a glance should not need
+     a reader to change how they look at a screen between them.
 
-       - Montserrat throughout, including the figures and the small
-         print. The serif body face is right for a letter and for a
-         report and reads as soft at twelve pixels in a tile.
+     What is taken from it, and what is not.
 
-       - Its own spacing scale, tighter than --gap. The point of the
-         page is that the whole of it is visible at once.
+     TAKEN. Inter throughout, including the figures and the small print.
+     The ArcGIS light skin: white panels on a light neutral ground one
+     clear step down, so a panel's edge is read as an edge without a
+     shadow under it; near-black text and solid black figures; the
+     City's green at a weight white type can actually sit on. The
+     header, which the app's own topbar becomes rather than a second
+     bar stacked beneath it. The indicator tiles, caption above and the
+     figure large underneath. And the map's chrome - square symbol
+     buttons standing on the map itself, and Leaflet's own controls
+     retuned to match them.
 
-       - Plot heights in vh, so the page grows into a large screen and
-         shrinks onto a laptop instead of scrolling off either.
+     NOT TAKEN. The executive dashboard's one-screen flex grid, which
+     subtracts a measured chrome height from the viewport. This page
+     carries a search band and a tab strip that page does not, so the
+     measurement would be a different one and a wrong guess at it
+     clips a chart rather than scrolling it. The plot clamp below has
+     been doing that job here and goes on doing it.
 
-     Everything else - the colours, the square corners, the shadow, the
-     brand - is the platform's own, because this is a new screen in the
-     City's system and not a new system.
+     All of it scoped to this page by living in its own pushed block -
+     no other screen moves with it.
      ========================================================== */
+
+  body{
+    --esri-page:#e8ebe9; --esri-el:#ffffff; --esri-line:#ccd3cf;
+    --esri-text:#141916; --esri-green:#2E7D32; --esri-greenDark:#1B5E20;
+
+    /* The figures. Solid black, and only ever on a number - a label in
+       black too would leave nothing for the number to stand out
+       against. */
+    --esri-figure:#000000;
+    --esri-tint:#e7f1e8; --esri-tintOn:#d6e8d8;
+
+    --f-head:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
+    --f-body:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
+
+    --ink:var(--esri-text); --body-text:#3a423e; --tertiary:#5b645f;
+    --canvas:#eef0ee; --white:var(--esri-el); --border:var(--esri-line);
+
+    --topbar-h:48px;
+
+    background:var(--esri-page);
+    /* Inter's text figures are proportional; a dashboard needs the
+       tabular set, or a column of numbers steps left and right by a
+       pixel a row and stops reading as a column. */
+    font-variant-numeric:tabular-nums;
+    -webkit-font-smoothing:antialiased;
+  }
+  .content{background:var(--esri-page)}
+
+  /* ═══════ Header ═══════
+     White on green, title and subtitle on one line. The menu toggle
+     stays, so the sidebar - and every other screen - is one click
+     away. --topbar-h drives the sidebar's own offset, so setting it
+     above keeps the two in step. */
+  .topbar{background:var(--esri-green);padding:0 14px;box-shadow:none;border-bottom:0}
+  .topbar .brand>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .topbar .brand h1{font-size:16px;font-weight:700;letter-spacing:0;color:#fff}
+  .topbar .brand p{font-size:11.5px;font-weight:600;letter-spacing:.6px;
+                   color:rgb(255 255 255 / 88%)}
+  .topbar .mark{width:26px;height:26px;background:rgb(255 255 255 / 20%);font-size:10px}
+  .topbar .mark-img{width:28px;height:28px}
+  .menu-toggle{border-color:rgb(255 255 255 / 55%);color:#fff;padding:6px 10px}
+  .menu-toggle:hover{background:rgb(255 255 255 / 18%);color:#fff}
+  .menu-toggle .bars i{background:#fff}
 
   .dash{font-family:var(--f-head);
         /* Tighter than the platform's own --gap. A dashboard is read
            across rather than down, and every pixel between two panels
            is a pixel not spent on the picture inside them. */
-        --d-gap:6px;
+        --d-gap:8px;
         /* The two chart rows divide what is left of the window once the
            head, the tab band, the filters and the six figures have had
            theirs - about 548px of chrome on this page. So the charts
@@ -345,10 +434,14 @@
 
   .dash-head{display:flex;justify-content:space-between;align-items:center;
              gap:var(--d-gap);flex-wrap:wrap;margin-bottom:var(--d-gap)}
-  .dash-head h2{font-size:21px;font-weight:700;line-height:1.1;letter-spacing:-.2px}
+  .dash-head h2{font-size:18px;font-weight:700;line-height:1.1;letter-spacing:0;
+                color:var(--esri-text)}
 
-  /* The filter bar is the layout's own; only its height is tightened. */
-  .dash .fbar{padding:7px 13px;margin-bottom:var(--d-gap)}
+  /* The filter bar and the tab band are the layout's own; here they are
+     outlined rather than shadowed, like every other panel on the
+     page. */
+  .dash .fbar{padding:6px 11px;margin-bottom:var(--d-gap);
+              background:var(--esri-el);border:1px solid var(--esri-line);box-shadow:none}
   .dash .fb-group label{margin-bottom:3px}
 
   /* ---------- The six figures ---------- */
@@ -357,23 +450,41 @@
   @media(max-width:1200px){.kpis{grid-template-columns:repeat(3,1fr)}}
   @media(max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}}
 
-  .kpi{display:block;background:var(--white);box-shadow:var(--shadow-sm);
-       padding:9px 12px 8px;text-decoration:none;border-top:3px solid var(--blue);
-       transition:box-shadow .2s,transform .2s;min-width:0}
-  .kpi:hover{box-shadow:var(--shadow);transform:translateY(-1px)}
-  .kpi:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
-  .kpi b{display:block;font-size:25px;font-weight:800;line-height:1.05;
-         letter-spacing:-1px;color:var(--blue);font-variant-numeric:tabular-nums}
-  .kpi span{display:block;font-size:10.5px;font-weight:700;letter-spacing:.7px;
-            text-transform:uppercase;color:var(--ink);margin-top:5px;
+  /* The executive dashboard's indicator widget: its caption at the top,
+     the figure itself large and centred underneath, and a line of
+     context below that.
+
+     The caption reads as a sentence rather than in small capitals, and
+     the figure is plain black rather than a band colour - the colour on
+     both of these screens is kept for the map, the rings and the
+     category bars, so that where a colour does appear it means
+     something. The tone survives as a 3px rule along the top, which is
+     how a reader sees at a glance that something needs doing without
+     the figure itself shouting. */
+  .kpi{display:flex;flex-direction:column;background:var(--esri-el);
+       border:1px solid var(--esri-line);border-top:3px solid var(--esri-green);
+       box-shadow:none;padding:7px 12px 10px;text-decoration:none;min-width:0;
+       transition:background .15s}
+  .kpi:hover{background:var(--esri-tint)}
+  .kpi:focus-visible{outline:2px solid var(--esri-greenDark);outline-offset:1px}
+  .kpi span{display:block;order:-1;font-size:clamp(11.5px,0.95vw,14px);font-weight:700;
+            letter-spacing:0;text-transform:none;color:var(--esri-text);
+            margin:0;line-height:1.25;
             overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .kpi small{display:block;font-size:10.5px;color:var(--tertiary);margin-top:2px;
+  /* Heavier and tighter than the reference drew it: at 40px, Inter's
+     semibold on white read as grey from a metre away, which is the
+     distance a dashboard is actually looked at from. */
+  .kpi b{display:block;font-size:clamp(26px,2.4vw,38px);font-weight:800;
+         letter-spacing:-1px;line-height:1.05;margin:4px 0 1px;
+         color:var(--esri-figure);font-variant-numeric:tabular-nums}
+  .kpi small{display:block;font-size:10.5px;color:var(--tertiary);
              overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
   /* Three tones and no more. Good, worth watching, needs doing. */
-  .kpi-good{border-top-color:var(--green)}   .kpi-good b{color:var(--green)}
-  .kpi-warn{border-top-color:var(--warning)} .kpi-warn b{color:var(--amber)}
-  .kpi-bad{border-top-color:var(--red)}      .kpi-bad b{color:var(--red)}
+  .kpi-plain{border-top-color:var(--esri-green)}
+  .kpi-good{border-top-color:var(--green)}
+  .kpi-warn{border-top-color:var(--warning)}
+  .kpi-bad{border-top-color:var(--red)}
 
   /* ---------- The charts ---------- */
   /* Three columns, two rows. The middle one is widest because the map
@@ -382,7 +493,10 @@
      columns it spans, so the arrangement can be read off this block
      without counting. */
   .dash-grid{display:grid;gap:var(--d-gap);grid-template-columns:3fr 6fr 3fr}
-  .card{background:var(--white);box-shadow:var(--shadow-sm);
+  /* Outlined, not shadowed: the ground behind a panel is already a
+     clear step darker than the panel, so the edge is read as an edge
+     and a shadow under it is one effect too many. */
+  .card{background:var(--esri-el);border:1px solid var(--esri-line);box-shadow:none;
         padding:8px 11px 9px;min-width:0;display:flex;flex-direction:column}
 
   .at-kinds   {grid-column:1;grid-row:1}
@@ -405,7 +519,10 @@
     .at-map,.at-trend{grid-column:auto}
   }
 
-  .card h3{font-size:12.5px;font-weight:700;letter-spacing:.4px;color:var(--ink);
+  /* Each panel's own caption, in the same weight and size the
+     indicator tiles wear - so a panel heading and a tile caption read
+     as the same kind of label rather than two. */
+  .card h3{font-size:13.5px;font-weight:700;letter-spacing:0;color:var(--esri-text);
            margin-bottom:6px;display:flex;justify-content:space-between;
            align-items:baseline;gap:8px}
   .card h3 small{font-size:10px;font-weight:600;letter-spacing:.5px;
@@ -428,6 +545,38 @@
   .plot-map .leaflet-popup-content{margin:9px 11px;font-size:11px}
   .plot-map .leaflet-popup-content b{font-size:12px}
   .plot-map .leaflet-container{font-family:var(--f-head)}
+
+  /* ---------- The map's own chrome ----------
+     Square symbol buttons standing on the map, in one stack so the
+     group reads as a set rather than as strays, with Leaflet's own
+     controls squared off to match them. The executive dashboard's
+     arrangement, at the size this panel can afford: 28px where that
+     page uses 30, because here the map is a panel in a grid rather
+     than four fifths of a column. */
+  .map-btns{position:absolute;top:7px;right:7px;z-index:450;
+            display:flex;flex-direction:column;background:var(--esri-el);
+            border:1px solid var(--esri-line);box-shadow:0 1px 4px rgb(0 0 0 / 14%)}
+  .map-btns button{width:28px;height:28px;display:flex;align-items:center;justify-content:center;
+                   padding:0;border:0;background:none;cursor:pointer;color:var(--esri-text);
+                   transition:background .15s,color .15s}
+  .map-btns button+button{border-top:1px solid var(--esri-line)}
+  .map-btns button svg{width:14px;height:14px;fill:currentColor;display:block}
+  .map-btns button:hover{background:var(--esri-tint);color:var(--esri-greenDark)}
+  /* Three states the locate button actually reaches: asking, refused,
+     and found. Said on the button rather than in an alert, because the
+     reader's question is about the button they just pressed. */
+  .map-btns button.busy{background:var(--esri-tint);color:var(--esri-greenDark);opacity:.7}
+  .map-btns button.failed{background:#f8e3e7;color:#8E1B2F}
+  .map-btns button:disabled{opacity:.45;cursor:not-allowed}
+
+  #oscMap .leaflet-control-layers{background:var(--esri-el);border:1px solid var(--esri-line);
+                                  border-radius:0;box-shadow:0 1px 4px rgb(0 0 0 / 14%)}
+  #oscMap .leaflet-control-layers-toggle{width:26px;height:26px;background-size:16px 16px}
+  #oscMap .leaflet-bar{border:1px solid var(--esri-line);border-radius:0;
+                       box-shadow:0 1px 4px rgb(0 0 0 / 14%)}
+  #oscMap .leaflet-bar a{border-radius:0;color:var(--esri-text);background:var(--esri-el);
+                         width:26px;height:26px;line-height:26px}
+  #oscMap .leaflet-bar a:hover{background:var(--esri-tint);color:var(--esri-greenDark)}
 
   .dash-hint{font-size:10.5px;color:var(--tertiary);letter-spacing:.3px;
              margin:-2px 0 var(--d-gap)}
@@ -877,7 +1026,54 @@
       marker.on('click', function () { marker.openPopup(); });
     });
 
-    map.fitBounds(bounds, { padding: [18, 18], maxZoom: 15 });
+    var home = function () { map.fitBounds(bounds, { padding: [18, 18], maxZoom: 15 }); };
+    home();
+
+    /* ---- The two buttons standing on the map ----
+       Home puts the whole scope back, which is the way out of any
+       amount of panning and zooming. Locate answers "where am I in
+       this", which at a counter is how an officer orients a parcel
+       number against the city. */
+    var btnHome   = document.getElementById('osc-map-home');
+    var btnLocate = document.getElementById('osc-map-locate');
+
+    if (btnHome) btnHome.addEventListener('click', home);
+
+    if (btnLocate) {
+      /* Geolocation is refused outright on an insecure origin, and the
+         button would otherwise look broken. Said on the button itself,
+         where the reader is looking. */
+      if (! navigator.geolocation || ! window.isSecureContext) {
+        btnLocate.disabled = true;
+        btnLocate.title = 'Your location needs a secure (https) connection';
+      } else {
+        var mark = null;
+
+        btnLocate.addEventListener('click', function () {
+          btnLocate.classList.remove('failed');
+          btnLocate.classList.add('busy');
+
+          navigator.geolocation.getCurrentPosition(function (pos) {
+            btnLocate.classList.remove('busy');
+
+            var here = [pos.coords.latitude, pos.coords.longitude];
+
+            if (mark) map.removeLayer(mark);
+
+            mark = L.circleMarker(here, {
+              radius: 6, color: '#fff', weight: 2,
+              fillColor: '#1B5E20', fillOpacity: 0.95,
+            }).addTo(map).bindPopup('You are here').openPopup();
+
+            map.setView(here, 15);
+          }, function () {
+            btnLocate.classList.remove('busy');
+            btnLocate.classList.add('failed');
+            btnLocate.title = 'Your browser would not give your location';
+          }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+        });
+      }
+    }
 
     /* A map laid out while its panel was still being sized draws its
        tiles against the wrong box. One nudge once the grid has

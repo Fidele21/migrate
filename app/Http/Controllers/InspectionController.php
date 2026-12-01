@@ -458,6 +458,14 @@ class InspectionController extends Controller
                 'observations'           => $data['observations']    ?? null,
                 'recommendations'        => $data['recommendations'] ?? null,
                 'decision'               => $data['decision']        ?? null,
+                /* When the decision on this row was made, and by whom.
+                   Dated because the One Stop Center's answer to a
+                   refused file answers the finding that stood in front
+                   of it - see Inspection::scopeAnsweredSinceDecision().
+                   Undated where nothing was decided, which is the state
+                   a desk review goes back to its reviewer in. */
+                'decided_at'             => ($data['decision'] ?? null) ? now() : null,
+                'decided_by'             => ($data['decision'] ?? null) ? auth()->id() : null,
 
                 'application_number' => $data['application_number'] ?? null,
                 'permit_issued_on'   => $data['permit_issued_on']   ?? null,
@@ -627,6 +635,17 @@ class InspectionController extends Controller
                 'observations'    => $data['observations']    ?? null,
                 'recommendations' => $data['recommendations'] ?? null,
                 'decision'        => $data['decision']        ?? null,
+                /* Re-dated whenever the decision changes and left alone
+                   where it does not, so an edit that corrects a typo in
+                   the observations does not read as a fresh decision and
+                   put an answered file back on the Center's worklist.
+                   See Inspection::scopeAnsweredSinceDecision(). */
+                'decided_at'      => $this->decisionDate($inspection, $data['decision'] ?? null),
+                'decided_by'      => ($data['decision'] ?? null)
+                                     ? ($this->decisionChanged($inspection, $data['decision'])
+                                         ? auth()->id()
+                                         : $inspection->decided_by ?? auth()->id())
+                                     : null,
                 'status'          => $request->input('action') === 'complete' ? 'completed' : $inspection->status,
 
                 /* Named here as well as on creation, or editing would
@@ -1493,6 +1512,38 @@ class InspectionController extends Controller
         }
 
         return $user->can('inspection.edit.district');
+    }
+
+    /**
+     * When the decision standing on this row was made.
+     *
+     * Today where the decision is new or has changed, what it already
+     * said where it has not, and null where there is no decision at
+     * all. The middle case is the one worth stating: an edit that fixes
+     * a word in the observations must not re-date the decision, or the
+     * One Stop Center's answer to a refused file would stop counting as
+     * an answer and the file would reappear on their worklist with
+     * nothing about it changed. See
+     * Inspection::scopeAnsweredSinceDecision().
+     */
+    private function decisionDate(Inspection $inspection, mixed $decision): mixed
+    {
+        if (! $decision) {
+            return null;
+        }
+
+        return $this->decisionChanged($inspection, $decision)
+            ? now()
+            : $inspection->decided_at ?? now();
+    }
+
+    /** Is the decision being saved a different one from what stands? */
+    private function decisionChanged(Inspection $inspection, mixed $decision): bool
+    {
+        $was = collect($inspection->decisions())->sort()->values()->all();
+        $now = collect((array) $decision)->filter()->sort()->values()->all();
+
+        return $was !== $now;
     }
 
     private function authorizeEdit(Inspection $inspection): void

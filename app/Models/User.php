@@ -271,6 +271,31 @@ class User extends Authenticatable
      * administration all read, and an eight-day handover does not change
      * any of those.
      */
+    /**
+     * Is this one of the One Stop Center's own offices?
+     *
+     * Asked of what the account can do rather than of the name of its
+     * role, so a fifth office at the Center needs no edit here.
+     *
+     * The Center's four offices hold osc.portal and no inspection,
+     * letter or fine permission at all: the portal is the whole of the
+     * application for them. The Chief Inspector and the Senior
+     * Inspector hold osc.portal as well - they work the files the
+     * Center's permits are about - but they belong to the Inspection
+     * Unit, and the sidebar gives them one cross-link to the portal
+     * from their own Enforcement group rather than a second navigation
+     * tree for somebody else's office.
+     *
+     * fine.view and document.draft are the two the Enforcement group
+     * itself turns on, so the two questions cannot drift apart and
+     * leave an office with both menus or neither.
+     */
+    public function belongsToTheCenter(): bool
+    {
+        return $this->can('osc.portal')
+            && ! $this->canAny(['fine.view', 'fine.confirm', 'document.draft']);
+    }
+
     public function coversDistrict(?int $districtId): bool
     {
         if (! $this->is_active) {

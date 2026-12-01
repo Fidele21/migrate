@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Document;
 use App\Models\Entity;
 use App\Models\Fine;
 use App\Models\Inspection;
@@ -26,7 +27,7 @@ use Illuminate\Support\Collection;
  *   PERMITS       what the Center gave out, from its own register
  *   DESK REVIEWS  what the Inspection Unit made of the files afterwards
  *   ISSUES        what is outstanding on a parcel - a confirmed fine not
- *                 yet settled, a removal ordered, a fault on the record
+ *                 yet settled, or a fault recorded with no letter served
  *
  * The three meet on the UPI and nowhere else, which is why the portal is
  * searched by UPI and why every list here carries one.
@@ -66,16 +67,31 @@ class OscRegister
     public const OWED = [Fine::CONFIRMED, Fine::PART_PAID];
 
     /**
-     * The three things that put a parcel on the issue register, as the
+     * The two things that put a parcel on the issue register, as the
      * filter offers them.
      *
-     * The same three issueQuery() looks for, named once so the filter
-     * and the query cannot come to mean different things.
+     * The same two issueQuery() looks for, named once so the filter and
+     * the query cannot come to mean different things.
+     *
+     * Two, where there were three. "A removal ordered" was one of them
+     * and is no longer a category of its own, because a removal is
+     * ordered on a fine - fines.removal_ordered - so every parcel
+     * carrying one already answers the first of these. It is still drawn
+     * on the row it belongs to; what it stopped being is a separate way
+     * in. The practical effect: a parcel whose fine is settled but whose
+     * removal was never executed has left this register, which is the
+     * Center's own narrowing of it and worth knowing about.
+     *
+     * The second is new, and it is a stage rather than a debt. A fault
+     * stands on the record and the letter stating what is required of
+     * the owner has not gone out yet - so there is nothing to chase and
+     * nothing to quote at the counter, and an owner asking about their
+     * plot is told the matter is in hand rather than being read a
+     * finding the Unit has not served on them.
      */
     public const ISSUE_KINDS = [
-        'fines'    => 'A fine not yet settled',
-        'removals' => 'A removal ordered',
-        'faults'   => 'A fault on the record',
+        'fines'   => 'A fine not yet settled',
+        'ongoing' => 'A fault recorded, no letter served yet',
     ];
 
     /* ==============================================================
@@ -725,7 +741,7 @@ class OscRegister
         return match ($standing) {
             'owed'      => $this->reportsOwedQuery($f),
             'answered'  => $this->incompliant($f)
-                                ->whereHas('oscActions', fn ($q) => $q->where('resolved', true)),
+                                ->answeredSinceDecision(),
             'clear'     => $this->compliantQuery($f),
             'undecided' => $this->undecidedQuery($f),
             default     => $this->reviewQuery($f),
@@ -750,13 +766,13 @@ class OscRegister
     public function reportsOwedQuery(array $f): Builder
     {
         return $this->incompliant($f)
-            ->whereDoesntHave('oscActions', fn ($q) => $q->where('resolved', true));
+            ->answeredSinceDecision(false);
     }
 
     public function reportsOwed(array $f, int $limit = 8): Collection
     {
         $rows = $this->reportsOwedQuery($f)
-            ->with(['entity', 'inspector'])
+            ->with(['entity'])
             ->withCount('oscActions')
             ->orderBy('inspection_date')
             ->limit($limit)
@@ -800,17 +816,40 @@ class OscRegister
                 ->orWhere('entities.owner', 'like', "%{$v}%")
                 ->orWhereHas('upis', fn ($u) => $u->where('upi', 'like', "%{$v}%"))))
             /* Narrowed to one kind of issue where the reader asked for
-               one, and to any of the three otherwise. */
+               one, and to either otherwise. */
             ->when($f['issue'] ?? null, fn ($q, $v) => match ($v) {
-                'fines'    => $q->whereHas('fines', fn ($x) => $x->whereIn('status', self::OWED)),
-                'removals' => $q->whereHas('fines', fn ($x) => $x->where('removal_ordered', true)),
-                'faults'   => $q->whereHas('inspections.faults'),
-                default    => $q,
+                'fines'   => $q->whereHas('fines', fn ($x) => $x->whereIn('status', self::OWED)),
+                'ongoing' => $this->withAFaultAndNoLetter($q),
+                default   => $q,
             }, fn ($q) => $q
                 ->where(fn (Builder $w) => $w
                     ->whereHas('fines', fn ($x) => $x->whereIn('status', self::OWED))
-                    ->orWhereHas('fines', fn ($x) => $x->where('removal_ordered', true))
-                    ->orWhereHas('inspections.faults')));
+                    ->orWhere(fn (Builder $o) => $this->withAFaultAndNoLetter($o))));
+    }
+
+    /**
+     * Premises with a fault recorded and no letter served on it.
+     *
+     * The stage before a fine, and the reason the Center is told about
+     * it at all: an owner at the counter asking what is on their plot
+     * gets "a matter is in hand" rather than a finding the Unit has not
+     * yet put to them in writing.
+     *
+     * Served is the same test the Unit's own servedLetter() applies -
+     * recorded as issued, or actually dispatched; the registry sets one
+     * and the workflow the other, and a letter with either has gone out.
+     * A letter still in draft or standing with a reviewer has not, so
+     * the fault behind it is still at this stage.
+     */
+    private function withAFaultAndNoLetter(Builder $q): Builder
+    {
+        return $q->whereHas('inspections', fn ($i) => $i
+            ->has('faults')
+            ->whereDoesntHave('documents', fn ($d) => $d
+                ->where('type', 'letter')
+                ->where(fn ($w) => $w
+                    ->where('status', Document::ISSUED)
+                    ->orWhereNotNull('dispatched_at'))));
     }
 
     public function issues(array $f, int $perPage = 25)
@@ -822,7 +861,21 @@ class OscRegister
             ])
             ->withSum(['fines as owed_amount' => fn ($q) => $q->whereIn('status', self::OWED)], 'amount')
             ->withSum(['fines as paid_amount' => fn ($q) => $q->whereIn('status', self::OWED)], 'amount_paid')
-            ->with(['upis'])
+            /* The unsettled fines themselves, and the letter behind each
+               one, because the register's own reference column is a link
+               to the signed copy that was served - see
+               OscController::letterScan(). Both sides of Fine::letter()
+               are loaded: a fine raised here carries its letter
+               directly, one loaded from the paper register finds it
+               through the inspection, and the list cannot know which
+               kind each row is without asking. */
+            ->with([
+                'upis',
+                'fines' => fn ($q) => $q
+                    ->whereIn('status', self::OWED)
+                    ->with(['document', 'inspection.documents'])
+                    ->orderByDesc('created_at'),
+            ])
             ->orderByDesc('owed_count')
             ->orderByDesc('removal_count')
             ->orderBy('entities.name')
@@ -834,6 +887,20 @@ class OscRegister
         foreach ($rows as $row) {
             $row->faultCount  = (int) ($faults[$row->id] ?? 0);
             $row->owedBalance = max(0, (float) $row->owed_amount - (float) $row->paid_amount);
+
+            /* The letters actually served, one per unsettled fine,
+               deduplicated: several fines on one parcel are often served
+               on the same letter, and the same reference printed three
+               times in a cell reads as three letters. */
+            $row->servedLetters = $row->fines
+                ->map(fn (Fine $fine) => $fine->letter())
+                ->filter(fn (?Document $letter) => $letter && filled($letter->reference_number))
+                ->unique('id')
+                ->values();
+
+            /* Nothing owed on this parcel, so it is here for the other
+               reason: a fault recorded with no letter out yet. */
+            $row->isOngoing = $row->owed_count === 0;
         }
 
         return $rows;
@@ -911,7 +978,11 @@ class OscRegister
             ->where(fn (Builder $q) => $q
                 ->where('type_code', '!=', 'desk_review')
                 ->orWhere(fn (Builder $r) => $this->presentable($r)))
-            ->with(['entity', 'inspector', 'faults.fault'])
+            /* No inspector. No screen in this portal names the officer
+               who did the work - see the note at the head of
+               osc/reviews.blade.php - so loading the user behind every
+               row would be a join for a column nothing draws. */
+            ->with(['entity', 'faults.fault'])
             ->withCount('oscActions')
             ->orderByDesc('inspection_date')
             ->get();
@@ -1132,19 +1203,29 @@ class OscRegister
             return;
         }
 
+        /* The latest closing action per review, with its date, because
+           an action acted on before the review's current decision
+           answers a finding since revised and is not an answer to this
+           one - the same rule Inspection::scopeAnsweredSinceDecision()
+           applies in SQL, which is what counts the tab this labels. */
         $closed = OscAction::whereIn('inspection_id', $reviews->pluck('id'))
             ->where('resolved', true)
-            ->pluck('inspection_id')
-            ->unique()
-            ->all();
+            ->orderBy('created_at')
+            ->get(['inspection_id', 'created_at'])
+            ->groupBy('inspection_id')
+            ->map(fn ($rows) => $rows->last()->created_at);
 
         foreach ($reviews as $review) {
             $incompliant = $review->hasDecision(Inspection::DECISION_INCOMPLIANT);
+            $answeredAt  = $closed[$review->id] ?? null;
+
+            $answered = $answeredAt !== null
+                && ($review->decided_at === null || ! $answeredAt->lt($review->decided_at));
 
             $review->oscStanding = match (true) {
                 ! $incompliant && ! $review->hasDecision(Inspection::DECISION_COMPLIANT) => 'undecided',
                 ! $incompliant => 'clear',
-                in_array($review->id, $closed, true) => 'answered',
+                $answered => 'answered',
                 default => 'owed',
             };
         }

@@ -108,7 +108,7 @@
 <section class="dense lead-section">
   <div class="sec-head">
     <h3>What is outstanding on this parcel</h3>
-    <span class="sec-note">A confirmed fine not yet settled, a removal ordered, or a fault on the record.</span>
+    <span class="sec-note">A confirmed fine not yet settled, or a fault on the record.</span>
   </div>
 
   @unless($anything)
@@ -450,14 +450,16 @@
       <h4>Site inspections</h4>
       <div class="tbl-wrap">
         <table>
-          <thead><tr><th>Date</th><th>Activity</th><th>Premises</th><th>Officer</th><th>Decision</th></tr></thead>
+          {{-- No officer column. Which inspector was on the visit is the
+               Unit's own record; what this office is asked at the
+               counter is what was found on the plot and when. --}}
+          <thead><tr><th>Date</th><th>Activity</th><th>Premises</th><th>Decision</th></tr></thead>
           <tbody>
             @foreach($inspections as $visit)
               <tr>
                 <td class="nowrap">{{ $visit->inspection_date?->format('j M Y') }}</td>
                 <td>{{ $visit->typeName() }}</td>
                 <td>{{ $visit->entity?->fullName() ?: '—' }}</td>
-                <td>{{ $visit->inspector?->name ?? $visit->inspector_name ?: '—' }}</td>
                 <td>
                   @if($visit->decisions())
                     {{ collect($visit->decisions())->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['short'])->join(', ') }}

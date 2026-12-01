@@ -6,6 +6,7 @@ use App\Http\Controllers\ArchiveController;
 use App\Http\Controllers\AssignmentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DeskReviewDecisionController;
 use App\Http\Controllers\EditorController;
 use App\Http\Controllers\EntityController;
 use App\Http\Controllers\FineAppealController;
@@ -160,6 +161,20 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
 
     /* ---- Category dashboard ---- */
     Route::get('/inspection/{code}', [InspectionTypeController::class, 'show'])->name('type.show');
+
+    /* ---- Desk reviews waiting on a decision ----
+       The Unit's own queue: a review sealed with no finding recorded,
+       and a refused file the One Stop Center has since answered. The
+       one act on it is saying whether the submission complies; the
+       review itself is edited on the inspection form and nowhere else.
+       Declared before /inspections/{inspection} so neither word is read
+       as an inspection id. See App\Services\DeskReviewDecisions. */
+    Route::get('/reviews/to-decide',
+        [DeskReviewDecisionController::class, 'index'])->name('review.decisions');
+    Route::get('/reviews/to-decide/{inspection}',
+        [DeskReviewDecisionController::class, 'form'])->name('review.decide');
+    Route::post('/reviews/to-decide/{inspection}',
+        [DeskReviewDecisionController::class, 'store'])->name('review.decide.store');
 
     /* ---- A single inspection ---- */
     Route::get('/inspections/{inspection}',      [InspectionController::class, 'show'])->name('inspection.show');

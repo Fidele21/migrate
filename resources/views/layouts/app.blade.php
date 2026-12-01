@@ -637,6 +637,19 @@
       @can('fine.view')
         <a class="nav-link {{ str_starts_with($routeName, 'appeal.') ? 'active' : '' }}" href="{{ route('appeal.index') }}">Appeals</a>
       @endcan
+      {{-- Desk reviews still waiting on a finding from this office: one
+           sealed with no decision recorded, and a refused file the One
+           Stop Center has since answered and needs a second reading of.
+           Offered only where something is actually waiting - this is a
+           queue, and an empty queue is not a menu entry worth a line.
+           The count comes from the view composer, beside $leaveRequests.
+           See App\Services\DeskReviewDecisions. --}}
+      @if(($reviewsToDecide ?? 0) > 0)
+        <a class="nav-link {{ str_starts_with($routeName ?? '', 'review.decide') || $routeName === 'review.decisions' ? 'active' : '' }}"
+           href="{{ route('review.decisions') }}">
+          To Decide ({{ $reviewsToDecide }})
+        </a>
+      @endif
       {{-- A report over many premises for a period. Open to any officer who
            inspects: the rule about who may draw one up is about whose work it
            covers, not about rank, so it is enforced when one is created
@@ -653,7 +666,13 @@
        the Center's four offices this is the whole application - they
        hold no inspection, letter or fine permission at all, so every
        other group here is correctly empty for them. --}}
-  @can('osc.portal')
+  {{-- Shown in full to the Center's own offices, for whom this is the
+       whole application. The Chief Inspector and the Senior Inspector
+       hold osc.portal too and get one cross-link under Enforcement
+       instead - see below: the portal's screens carry their own tab
+       strip, so a second copy of it in this sidebar would be four
+       links to say what one says. --}}
+  @if(auth()->check() && auth()->user()->belongsToTheCenter())
     <details class="nav-group" {{ Str::startsWith($routeName, 'osc.') ? 'open' : '' }}>
       <summary>One Stop Center</summary>
       <div class="nav-body">
@@ -666,7 +685,7 @@
              carries at the top. --}}
       </div>
     </details>
-  @endcan
+  @endif
 
   {{-- Enforcement is its own work, not an overview of anything: money owed,
        the register it was loaded from, and the premises ordered demolished.
@@ -693,6 +712,20 @@
         @endcan
         @can('fine.view')
           <a class="nav-link {{ $routeName === 'fine.import.removals' ? 'active' : '' }}" href="{{ route('fine.import.removals') }}">To Remove</a>
+        @endcan
+
+        {{-- Across to the One Stop Center's portal, for the two offices
+             that hold it alongside their own work - the Chief Inspector
+             and the Senior Inspector. One link and not a group: the
+             portal's screens carry their own tab strip, so this is the
+             way in and the Center's own four tabs do the rest.
+
+             It sits under Enforcement because that is where these two
+             offices already are when the question comes up: a fine, a
+             letter, and the permit the Center granted that the file was
+             supposed to answer to. --}}
+        @can('osc.portal')
+          <a class="nav-link {{ Str::startsWith($routeName, 'osc.') ? 'active' : '' }}" href="{{ route('osc.index') }}">One Stop Center &rarr;</a>
         @endcan
       </div>
     </details>

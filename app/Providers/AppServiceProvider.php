@@ -92,6 +92,24 @@ class AppServiceProvider extends ServiceProvider
                     ->count()
                 : 0);
 
+            /* Desk reviews waiting on a finding from this officer: one
+               sealed with no decision recorded, and a refused file the
+               One Stop Center has answered and that needs a second
+               reading. Counted here so the sidebar can offer the queue
+               only when something is on it - see
+               App\Services\DeskReviewDecisions.
+
+               Guarded on the column as well as the table, because the
+               count's own definition reads inspections.decided_at and
+               the sidebar renders on every request, migration state
+               included. */
+            $view->with('reviewsToDecide', $user
+                && $user->can('inspection.create')
+                && \Schema::hasTable('osc_actions')
+                && \Schema::hasColumn('inspections', 'decided_at')
+                ? app(\App\Services\DeskReviewDecisions::class)->count($user)
+                : 0);
+
             $view->with('appealsToRespond', $user && \Schema::hasTable('fine_appeals')
                 ? \App\Models\FineAppeal::where('status', \App\Models\FineAppeal::OPEN)
                     ->whereNull('response_document_id')

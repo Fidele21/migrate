@@ -195,6 +195,8 @@ class Inspection extends Model
         'decision',
         'original_decision',
         'decision_appeal_id',
+        'decided_at',
+        'decided_by',
         'owner_recommendations',
         'owner_rep_name',
         'earned_score',
@@ -279,6 +281,7 @@ class Inspection extends Model
                column directly, only through this cast. */
             'decision'          => 'array',
             'original_decision' => 'array',
+            'decided_at'        => 'datetime',
             'permit_expiry'     => 'date',
             'has_physical_plan' => 'boolean',
             'on_main_corridor' => 'boolean',
@@ -498,6 +501,121 @@ class Inspection extends Model
         return $this->decision_appeal_id !== null && $this->original_decision !== null;
     }
 
+    /* ==============================================================
+       A desk review that goes back to its reviewer
+       ============================================================== */
+
+    /**
+     * Is this desk review waiting on a decision from its reviewer?
+     *
+     * Two ways in, and they are the same state: nobody can act until
+     * the Unit says whether the submission complies.
+     *
+     * It decided nothing. Sealed, completed, and recording no finding
+     * either way - 180 of the One Stop Center's 644 are in exactly this
+     * state. The Center cannot withhold a permit on it and the owner
+     * cannot be told anything, so it goes back.
+     *
+     * Or the Center has answered it. The Unit refused the file, the
+     * Center recorded what it did about it and marked the matter closed,
+     * and the question now is whether the submission complies after
+     * all. Only the office that read the file may answer that, so it
+     * goes back too - and if the answer is still incompliant, recording
+     * it moves decided_at forward and the file returns to the Center's
+     * worklist. That is the loop, and decided_at is what closes it.
+     *
+     * Asked of a loaded row here and of the database in
+     * OscRegister::standingQuery() and
+     * DeskReviewDecisions::awaitingQuery(); all three have to agree, so
+     * the conditions are stated in the same order in each.
+     */
+    public function awaitsReviewerDecision(): bool
+    {
+        if ($this->type_code !== 'desk_review' || ! $this->hasSealedReport()) {
+            return false;
+        }
+
+        if ($this->status !== self::COMPLETED) {
+            return false;
+        }
+
+        if (! $this->statesCompliance()) {
+            return true;
+        }
+
+        return $this->hasDecision(self::DECISION_INCOMPLIANT)
+            && $this->answeredSinceTheDecision();
+    }
+
+    /**
+     * Does the recorded decision say anything about compliance?
+     *
+     * A decision of 'fine' alone does not, and neither does an empty
+     * set or a null. The same question OscRegister asks the database
+     * with LIKE '%compliant%', which matches both codes because one
+     * contains the other.
+     */
+    public function statesCompliance(): bool
+    {
+        return $this->hasDecision(self::DECISION_COMPLIANT)
+            || $this->hasDecision(self::DECISION_INCOMPLIANT);
+    }
+
+    /**
+     * Has the Center closed its part since the decision was recorded?
+     *
+     * An OSC action answers the finding in front of it, not one since
+     * revised - so an action acted on before the current decision is
+     * not an answer to it. Where decided_at is null there is no
+     * decision to be before, and any closing action counts: that is the
+     * state of every review on the register at the moment this column
+     * was added, and the backfill dates the rest.
+     */
+    public function answeredSinceTheDecision(): bool
+    {
+        return static::query()
+            ->whereKey($this->getKey())
+            ->answeredSinceDecision()
+            ->exists();
+    }
+
+    /**
+     * The reviewer's decision, recorded.
+     *
+     * The seal is never reopened, exactly as it is not for an appeal.
+     * A report is an account of what was found on a date, not a running
+     * balance, and its signature covers bytes that re-rendering would
+     * invalidate. So what the sealed report states is kept the first
+     * time the decision moves away from it, and the amendment travels
+     * alongside the file instead - see decisionAmendmentNote().
+     *
+     * @param  array<int, string>  $decisions
+     */
+    public function recordReviewerDecision(array $decisions, User $reviewer): void
+    {
+        $decisions = collect($decisions)
+            ->filter(fn ($d) => in_array($d, self::DESK_REVIEW_DECISIONS, true))
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($decisions === []) {
+            return;
+        }
+
+        /* Kept only the first time, for the same reason the appeal path
+           keeps it only once: the signed PDF says what it has always
+           said however many times the decision is revisited after it. */
+        if ($this->original_decision === null && $this->decisions() !== []) {
+            $this->original_decision = $this->decisions();
+        }
+
+        $this->decision   = $decisions;
+        $this->decided_at = now();
+        $this->decided_by = $reviewer->id;
+        $this->save();
+    }
+
     /**
      * The decision as the sealed report states it.
      *
@@ -523,7 +641,13 @@ class Inspection extends Model
      */
     public function decisionAmendmentNote(): ?string
     {
-        if (! $this->decisionAmendedOnAppeal()) {
+        /* Two ways the live decision can differ from the sealed one: an
+           appeal the City answered, and a desk review its reviewer was
+           asked to decide again. Both keep original_decision, both
+           leave the seal alone, and a reader holding the signed paper
+           is owed the same sentence either way - which is why this is
+           one method and not two. */
+        if ($this->original_decision === null) {
             return null;
         }
 
@@ -531,10 +655,14 @@ class Inspection extends Model
             ->map(fn ($d) => self::DECISIONS[$d]['label'])
             ->implode(', ');
 
-        $appeal = $this->decision_appeal_id;
         $sealed = $this->report()?->sealed_at?->format('j F Y');
 
-        return 'Amended on appeal #' . $appeal . '. '
+        $why = $this->decisionAmendedOnAppeal()
+            ? 'Amended on appeal #' . $this->decision_appeal_id . '.'
+            : 'Decided again by the reviewer'
+              . ($this->decided_at ? ' on ' . $this->decided_at->format('j F Y') : '') . '.';
+
+        return $why . ' '
             . ($sealed ? "The report sealed {$sealed} states " : 'The sealed report states ')
             . ($was !== '' ? $was : 'no decision')
             . ', which stands as the account of what was found on the day of the visit.';
@@ -1094,6 +1222,39 @@ class Inspection extends Model
     /* ==============================================================
        Scopes
        ============================================================== */
+
+    /**
+     * Has the One Stop Center closed its part since the decision stood?
+     *
+     * The one definition of it, because three things read it and they
+     * must not drift: the portal's "Pending" tab, the portal's
+     * worklist of files still to answer, and the Unit's own queue of
+     * reviews waiting on a decision. The portal's figures went wrong
+     * once from exactly that kind of drift - see the note at the head
+     * of App\Services\OscRegister.
+     *
+     * An OSC action answers the finding that stood in front of it. One
+     * acted on before the current decision answers a finding since
+     * revised, so it is not an answer to this one - which is what lets
+     * a reviewer re-decide a file and have it return to the Center's
+     * worklist rather than reading as answered for ever.
+     *
+     * A null decided_at means no decision has been dated, and then any
+     * closing action counts. That is every review on the register at
+     * the moment the column was added; the migration dates the rest.
+     */
+    public function scopeAnsweredSinceDecision($query, bool $answered = true)
+    {
+        $clause = fn ($a) => $a
+            ->where('resolved', true)
+            ->where(fn ($w) => $w
+                ->whereNull('inspections.decided_at')
+                ->orWhereColumn('osc_actions.created_at', '>=', 'inspections.decided_at'));
+
+        return $answered
+            ? $query->whereHas('oscActions', $clause)
+            : $query->whereDoesntHave('oscActions', $clause);
+    }
 
     public function scopeCompleted($query)
     {
