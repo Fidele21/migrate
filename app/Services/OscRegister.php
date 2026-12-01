@@ -9,6 +9,7 @@ use App\Models\OscAction;
 use App\Models\OscPermit;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
@@ -208,6 +209,24 @@ class OscRegister
             'incompliant' => $this->incompliant($f)->count(),
             'draft'       => $this->standingQuery($f, 'draft')->count(),
         ];
+    }
+
+    /**
+     * How long the oldest unanswered file has been waiting, in whole
+     * days, or null where nothing is waiting.
+     *
+     * One figure rather than the list it came from. A dashboard that
+     * prints six rows of a worklist is a worklist with a chart above
+     * it; what the office needs at a glance is whether anything has
+     * been sitting too long, and the number alone says that.
+     */
+    public function oldestOwed(array $f): ?int
+    {
+        $waiting = $this->reportsOwedQuery($f)->min('inspection_date');
+
+        return $waiting
+            ? (int) Carbon::parse($waiting)->startOfDay()->diffInDays(now()->startOfDay())
+            : null;
     }
 
     /**

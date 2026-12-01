@@ -200,7 +200,11 @@ class OscPortalTest extends TestCase
             $this->actingAs($this->osc($role))
                 ->get('/osc')
                 ->assertOk()
-                ->assertSee('One Stop Center Portal');
+                /* A figure and a chart the dashboard always carries,
+                   rather than its heading: the heading is wording and
+                   these are the thing the screen is for. */
+                ->assertSee('We owe an answer')
+                ->assertSee('Review outcomes');
         }
     }
 
@@ -413,11 +417,15 @@ class OscPortalTest extends TestCase
             ->assertOk()
             ->assertSee('1/02/05/03/4751');
 
-        /* And it is the figure the portal opens on. */
+        /* And the dashboard opens on it: the figure, and the way
+           through to the rows behind it. The dashboard carries no list
+           of its own - the worklist is one tab away - so what is
+           asserted here is the tile and its link. */
         $this->actingAs($this->osc())
             ->get('/osc')
             ->assertOk()
-            ->assertSee('Files we still owe an answer on');
+            ->assertSee('We owe an answer')
+            ->assertSee(e(route('osc.reviews', ['standing' => 'owed'])), false);
 
         $this->assertSame(1, app(\App\Services\OscRegister::class)
             ->reportsOwedQuery(['q' => '', 'district' => null, 'kind' => null])

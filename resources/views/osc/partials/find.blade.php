@@ -43,27 +43,30 @@
   ];
 @endphp
 
-{{-- The parcel search. Its own form, deliberately not part of the filter
-     bar: narrowing a list and going to a parcel are different acts, and
-     the one screen that matters here is reached by the second. --}}
-<form class="osc-find" method="get" action="{{ route('osc.search') }}">
-  <label for="osc-upi">Find a parcel</label>
-  <div class="osc-find-row">
-    <input type="text" name="upi" id="osc-upi" value="{{ $term ?? '' }}"
-           placeholder="1/02/05/03/4745 — or an owner, a permit number, a premises"
-           autocomplete="off" spellcheck="false">
-    <button type="submit" class="btn btn-primary">Open parcel</button>
-  </div>
-  <small>A whole UPI opens that parcel. Anything else lists the parcels it could mean.</small>
-</form>
+{{-- The tabs and the parcel search, one band.
 
-<nav class="osc-tabs" aria-label="One Stop Center">
-  @foreach($tabs as $label => $tab)
-    @php $on = Str::startsWith($here, $tab['owns']); @endphp
-    <a href="{{ $tab['url'] }}" class="osc-tab {{ $on ? 'on' : '' }}"
-       @if($on) aria-current="page" @endif>{{ $label }}</a>
-  @endforeach
-</nav>
+     They were two stacked panels, which spent something like a seventh
+     of a laptop screen on chrome before any figure appeared. The search
+     is still its own form - narrowing a list and going to a parcel are
+     different acts - it simply sits beside the tabs instead of above
+     them. --}}
+<div class="osc-bar">
+  <nav class="osc-tabs" aria-label="One Stop Center">
+    @foreach($tabs as $label => $tab)
+      @php $on = Str::startsWith($here, $tab['owns']); @endphp
+      <a href="{{ $tab['url'] }}" class="osc-tab {{ $on ? 'on' : '' }}"
+         @if($on) aria-current="page" @endif>{{ $label }}</a>
+    @endforeach
+  </nav>
+
+  <form class="osc-find" method="get" action="{{ route('osc.search') }}" role="search">
+    <label for="osc-upi" class="sr-only">Find a parcel</label>
+    <input type="text" name="upi" id="osc-upi" value="{{ $term ?? '' }}"
+           placeholder="Find a parcel — 1/02/05/03/4745, an owner, a permit number"
+           autocomplete="off" spellcheck="false">
+    <button type="submit" class="btn btn-primary btn-sm">Open</button>
+  </form>
+</div>
 
 @push('styles')
 <style>
@@ -81,24 +84,31 @@
      2.70:1 and cannot carry text.
      ========================================================== */
 
-  /* ---------- The parcel search ---------- */
-  .osc-find{background:var(--white);box-shadow:var(--shadow-sm);
-            border-top:3px solid var(--primary);padding:var(--pad-tight) var(--pad);
-            margin-bottom:var(--gap-tight)}
-  .osc-find label{margin-bottom:6px}
-  .osc-find-row{display:flex;gap:10px;flex-wrap:wrap}
-  .osc-find-row input{flex:1 1 320px;font-size:var(--fs-md)}
-  .osc-find small{display:block;margin-top:7px;font-size:var(--fs-cap);color:var(--tertiary)}
-
-  /* ---------- The four screens ---------- */
-  .osc-tabs{display:flex;gap:2px;flex-wrap:wrap;margin-bottom:var(--gap)}
-  .osc-tab{padding:10px 16px;background:var(--white);box-shadow:var(--shadow-sm);
-           font-family:var(--f-head);font-size:var(--fs-cap);font-weight:600;
-           letter-spacing:.6px;text-transform:uppercase;text-decoration:none;
-           color:var(--tertiary);border-bottom:3px solid transparent}
+  /* ---------- The tabs and the parcel search, one band ---------- */
+  .osc-bar{display:flex;align-items:stretch;gap:var(--gap-tight);flex-wrap:wrap;
+           margin-bottom:var(--gap-tight)}
+  .osc-tabs{display:flex;gap:2px;flex-wrap:wrap}
+  .osc-tab{display:flex;align-items:center;padding:0 15px;background:var(--white);
+           box-shadow:var(--shadow-sm);font-family:var(--f-head);font-size:var(--fs-cap);
+           font-weight:600;letter-spacing:.5px;text-transform:uppercase;
+           text-decoration:none;color:var(--tertiary);
+           border-bottom:2px solid transparent;white-space:nowrap}
   .osc-tab:hover{color:var(--blue);background:var(--canvas)}
   .osc-tab.on{color:#fff;background:var(--blue);border-bottom-color:var(--blue)}
   .osc-tab:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+
+  .osc-find{display:flex;gap:6px;flex:1 1 320px;background:var(--white);
+            box-shadow:var(--shadow-sm);padding:5px;align-items:center}
+  .osc-find input{flex:1;border:0;background:transparent;font-family:var(--f-head);
+                  font-size:var(--fs-base);padding:6px 9px;min-width:0}
+  .osc-find input:focus{outline:none}
+  .osc-find .btn{flex-shrink:0}
+
+  /* Present for a screen reader, gone for everyone else: the
+     placeholder carries the label visually and a second copy of it
+     above a one-line bar is the space this band exists to save. */
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+           overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 
   /* ---------- Figures ---------- */
   .osc-stats{display:grid;gap:var(--gap-tight);margin-bottom:var(--gap);
@@ -144,6 +154,6 @@
   .empty.tight{padding:var(--pad) 0}
   .empty.tight b{margin-bottom:5px}
 
-  @media print{.osc-find,.osc-tabs,.fbar,.head-actions{display:none!important}}
+  @media print{.osc-bar,.fbar,.head-actions{display:none!important}}
 </style>
 @endpush

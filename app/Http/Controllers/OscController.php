@@ -74,8 +74,12 @@ class OscController extends Controller
             'outcomes'   => $this->register->outcomeMix($filters),
             'trend'      => $this->register->monthlyTrend($filters),
             'byDistrict' => $this->register->issuesByDistrict($filters),
-            'owed'       => $this->register->reportsOwed($filters),
-            'recent'     => $this->register->permits($filters, 6),
+            /* One number, not the list it came from. The worklist has a
+               screen of its own, one tab away, and the dashboard's job
+               is to say whether anything on it has waited too long -
+               which the oldest figure answers and six table rows do
+               not. See the note on oldestOwed(). */
+            'oldest'     => $this->register->oldestOwed($filters),
         ]);
     }
 

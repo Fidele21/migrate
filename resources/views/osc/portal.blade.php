@@ -4,342 +4,390 @@
 @section('content')
 
 {{--
-  The One Stop Center, at a glance.
+  The One Stop Center at a glance, on one screen.
 
-  Four things, in this order: what the Center has given out and how much
-  of it has been read, the files it still owes an answer on, where the
-  work sits, and the last permits loaded.
+  Six figures and five charts, and no list at all. The lists it used to
+  carry - the files owed an answer, the permits last loaded - each have a
+  screen of their own one tab away, and six rows of a worklist under a
+  chart is a worklist with a chart above it rather than a dashboard. What
+  is left here is the four questions the office is actually asked:
 
-  The order is the office's own. "What do we owe" comes before "how are
-  we doing", because the first is a list somebody has to work through
-  this morning and the second is a figure for a meeting.
+     Is the reading keeping up with the issuing?      the trend
+     How much of what we send is coming back refused? the outcome ring
+     How much of that have we answered?               the answer ring
+     What is the work made of, and where is it?       the two bar charts
 
-  On the charts. Three, and each answers a question the figures above
-  cannot: whether the reading is keeping up with the issuing (two series,
-  one axis, twelve months); which kind of application the Center's work
-  actually consists of; and how the reviews came out. Sizes and spacings
-  come from the scale in layouts/app.blade.php; no font-size is written
-  on this page.
+  Read in that order, left to right and top to bottom, which is also the
+  order of the office's own day.
+
+  Nothing on it explains itself in a paragraph. A figure with a label and
+  a chart with a title are the whole of the writing, because an officer
+  who has to read two sentences before reaching a number will stop
+  reading the dashboard.
+
+  On the charts. The two series on the trend are counts of files on one
+  axis, never two: a reader has to be able to compare the lines directly.
+  Green against hatched red is the portal's one colour sentence - fine
+  against needs attention - and the hatch is there because red and green
+  are the one pair a red-green reader cannot separate, so identity never
+  rests on colour alone. Every ring segment is named and counted beside
+  it, so the colours are a convenience and not the message.
 --}}
 
 @php
-  /* The narrowing as it stands, with the empty keys dropped, so every
-     link on this page carries the reader's scope and none of them
-     carries "q=" for a search nobody typed. */
   $carry = array_filter($filters);
+
+  /* Of the files the Unit refused, how many have we answered. The
+     dashboard's own arithmetic and nowhere else's - both figures come
+     from OscRegister::figures(), which the lists behind them read too. */
+  $answered = max(0, $figures['incompliant'] - $figures['owed']);
+
+  $reviewed = $outcomes['compliant'] + $outcomes['incompliant'];
+  $clearPct = $reviewed ? round($outcomes['compliant'] / $reviewed * 100) : null;
+  $answerPct = $figures['incompliant']
+      ? round($answered / $figures['incompliant'] * 100)
+      : null;
+
+  $kpis = [
+      [
+          'n' => $figures['permits'], 'label' => 'Permits given',
+          'tone' => '', 'url' => route('osc.permits', $carry),
+          'note' => 'In the Center\'s register',
+      ],
+      [
+          'n' => $figures['reviewed'], 'label' => 'Read by the Unit',
+          'tone' => '', 'url' => route('osc.reviews', $carry + ['standing' => 'clear']),
+          'note' => $figures['permits']
+              ? round($figures['reviewed'] / max(1, $figures['permits']) * 100) . '% of permits given'
+              : 'No permit loaded yet',
+      ],
+      [
+          'n' => $figures['incompliant'], 'label' => 'Refused',
+          'tone' => $figures['incompliant'] ? 'warn' : 'good',
+          'url' => route('osc.reviews', $carry + ['standing' => 'answered']),
+          'note' => 'Found incompliant',
+      ],
+      [
+          'n' => $figures['owed'], 'label' => 'We owe an answer',
+          'tone' => $figures['owed'] ? 'bad' : 'good',
+          'url' => route('osc.reviews', $carry + ['standing' => 'owed']),
+          'note' => $oldest !== null
+              ? 'Oldest waiting ' . number_format($oldest) . ' ' . Str::plural('day', $oldest)
+              : 'Nothing waiting',
+      ],
+      [
+          'n' => $figures['issues'], 'label' => 'Parcels with an issue',
+          'tone' => $figures['issues'] ? 'bad' : 'good',
+          'url' => route('osc.issues', $carry),
+          'note' => 'Fine, removal or fault',
+      ],
+      [
+          'n' => $figures['expiring'], 'label' => 'Expiring',
+          'tone' => $figures['expiring'] ? 'warn' : 'good',
+          'url' => route('osc.permits', $carry + ['validity' => 'expiring']),
+          'note' => 'Within 30 days',
+      ],
+  ];
 @endphp
 
-@include('osc.partials.chrome', ['heading' => 'One Stop Center Portal'])
+<div class="dash" id="osc-dash">
 
-@include('osc.partials.filters', [
-    'reset' => route('osc.index'),
-    'kinds' => $kinds,
-])
-
-{{-- What the Center is measured on. Each tile opens the rows behind it,
-     because a figure nobody can get underneath is a figure nobody can
-     act on - and these three lists are the whole of the portal. --}}
-<div class="osc-stats">
-  <a class="stat" href="{{ route('osc.permits', $carry) }}">
-    <b>{{ number_format($figures['permits']) }}</b><span>Permits in the register</span>
-  </a>
-  <a class="stat" href="{{ route('osc.reviews', $carry + ['standing' => 'clear']) }}">
-    <b>{{ number_format($figures['reviewed']) }}</b><span>Reviewed by the Unit</span>
-  </a>
-  <a class="stat r" href="{{ route('osc.reviews', $carry + ['standing' => 'answered']) }}">
-    <b>{{ number_format($figures['incompliant']) }}</b><span>Found incompliant</span>
-  </a>
-  <a class="stat {{ $figures['owed'] ? 'a' : 'g' }}" href="{{ route('osc.reviews', $carry + ['standing' => 'owed']) }}">
-    <b>{{ number_format($figures['owed']) }}</b><span>Awaiting our report</span>
-  </a>
-  <a class="stat r" href="{{ route('osc.issues', $carry) }}">
-    <b>{{ number_format($figures['issues']) }}</b><span>UPIs with an issue</span>
-  </a>
-  <a class="stat a" href="{{ route('osc.permits', $carry) }}">
-    <b>{{ number_format($figures['expiring']) }}</b><span>Permits expiring, 30 days</span>
-  </a>
-</div>
-
-{{-- The one list on this screen that is work rather than information:
-     incompliant files with nothing recorded against them that closes
-     the matter. First, because it is what the office is for. --}}
-<section class="dense">
-  <div class="sec-head">
-    <h3>Files we still owe an answer on</h3>
-    <a href="{{ route('osc.reviews', $carry + ['standing' => 'owed']) }}" class="btn btn-ghost btn-sm">All of them</a>
+  <div class="dash-head">
+    <div>
+      <div class="crumb">One Stop Center</div>
+      <h2>Portal</h2>
+    </div>
+    @can('osc.permit.load')
+      <a href="{{ route('osc.permit.create') }}" class="btn btn-primary btn-sm">Load a permit</a>
+    @endcan
   </div>
 
-  @if($owed->count())
-    <div class="tbl-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>UPI</th><th>Premises</th><th>Kind</th>
-            <th>Permit</th><th>Reviewed</th><th class="num">Days</th><th></th>
-          </tr>
-        </thead>
-        <tbody>
-          @foreach($owed as $review)
-            @php $upi = $review->entity?->upiList()[0] ?? null; @endphp
-            <tr>
-              <td>
-                @if($upi)
-                  <a class="upi" href="{{ route('osc.upi', ['upi' => $upi]) }}">{{ $upi }}</a>
-                @else
-                  <span class="osc-sub">No parcel recorded</span>
-                @endif
-              </td>
-              <td>
-                <strong>{{ $review->entity?->fullName() ?: '—' }}</strong>
-                <small class="osc-sub">{{ $review->entity?->owner }}</small>
-              </td>
-              <td>{{ config('construction.desk_review_kinds.' . $review->stage, '—') }}</td>
-              <td>
-                {{ $review->permit_number ?: '—' }}
-                @if($review->oscPermit)
-                  <small class="osc-sub">In our register</small>
-                @elseif($review->permit_number)
-                  <small class="osc-sub">Not in our register</small>
-                @endif
-              </td>
-              <td class="nowrap">{{ $review->inspection_date?->format('j M Y') }}</td>
-              {{-- The number alone. "14 days ago" down a column is the
-                   same two words repeated to read two digits.
+  @include('osc.partials.find')
 
-                   Whole days, counted from midnight to midnight. Carbon
-                   3 answers diffInDays() as a float, so this read
-                   "295.51181450314 days" against a review recorded ten
-                   months ago - the clock inside the figure, to eleven
-                   decimal places. A review is dated, not timed, and the
-                   question is how many days it has been waiting. --}}
-              <td class="num osc-fig">{{ $review->inspection_date
-                  ? (int) $review->inspection_date->startOfDay()->diffInDays(now()->startOfDay())
-                  : '—' }}</td>
-              <td class="num">
-                @can('osc.action.record')
-                  <a href="{{ route('osc.report', $review) }}" class="btn btn-primary btn-sm">Report</a>
-                @endcan
-              </td>
-            </tr>
-          @endforeach
-        </tbody>
-      </table>
-    </div>
-  @else
-    <div class="empty tight">
-      <b>Nothing waiting</b>
-      Every incompliant review in this scope has an action recorded against it
-      that closes the matter.
-    </div>
-  @endif
-</section>
+  @include('osc.partials.filters', [
+      'reset' => route('osc.index'),
+      'kinds' => $kinds,
+  ])
 
-<div class="grid2">
+  {{-- Every tile opens the rows behind it. A figure nobody can get
+       underneath is a figure nobody can act on. --}}
+  <div class="kpis">
+    @foreach($kpis as $k)
+      <a class="kpi kpi-{{ $k['tone'] ?: 'plain' }}" href="{{ $k['url'] }}">
+        <b>{{ number_format($k['n']) }}</b>
+        <span>{{ $k['label'] }}</span>
+        <small>{{ $k['note'] }}</small>
+      </a>
+    @endforeach
+  </div>
 
-  {{-- Two series, one axis, and deliberately not two axes: both are
-       counts of files, so a reader can compare the lines directly. A
-       month where thirty permits went out and four were read is the
-       thing this portal exists to show, and neither line says it
-       alone. --}}
-  <section class="dense">
-    <h3>Issued against reviewed</h3>
-    <div class="desc">Permits the Center gave out, and desk reviews the Inspection Unit
-      completed, by month. Twelve months to today.</div>
-    <div class="chart-box"><canvas id="oscTrend"></canvas></div>
-  </section>
+  <div class="dash-grid">
 
-  {{-- One series, so no legend: the heading names it. --}}
-  <section class="dense">
-    <h3>Permits by kind of application</h3>
-    <div class="desc">What the Center's work is actually made of, over the whole
-      register as narrowed above.</div>
-    <div class="chart-box"><canvas id="oscKinds"></canvas></div>
-  </section>
+    {{-- Two series, one axis, twelve months. A month where thirty
+         permits went out and four were read is the thing this portal
+         exists to show, and neither line says it alone. --}}
+    <section class="card card-wide">
+      <h3>Issued against reviewed <small>last 12 months</small></h3>
+      <div class="plot"><canvas id="oscTrend"
+        aria-label="Permits issued and desk reviews completed, by month, over the last twelve months"></canvas></div>
+    </section>
 
-</div>
-
-<div class="grid2">
-
-  {{-- Drawn in HTML rather than by the chart library, for two reasons.
-       Compliant green against incompliant red is the platform's own
-       language and it is also the one pair a red-green reader cannot
-       separate, so the incompliant share carries a hatch as well as a
-       colour - identity is never colour alone here. And every segment
-       is labelled with its own count, which a doughnut can only manage
-       on hover. It prints, too. --}}
-  <section class="dense">
-    <h3>How the reviews came out</h3>
-    <div class="desc">Of the desk reviews in this scope.</div>
-
-    @php $mix = array_sum($outcomes); @endphp
-
-    @if($mix)
-      <div class="mix" role="img"
-           aria-label="Compliant {{ $outcomes['compliant'] }}, incompliant {{ $outcomes['incompliant'] }}, in draft {{ $outcomes['draft'] }}">
-        @foreach([
-            'compliant'   => ['Compliant',   'mix-good'],
-            'incompliant' => ['Incompliant', 'mix-bad'],
-            'draft'       => ['In draft',    'mix-draft'],
-        ] as $key => [$label, $class])
-          @continue(! $outcomes[$key])
-          <span class="mix-seg {{ $class }}" style="flex:{{ $outcomes[$key] }}">
-            <i>{{ $outcomes[$key] }}</i>
-          </span>
-        @endforeach
-      </div>
-
-      <ul class="mix-key">
-        @foreach([
-            'compliant'   => ['Compliant',   'mix-good',  'The submission met the requirements.'],
-            'incompliant' => ['Incompliant', 'mix-bad',   'The requirements were not met.'],
-            'draft'       => ['In draft',    'mix-draft', 'Started by the reviewer, not yet completed.'],
-        ] as $key => [$label, $class, $note])
-          <li>
-            <span class="mix-swatch {{ $class }}"></span>
-            <b>{{ $label }}</b>
-            <em>{{ number_format($outcomes[$key]) }}</em>
-            <small>{{ round($outcomes[$key] / $mix * 100) }}% &middot; {{ $note }}</small>
-          </li>
-        @endforeach
-      </ul>
-    @else
-      <div class="empty tight"><b>No desk review in this scope</b></div>
-    @endif
-  </section>
-
-  {{-- Ranked bars rather than a map: the question behind this is which
-       district's files to work through, and a ranked list answers that
-       at a glance where a map has to be read. --}}
-  <section class="dense">
-    <h3>Parcels carrying an issue, by district</h3>
-    <div class="desc">A confirmed fine not yet settled, a removal ordered, or a fault
-      on the record.</div>
-
-    @if($byDistrict->count())
-      @php $top = max($byDistrict->pluck('n')->all()); @endphp
-      @foreach($byDistrict as $row)
-        <div class="row">
-          <div class="nm">{{ $row['district'] }}</div>
-          <div class="track">
-            <div class="fill weak" style="width:{{ $top ? round($row['n'] / $top * 100, 1) : 0 }}%"></div>
+    <section class="card">
+      <h3>Review outcomes</h3>
+      <div class="ring">
+        <div class="plot plot-ring">
+          <canvas id="oscOutcome"
+            aria-label="Compliant {{ $outcomes['compliant'] }}, incompliant {{ $outcomes['incompliant'] }}, in draft {{ $outcomes['draft'] }}"></canvas>
+          <div class="ring-mid">
+            <b>{{ $clearPct !== null ? $clearPct . '%' : '—' }}</b>
+            <span>compliant</span>
           </div>
-          <div class="v">{{ number_format($row['n']) }}</div>
         </div>
-      @endforeach
-    @else
-      <div class="empty tight"><b>Nothing outstanding</b></div>
-    @endif
-  </section>
+        <ul class="key">
+          <li><i class="sw sw-good"></i><span>Compliant</span><em>{{ number_format($outcomes['compliant']) }}</em></li>
+          <li><i class="sw sw-bad"></i><span>Incompliant</span><em>{{ number_format($outcomes['incompliant']) }}</em></li>
+          <li><i class="sw sw-idle"></i><span>In draft</span><em>{{ number_format($outcomes['draft']) }}</em></li>
+        </ul>
+      </div>
+    </section>
 
-</div>
+    <section class="card">
+      <h3>Files we have answered</h3>
+      <div class="ring">
+        <div class="plot plot-ring">
+          <canvas id="oscAnswer"
+            aria-label="Answered {{ $answered }}, still to answer {{ $figures['owed'] }}"></canvas>
+          <div class="ring-mid">
+            <b>{{ $answerPct !== null ? $answerPct . '%' : '—' }}</b>
+            <span>answered</span>
+          </div>
+        </div>
+        <ul class="key">
+          <li><i class="sw sw-good"></i><span>Answered</span><em>{{ number_format($answered) }}</em></li>
+          <li><i class="sw sw-bad"></i><span>Still to answer</span><em>{{ number_format($figures['owed']) }}</em></li>
+        </ul>
+      </div>
+    </section>
 
-<section class="dense">
-  <div class="sec-head">
-    <h3>Last loaded</h3>
-    <a href="{{ route('osc.permits', $carry) }}" class="btn btn-ghost btn-sm">The whole register</a>
+    {{-- One series each, so neither needs a legend: the title names it. --}}
+    <section class="card card-half">
+      <h3>Permits by kind of application</h3>
+      <div class="plot"><canvas id="oscKinds"
+        aria-label="Permits given, by kind of application"></canvas></div>
+    </section>
+
+    <section class="card card-half">
+      <h3>Parcels with an issue, by district</h3>
+      <div class="plot"><canvas id="oscDistricts"
+        aria-label="Parcels carrying a fine, a removal order or a fault, by district"></canvas></div>
+    </section>
+
   </div>
-
-  @if($recent->count())
-    <div class="tbl-wrap">
-      <table>
-        <thead>
-          <tr><th>Permit</th><th>UPI</th><th>Kind</th><th>Applicant</th>
-              <th>Issued</th><th>Standing</th><th>Loaded by</th></tr>
-        </thead>
-        <tbody>
-          @foreach($recent as $permit)
-            <tr>
-              <td>
-                <strong>{{ $permit->permit_number }}</strong>
-                @if($permit->application_number)
-                  <small class="osc-sub">App. {{ $permit->application_number }}</small>
-                @endif
-              </td>
-              <td><a class="upi" href="{{ route('osc.upi', ['upi' => $permit->upi]) }}">{{ $permit->upi }}</a></td>
-              <td>{{ $permit->kindLabel() }}</td>
-              <td>
-                {{ $permit->applicant ?: '—' }}
-                @if($permit->project)<small class="osc-sub">{{ $permit->project }}</small>@endif
-              </td>
-              <td class="nowrap">{{ $permit->issued_on?->format('j M Y') }}</td>
-              <td><span class="pill {{ $permit->standing() }}">{{ ucfirst($permit->standing()) }}</span></td>
-              <td>{{ $permit->loader?->name ?? '—' }}</td>
-            </tr>
-          @endforeach
-        </tbody>
-      </table>
-    </div>
-  @else
-    <div class="empty tight">
-      <b>The register is empty</b>
-      @can('osc.permit.load')
-        Load the first permit and the portal fills in behind it.
-      @endcan
-    </div>
-  @endif
-</section>
+</div>
 
 @endsection
 
 @push('styles')
 <style>
-  /* ---------- The outcome mix ----------
-     One bar, three segments, each carrying its own count. The 2px gap
-     between segments is the surface showing through, so two fills never
-     touch and the boundary is never a colour judgement. */
-  .mix{display:flex;gap:2px;height:40px;margin-bottom:var(--gap);background:var(--canvas)}
-  .mix-seg{position:relative;display:flex;align-items:center;justify-content:center;
-           min-width:34px;overflow:hidden}
-  .mix-seg i{font-style:normal;font-family:var(--f-head);font-size:var(--fs-cap);
-             font-weight:700;color:#fff;letter-spacing:.3px}
-  .mix-good{background:var(--green)}
-  /* The hatch is the secondary encoding. Red against green is the one
-     pair a red-green reader cannot separate, and this portal's whole
-     point is which files failed - so the failing share is a different
-     texture as well as a different colour, and stays so in print and
-     in forced-colours mode. */
-  .mix-bad{background:var(--red);
-           background-image:repeating-linear-gradient(135deg,
-             rgb(255 255 255 / 28%) 0 5px, transparent 5px 10px)}
-  .mix-draft{background:#B9C2C9}
-  .mix-draft i{color:var(--ink)}
+  /* ==========================================================
+     The One Stop Center dashboard.
 
-  .mix-key{list-style:none;display:grid;gap:8px}
-  .mix-key li{display:grid;grid-template-columns:14px auto auto;gap:4px 10px;
-              align-items:baseline}
-  .mix-swatch{width:14px;height:14px;align-self:center}
-  .mix-key b{font-family:var(--f-head);font-size:var(--fs-base);font-weight:600;color:var(--ink)}
-  .mix-key em{font-style:normal;font-family:var(--f-head);font-weight:700;
-              font-size:var(--fs-base);color:var(--ink);text-align:right;
-              font-variant-numeric:tabular-nums}
-  .mix-key small{grid-column:2 / -1;font-size:var(--fs-cap);color:var(--tertiary);line-height:1.45}
+     One screen, and it is allowed to be denser than the rest of the
+     platform because a dashboard is read at a glance rather than worked
+     in. Three departures from the house style, all of them deliberate
+     and all of them confined to this page:
 
+       - Montserrat throughout, including the figures and the small
+         print. The serif body face is right for a letter and for a
+         report and reads as soft at twelve pixels in a tile.
+
+       - Its own spacing scale, tighter than --gap. The point of the
+         page is that the whole of it is visible at once.
+
+       - Plot heights in vh, so the page grows into a large screen and
+         shrinks onto a laptop instead of scrolling off either.
+
+     Everything else - the colours, the square corners, the shadow, the
+     brand - is the platform's own, because this is a new screen in the
+     City's system and not a new system.
+     ========================================================== */
+
+  .dash{font-family:var(--f-head);
+        --d-gap:8px;
+        /* The two chart rows divide what is left of the window once the
+           head, the tab band, the filters and the six figures have had
+           theirs - about 548px of chrome on this page. So the charts
+           shrink onto a 1366x768 laptop and grow into a large screen,
+           instead of being a fixed height that fits one and scrolls off
+           the other. The floor keeps a chart readable; the ceiling stops
+           a tall screen giving half of itself to one panel. */
+        --d-plot:clamp(104px, calc((100vh - 548px) / 2), 190px)}
+  .dash *{font-family:inherit}
+
+  .dash-head{display:flex;justify-content:space-between;align-items:center;
+             gap:var(--d-gap);flex-wrap:wrap;margin-bottom:var(--d-gap)}
+  .dash-head h2{font-size:21px;font-weight:700;line-height:1.1;letter-spacing:-.2px}
+  .dash-head .crumb{margin-bottom:2px}
+
+  /* The filter bar is the layout's own; only its height is tightened. */
+  .dash .fbar{padding:7px 13px;margin-bottom:var(--d-gap)}
+  .dash .fb-group label{margin-bottom:3px}
+
+  /* ---------- The six figures ---------- */
+  .kpis{display:grid;gap:var(--d-gap);margin-bottom:var(--d-gap);
+        grid-template-columns:repeat(6,1fr)}
+  @media(max-width:1200px){.kpis{grid-template-columns:repeat(3,1fr)}}
+  @media(max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}}
+
+  .kpi{display:block;background:var(--white);box-shadow:var(--shadow-sm);
+       padding:9px 12px 8px;text-decoration:none;border-top:3px solid var(--blue);
+       transition:box-shadow .2s,transform .2s;min-width:0}
+  .kpi:hover{box-shadow:var(--shadow);transform:translateY(-1px)}
+  .kpi:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  .kpi b{display:block;font-size:25px;font-weight:800;line-height:1.05;
+         letter-spacing:-1px;color:var(--blue);font-variant-numeric:tabular-nums}
+  .kpi span{display:block;font-size:10.5px;font-weight:700;letter-spacing:.7px;
+            text-transform:uppercase;color:var(--ink);margin-top:5px;
+            overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .kpi small{display:block;font-size:10.5px;color:var(--tertiary);margin-top:2px;
+             overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* Three tones and no more. Good, worth watching, needs doing. */
+  .kpi-good{border-top-color:var(--green)}   .kpi-good b{color:var(--green)}
+  .kpi-warn{border-top-color:var(--warning)} .kpi-warn b{color:var(--amber)}
+  .kpi-bad{border-top-color:var(--red)}      .kpi-bad b{color:var(--red)}
+
+  /* ---------- The charts ---------- */
+  .dash-grid{display:grid;gap:var(--d-gap);grid-template-columns:repeat(12,1fr)}
+  .card{grid-column:span 3;background:var(--white);box-shadow:var(--shadow-sm);
+        padding:9px 13px 10px;min-width:0;display:flex;flex-direction:column}
+  .card-wide{grid-column:span 6}
+  .card-half{grid-column:span 6}
+  @media(max-width:1200px){
+    .card,.card-wide,.card-half{grid-column:span 6}
+  }
+  @media(max-width:760px){
+    .card,.card-wide,.card-half{grid-column:span 12}
+  }
+
+  .card h3{font-size:12.5px;font-weight:700;letter-spacing:.4px;color:var(--ink);
+           margin-bottom:6px;display:flex;justify-content:space-between;
+           align-items:baseline;gap:8px}
+  .card h3 small{font-size:10px;font-weight:600;letter-spacing:.5px;
+                 text-transform:uppercase;color:var(--tertiary)}
+
+  .plot{position:relative;height:var(--d-plot)}
+
+  /* ---------- A ring, and the key that names its parts ---------- */
+  /* The ring above its key, not beside it.
+
+     Side by side, the key was squeezed between a canvas Chart.js sizes
+     for itself and the card's edge, and the labels ellipsised to "C."
+     and "I..." or spilled past the border depending on the window. A
+     column cannot be squeezed: the ring takes the width it is given and
+     the key wraps underneath it. */
+  /* Centred in whatever height the row settles on, so a ring card
+     beside a taller chart does not sit with its figure at the top and
+     a hand's width of nothing beneath it. */
+  .ring{flex:1;display:flex;flex-direction:column;align-items:center;
+        justify-content:center;gap:8px}
+  /* Sized off the same budget as the other plots, so the rings shrink
+     with them rather than forcing their row to stay tall. */
+  .plot-ring{flex:none;
+             width:clamp(76px, calc(var(--d-plot) - 30px), 112px);
+             height:clamp(76px, calc(var(--d-plot) - 30px), 112px)}
+
+  /* The figure inside the ring. Drawn in HTML rather than on the canvas
+     so it is selectable, scales with the page, and is read aloud. */
+  .ring-mid{position:absolute;inset:0;display:flex;flex-direction:column;
+            align-items:center;justify-content:center;pointer-events:none}
+  /* Both sized to the hole and not to the card, and the hole shrinks
+     with the window: at the floor the word used to run out over the
+     ring itself and read "COMPLIAN". */
+  .ring-mid b{font-size:clamp(15px,2.2vh,19px);font-weight:800;color:var(--ink);
+              line-height:1;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+  .ring-mid span{font-size:7.5px;font-weight:700;letter-spacing:0;
+                 text-transform:uppercase;color:var(--tertiary);margin-top:2px;
+                 white-space:nowrap}
+
+  /* Every segment named and counted. A key that cannot be read is a
+     chart carrying its meaning in colour alone, which is the one thing
+     the hatch exists to prevent. */
+  .key{list-style:none;display:flex;flex-wrap:wrap;justify-content:center;
+       gap:4px 12px;width:100%}
+  .key li{display:flex;align-items:center;gap:5px}
+  .key span{font-size:10.5px;line-height:1.3;color:var(--body-text)}
+  .key em{font-style:normal;font-size:11.5px;font-weight:700;color:var(--ink);
+          font-variant-numeric:tabular-nums}
+  .sw{width:9px;height:9px;display:block}
+  .sw-good{background:var(--green)}
+  /* The same hatch the ring itself is drawn with, so the key and the
+     chart are unmistakably the same thing. */
+  .sw-bad{background:var(--red);
+          background-image:repeating-linear-gradient(135deg,
+            rgb(255 255 255 / 45%) 0 2px, transparent 2px 4px)}
+  .sw-idle{background:#9AA7B4}
+
+  @media print{
+    .dash-head .btn{display:none!important}
+    .card{break-inside:avoid}
+  }
 </style>
 @endpush
 
 @push('scripts')
 <script>
 /* ==========================================================
-   The portal's two charts.
+   The dashboard's four charts.
 
-   Chart.js is loaded, undeferred, at the end of the layout's body, and
-   its defaults - Montserrat, the grid colour, the tooltip - are set
-   there too. Nothing is restated here but the data and the two colours.
+   Chart.js is loaded undeferred at the end of the layout's body and its
+   defaults - Montserrat, the grid colour, the tooltip - are set there.
+   Nothing is restated here but the data, the two colours and the hatch.
 
-   The colours are the readable shades from the palette, and they were
-   checked rather than chosen: #0F5C8C against #00843D separates at
-   dE 18.6 under deuteranopia and 20.0 under normal vision, well clear
-   of the floor. Both lines are also directly named in the legend, so
-   identity never rests on colour alone.
+   The colours were checked rather than chosen. #0F5C8C against #00843D
+   separates at dE 18.6 under deuteranopia and 20.0 under normal vision,
+   well clear of the floor, and both lines are named in the legend so
+   identity never rests on colour alone. Green against red is the one
+   pair a red-green reader cannot separate at all, so wherever the two
+   meet - both rings - the red half is drawn in a hatch as well, and
+   every segment is named and counted in the key beside it.
    ========================================================== */
 (function () {
   if (!window.Chart) return;
 
   var BLUE  = '#0F5C8C';
   var GREEN = '#00843D';
+  var RED   = '#C0362C';
+  var IDLE  = '#9AA7B4';
+  var GRID  = '#E8EDF2';
 
+  /* A diagonal hatch in the given colour, as a canvas pattern. This is
+     the secondary encoding that lets red sit beside green at all. */
+  function hatch(colour) {
+    var tile = document.createElement('canvas');
+    tile.width = tile.height = 8;
+    var t = tile.getContext('2d');
+    t.fillStyle = colour;
+    t.fillRect(0, 0, 8, 8);
+    t.strokeStyle = 'rgba(255,255,255,0.5)';
+    t.lineWidth = 2;
+    t.beginPath();
+    t.moveTo(0, 8); t.lineTo(8, 0);
+    t.moveTo(-2, 2); t.lineTo(2, -2);
+    t.moveTo(6, 10); t.lineTo(10, 6);
+    t.stroke();
+    return t.createPattern(tile, 'repeat');
+  }
+
+  var RED_HATCH = hatch(RED);
+
+  /* ---------- Issued against reviewed ---------- */
   var trendEl = document.getElementById('oscTrend');
   if (trendEl) {
+    var fill = trendEl.getContext('2d').createLinearGradient(0, 0, 0, 200);
+    fill.addColorStop(0, 'rgba(15,92,140,0.16)');
+    fill.addColorStop(1, 'rgba(15,92,140,0)');
+
     new Chart(trendEl, {
       type: 'line',
       data: {
@@ -348,89 +396,161 @@
           {
             label: 'Permits issued',
             data: @json($trend['permits']),
-            borderColor: BLUE,
-            backgroundColor: BLUE,
-            borderWidth: 2,
-            pointRadius: 4,
-            pointHoverRadius: 6,
-            /* A 2px ring of the surface around each marker, so two
-               points landing on the same spot stay two points. */
-            pointBorderColor: '#fff',
-            pointBorderWidth: 2,
-            tension: 0.25,
+            borderColor: BLUE, backgroundColor: fill, fill: true,
+            borderWidth: 2, pointRadius: 0, pointHoverRadius: 5,
+            pointBackgroundColor: BLUE, pointBorderColor: '#fff', pointBorderWidth: 2,
+            tension: 0.35,
           },
           {
             label: 'Desk reviews completed',
             data: @json($trend['reviews']),
-            borderColor: GREEN,
-            backgroundColor: GREEN,
-            borderWidth: 2,
-            pointRadius: 4,
-            pointHoverRadius: 6,
-            pointBorderColor: '#fff',
-            pointBorderWidth: 2,
-            tension: 0.25,
+            borderColor: GREEN, backgroundColor: GREEN, fill: false,
+            borderWidth: 2, pointRadius: 0, pointHoverRadius: 5,
+            pointBackgroundColor: GREEN, pointBorderColor: '#fff', pointBorderWidth: 2,
+            borderDash: [5, 3], tension: 0.35,
           },
         ],
       },
       options: {
-        responsive: true,
-        maintainAspectRatio: false,
+        responsive: true, maintainAspectRatio: false,
         /* One crosshair reading both series at the hovered month,
            rather than whichever line the cursor happened to land on. */
         interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { position: 'bottom' } },
+        layout: { padding: { top: 4 } },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: { boxWidth: 8, boxHeight: 8, padding: 10, font: { size: 10.5 } },
+          },
+        },
         scales: {
           y: {
-            beginAtZero: true,
-            ticks: { precision: 0 },
-            grid: { color: '#E0E0E0', drawBorder: false },
-            title: { display: true, text: 'Files' },
+            beginAtZero: true, border: { display: false },
+            ticks: { precision: 0, font: { size: 10 }, maxTicksLimit: 5 },
+            grid: { color: GRID },
           },
-          x: { grid: { display: false } },
+          x: {
+            border: { display: false },
+            grid: { display: false },
+            ticks: { font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 },
+          },
         },
       },
     });
   }
 
-  /* One series, so no legend - the panel heading names it. Horizontal,
-     because the seven kinds have long names and a rotated label is a
-     label nobody reads. */
-  var kindEl = document.getElementById('oscKinds');
-  if (kindEl) {
-    new Chart(kindEl, {
-      type: 'bar',
+  /* ---------- The two rings ----------
+     Cut thin and opened at the top: a ring reads as a proportion, and
+     the figure in the middle says which proportion without anybody
+     having to estimate an angle. */
+  function ring(id, labels, values, colours) {
+    var el = document.getElementById(id);
+    if (!el) return;
+
+    var total = values.reduce(function (a, b) { return a + b; }, 0);
+
+    new Chart(el, {
+      type: 'doughnut',
       data: {
-        labels: @json($byKind->pluck('label')),
+        labels: labels,
         datasets: [{
-          label: 'Permits',
-          data: @json($byKind->pluck('n')),
-          backgroundColor: BLUE,
-          /* The data end rounded, the baseline end square: a bar is
-             anchored to its axis and should not look as though it
-             floats. */
-          borderRadius: { topLeft: 0, bottomLeft: 0, topRight: 4, bottomRight: 4 },
-          borderSkipped: false,
-          barPercentage: 0.7,
-          categoryPercentage: 0.8,
+          data: total ? values : [1],
+          backgroundColor: total ? colours : ['#EDF1F5'],
+          /* A 2px ring of the surface between segments, so two fills
+             never touch and the boundary is never a colour judgement. */
+          borderColor: '#fff', borderWidth: 2, hoverOffset: 4,
         }],
       },
       options: {
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-          x: {
-            beginAtZero: true,
-            ticks: { precision: 0 },
-            grid: { color: '#E0E0E0', drawBorder: false },
+        responsive: true, maintainAspectRatio: false,
+        cutout: '76%',
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            enabled: !!total,
+            callbacks: {
+              label: function (c) {
+                var pct = total ? Math.round(c.parsed / total * 100) : 0;
+                return ' ' + c.label + ': ' + c.parsed + ' (' + pct + '%)';
+              },
+            },
           },
-          y: { grid: { display: false } },
         },
       },
     });
   }
+
+  ring('oscOutcome',
+    ['Compliant', 'Incompliant', 'In draft'],
+    [{{ (int) $outcomes['compliant'] }}, {{ (int) $outcomes['incompliant'] }}, {{ (int) $outcomes['draft'] }}],
+    [GREEN, RED_HATCH, IDLE]);
+
+  ring('oscAnswer',
+    ['Answered', 'Still to answer'],
+    [{{ (int) $answered }}, {{ (int) $figures['owed'] }}],
+    [GREEN, RED_HATCH]);
+
+  /* ---------- The two bar charts ----------
+     Horizontal, because the categories have long names and a rotated
+     label is a label nobody reads. One series each, so no legend. */
+  function bars(id, labels, values, colour) {
+    var el = document.getElementById(id);
+    if (!el) return;
+
+    new Chart(el, {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{
+          data: values,
+          backgroundColor: colour,
+          /* The data end rounded, the baseline end square: a bar is
+             anchored to its axis and should not look as though it
+             floats. */
+          borderRadius: { topLeft: 0, bottomLeft: 0, topRight: 3, bottomRight: 3 },
+          borderSkipped: false,
+          barPercentage: 0.78, categoryPercentage: 0.84,
+        }],
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            beginAtZero: true, border: { display: false },
+            ticks: { precision: 0, font: { size: 10 }, maxTicksLimit: 5 },
+            grid: { color: GRID },
+          },
+          y: {
+            border: { display: false }, grid: { display: false },
+            ticks: {
+              font: { size: 10.5 },
+              /* Every category, always. Left to autoSkip, a short panel
+                 dropped three of the seven kinds and the chart quietly
+                 described a register it was not showing. */
+              autoSkip: false,
+              /* A seven-word permit name is cut rather than allowed to
+                 take half the panel. The tooltip carries it whole. */
+              callback: function (v) {
+                var text = this.getLabelForValue(v);
+                return text.length > 26 ? text.slice(0, 25) + '…' : text;
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  bars('oscKinds', @json($byKind->pluck('label')), @json($byKind->pluck('n')), BLUE);
+  /* Solid, not hatched. The hatch is there to separate red from green
+     where the two meet; one series has nothing to be told apart from,
+     and a hatch on every bar is noise. */
+  bars('oscDistricts',
+       @json($byDistrict->pluck('district')),
+       @json($byDistrict->pluck('n')),
+       RED);
 })();
 </script>
 @endpush
