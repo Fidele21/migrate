@@ -17,8 +17,10 @@
      How much of that have we answered?               the answer ring
      What is the work made of, and where is it?       the two bar charts
 
-  Read in that order, left to right and top to bottom, which is also the
-  order of the office's own day.
+  Laid out in three columns: the map in the middle with the trend
+  beneath it, the two rings on the right, the two bar charts on the
+  left. The middle column is the widest because the map and the trend
+  are the two that need width.
 
   Nothing on it explains itself in a paragraph. A figure with a label and
   a chart with a title are the whole of the writing, because an officer
@@ -157,12 +159,47 @@
 
   <p class="dash-hint">Every figure and every chart opens the rows behind it.</p>
 
+  {{-- Three columns.
+
+       The map is the centrepiece and sits in the middle, with the trend
+       beneath it - the two that answer "where" and "when", one above
+       the other, in the widest column because both need width. The two
+       rings stand on the right, the outcome above the answer to it. The
+       two bar charts stand on the left.
+
+       Placed explicitly rather than left to flow, so the source can
+       read in the order a reader would want it on a telephone - map,
+       trend, the rings, the bars - while the desktop grid stays stated
+       in one place. Below 1200px the placement is dropped and the
+       panels fall back to that source order. --}}
   <div class="dash-grid">
+
+    <section class="card at-map">
+      <h3>Where they are
+        <span class="h3-right">
+          <small>{{ number_format($map['plotted']) }}
+            {{ Str::plural('parcel', $map['plotted']) }} plotted</small>
+        </span></h3>
+
+      @if($map['points']->count())
+        <div class="plot plot-map"><div id="oscMap"
+          aria-label="A map of the parcels carrying an issue and the parcels the Center has permitted"></div></div>
+        <ul class="key map-key">
+          <li><i class="sw sw-bad"></i><span>Carrying something</span></li>
+          <li><i class="sw sw-blue"></i><span>Permitted, nothing outstanding</span></li>
+        </ul>
+      @else
+        <div class="plot plot-map map-empty">
+          <b>Nothing to plot</b>
+          <span>No parcel in this scope carries coordinates on the premises register.</span>
+        </div>
+      @endif
+    </section>
 
     {{-- Two series, one axis, twelve months. A month where thirty
          permits went out and four were read is the thing this portal
          exists to show, and neither line says it alone. --}}
-    <section class="card card-wide">
+    <section class="card at-trend">
       <h3>Issued against reviewed
         <span class="h3-right"><small>last 12 months</small>
           <button type="button" class="expand" data-chart="oscTrend"
@@ -172,7 +209,7 @@
         aria-label="Permits issued and desk reviews completed, by month, over the last twelve months"></canvas></div>
     </section>
 
-    <section class="card">
+    <section class="card at-outcome">
       <h3>Review outcomes
         <button type="button" class="expand" data-chart="oscOutcome"
                 title="Full view" aria-label="Open this chart in full view">&#x2922;</button></h3>
@@ -193,7 +230,7 @@
       </div>
     </section>
 
-    <section class="card">
+    <section class="card at-answer">
       <h3>Files we have answered
         <button type="button" class="expand" data-chart="oscAnswer"
                 title="Full view" aria-label="Open this chart in full view">&#x2922;</button></h3>
@@ -214,7 +251,7 @@
     </section>
 
     {{-- One series each, so neither needs a legend: the title names it. --}}
-    <section class="card card-half">
+    <section class="card at-kinds">
       <h3>Permits by type of application
         <button type="button" class="expand" data-chart="oscKinds"
                 title="Full view" aria-label="Open this chart in full view">&#x2922;</button></h3>
@@ -222,7 +259,7 @@
         aria-label="Permits Approved, by kind of application"></canvas></div>
     </section>
 
-    <section class="card card-quarter">
+    <section class="card at-district">
       <h3>By district
         <span class="h3-right"><small>current</small>
           <button type="button" class="expand" data-chart="oscDistricts"
@@ -230,39 +267,6 @@
         </span></h3>
       <div class="plot"><canvas id="oscDistricts"
         aria-label="Parcels carrying a fine, a removal order or a fault, by district"></canvas></div>
-    </section>
-
-    {{-- Where, on the ground.
-
-         A district is a quarter of the city, so a bar chart by district
-         answers "where" at a grain that tells nobody which way to
-         drive. The map answers it at the grain the work happens on.
-
-         Two kinds of pin and no more: a parcel carrying something, and
-         a parcel the Center permitted that is carrying nothing. A
-         parcel this platform has never surveyed has no pin at all,
-         which is honest - better than a marker dropped at the centre of
-         a district - and the panel says how many that leaves out. --}}
-    <section class="card card-map">
-      <h3>Where they are
-        <span class="h3-right">
-          <small>{{ number_format($map['plotted']) }}
-            {{ Str::plural('parcel', $map['plotted']) }} plotted</small>
-        </span></h3>
-
-      @if($map['points']->count())
-        <div class="plot plot-map"><div id="oscMap"
-          aria-label="A map of the parcels carrying an issue and the parcels the Center has permitted"></div></div>
-        <ul class="key map-key">
-          <li><i class="sw sw-bad"></i><span>Carrying something</span></li>
-          <li><i class="sw sw-blue"></i><span>Permitted, nothing outstanding</span></li>
-        </ul>
-      @else
-        <div class="plot plot-map map-empty">
-          <b>Nothing to plot</b>
-          <span>No parcel in this scope carries coordinates on the premises register.</span>
-        </div>
-      @endif
     </section>
 
   </div>
@@ -358,18 +362,33 @@
   .kpi-bad{border-top-color:var(--red)}      .kpi-bad b{color:var(--red)}
 
   /* ---------- The charts ---------- */
-  .dash-grid{display:grid;gap:var(--d-gap);grid-template-columns:repeat(12,1fr)}
-  .card{grid-column:span 3;background:var(--white);box-shadow:var(--shadow-sm);
+  /* Three columns, two rows. The middle one is widest because the map
+     and the trend both need width; the bars and the rings read fine
+     narrow. Each panel says where it stands rather than how many
+     columns it spans, so the arrangement can be read off this block
+     without counting. */
+  .dash-grid{display:grid;gap:var(--d-gap);grid-template-columns:3fr 6fr 3fr}
+  .card{background:var(--white);box-shadow:var(--shadow-sm);
         padding:8px 11px 9px;min-width:0;display:flex;flex-direction:column}
-  .card-wide{grid-column:span 6}
-  .card-half{grid-column:span 5}
-  .card-quarter{grid-column:span 3}
-  .card-map{grid-column:span 4}
+
+  .at-kinds   {grid-column:1;grid-row:1}
+  .at-district{grid-column:1;grid-row:2}
+  .at-map     {grid-column:2;grid-row:1}
+  .at-trend   {grid-column:2;grid-row:2}
+  .at-outcome {grid-column:3;grid-row:1}
+  .at-answer  {grid-column:3;grid-row:2}
+
+  /* Narrower than three columns can carry: the placement is dropped
+     and the panels fall back to the order they are written in - map,
+     trend, the rings, the bars. */
   @media(max-width:1200px){
-    .card,.card-wide,.card-half,.card-quarter,.card-map{grid-column:span 6}
+    .dash-grid{grid-template-columns:1fr 1fr}
+    .dash-grid>.card{grid-column:auto;grid-row:auto}
+    .at-map,.at-trend{grid-column:span 2}
   }
   @media(max-width:760px){
-    .card,.card-wide,.card-half,.card-quarter,.card-map{grid-column:span 12}
+    .dash-grid{grid-template-columns:1fr}
+    .at-map,.at-trend{grid-column:auto}
   }
 
   .card h3{font-size:12.5px;font-weight:700;letter-spacing:.4px;color:var(--ink);
@@ -705,22 +724,64 @@
           },
           y: {
             border: { display: false }, grid: { display: false },
+            /* Chart.js measures the label gutter when it lays the
+               chart out, which is before Montserrat has finished
+               loading - so it measures the fallback face, reserves
+               what that needed, and the wider real face then runs off
+               the left edge: "Refurbishment" rendered as
+               "efurbishment", "Nyarugenge" as "yarugenge".
+
+               Padded rather than capped. An earlier attempt clamped
+               the gutter to 45% of the panel, which fixed the wide
+               window and made the narrow one worse: the clamp was
+               cutting below what the labels needed. The ceiling here
+               is loose enough never to bite in practice and only
+               guards against a pathological label eating the whole
+               panel; the real limit on length is the truncation
+               below. */
+            afterFit: function (scale) {
+              scale.width = Math.min(
+                Math.max(scale.width + 12, 96),
+                scale.chart.width * 0.55
+              );
+            },
             ticks: {
-              font: { size: 10.5 },
+              font: { size: 10 },
               /* Every category, always. Left to autoSkip, a short panel
                  dropped three of the seven kinds and the chart quietly
                  described a register it was not showing. */
               autoSkip: false,
-              /* A seven-word permit name is cut rather than allowed to
-                 take half a narrow panel - but only while the panel is
-                 narrow. Opened in full view the same chart has room for
-                 the whole name, and cutting it there would be the chart
-                 withholding something it could perfectly well show. The
-                 tooltip carries it whole either way. */
+              /* A seven-word permit name is cut to what the panel can
+                 actually hold, and the narrower the panel the shorter
+                 the cut. Measured against the chart's own width rather
+                 than fixed at one length: in the left-hand column a
+                 twenty-five character label ran out past the canvas and
+                 lost its first letter, so "Refurbishment" read as
+                 "efurbishment" and "Nyarugenge" as "yarugenge".
+
+                 Opened in full view the same chart has room for the
+                 whole name and cuts nothing, and the tooltip carries it
+                 whole at every size. */
+              /* One line, cut to a length the panel can hold.
+
+                 Twenty-four characters and not seventeen, because
+                 "Refurbishment - with structural alteration" and
+                 "Refurbishment - without structural alteration" are
+                 the same string for the first seventeen: cut shorter,
+                 two different kinds of permit read as one row
+                 repeated. Wrapping them onto two lines was tried and
+                 is worse - seven categories at two lines each overlap
+                 in a panel this short.
+
+                 Full view has room for the whole name and cuts
+                 nothing, and the tooltip carries it whole at every
+                 size. */
               callback: function (v) {
                 var text = this.getLabelForValue(v);
-                if (this.chart.width > 640 || text.length <= 26) return text;
-                return text.slice(0, 25) + '…';
+
+                if (this.chart.width > 640 || text.length <= 24) return text;
+
+                return text.slice(0, 23) + '…';
               },
             },
           },
