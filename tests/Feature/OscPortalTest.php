@@ -1335,18 +1335,33 @@ class OscPortalTest extends TestCase
     {
         $this->permit('1/02/05/03/4776', ['kind' => 'fence']);
 
+        /* A parcel actually carrying something, or the district bars
+           have no bar to click and the target they would carry is
+           correctly absent. */
+        $this->fine($this->premises('1/02/05/03/4777'),
+            ['reference' => 'F/DRILL/1', 'amount' => 150000]);
+
         $html = $this->actingAs($this->osc())
             ->get('/osc?district=Gasabo')
             ->assertOk()->getContent();
 
-        /* The permit-kind bars open the register at that kind, still
-           narrowed to the district the dashboard was reading. */
+        /* A month on the trend opens the permits approved in it, still
+           narrowed to the district the dashboard was reading. The
+           permits-by-type bars used to be asserted here by their
+           kind=fence target; that panel has gone - the permit register
+           answers what the work is made of, one tab away and by the
+           same kind - so what is pinned is the panels that are on the
+           screen. */
         $this->assertStringContainsString('osc\/permits?district=Gasabo', $html);
-        $this->assertStringContainsString('kind=fence', $html);
+        $this->assertStringContainsString('from=', $html);
+
+        /* The district bars open the issue register at that district. */
+        $this->assertStringContainsString('osc\/issues?district=Gasabo', $html);
 
         /* And the rings open the review list at the matching state. */
         $this->assertStringContainsString('standing=owed', $html);
         $this->assertStringContainsString('standing=clear', $html);
+        $this->assertStringContainsString('standing=undecided', $html);
     }
 
     /**

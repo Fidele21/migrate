@@ -14,11 +14,17 @@
   the Senior Inspector open both - and a reader should not have to change
   how they look at a screen between them.
 
-  The layout is that page's: five indicators across the top, the map
-  taking most of the width and height beneath them with one bar chart
-  beside it and another under it, and the rings and the trend in a
+  The layout is that page's: five indicators across the top, then the
+  map taking most of the width and height beneath them, with the issues
+  bar chart beside it and the trend under it, and the two rings in a
   column on the right. The map is the biggest thing on the page because
-  it is the only panel that is worth more the bigger it is.
+  it is the only panel worth more the bigger it is.
+
+  Four panels and not five. "Permits by type of application" was one,
+  and what it answered - what the work is made of - the office does not
+  ask at this screen; the permit register answers it one tab away, by
+  the same kind, under the same narrowing. Taking it out is what gave
+  the trend a home under the map and the two rings half a column each.
 
   Nothing on the page explains itself in a sentence. A figure with a
   label and a chart with a title are the whole of the writing: the
@@ -50,8 +56,6 @@
               'to'   => $month->copy()->endOfMonth()->toDateString(),
           ]);
       })->all(),
-
-      'kinds' => $byKind->map(fn ($row) => route('osc.permits', $carry + ['kind' => $row['kind']]))->all(),
 
       'districts' => $byDistrict->map(fn ($row) => route('osc.issues',
           $carry + ['district' => $row['district']]))->all(),
@@ -117,21 +121,19 @@
 
       <div class="ops-lower">
         <section class="card geo-card">
-          <h3>Issues by district
-            @if($byDistrict->count())
-              <button type="button" class="chart-expand" data-chart="oscDistrict"
-                      data-title="Parcels carrying an issue, by district"
-                      title="Full view" aria-label="Full view">
-                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                  <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
-                </svg>
-              </button>
-            @endif
-          </h3>
           @if($byDistrict->count())
+            <button type="button" class="chart-expand" data-chart="oscDistrict"
+                    data-title="Parcels carrying an issue, by district"
+                    title="Full view" aria-label="Full view">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
+              </svg>
+            </button>
+            <h3>Issues by district</h3>
             <div class="chart-box"><canvas id="oscDistrict"
               aria-label="Parcels carrying an issue, by district"></canvas></div>
           @else
+            <h3>Issues by district</h3>
             <div class="empty" style="padding:24px 10px"><b>Nothing outstanding</b></div>
           @endif
         </section>
@@ -220,18 +222,33 @@
             </div>
           </section>
 
-          <section class="card kinds-card">
-            <h3>Permits by type of application
-              <button type="button" class="chart-expand" data-chart="oscKinds"
-                      data-title="Permits approved, by type of application"
-                      title="Full view" aria-label="Full view">
-                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                  <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
-                </svg>
-              </button>
+          {{-- Under the map, where the executive dashboard puts its
+               money band. The two answer different halves of one
+               question - the map says where the work is, the trend says
+               whether the reading is keeping up with the issuing - and
+               reading one above the other is how the office asked for
+               it. --}}
+          <section class="card trend-card">
+            <button type="button" class="chart-expand" data-chart="oscTrend"
+                    data-title="Permits issued against desk reviews completed"
+                    title="Full view" aria-label="Full view">
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
+              </svg>
+            </button>
+            {{-- The two series named beside the title rather than in a
+                 legend under the plot. In a band this short the legend
+                 took a third of the height the lines needed, and a line
+                 chart whose key is bigger than its plot is a key with a
+                 chart under it. --}}
+            <h3>Issued against reviewed &mdash; last 12 months
+              <small class="series">
+                <span class="tkey"><i class="sw sw-blue"></i>issued</span>
+                <span class="tkey"><i class="sw sw-good"></i>reviewed</span>
+              </small>
             </h3>
-            <div class="chart-box"><canvas id="oscKinds"
-              aria-label="Permits approved, by type of application"></canvas></div>
+            <div class="chart-box"><canvas id="oscTrend"
+              aria-label="Permits issued and desk reviews completed, by month"></canvas></div>
           </section>
         </div>
       </div>
@@ -239,15 +256,14 @@
 
     <div class="ops-right">
       <section class="card ops-mix">
-        <h3>Review outcomes
-          <button type="button" class="chart-expand" data-chart="oscOutcome"
-                  data-title="What the desk reviews decided"
-                  title="Full view" aria-label="Full view">
-            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-              <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
-            </svg>
-          </button>
-        </h3>
+        <button type="button" class="chart-expand" data-chart="oscOutcome"
+                data-title="What the desk reviews decided"
+                title="Full view" aria-label="Full view">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
+          </svg>
+        </button>
+        <h3>Review outcomes</h3>
         <div class="ring">
           <div class="chart-box plot-ring">
             <canvas id="oscOutcome"
@@ -266,15 +282,14 @@
       </section>
 
       <section class="card ops-answer">
-        <h3>Files we have answered
-          <button type="button" class="chart-expand" data-chart="oscAnswer"
-                  data-title="Refused files this office has answered"
-                  title="Full view" aria-label="Full view">
-            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-              <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
-            </svg>
-          </button>
-        </h3>
+        <button type="button" class="chart-expand" data-chart="oscAnswer"
+                data-title="Refused files this office has answered"
+                title="Full view" aria-label="Full view">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
+          </svg>
+        </button>
+        <h3>Files we have answered</h3>
         <div class="ring">
           <div class="chart-box plot-ring">
             <canvas id="oscAnswer"
@@ -292,21 +307,6 @@
         </div>
       </section>
 
-      <section class="card ops-trend">
-        <h3>Issued against reviewed
-          <span class="h3-right"><small>last 12 months</small>
-            <button type="button" class="chart-expand" data-chart="oscTrend"
-                    data-title="Permits issued against desk reviews completed"
-                    title="Full view" aria-label="Full view">
-              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
-              </svg>
-            </button>
-          </span>
-        </h3>
-        <div class="chart-box"><canvas id="oscTrend"
-          aria-label="Permits issued and desk reviews completed, by month"></canvas></div>
-      </section>
     </div>
   </div>
 </div>
@@ -344,23 +344,30 @@
   .ops-indicators .stat.tone-warn{border-top-color:#C77F0A}
   .ops-indicators .stat.tone-bad{border-top-color:#B0233C}
 
-  /* The column widths, the map's share of its own column and the gaps
-     are all the shared skin's, inherited rather than restated - that is
-     the whole point of sharing it, and a second set of numbers here is
-     how the two screens drifted apart the first time.
+  /* The column widths and the gaps are the shared skin's, inherited
+     rather than restated - that is the point of sharing it, and a second
+     set of numbers here is how the two screens drifted apart the first
+     time. Two things this page does set for itself, and both are about
+     what sits under the map.
 
-     What this page does add: the panel under the map is a bar chart
-     where that page has three money figures, and the right-hand column
-     carries three cards where that page carries two, because this
-     office has two rings to its one. */
+     The map's share of its column comes down from the skin's 80% to
+     70%. That 20% band holds three money figures on the executive
+     dashboard, and it is not enough for what is under it here: a line
+     chart with two series carries an axis, twelve labels and a legend,
+     and squeezed into a fifth of the column the plot was shorter than
+     its own legend. The map is still much the largest panel on the
+     screen, which is what it is for.
+
+     And the right-hand column is two cards rather than three. The
+     permits-by-type bars have gone and the trend has moved under the
+     map, which leaves the two rings a clean half of the column each -
+     room their keys did not have when three cards shared it. */
   @media(min-width:900px){
-    .kinds-card{flex:1;min-height:0;display:flex;flex-direction:column}
-    .kinds-card .chart-box{flex:1;min-height:0}
-    /* The trend takes the largest share: two series, twelve labels and
-       a legend, against a ring and its key. */
-    .ops-mix{flex:34;min-height:0}
-    .ops-answer{flex:30;min-height:0}
-    .ops-trend{flex:36;min-height:0}
+    .map-card{flex:0 0 70%}
+    .trend-card{flex:1;min-height:0;display:flex;flex-direction:column}
+    .trend-card .chart-box{flex:1;min-height:96px}
+    .ops-mix{flex:1;min-height:0}
+    .ops-answer{flex:1;min-height:0}
     .ops-mix .chart-box,.ops-answer .chart-box{min-height:0}
   }
 
@@ -385,6 +392,20 @@
   .key li small{font-size:9.5px;color:var(--tertiary);margin-left:4px}
   .sw{width:9px;height:9px;flex-shrink:0;display:inline-block}
   .sw-good{background:#2E7D32}
+  .sw-blue{background:#1F6FA8}
+
+  /* The series named beside a card's title. The trend's two lines wear
+     these instead of a legend under the plot - see the note beside the
+     panel. Set on the heading's own line so they cost no plot height,
+     and kept at every width: two chips are a hundred pixels, the map
+     column has them to spare, and a two-line chart with no key at all
+     is worse than the legend this replaced. */
+  .series{display:inline-flex;align-items:center;gap:9px;margin-left:9px;
+          vertical-align:middle;white-space:nowrap}
+  .tkey{display:inline-flex;align-items:center;gap:4px;font-family:var(--f-head);
+        font-size:9.5px;font-weight:600;letter-spacing:.3px;text-transform:uppercase;
+        color:var(--tertiary);white-space:nowrap}
+  .tkey .sw{width:8px;height:8px}
   /* The same hatch the ring is drawn with, so the key and the chart are
      unmistakably the same thing - and so identity never rests on the
      one colour pair a red-green reader cannot separate. */
@@ -541,11 +562,6 @@
     @json($byDistrict->pluck('n')),
     C.danger);
 
-  bars('oscKinds', 'kinds',
-    @json($byKind->pluck('label')),
-    @json($byKind->pluck('n')),
-    C.primary);
-
   ring('oscOutcome', 'outcome',
     ['Compliant', 'Incompliant', 'Not decided'],
     [{{ (int) $outcomes['compliant'] }}, {{ (int) $outcomes['incompliant'] }},
@@ -584,10 +600,11 @@
       options: {
         responsive: true, maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
-        plugins: {
-          legend: { display: true, position: 'bottom',
-                    labels: { boxWidth: 10, boxHeight: 10, font: { size: 10.5 } } },
-        },
+        /* No legend: the two series are named in the card's own heading,
+           which costs no plot height. The tooltip still names them, so
+           a reader hovering a month gets both figures with their
+           labels. */
+        plugins: { legend: { display: false } },
         scales: {
           x: { grid: { display: false }, ticks: { font: { size: 10 } } },
           y: { beginAtZero: true, grid: { color: C.grid, drawBorder: false },

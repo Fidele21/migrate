@@ -74,7 +74,14 @@ class OscController extends Controller
             'categories' => BuildingCategory::all(),
             'zonings'    => config('zoning', []),
             'figures'    => $this->register->figures($filters),
-            'byKind'     => $this->register->permitsByKind($filters),
+            /* No byKind. The permits-by-type bars came off the dashboard
+               - what the work is made of is not a question this office
+               puts to this screen, and the permit register answers it
+               one tab away, by the same kind, under the same narrowing.
+               OscRegister::permitsByKind() went with the panel: nothing
+               else called it, and a query kept warm for no reader is
+               the thing it is hardest to notice has stopped being
+               right. */
             'outcomes'   => $this->register->outcomeMix($filters),
             'trend'      => $this->register->monthlyTrend($filters),
             'byDistrict' => $this->register->issuesByDistrict($filters),

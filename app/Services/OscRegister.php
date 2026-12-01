@@ -414,28 +414,6 @@ class OscRegister
     }
 
     /**
-     * Permits given out, by kind of application.
-     *
-     * Zero-filled from the config list, so the seven kinds always read
-     * in the same order and a kind with nothing in it reads as nought
-     * rather than vanishing - a chart whose bars move about between
-     * weeks cannot be compared with last week's.
-     */
-    public function permitsByKind(array $f): Collection
-    {
-        $counts = $this->permitQuery($f)
-            ->selectRaw('kind, COUNT(*) AS n')
-            ->groupBy('kind')
-            ->pluck('n', 'kind');
-
-        return collect(OscPermit::kinds())->map(fn ($label, $kind) => [
-            'kind'  => $kind,
-            'label' => $label,
-            'n'     => (int) ($counts[$kind] ?? 0),
-        ])->values();
-    }
-
-    /**
      * What the reviews decided: compliant, incompliant, or nothing.
      *
      * The third slice used to be "still in draft" and briefly was not
