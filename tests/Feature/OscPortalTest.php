@@ -493,7 +493,7 @@ class OscPortalTest extends TestCase
 
         $officer = $this->osc('OSC Team Leader');
 
-        foreach ([null, 'owed', 'answered', 'clear'] as $standing) {
+        foreach ([null, 'owed', 'answered', 'clear', 'undecided'] as $standing) {
             $this->actingAs($officer)
                 ->get('/osc/reviews' . ($standing ? '?standing=' . $standing : ''))
                 ->assertOk()
@@ -569,12 +569,13 @@ class OscPortalTest extends TestCase
     }
 
     /**
-     * The column the office reads down, in the Center's own three words.
+     * The column the office reads down, in the Center's own words.
      *
-     * Compliant, Pending, Incompliant - and no fourth word for a review
-     * still in draft, because one of those does not reach this screen.
+     * Compliant, Pending, Incompliant, Not decided - and never "In
+     * draft", which is the one state of a review this portal does not
+     * present at all.
      */
-    public function test_the_status_column_reads_in_three_words(): void
+    public function test_the_status_column_reads_in_the_centers_own_words(): void
     {
         $officer = $this->osc('OSC Team Leader');
 
@@ -599,9 +600,13 @@ class OscPortalTest extends TestCase
             'actor_role'    => 'OSC Team Leader',
         ]);
 
+        /* Read, signed off, and recording no finding - which is the
+           state 180 of the production register's 644 are in. */
+        $this->review($this->premises('1/02/05/03/4779'), ['decision' => null]);
+
         $html = $this->actingAs($officer)->get('/osc/reviews')->assertOk()->getContent();
 
-        foreach (['Compliant', 'Pending', 'Incompliant'] as $word) {
+        foreach (['Compliant', 'Pending', 'Incompliant', 'Not decided'] as $word) {
             $this->assertStringContainsString('>' . $word . '</span>', $html,
                 "The list does not read \"{$word}\" anywhere.");
         }
@@ -610,9 +615,88 @@ class OscPortalTest extends TestCase
 
         /* One tab per word and no more. */
         $this->assertSame(
-            ['clear' => 'Compliant', 'answered' => 'Pending', 'owed' => 'Incompliant'],
+            ['clear' => 'Compliant', 'answered' => 'Pending',
+             'owed' => 'Incompliant', 'undecided' => 'Not decided'],
             \App\Services\OscRegister::STANDINGS
         );
+    }
+
+    /**
+     * The states add up to All reviews, whatever the register holds.
+     *
+     * They did not, and the production register showed it: 644 reviews
+     * over 312 compliant, 0 pending and 152 incompliant. "All reviews"
+     * asked only whether the report was sealed while each state also
+     * matched the decision with LIKE - and a NULL decision satisfies
+     * neither a LIKE nor its negation, so the 180 reviews signed off
+     * with no finding recorded fell through every state, and no screen
+     * said so.
+     *
+     * Seeded here with one of every awkward row the register carries,
+     * because the arithmetic is the assertion. A decision may be
+     * missing, empty, or a code that says nothing about compliance at
+     * all, and all three of those are the same answer to the Center:
+     * nothing was decided.
+     */
+    public function test_the_states_add_up_to_the_whole_register(): void
+    {
+        $officer = $this->osc('OSC Team Leader');
+
+        $this->review($this->premises('1/02/05/03/4780'),
+            ['decision' => [Inspection::DECISION_COMPLIANT]]);
+        $this->review($this->premises('1/02/05/03/4781'));
+        $pending = $this->review($this->premises('1/02/05/03/4782'));
+
+        OscAction::create([
+            'inspection_id' => $pending->id,
+            'upi'           => '1/02/05/03/4782',
+            'action'        => 'file_returned',
+            'detail'        => 'The submission went back to the applicant for the stamp.',
+            'acted_on'      => now()->toDateString(),
+            'resolved'      => true,
+            'actor_id'      => $officer->id,
+            'actor_role'    => 'OSC Team Leader',
+        ]);
+
+        /* The three shapes of "decided nothing". */
+        $this->review($this->premises('1/02/05/03/4784'), ['decision' => null]);
+        $this->review($this->premises('1/02/05/03/4785'), ['decision' => []]);
+        $this->review($this->premises('1/02/05/03/4786'), ['decision' => [Inspection::DECISION_FINE]]);
+
+        /* And the one shape that is not presented at all: a sealed
+           report on a review nobody finished. It should not exist -
+           Inspection::sealRefusal() is meant to prevent it - so it is
+           seeded to prove the figures hold if it ever does. */
+        $this->review($this->premises('1/02/05/03/4783'), ['status' => Inspection::DRAFT]);
+
+        $register = app(\App\Services\OscRegister::class);
+        $filters  = \App\Services\OscRegister::filters(new \Illuminate\Http\Request());
+
+        $counts = $register->standingCounts($filters);
+        $total  = $register->standingQuery($filters, null)->count();
+
+        $this->assertSame($total, $counts->sum(),
+            'The states no longer add up to All reviews.');
+
+        $this->assertSame(6, $total);
+        $this->assertSame(1, $counts['clear']);
+        $this->assertSame(1, $counts['answered']);
+        $this->assertSame(1, $counts['owed']);
+        $this->assertSame(3, $counts['undecided']);
+
+        /* The outcome ring on the dashboard is the same register split
+           three ways, so it adds up to the same figure. */
+        $outcomes = $register->outcomeMix($filters);
+        $this->assertSame($total, array_sum($outcomes));
+        $this->assertSame(3, $outcomes['undecided']);
+
+        /* And the strip on the screen says so. */
+        $html = $this->actingAs($officer)->get('/osc/reviews')->assertOk()->getContent();
+
+        preg_match_all('~<b>(\d+)</b><span>~', $html, $m);
+
+        $this->assertCount(5, $m[1], 'The strip should carry All reviews and four states.');
+        $this->assertSame((int) $m[1][0], array_sum(array_map('intval', array_slice($m[1], 1))));
     }
 
     /**

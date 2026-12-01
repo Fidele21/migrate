@@ -31,12 +31,12 @@ use Tests\TestCase;
  * Not an assertion about the page so much as a fixture for one. The
  * register is seeded with a spread that exercises every panel: permits
  * across several kinds and several months so both chart series have
- * more than one point; reviews compliant and incompliant so the outcome
- * ring has both its segments; one incompliant review answered and two
- * not, so the worklist and the "Pending" tab are both populated; one
- * review left unsealed, which must appear on none of these pages at
- * all; and fines, a removal order and a fault so the issue register is
- * not empty.
+ * more than one point; reviews compliant, incompliant and signed off
+ * deciding nothing, so the outcome ring draws all three of its
+ * segments; one incompliant review answered and two not, so the
+ * worklist and the "Pending" tab are both populated; one review left
+ * unsealed, which must appear on none of these pages at all; and fines,
+ * a removal order and a fault so the issue register is not empty.
  *
  * Grouped as 'render' so it stays out of the ordinary run - it exists to
  * produce a file, and a build server has no browser to open it with.
@@ -79,7 +79,12 @@ class RenderOscPortalTest extends TestCase
             ['1/02/05/03/4745', 'GAHANGA STORES',    'UWASE Clarisse',  'Kicukiro',   'Gahanga',     'mod',   4, 'unsealed'],
             ['1/02/05/03/4746', 'NIBOYE RESIDENCE',  'KAYITESI Grace',  'Kicukiro',   'Niboye',      'rwi',   5, 'compliant'],
             ['1/03/01/02/0881', 'NYAMIRAMBO HOUSE',  'BIZIMANA Eric',   'Nyarugenge', 'Nyamirambo',  'fence', 6, 'incompliant'],
-            ['1/03/01/02/0882', 'KIYOVU OFFICES',    'MUTONI Sandrine', 'Nyarugenge', 'Nyarugenge',  'ncp',   8, 'compliant'],
+            /* Read, signed off, and recording no finding either way.
+               More than a quarter of the production register is in this
+               state, so the fixture carries one: it is the third segment
+               of the outcome ring and the fourth tab on the review
+               list. */
+            ['1/03/01/02/0882', 'KIYOVU OFFICES',    'MUTONI Sandrine', 'Nyarugenge', 'Nyarugenge',  'ncp',   8, 'undecided'],
             ['1/01/02/03/1204', 'KIMIRONKO MARKET',  'HAKIZIMANA Paul', 'Gasabo',     'Kimironko',   'rwo',  10, 'incompliant'],
         ];
 

@@ -44,7 +44,12 @@
      from OscRegister::figures(), which the lists behind them read too. */
   $answered = max(0, $figures['incompliant'] - $figures['owed']);
 
-  $reviewed = $outcomes['compliant'] + $outcomes['incompliant'];
+  /* The ring's own total, all three segments, so the figure in the
+     middle is a share of the ring a reader is looking at. Taking it over
+     the two decided segments alone would print a percentage the drawing
+     does not show - with a quarter of the register deciding nothing,
+     that gap is wide enough to mislead. */
+  $reviewed = array_sum($outcomes);
   $clearPct = $reviewed ? round($outcomes['compliant'] / $reviewed * 100) : null;
   $answerPct = $figures['incompliant']
       ? round($answered / $figures['incompliant'] * 100)
@@ -76,13 +81,14 @@
       'districts' => $byDistrict->map(fn ($row) => route('osc.issues',
           $carry + ['district' => $row['district']]))->all(),
 
-      /* The two outcomes, in the order the ring draws them. There was
-         a third - "in draft" - and it went when the portal stopped
-         presenting unsealed reviews at all; see
-         OscRegister::reviewQuery(). */
+      /* The three outcomes, in the order the ring draws them. The third
+         was "in draft" once and is now the reviews signed off deciding
+         nothing - a different fact about a different set of rows; see
+         OscRegister::outcomeMix(). */
       'outcome' => [
           route('osc.reviews', $carry + ['standing' => 'clear']),
           route('osc.reviews', $carry + ['standing' => 'owed']),
+          route('osc.reviews', $carry + ['standing' => 'undecided']),
       ],
 
       'answer' => [
@@ -224,7 +230,7 @@
       <div class="ring">
         <div class="plot plot-ring">
           <canvas id="oscOutcome"
-            aria-label="Compliant {{ $outcomes['compliant'] }}, incompliant {{ $outcomes['incompliant'] }}"></canvas>
+            aria-label="Compliant {{ $outcomes['compliant'] }}, incompliant {{ $outcomes['incompliant'] }}, not decided {{ $outcomes['undecided'] }}"></canvas>
           <div class="ring-mid">
             <b>{{ $clearPct !== null ? $clearPct . '%' : '—' }}</b>
             <span>compliant</span>
@@ -233,6 +239,7 @@
         <ul class="key">
           <li><i class="sw sw-good"></i><span>Compliant</span><em>{{ number_format($outcomes['compliant']) }}</em></li>
           <li><i class="sw sw-bad"></i><span>Incompliant</span><em>{{ number_format($outcomes['incompliant']) }}</em></li>
+          <li><i class="sw sw-idle"></i><span>Not decided</span><em>{{ number_format($outcomes['undecided']) }}</em></li>
         </ul>
       </div>
     </section>
@@ -473,6 +480,9 @@
   .sw-bad{background:var(--red);
           background-image:repeating-linear-gradient(135deg,
             rgb(255 255 255 / 45%) 0 2px, transparent 2px 4px)}
+  /* Read and signed off deciding nothing: not a finding, so not a
+     colour that reads as one. */
+  .sw-idle{background:#9AA7B4}
 
   /* ---------- Full view ---------- */
   .h3-right{display:flex;align-items:center;gap:7px}
@@ -530,6 +540,7 @@
   var BLUE  = '#0F5C8C';
   var GREEN = '#00843D';
   var RED   = '#C0362C';
+  var IDLE  = '#9AA7B4';
   var GRID  = '#E8EDF2';
 
   /* A diagonal hatch in the given colour, as a canvas pattern. This is
@@ -689,9 +700,10 @@
   }
 
   ring('oscOutcome', 'outcome',
-    ['Compliant', 'Incompliant'],
-    [{{ (int) $outcomes['compliant'] }}, {{ (int) $outcomes['incompliant'] }}],
-    [GREEN, RED_HATCH]);
+    ['Compliant', 'Incompliant', 'Not decided'],
+    [{{ (int) $outcomes['compliant'] }}, {{ (int) $outcomes['incompliant'] }},
+     {{ (int) $outcomes['undecided'] }}],
+    [GREEN, RED_HATCH, IDLE]);
 
   ring('oscAnswer', 'answer',
     ['Answered', 'Still to answer'],

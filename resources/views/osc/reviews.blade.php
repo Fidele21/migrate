@@ -27,10 +27,13 @@
   held the pen is the Unit's business and the Center has never had to
   ask it at the counter. Naming them here only invites the question.
 
-  Three states, one at a time, counted over the whole register and shown
-  in the strip below: compliant, pending, incompliant. The key rides in
-  the address, so an officer working the files still to answer can
-  bookmark ?standing=owed.
+  Four states, one at a time, counted over the whole register and shown
+  in the strip below: compliant, pending, incompliant, not decided. They
+  add up to All reviews, which is a property of how they are defined and
+  not a coincidence - see the note on OscRegister::standingQuery(), and
+  the figures that were wrong before it. The key rides in the address,
+  so an officer working the files still to answer can bookmark
+  ?standing=owed.
 --}}
 
 @php
@@ -51,7 +54,7 @@
     'extra'      => $standing ? ['standing' => $standing] : [],
 ])
 
-{{-- The three states as one strip. No arrows between them: these are not
+{{-- The states as one strip. No arrows between them: these are not
      steps a review passes through in order - a compliant review never
      reaches "incompliant" at all. --}}
 <div class="flow">
@@ -73,6 +76,10 @@
       'answered' => 'Found incompliant, and this office has reported what it did. '
                   . 'Waiting on the Unit to review the file again.',
       'clear'    => 'The submission met the requirements. Nothing is owed on these.',
+      'undecided' => 'Read and signed off with no finding recorded either way. There is nothing '
+                   . 'for this office to do on these and nothing for it to rely on: the gap is '
+                   . 'in the Unit\'s record, and it is listed here rather than left out so the '
+                   . 'Center can see how much of its register is in this state.',
   ][$standing] ?? 'Every sealed desk review in this scope, whatever it decided and whoever has answered it.';
 @endphp
 
@@ -124,10 +131,12 @@
                  than one, so this is a set - see entity_zonings. */
               $zonings = $review->entity?->zoningList() ?? [];
 
-              /* One word, from the one place the three states are
-                 defined - see OscRegister::STANDINGS. */
+              /* One word, from the one place the states are defined -
+                 see OscRegister::STANDINGS. */
               $status = $standings[$review->oscStanding] ?? ucfirst($review->oscStanding);
-              $tone   = ['clear' => 'good', 'answered' => 'weak', 'owed' => 'poor'][$review->oscStanding] ?? 'na';
+              $tone   = [
+                  'clear' => 'good', 'answered' => 'weak', 'owed' => 'poor', 'undecided' => 'na',
+              ][$review->oscStanding] ?? 'na';
             @endphp
             <tr>
               {{-- Numbered across the whole list rather than per page,
@@ -165,6 +174,8 @@
                 <span class="pill {{ $tone }}">{{ $status }}</span>
                 @if($review->oscStanding === 'answered')
                   <small class="osc-sub">Waiting on the Unit to review again</small>
+                @elseif($review->oscStanding === 'undecided')
+                  <small class="osc-sub">No finding on the Unit's record</small>
                 @elseif($review->osc_actions_count)
                   <small class="osc-sub">{{ $review->osc_actions_count }}
                     {{ Str::plural('action', $review->osc_actions_count) }} on record</small>

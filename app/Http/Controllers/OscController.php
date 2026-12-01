@@ -292,11 +292,14 @@ class OscController extends Controller
             'standings' => OscRegister::STANDINGS,
             'standing'  => $standing,
             'counts'    => $this->register->standingCounts($filters),
-            /* Counted rather than summed from the four states above.
-               They do not quite partition the register - a review
-               completed with no decision recorded belongs to none of
-               them - and a strip whose "All" was the sum of its parts
-               would quietly disagree with the list it opens. */
+            /* Counted rather than summed from the three states above,
+               even though it is now their sum - see the note on
+               OscRegister::standingQuery(). Asked of the database
+               independently on purpose: this is the figure the list
+               below it pages, so if the three ever stop adding up to it
+               the strip says so on the screen instead of hiding it in
+               an arithmetic nobody can see. Which is how the last one
+               was found. */
             'total'     => $this->register->standingQuery($filters, null)->count(),
             'reviews'   => $this->register->deskReviews($filters, $standing),
         ]);

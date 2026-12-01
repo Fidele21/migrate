@@ -31,14 +31,34 @@ use Illuminate\Support\Collection;
  * The three meet on the UPI and nowhere else, which is why the portal is
  * searched by UPI and why every list here carries one.
  *
- * On how a decision is matched. inspections.decision holds a JSON array
- * in a varchar - see the inspection_decision_is_a_set migration - so
- * there is no clean way to ask the database for one code. LIKE is used
- * for 'incompliant' only, where it is safe: no other decision code
- * contains that string. It is deliberately NOT used for 'compliant',
- * which is a substring of 'incompliant' and would match the very rows it
- * was meant to exclude. Compliant reviews are counted as "completed, and
- * not incompliant" instead.
+ * On how a decision is matched, which is where this file's one real
+ * trap lives. inspections.decision holds a JSON array in a varchar -
+ * see the inspection_decision_is_a_set migration - so there is no clean
+ * way to ask the database for one code, and LIKE does the work. Two
+ * facts govern every such query here:
+ *
+ * 'compliant' is a substring of 'incompliant', so a LIKE for the first
+ * matches rows holding the second. It may therefore never stand alone
+ * as a test for a compliant finding; where that is wanted it is paired
+ * with NOT LIKE '%incompliant%', and where one code is meant on its own
+ * it is 'incompliant' that is matched.
+ *
+ * And a NULL decision satisfies neither a LIKE nor its negation,
+ * because in SQL both comparisons yield NULL and the row is dropped
+ * from either side. A query meaning "decided nothing" has to say
+ * whereNull() as well, in so many words.
+ *
+ * Both of those were learned the hard way. The review list's states
+ * each asked for a completed review with a matched decision while its
+ * "All reviews" asked only whether the report was sealed, so on the
+ * production register 644 reviews showed as 312 compliant, 0 pending
+ * and 152 incompliant - the 180 with a NULL decision in no state at
+ * all. The three states are now written as complements of one string,
+ * NULL included, so they sum to the register by construction:
+ *
+ *   LIKE '%compliant%' AND NOT LIKE '%incompliant%'  compliant
+ *   LIKE '%incompliant%'                             incompliant
+ *   NULL OR NOT LIKE '%compliant%'                   decided nothing
  */
 class OscRegister
 {
@@ -226,11 +246,7 @@ class OscRegister
      */
     private function reviewQuery(array $f): Builder
     {
-        return Inspection::query()
-            ->where('type_code', 'desk_review')
-            ->whereHas('documents', fn ($d) => $d
-                ->where('type', 'report')
-                ->whereNotNull('sealed_at'))
+        return $this->presentable(Inspection::query()->where('type_code', 'desk_review'))
             ->when($f['district'] ?? null, fn ($q, $v) => $q->whereHas(
                 'entity', fn ($e) => $e->where('district', $v)
             ))
@@ -269,12 +285,84 @@ class OscRegister
                     ->orWhere('owner', 'like', "%{$v}%"))));
     }
 
-    /** Completed reviews that found the submission wanting. */
+    /**
+     * What makes a desk review one this portal may present.
+     *
+     * Two conditions: the Unit has finished with the review, and the
+     * Director of Inspection has closed its report. Written here once
+     * and applied to every query that reads a desk review - the
+     * register's own, and the parcel page's, which is not only desk
+     * reviews and so carries it inside an OR.
+     *
+     *   SEALED     until the report is closed the finding is the
+     *              reviewer's working draft and can still be signed the
+     *              other way, so the Center has nothing it can act on
+     *
+     *   COMPLETED  the review itself is finished. Belt and braces -
+     *              Inspection::sealRefusal() should already make a
+     *              sealed report on an unfinished review impossible -
+     *              but the figures below partition on this, so it is
+     *              asked rather than assumed
+     *
+     * What is deliberately NOT asked here is whether the review decided
+     * anything, and 180 of the production register's 644 have decided
+     * nothing: completed, sealed, decision NULL. They were hidden for
+     * about an hour and that was the wrong call. The Center's first
+     * question at the counter is "has this file been read", and the
+     * answer for those 180 is yes - the Unit read it and signed off on
+     * the reading. What it did not do is record a finding, which is a
+     * gap in the record and is said as one: they stand in the register
+     * as "Not decided", with a figure on the strip. Dropping a quarter
+     * of the register to make three numbers add up would have been
+     * arithmetic tidied at the cost of the thing the portal is for.
+     */
+    private function presentable(Builder $q): Builder
+    {
+        return $q
+            ->whereHas('documents', fn ($d) => $d
+                ->where('type', 'report')
+                ->whereNotNull('sealed_at'))
+            ->where('status', Inspection::COMPLETED);
+    }
+
+    /**
+     * Reviews that found the submission wanting.
+     *
+     * One of the three slices of what presentable() admits, the other
+     * two being compliantQuery() and undecidedQuery(). All three turn on
+     * one string, which is what makes them exhaustive - see the note at
+     * the head of this file.
+     */
     private function incompliant(array $f): Builder
     {
         return $this->reviewQuery($f)
-            ->where('status', Inspection::COMPLETED)
             ->where('decision', 'like', '%' . Inspection::DECISION_INCOMPLIANT . '%');
+    }
+
+    /** It spoke to compliance, and not to that. */
+    private function compliantQuery(array $f): Builder
+    {
+        return $this->reviewQuery($f)
+            ->where('decision', 'like', '%' . Inspection::DECISION_COMPLIANT . '%')
+            ->where('decision', 'not like', '%' . Inspection::DECISION_INCOMPLIANT . '%');
+    }
+
+    /**
+     * And it spoke to compliance not at all.
+     *
+     * The exact complement of the LIKE the other two share, NULL
+     * included - which has to be spelled out, because in SQL a NULL
+     * compared with LIKE is neither true nor false and a row holding one
+     * falls out of every side of a comparison. That is precisely how 180
+     * reviews came to be in none of the three states on the production
+     * dashboard.
+     */
+    private function undecidedQuery(array $f): Builder
+    {
+        return $this->reviewQuery($f)
+            ->where(fn (Builder $q) => $q
+                ->whereNull('decision')
+                ->orWhere('decision', 'not like', '%' . Inspection::DECISION_COMPLIANT . '%'));
     }
 
     /* ==============================================================
@@ -294,7 +382,11 @@ class OscRegister
     {
         return [
             'permits'      => $this->permitQuery($f)->count(),
-            'reviewed'     => $this->reviewQuery($f)->where('status', Inspection::COMPLETED)->count(),
+            /* Every review the portal may present is a review that has
+               been read - presentable() asks for completed already - so
+               this is the whole of reviewQuery() and no longer repeats
+               the condition. */
+            'reviewed'     => $this->reviewQuery($f)->count(),
             'incompliant'  => $this->incompliant($f)->count(),
             'owed'         => $this->reportsOwedQuery($f)->count(),
             'issues'       => $this->issueQuery($f)->count(),
@@ -328,23 +420,25 @@ class OscRegister
     }
 
     /**
-     * What the reviews decided: compliant, or incompliant.
+     * What the reviews decided: compliant, incompliant, or nothing.
      *
-     * Two states, where there were three. The third was "still in
-     * draft", and it went when the portal stopped presenting unsealed
-     * reviews at all - see reviewQuery(). A review the Center can read
-     * is a review somebody has signed off, so it has decided one way or
-     * the other and there is no third slice to draw.
+     * The third slice used to be "still in draft" and briefly was not
+     * drawn at all. It is the reviews that were signed off deciding
+     * nothing, which on the production register is 180 of 644 - better
+     * than a quarter of the ring, and the single most useful thing this
+     * chart has to tell the Center about the state of its own register.
      */
     public function outcomeMix(array $f): array
     {
         /* Counted through the same definitions the review list's own
-           tabs are counted by - see standingQuery(). The chart and the
-           tab under it giving different totals for one word is the whole
-           class of defect this service exists to prevent. */
+           tabs are counted by - see standingQuery() - so the ring and
+           the tabs it opens cannot give different totals for one word.
+           The three sum to the register, which is what lets the ring be
+           read as proportions at all. */
         return [
-            'compliant'   => $this->standingQuery($f, 'clear')->count(),
+            'compliant'   => $this->compliantQuery($f)->count(),
             'incompliant' => $this->incompliant($f)->count(),
+            'undecided'   => $this->undecidedQuery($f)->count(),
         ];
     }
 
@@ -386,7 +480,6 @@ class OscRegister
             ->map->count();
 
         $reviews = $this->reviewQuery($f)
-            ->where('status', Inspection::COMPLETED)
             ->where('inspection_date', '>=', $start->toDateString())
             ->get(['inspection_date'])
             ->groupBy(fn ($i) => $i->inspection_date->format('Y-m'))
@@ -567,19 +660,19 @@ class OscRegister
     }
 
     /**
-     * The three states a review can be in, as the Center reads them.
+     * The states a review can be in, as the Center reads them.
      *
      * Asked of the database rather than worked out per row, so the strip
      * above the list can count each state over the whole register and
      * the list can be narrowed to one of them and still be paged. The
      * definitions live here once; attachStandings() labels a row with
-     * the same three words.
+     * the same words.
      *
-     * Three and not four. "In draft" was the fourth, and it is gone
-     * because an unsealed review no longer reaches this portal at all -
-     * see reviewQuery(). Nothing is lost by its going: a tab counting
-     * the reviews the Center cannot read was a tab that could only ever
-     * be empty.
+     * "In draft" was one of these and is gone: an unsealed review no
+     * longer reaches this portal at all, so a tab counting them could
+     * only ever have been empty. What took its place is not a rename of
+     * it but a different fact about a different set of rows - a review
+     * that is finished and signed off and records no finding.
      *
      * The words are the Center's own, and they are the words on the
      * list's Status column rather than a second vocabulary beside it:
@@ -590,26 +683,52 @@ class OscRegister
      *   INCOMPLIANT  found incompliant with nothing on record that
      *                closes it. This is the office's own worklist, and
      *                the only state the list offers a Report button on
+     *   NOT DECIDED  read, signed off, and recording no finding either
+     *                way. Nothing for this office to do and nothing for
+     *                it to rely on; the gap belongs to the Unit, and 180
+     *                of the 644 on the production register are in it,
+     *                which is why it is a figure on the strip and not a
+     *                footnote
      */
     public const STANDINGS = [
-        'clear'    => 'Compliant',
-        'answered' => 'Pending',
-        'owed'     => 'Incompliant',
+        'clear'     => 'Compliant',
+        'answered'  => 'Pending',
+        'owed'      => 'Incompliant',
+        'undecided' => 'Not decided',
     ];
 
+    /**
+     * The states, and they add up to the whole register.
+     *
+     * That is a property of how they are written and not a happy
+     * accident, because it was wrong in exactly this way once. "All
+     * reviews" asked only whether the review was sealed, while each
+     * state also required a completed review and matched its decision
+     * with LIKE - and a NULL decision satisfies neither a LIKE nor its
+     * negation. So on the production register 644 reviews showed as 312
+     * compliant, 0 pending and 152 incompliant: the 180 with no
+     * decision recorded fell into no state at all, and nothing on the
+     * screen said so.
+     *
+     * Now presentable() carries what "All reviews" asks, and the states
+     * split what it admits rather than narrowing it further:
+     *
+     *   compliant + incompliant + undecided = every presentable review
+     *   answered  + owed                    = every incompliant one
+     *
+     * The first line holds because its three arms test one string three
+     * complementary ways, NULL included. Add a state here and the sum
+     * breaks again unless it is carved out of one of these.
+     */
     public function standingQuery(array $f, ?string $standing): Builder
     {
         return match ($standing) {
-            'owed'     => $this->reportsOwedQuery($f),
-            'answered' => $this->incompliant($f)
-                               ->whereHas('oscActions', fn ($q) => $q->where('resolved', true)),
-            /* Completed and not incompliant. Asked this way round
-               deliberately: 'compliant' is a substring of 'incompliant',
-               so a LIKE for it would match the rows it must exclude. */
-            'clear'    => $this->reviewQuery($f)
-                               ->where('status', Inspection::COMPLETED)
-                               ->where('decision', 'not like', '%' . Inspection::DECISION_INCOMPLIANT . '%'),
-            default    => $this->reviewQuery($f),
+            'owed'      => $this->reportsOwedQuery($f),
+            'answered'  => $this->incompliant($f)
+                                ->whereHas('oscActions', fn ($q) => $q->where('resolved', true)),
+            'clear'     => $this->compliantQuery($f),
+            'undecided' => $this->undecidedQuery($f),
+            default     => $this->reviewQuery($f),
         };
     }
 
@@ -779,21 +898,19 @@ class OscRegister
 
         $inspections = Inspection::query()
             ->whereIn('entity_id', $ids)
-            /* A desk review only once its report is sealed, the same
-               rule the rest of the portal reads them by - see
-               reviewQuery(). Written here as well rather than drawn
-               from there because this query is not only desk reviews:
-               a site visit is a different instrument, answered by what
-               the officer saw rather than by a signed-off reading of a
-               file, and the parcel page has always shown those as they
-               stand. The parcel page is the one screen where a review
-               and a visit sit in the same list, so the condition has to
-               name which of the two it applies to. */
+            /* A desk review only where the portal may present it, by
+               the same gate every other screen reads them through -
+               see presentable(). Applied inside an OR because this
+               query is not only desk reviews: a site visit is a
+               different instrument, answered by what the officer saw
+               rather than by a signed-off reading of a file, and the
+               parcel page has always shown those as they stand. This
+               is the one screen where a review and a visit sit in the
+               same list, so the condition has to name which of the two
+               it applies to. */
             ->where(fn (Builder $q) => $q
                 ->where('type_code', '!=', 'desk_review')
-                ->orWhereHas('documents', fn ($d) => $d
-                    ->where('type', 'report')
-                    ->whereNotNull('sealed_at')))
+                ->orWhere(fn (Builder $r) => $this->presentable($r)))
             ->with(['entity', 'inspector', 'faults.fault'])
             ->withCount('oscActions')
             ->orderByDesc('inspection_date')
@@ -987,17 +1104,27 @@ class OscRegister
     /**
      * Where each review stands with this office, hung on the review.
      *
-     * Three answers, the same three as STANDINGS: compliant and so
-     * nothing owed, pending because this office has reported and the
-     * Unit has to look again, or incompliant and still unanswered. The
+     * The same four as STANDINGS: compliant and so nothing owed, pending
+     * because this office has reported and the Unit has to look again,
+     * incompliant and still unanswered, or decided neither way. The
      * list's own Status column reads this rather than working it out per
      * row, which would be a query each.
      *
-     * There is no fourth answer for a review still in draft, and there
-     * cannot be one here: every row reaching this method came through
-     * reviewQuery(), which requires a sealed report, and a report
-     * cannot seal on an inspection that has not been completed - see
-     * Inspection::sealRefusal().
+     * The arms below answer in the same order standingQuery() asks the
+     * database, and they have to stay that way: this labels the row and
+     * that counts it, so a tab reading one total over a list labelled
+     * another way is the fault this service exists to prevent. Two
+     * details carry that order:
+     *
+     * Undecided is tested first and by what is absent rather than by
+     * what is present - a decision of 'fine' alone says nothing about
+     * compliance, and the LIKE the database uses would not match it
+     * either.
+     *
+     * And incompliant is tested before compliant, because a review may
+     * record both and the database's own compliant arm excludes
+     * anything matching '%incompliant%'. The worse finding wins, in
+     * both places.
      */
     private function attachStandings(Collection $reviews): void
     {
@@ -1012,8 +1139,11 @@ class OscRegister
             ->all();
 
         foreach ($reviews as $review) {
+            $incompliant = $review->hasDecision(Inspection::DECISION_INCOMPLIANT);
+
             $review->oscStanding = match (true) {
-                ! $review->hasDecision(Inspection::DECISION_INCOMPLIANT) => 'clear',
+                ! $incompliant && ! $review->hasDecision(Inspection::DECISION_COMPLIANT) => 'undecided',
+                ! $incompliant => 'clear',
                 in_array($review->id, $closed, true) => 'answered',
                 default => 'owed',
             };
