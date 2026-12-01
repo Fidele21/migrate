@@ -1,92 +1,116 @@
 {{--
-  The portal's filter bar: district, kind of application, and a search
-  across what the portal itself holds.
+  The portal's filter bar: one slim row, sitting under the tab band it
+  belongs to.
 
-  It is the layout's own #fpanel, so the shared script in
-  layouts/app.blade.php binds it for free - a district or a kind applies
-  the moment it is chosen, and the text box applies on Enter or on
-  leaving it. There is nothing to click but Reset.
+  It used to be a panel of its own with a stacked label over every
+  control, which on a laptop spent sixty pixels saying words the controls
+  already say. Each select now carries its own "all" option - All
+  districts, All sectors, Any period - so the label is there for a screen
+  reader and nowhere else, and the whole bar is one line.
 
-  Expects $filters, $active, $districts and $reset (the route to clear
-  back to). $kinds, $standings and $issueKinds are each optional, and a
-  screen passes one only where it can actually act on it.
+  It is still the layout's own #fpanel, so the shared script in
+  layouts/app.blade.php binds it for free: a select applies the moment it
+  is chosen, the text box applies on Enter or on leaving it, and district,
+  sector and cell fill each other from config('kigali'). There is nothing
+  to click but Reset.
+
+  Expects $filters, $active, $districts and $reset. $kinds, $periods,
+  $standings and $issueKinds are each optional, and a screen passes one
+  only where it can actually act on it.
 
   $extra carries any hidden field a screen needs to keep across a
   narrowing - the review list's own ?standing= tab, for one: changing
   the district should not also move the reader to a different tab.
 --}}
 
-<form method="get" class="fbar" id="fpanel">
+<form method="get" class="fbar fbar-slim" id="fpanel"
+      data-sector="{{ $filters['sector'] ?? '' }}"
+      data-cell="{{ $filters['cell'] ?? '' }}">
   @foreach(($extra ?? []) as $name => $value)
     <input type="hidden" name="{{ $name }}" value="{{ $value }}">
   @endforeach
 
-  <div class="fb-fields">
-    <div class="fb-group">
-      <label for="district">District</label>
-      <select name="district" id="district">
-        <option value="">All districts</option>
-        @foreach($districts as $d)
-          <option value="{{ $d }}" @selected(($filters['district'] ?? null) === $d)>{{ $d }}</option>
-        @endforeach
-      </select>
-    </div>
+  {{-- The ids matter: the layout's cascading script looks for exactly
+       'district', 'sector' and 'cell' inside #fpanel. --}}
+  <label class="sr-only" for="district">District</label>
+  <select name="district" id="district">
+    <option value="">All districts</option>
+    @foreach($districts as $d)
+      <option value="{{ $d }}" @selected(($filters['district'] ?? null) === $d)>{{ $d }}</option>
+    @endforeach
+  </select>
 
-    {{-- The kind of application narrows the permit register and the
-         review list. It means nothing on the issue register, which is
-         about parcels and not applications, so that screen does not
-         pass it - a control that silently does nothing is worse than
-         no control. --}}
-    @isset($kinds)
-      <div class="fb-group" style="flex:0 1 220px">
-        <label for="kind">Kind of application</label>
-        <select name="kind" id="kind">
-          <option value="">Every kind</option>
-          @foreach($kinds as $code => $label)
-            <option value="{{ $code }}" @selected(($filters['kind'] ?? null) === $code)>{{ $label }}</option>
+  {{-- Filled from the chosen district by the shared script, and
+       disabled until one is chosen. --}}
+  <label class="sr-only" for="sector">Sector</label>
+  <select name="sector" id="sector">
+    <option value="">All sectors</option>
+  </select>
+
+  <label class="sr-only" for="cell">Cell</label>
+  <select name="cell" id="cell">
+    <option value="">All cells</option>
+  </select>
+
+  @isset($periods)
+    {{-- Named 'osc-period' rather than 'period': the layout's filter
+         script treats an element with the id 'period' as the hidden
+         field behind its date popover, which this bar does not use, and
+         skips binding it. Under its own id it gets the ordinary
+         apply-on-change like every other select here. --}}
+    <label class="sr-only" for="osc-period">Period</label>
+    <select name="period" id="osc-period">
+      <option value="">Any period</option>
+      @foreach($periods as $group => $options)
+        <optgroup label="{{ $group }}">
+          @foreach($options as $key => $label)
+            <option value="{{ $key }}" @selected(($filters['period'] ?? null) === $key)>{{ $label }}</option>
           @endforeach
-        </select>
-      </div>
-    @endisset
+        </optgroup>
+      @endforeach
+    </select>
+  @endisset
 
-    {{-- Offered only where it means something: a permit's standing on
-         the permit register, a kind of issue on the issue register. A
-         screen that passes neither shows neither. --}}
-    @isset($standings)
-      <div class="fb-group" style="flex:0 1 190px">
-        <label for="validity">Standing</label>
-        <select name="validity" id="validity">
-          <option value="">Any standing</option>
-          @foreach($standings as $code => $label)
-            <option value="{{ $code }}" @selected(($filters['validity'] ?? null) === $code)>{{ $label }}</option>
-          @endforeach
-        </select>
-      </div>
-    @endisset
+  {{-- The kind of application narrows the permit register and the
+       review list. It means nothing on the issue register, which is
+       about parcels and not applications, so that screen does not pass
+       it - a control that silently does nothing is worse than no
+       control. --}}
+  @isset($kinds)
+    <label class="sr-only" for="kind">Kind of application</label>
+    <select name="kind" id="kind">
+      <option value="">Every kind</option>
+      @foreach($kinds as $code => $label)
+        <option value="{{ $code }}" @selected(($filters['kind'] ?? null) === $code)>{{ $label }}</option>
+      @endforeach
+    </select>
+  @endisset
 
-    @isset($issueKinds)
-      <div class="fb-group" style="flex:0 1 200px">
-        <label for="issue">Kind of issue</label>
-        <select name="issue" id="issue">
-          <option value="">Any of the three</option>
-          @foreach($issueKinds as $code => $label)
-            <option value="{{ $code }}" @selected(($filters['issue'] ?? null) === $code)>{{ $label }}</option>
-          @endforeach
-        </select>
-      </div>
-    @endisset
+  @isset($standings)
+    <label class="sr-only" for="validity">Standing</label>
+    <select name="validity" id="validity">
+      <option value="">Any standing</option>
+      @foreach($standings as $code => $label)
+        <option value="{{ $code }}" @selected(($filters['validity'] ?? null) === $code)>{{ $label }}</option>
+      @endforeach
+    </select>
+  @endisset
 
-    <div class="fb-group" style="flex:1 1 240px">
-      <label for="q">Search</label>
-      <input type="text" name="q" id="q" value="{{ $filters['q'] ?? '' }}"
-             placeholder="UPI, permit, applicant or premises">
-    </div>
+  @isset($issueKinds)
+    <label class="sr-only" for="issue">Kind of issue</label>
+    <select name="issue" id="issue">
+      <option value="">Any of the three</option>
+      @foreach($issueKinds as $code => $label)
+        <option value="{{ $code }}" @selected(($filters['issue'] ?? null) === $code)>{{ $label }}</option>
+      @endforeach
+    </select>
+  @endisset
 
-    <div class="fb-group fb-end">
-      <label>&nbsp;</label>
-      <a href="{{ $reset }}" class="fb-reset {{ $active ? 'live' : '' }}">
-        Reset @if($active)<i>{{ $active }}</i>@endif
-      </a>
-    </div>
-  </div>
+  <label class="sr-only" for="q">Search</label>
+  <input type="search" name="q" id="q" value="{{ $filters['q'] ?? '' }}"
+         placeholder="UPI, permit, applicant or premises">
+
+  <a href="{{ $reset }}" class="fb-reset {{ $active ? 'live' : '' }}">
+    Reset @if($active)<i>{{ $active }}</i>@endif
+  </a>
 </form>

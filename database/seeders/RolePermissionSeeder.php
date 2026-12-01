@@ -49,7 +49,7 @@ use Spatie\Permission\PermissionRegistrar;
  *                                accounts of one district alone
  *
  * THE ONE STOP CENTER (grants the permit; reads what the Unit made of it):
- *   Director General           the portal, in full
+ *   Chief of Urban Planning    the portal, in full
  *   Director of OSC            the portal, in full
  *   OSC Team Leader            the portal, in full
  *   OSC Officer                the portal, in full
@@ -246,7 +246,7 @@ class RolePermissionSeeder extends Seeder
             'Inspector' => $field,
 
             /* ---- The One Stop Center ---- */
-            'Director General' => $oneStopCenter,
+            'Chief of Urban Planning' => $oneStopCenter,
             'Director of OSC'  => $oneStopCenter,
             'OSC Team Leader'  => $oneStopCenter,
             'OSC Officer'      => $oneStopCenter,

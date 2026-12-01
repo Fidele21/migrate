@@ -18,7 +18,7 @@ use Spatie\Permission\Models\Role;
  *
  * What it adds: three permissions, and four roles holding the same three.
  *
- *   Director General
+ *   Chief of Urban Planning
  *   Director of OSC
  *   OSC Team Leader
  *   OSC Officer
@@ -47,7 +47,7 @@ class OscPortalSeeder extends Seeder
     ];
 
     public const ROLES = [
-        'Director General',
+        'Chief of Urban Planning',
         'Director of OSC',
         'OSC Team Leader',
         'OSC Officer',

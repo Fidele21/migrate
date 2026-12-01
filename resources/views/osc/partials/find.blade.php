@@ -20,6 +20,9 @@
   $carry = array_filter([
       'q'        => $filters['q']        ?? null,
       'district' => $filters['district'] ?? null,
+      'sector'   => $filters['sector']   ?? null,
+      'cell'     => $filters['cell']     ?? null,
+      'period'   => $filters['period']   ?? null,
       'kind'     => $filters['kind']     ?? null,
       /* Each belongs to one screen, and travels anyway: a reader who
          narrowed the permit register to the expired ones and then
@@ -109,6 +112,28 @@
      above a one-line bar is the space this band exists to save. */
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;
            overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+
+  /* ---------- The filter bar, one slim row ----------
+     Joined to the band above it rather than floating under it: the
+     tabs, the parcel search and the narrowing are one piece of chrome,
+     and three stacked panels before the first figure is most of a
+     laptop screen. */
+  .fbar-slim{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+             padding:7px 10px;margin-bottom:var(--gap-tight);
+             border-top:0;box-shadow:var(--shadow-sm)}
+  .fbar-slim select,.fbar-slim input[type=search]{
+             height:31px;padding:0 8px;border:1px solid var(--border);
+             background:var(--white);font-family:var(--f-head);
+             font-size:11.5px;color:var(--ink);width:auto;min-width:0;
+             max-width:170px}
+  .fbar-slim input[type=search]{flex:1 1 170px;max-width:none}
+  .fbar-slim select:disabled{color:var(--disabled);background:var(--canvas)}
+  .fbar-slim select:focus,.fbar-slim input:focus{outline:none;border-color:var(--primary)}
+  .fbar-slim .fb-reset{height:31px;padding:0 11px;margin-left:auto}
+  @media(max-width:700px){
+    .fbar-slim select,.fbar-slim input[type=search]{flex:1 1 130px;max-width:none}
+    .fbar-slim .fb-reset{margin-left:0}
+  }
 
   /* ---------- Figures ---------- */
   .osc-stats{display:grid;gap:var(--gap-tight);margin-bottom:var(--gap);

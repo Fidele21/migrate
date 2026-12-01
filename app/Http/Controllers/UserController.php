@@ -76,7 +76,7 @@ class UserController extends Controller
            district-bound to everything that asks (see
            User::isCityWide()) while the portal it opens is city-wide
            regardless. */
-        'Director General', 'Director of OSC', 'OSC Team Leader', 'OSC Officer',
+        'Chief of Urban Planning', 'Director of OSC', 'OSC Team Leader', 'OSC Officer',
     ];
 
     /** Roles narrower still - bound to one sector within their district. */

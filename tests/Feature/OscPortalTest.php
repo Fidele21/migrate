@@ -52,7 +52,7 @@ class OscPortalTest extends TestCase
 
     /** The Center's four offices, which hold the same rights. */
     private const OSC_ROLES = [
-        'Director General', 'Director of OSC', 'OSC Team Leader', 'OSC Officer',
+        'Chief of Urban Planning', 'Director of OSC', 'OSC Team Leader', 'OSC Officer',
     ];
 
     protected function setUp(): void
@@ -176,7 +176,7 @@ class OscPortalTest extends TestCase
      */
     public function test_an_osc_role_holds_no_inspection_or_enforcement_permission(): void
     {
-        $held = Role::findByName('Director General', 'web')->permissions->pluck('name');
+        $held = Role::findByName('Chief of Urban Planning', 'web')->permissions->pluck('name');
 
         foreach (['inspection.create', 'inspection.view.own', 'inspection.view.all',
                   'document.draft', 'document.approve', 'letter.reference',

@@ -10,6 +10,7 @@ use App\Models\OscAction;
 use App\Models\OscPermit;
 use App\Services\OscRegister;
 use App\Services\PremisesLookup;
+use App\Support\FiscalPeriod;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -33,8 +34,8 @@ use Illuminate\Validation\Rule;
  *   ISSUES    the parcels carrying a fine, a removal or a fault
  *   PARCEL    one UPI, whole - every one of the above for that plot
  *
- * All four of the Center's roles - Director General, Director of OSC,
- * Team Leader and Officer - hold exactly the same rights here, which is
+ * All four of the Center's roles - Chief of Urban Planning, Director of
+ * OSC, Team Leader and Officer - hold exactly the same rights here, which is
  * how the office asked for it to start. The hierarchy exists in the org
  * chart and not yet in the permissions; when it is wanted, it belongs in
  * RolePermissionSeeder and in the three osc.* permissions, not in a
@@ -69,6 +70,7 @@ class OscController extends Controller
             'active'     => collect($filters)->filter()->count(),
             'districts'  => $this->register->districts(),
             'kinds'      => OscPermit::kinds(),
+            'periods'    => FiscalPeriod::options(),
             'figures'    => $this->register->figures($filters),
             'byKind'     => $this->register->permitsByKind($filters),
             'outcomes'   => $this->register->outcomeMix($filters),
@@ -98,6 +100,7 @@ class OscController extends Controller
             'active'    => collect($filters)->filter()->count(),
             'districts' => $this->register->districts(),
             'kinds'     => OscPermit::kinds(),
+            'periods'   => FiscalPeriod::options(),
             /* Offered only here: a permit's standing means nothing on
                the review list or the issue register. */
             'standings' => OscPermit::STANDINGS,
@@ -273,6 +276,7 @@ class OscController extends Controller
             'active'    => collect($filters)->filter()->count(),
             'districts' => $this->register->districts(),
             'kinds'     => OscPermit::kinds(),
+            'periods'   => FiscalPeriod::options(),
             'standings' => OscRegister::STANDINGS,
             'standing'  => $standing,
             'counts'    => $this->register->standingCounts($filters),
@@ -358,7 +362,9 @@ class OscController extends Controller
             'filters'    => $filters,
             'active'     => collect($filters)->filter()->count(),
             'districts'  => $this->register->districts(),
-            'kinds'      => OscPermit::kinds(),
+            /* No period on the issue register: an issue is a state a
+               parcel is in now, not an event with a date. See the note
+               on OscRegister::issueQuery(). */
             'issueKinds' => OscRegister::ISSUE_KINDS,
             'issues'     => $this->register->issues($filters),
             'figures'    => $this->register->figures($filters),

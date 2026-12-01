@@ -9,6 +9,7 @@ use App\Models\OscAction;
 use App\Models\OscPermit;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use App\Support\FiscalPeriod;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -71,6 +72,18 @@ class OscRegister
         return [
             'q'        => trim((string) $request->query('q', '')),
             'district' => $request->query('district') ?: null,
+            /* Sector and cell narrow inside the district. The cascading
+               selects that offer them are the layout's own - they bind
+               to the ids 'district', 'sector' and 'cell' inside #fpanel
+               and fill each other from config('kigali') - so nothing
+               here has to know the city's administrative tree. */
+            'sector'   => $request->query('sector') ?: null,
+            'cell'     => $request->query('cell') ?: null,
+            /* A named window, resolved by the platform's own fiscal
+               calendar: the Rwandan financial year runs July to June and
+               every other period screen on this platform counts by it.
+               Null, or an unrecognised key, means all time. */
+            'period'   => $request->query('period') ?: null,
             'kind'     => array_key_exists((string) $request->query('kind'), OscPermit::kinds())
                 ? $request->query('kind')
                 : null,
@@ -93,12 +106,37 @@ class OscRegister
         ];
     }
 
+    /**
+     * The window a named period asks for, as [from, to], or nulls where
+     * no period is set.
+     *
+     * Resolved once per query rather than per screen, so the permits,
+     * the reviews and the figures drawn from both always mean the same
+     * thing by "this quarter".
+     */
+    private function window(array $f): array
+    {
+        [$from, $to] = FiscalPeriod::resolve($f['period'] ?? null);
+
+        return [$from, $to];
+    }
+
     private function permitQuery(array $f): Builder
     {
         return OscPermit::query()
             ->when($f['district'] ?? null, fn ($q, $v) => $q->where('district', $v))
             ->when($f['kind'] ?? null, fn ($q, $v) => $q->where('kind', $v))
+            ->when($f['sector'] ?? null, fn ($q, $v) => $q->where('sector', $v))
+            ->when($f['cell'] ?? null, fn ($q, $v) => $q->where('cell', $v))
             ->when($f['validity'] ?? null, fn ($q, $v) => $q->atStanding($v))
+            ->tap(function (Builder $q) use ($f) {
+                /* The day the permit was given is the date a period
+                   means here. */
+                [$from, $to] = $this->window($f);
+                if ($from) {
+                    $q->whereBetween('issued_on', [$from->toDateString(), $to->toDateString()]);
+                }
+            })
             ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
                 ->where('upi', 'like', "%{$v}%")
                 ->orWhere('permit_number', 'like', "%{$v}%")
@@ -122,7 +160,20 @@ class OscRegister
             ->when($f['district'] ?? null, fn ($q, $v) => $q->whereHas(
                 'entity', fn ($e) => $e->where('district', $v)
             ))
+            ->when($f['sector'] ?? null, fn ($q, $v) => $q->whereHas(
+                'entity', fn ($e) => $e->where('sector', $v)
+            ))
+            ->when($f['cell'] ?? null, fn ($q, $v) => $q->whereHas(
+                'entity', fn ($e) => $e->where('cell', $v)
+            ))
             ->when($f['kind'] ?? null, fn ($q, $v) => $q->where('stage', $v))
+            ->tap(function (Builder $q) use ($f) {
+                /* The day the review was carried out. */
+                [$from, $to] = $this->window($f);
+                if ($from) {
+                    $q->whereBetween('inspection_date', [$from->toDateString(), $to->toDateString()]);
+                }
+            })
             ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
                 ->where('permit_number', 'like', "%{$v}%")
                 ->orWhere('application_number', 'like', "%{$v}%")
@@ -401,8 +452,16 @@ class OscRegister
      */
     public function issueQuery(array $f): Builder
     {
+        /* No period here, deliberately, and the dashboard says so on the
+           panel that draws from it. An issue is a state a parcel is in
+           now - a fine still unsettled, a removal still unexecuted, a
+           fault still on the record - not an event with a date, and
+           narrowing it by one would answer a different question in the
+           same words. */
         return Entity::query()
             ->when($f['district'] ?? null, fn ($q, $v) => $q->where('entities.district', $v))
+            ->when($f['sector'] ?? null, fn ($q, $v) => $q->where('entities.sector', $v))
+            ->when($f['cell'] ?? null, fn ($q, $v) => $q->where('entities.cell', $v))
             ->when($f['q'] ?? null, fn ($q, $v) => $q->where(fn (Builder $w) => $w
                 ->where('entities.upi', 'like', "%{$v}%")
                 ->orWhere('entities.name', 'like', "%{$v}%")

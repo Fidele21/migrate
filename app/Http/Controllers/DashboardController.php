@@ -121,7 +121,7 @@ class DashboardController extends Controller
                rebuilt here, so the portal has one definition and
                /osc is the address an officer can bookmark. See
                OscController and the osc.* permissions. */
-            'Director General',
+            'Chief of Urban Planning',
             'Director of OSC',
             'OSC Team Leader',
             'OSC Officer'      => redirect()->route('osc.index'),

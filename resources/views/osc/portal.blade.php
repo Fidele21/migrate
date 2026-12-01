@@ -6,7 +6,7 @@
 {{--
   The One Stop Center at a glance, on one screen.
 
-  Six figures and five charts, and no list at all. The lists it used to
+  Five figures and five charts, and no list at all. The lists it used to
   carry - the files owed an answer, the permits last loaded - each have a
   screen of their own one tab away, and six rows of a worklist under a
   chart is a worklist with a chart above it rather than a dashboard. What
@@ -81,22 +81,14 @@
           'url' => route('osc.issues', $carry),
           'note' => 'Fine, removal or fault',
       ],
-      [
-          'n' => $figures['expiring'], 'label' => 'Expiring',
-          'tone' => $figures['expiring'] ? 'warn' : 'good',
-          'url' => route('osc.permits', $carry + ['validity' => 'expiring']),
-          'note' => 'Within 30 days',
-      ],
   ];
 @endphp
 
 <div class="dash" id="osc-dash">
 
+  {{-- One row. A crumb above a word is two lines saying one name. --}}
   <div class="dash-head">
-    <div>
-      <div class="crumb">One Stop Center</div>
-      <h2>Portal</h2>
-    </div>
+    <h2>One Stop Center Portal</h2>
     @can('osc.permit.load')
       <a href="{{ route('osc.permit.create') }}" class="btn btn-primary btn-sm">Load a permit</a>
     @endcan
@@ -105,8 +97,9 @@
   @include('osc.partials.find')
 
   @include('osc.partials.filters', [
-      'reset' => route('osc.index'),
-      'kinds' => $kinds,
+      'reset'   => route('osc.index'),
+      'kinds'   => $kinds,
+      'periods' => $periods,
   ])
 
   {{-- Every tile opens the rows behind it. A figure nobody can get
@@ -127,13 +120,19 @@
          permits went out and four were read is the thing this portal
          exists to show, and neither line says it alone. --}}
     <section class="card card-wide">
-      <h3>Issued against reviewed <small>last 12 months</small></h3>
+      <h3>Issued against reviewed
+        <span class="h3-right"><small>last 12 months</small>
+          <button type="button" class="expand" data-chart="oscTrend"
+                  title="Full view" aria-label="Open this chart in full view">&#x2922;</button>
+        </span></h3>
       <div class="plot"><canvas id="oscTrend"
         aria-label="Permits issued and desk reviews completed, by month, over the last twelve months"></canvas></div>
     </section>
 
     <section class="card">
-      <h3>Review outcomes</h3>
+      <h3>Review outcomes
+        <button type="button" class="expand" data-chart="oscOutcome"
+                title="Full view" aria-label="Open this chart in full view">&#x2922;</button></h3>
       <div class="ring">
         <div class="plot plot-ring">
           <canvas id="oscOutcome"
@@ -152,7 +151,9 @@
     </section>
 
     <section class="card">
-      <h3>Files we have answered</h3>
+      <h3>Files we have answered
+        <button type="button" class="expand" data-chart="oscAnswer"
+                title="Full view" aria-label="Open this chart in full view">&#x2922;</button></h3>
       <div class="ring">
         <div class="plot plot-ring">
           <canvas id="oscAnswer"
@@ -171,17 +172,38 @@
 
     {{-- One series each, so neither needs a legend: the title names it. --}}
     <section class="card card-half">
-      <h3>Permits by kind of application</h3>
+      <h3>Permits by kind of application
+        <button type="button" class="expand" data-chart="oscKinds"
+                title="Full view" aria-label="Open this chart in full view">&#x2922;</button></h3>
       <div class="plot"><canvas id="oscKinds"
         aria-label="Permits given, by kind of application"></canvas></div>
     </section>
 
     <section class="card card-half">
-      <h3>Parcels with an issue, by district</h3>
+      <h3>Parcels with an issue, by district
+        <span class="h3-right"><small>current</small>
+          <button type="button" class="expand" data-chart="oscDistricts"
+                  title="Full view" aria-label="Open this chart in full view">&#x2922;</button>
+        </span></h3>
       <div class="plot"><canvas id="oscDistricts"
         aria-label="Parcels carrying a fine, a removal order or a fault, by district"></canvas></div>
     </section>
 
+  </div>
+
+  {{-- Full view. One dialog serving all five charts: the one that was
+       asked for is rebuilt in it from the same configuration the small
+       one was drawn with, so a chart read large is the same chart and
+       not a second definition of it. --}}
+  <div class="zoom" id="osc-zoom" hidden>
+    <div class="zoom-box" role="dialog" aria-modal="true" aria-labelledby="osc-zoom-title">
+      <div class="zoom-head">
+        <h3 id="osc-zoom-title"></h3>
+        <button type="button" class="zoom-close" id="osc-zoom-close"
+                aria-label="Close full view">&times;</button>
+      </div>
+      <div class="zoom-plot"><canvas id="osc-zoom-canvas"></canvas></div>
+    </div>
   </div>
 </div>
 
@@ -227,7 +249,6 @@
   .dash-head{display:flex;justify-content:space-between;align-items:center;
              gap:var(--d-gap);flex-wrap:wrap;margin-bottom:var(--d-gap)}
   .dash-head h2{font-size:21px;font-weight:700;line-height:1.1;letter-spacing:-.2px}
-  .dash-head .crumb{margin-bottom:2px}
 
   /* The filter bar is the layout's own; only its height is tightened. */
   .dash .fbar{padding:7px 13px;margin-bottom:var(--d-gap)}
@@ -235,7 +256,7 @@
 
   /* ---------- The six figures ---------- */
   .kpis{display:grid;gap:var(--d-gap);margin-bottom:var(--d-gap);
-        grid-template-columns:repeat(6,1fr)}
+        grid-template-columns:repeat(5,1fr)}
   @media(max-width:1200px){.kpis{grid-template-columns:repeat(3,1fr)}}
   @media(max-width:640px){.kpis{grid-template-columns:repeat(2,1fr)}}
 
@@ -328,8 +349,34 @@
             rgb(255 255 255 / 45%) 0 2px, transparent 2px 4px)}
   .sw-idle{background:#9AA7B4}
 
+  /* ---------- Full view ---------- */
+  .h3-right{display:flex;align-items:center;gap:7px}
+  .expand{margin-left:auto;flex-shrink:0;width:21px;height:21px;padding:0;
+          border:1px solid var(--border);background:var(--white);cursor:pointer;
+          color:var(--tertiary);font-size:12px;line-height:1;
+          display:flex;align-items:center;justify-content:center}
+  .h3-right .expand{margin-left:0}
+  .expand:hover{border-color:var(--primary);color:var(--blue);background:var(--canvas)}
+  .expand:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+
+  .zoom{position:fixed;inset:0;z-index:900;background:rgb(23 33 43 / 62%);
+        display:flex;align-items:center;justify-content:center;padding:24px}
+  .zoom[hidden]{display:none}
+  .zoom-box{background:var(--white);box-shadow:var(--shadow);width:min(1100px,96vw);
+            max-height:92vh;display:flex;flex-direction:column;padding:14px 18px 18px}
+  .zoom-head{display:flex;align-items:center;justify-content:space-between;
+             gap:12px;margin-bottom:10px}
+  .zoom-head h3{font-size:15px;font-weight:700;color:var(--ink);margin:0}
+  .zoom-close{width:30px;height:30px;border:1px solid var(--border);background:var(--white);
+              cursor:pointer;font-size:19px;line-height:1;color:var(--tertiary)}
+  .zoom-close:hover{border-color:var(--red);color:var(--red)}
+  .zoom-close:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+  /* Tall enough to be worth opening, and bounded so the dialog itself
+     never grows past the window. */
+  .zoom-plot{position:relative;flex:1;min-height:0;height:min(64vh,560px)}
+
   @media print{
-    .dash-head .btn{display:none!important}
+    .dash-head .btn,.expand,.zoom{display:none!important}
     .card{break-inside:avoid}
   }
 </style>
@@ -381,6 +428,21 @@
 
   var RED_HATCH = hatch(RED);
 
+  /* Every chart's configuration, kept by canvas id so the full view can
+     rebuild the same chart at a larger size. Keeping the configuration
+     rather than the Chart instance matters: one canvas cannot be drawn
+     in two places, and a second definition written for the dialog is a
+     second definition to keep in step. */
+  var CONFIGS = {};
+
+  function draw(id, config) {
+    var el = document.getElementById(id);
+    if (!el) return;
+
+    CONFIGS[id] = config;
+    new Chart(el, config);
+  }
+
   /* ---------- Issued against reviewed ---------- */
   var trendEl = document.getElementById('oscTrend');
   if (trendEl) {
@@ -388,7 +450,7 @@
     fill.addColorStop(0, 'rgba(15,92,140,0.16)');
     fill.addColorStop(1, 'rgba(15,92,140,0)');
 
-    new Chart(trendEl, {
+    draw('oscTrend', {
       type: 'line',
       data: {
         labels: @json($trend['labels']),
@@ -444,12 +506,9 @@
      the figure in the middle says which proportion without anybody
      having to estimate an angle. */
   function ring(id, labels, values, colours) {
-    var el = document.getElementById(id);
-    if (!el) return;
-
     var total = values.reduce(function (a, b) { return a + b; }, 0);
 
-    new Chart(el, {
+    draw(id, {
       type: 'doughnut',
       data: {
         labels: labels,
@@ -494,10 +553,7 @@
      Horizontal, because the categories have long names and a rotated
      label is a label nobody reads. One series each, so no legend. */
   function bars(id, labels, values, colour) {
-    var el = document.getElementById(id);
-    if (!el) return;
-
-    new Chart(el, {
+    draw(id, {
       type: 'bar',
       data: {
         labels: labels,
@@ -531,10 +587,15 @@
                  described a register it was not showing. */
               autoSkip: false,
               /* A seven-word permit name is cut rather than allowed to
-                 take half the panel. The tooltip carries it whole. */
+                 take half a narrow panel - but only while the panel is
+                 narrow. Opened in full view the same chart has room for
+                 the whole name, and cutting it there would be the chart
+                 withholding something it could perfectly well show. The
+                 tooltip carries it whole either way. */
               callback: function (v) {
                 var text = this.getLabelForValue(v);
-                return text.length > 26 ? text.slice(0, 25) + '…' : text;
+                if (this.chart.width > 640 || text.length <= 26) return text;
+                return text.slice(0, 25) + '…';
               },
             },
           },
@@ -551,6 +612,68 @@
        @json($byDistrict->pluck('district')),
        @json($byDistrict->pluck('n')),
        RED);
+
+  /* ---------- Full view ----------
+     Any chart, large, in one dialog. The chart is rebuilt from the
+     configuration it was first drawn with - a canvas cannot be in two
+     places - and torn down on close so a second opening starts clean
+     rather than stacking instances on one element. */
+  (function () {
+    var box    = document.getElementById('osc-zoom');
+    var canvas = document.getElementById('osc-zoom-canvas');
+    var title  = document.getElementById('osc-zoom-title');
+    var close  = document.getElementById('osc-zoom-close');
+    if (!box || !canvas || !title || !close) return;
+
+    var open = null;      // the Chart drawn in the dialog
+    var opener = null;    // the button that opened it, to return focus to
+
+    function shut() {
+      if (open) { open.destroy(); open = null; }
+      box.hidden = true;
+      document.body.style.overflow = '';
+      if (opener) { opener.focus(); opener = null; }
+    }
+
+    function show(button) {
+      var id  = button.dataset.chart;
+      var cfg = CONFIGS[id];
+      if (!cfg) return;
+
+      /* The card's own heading, without the controls inside it - read
+         off a copy with the button taken out, or the title carries the
+         expand glyph into the dialog. */
+      var head = button.closest('h3');
+      var label = '';
+
+      if (head) {
+        var copy = head.cloneNode(true);
+        copy.querySelectorAll('.expand').forEach(function (b) { b.remove(); });
+        label = copy.textContent.replace(/\s+/g, ' ').trim();
+      }
+
+      title.textContent = label;
+
+      opener = button;
+      box.hidden = false;
+      /* The page behind must not scroll under the dialog. */
+      document.body.style.overflow = 'hidden';
+
+      open = new Chart(canvas, cfg);
+      close.focus();
+    }
+
+    document.querySelectorAll('.expand').forEach(function (b) {
+      b.addEventListener('click', function () { show(b); });
+    });
+
+    close.addEventListener('click', shut);
+    /* The backdrop closes it; the dialog itself does not. */
+    box.addEventListener('click', function (e) { if (e.target === box) shut(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !box.hidden) shut();
+    });
+  })();
 })();
 </script>
 @endpush
