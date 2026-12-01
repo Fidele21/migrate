@@ -268,8 +268,13 @@ class OscPortalTest extends TestCase
                    panels are the office's own to name - and have been
                    renamed twice already - so what is pinned here is
                    that the strip of figures and the charts are drawn at
-                   all, which is what the screen is for. */
-                ->assertSee('class="kpi', false)
+                   all, which is what the screen is for.
+
+                   The tiles are the executive dashboard's own indicator
+                   widget now, shared from dashboard/partials/ops-skin,
+                   which is why the class is .stat and not .kpi. */
+                ->assertSee('class="ops-indicators"', false)
+                ->assertSee('class="stat tone-', false)
                 ->assertSee('id="oscTrend"', false)
                 ->assertSee('id="oscOutcome"', false);
         }
@@ -1421,13 +1426,85 @@ class OscPortalTest extends TestCase
         $this->actingAs($this->osc())
             ->get('/osc')
             ->assertOk()
-            ->assertSee('Where they are')
-            ->assertSee('id="oscMap"', false)
-            /* The count and the word are on separate lines in the
-               markup, so the phrase is asserted in the two pieces the
-               reader actually sees rather than as one string that only
-               exists after the browser collapses the whitespace. */
-            ->assertSee('parcel plotted');
+            /* The map carries the executive dashboard's own id, because
+               the map chrome shared from dashboard/partials/ops-skin is
+               written against it - a page naming its map something else
+               gets none of it. */
+            ->assertSee('id="cok-map"', false)
+            /* No heading and no caption above it. The map is the panel
+               edge to edge, with its controls standing on it, which is
+               how the executive dashboard draws its own; the count of
+               what is plotted lives in the panel that changes it - the
+               legend, one button along - where a reader looking at the
+               control can see the number it refers to. */
+            ->assertSee('id="osc-map-tools"', false)
+            ->assertSee('id="osc-n-issue"', false)
+            ->assertSee('Carrying something')
+            /* And a chart's own canvas can be opened full size, from the
+               same shared frame the executive dashboard uses. */
+            ->assertSee('data-chart="cok-map"', false)
+            ->assertSee('id="chart-modal"', false);
+    }
+
+    /**
+     * The portal and the executive dashboard are one look, not two.
+     *
+     * They were two for a while - the portal in Montserrat on a white
+     * ground with its own tiles and its own map, the executive dashboard
+     * in Inter on the ArcGIS skin - and the Center said so: the
+     * background was wrong, the map was small, the charts would not open
+     * full, the gaps were wrong and the header was the wrong colour.
+     *
+     * The fix was to stop imitating that page and start including it.
+     * The skin, the panels, the map's chrome, the full-view frame and
+     * the chart palette are partials both pages pull in, so there is one
+     * answer to what these screens look like. This test is what keeps
+     * it that way: copy the CSS back into either page and it fails.
+     */
+    public function test_the_portal_wears_the_same_skin_as_the_executive_dashboard(): void
+    {
+        $shared = [
+            'dashboard.partials.ops-skin',
+            'dashboard.partials.chart-base',
+            'dashboard.partials.full-view',
+        ];
+
+        $portal = file_get_contents(resource_path('views/osc/portal.blade.php'));
+        $exec   = file_get_contents(resource_path('views/dashboard/executive.blade.php'));
+
+        foreach ($shared as $partial) {
+            $this->assertStringContainsString($partial, $portal,
+                "The portal does not include {$partial}.");
+            $this->assertStringContainsString($partial, $exec,
+                "The executive dashboard does not include {$partial}.");
+
+            $this->assertFileExists(
+                resource_path('views/' . str_replace('.', '/', $partial) . '.blade.php')
+            );
+        }
+
+        /* And the page actually wears it: these are the skin's own
+           declarations, and they can only be in the response because
+           the partial put them there. */
+        $html = $this->actingAs($this->osc())->get('/osc')->assertOk()->getContent();
+
+        foreach ([
+            '--esri-page:#e8ebe9',
+            '.topbar{background:var(--esri-green)',
+            'height:calc(100vh - var(--topbar-h))',
+            'class="ops-grid"',
+            'id="cok-map"',
+            'id="chart-modal"',
+        ] as $signature) {
+            $this->assertStringContainsString($signature, $html,
+                "The portal is missing the shared skin's {$signature}.");
+        }
+
+        /* Nothing on it explains itself in a sentence. The line that
+           used to sit under the figures telling the reader that figures
+           are clickable is the kind of thing the office asked to be rid
+           of. */
+        $this->assertStringNotContainsString('Every figure and every chart', $html);
     }
 
     public function test_a_malformed_parcel_is_not_a_page(): void
