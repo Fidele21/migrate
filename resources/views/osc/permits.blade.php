@@ -120,6 +120,6 @@
 @endsection
 
 @push('styles')
-{{-- One typeface across the whole Center - see the partial. --}}
-@include('osc.partials.type')
+{{-- How the Center's screens are drawn - see the partial. --}}
+@include('osc.partials.skin')
 @endpush

@@ -28,7 +28,7 @@
   shorter than four charts can usefully shrink to.
 
   The map plots desk reviews and nothing else, coloured by what each
-  one found, in the same four words the review list is counted by. The
+  one found, in the same three words the review list is counted by. The
   issue register answers "what is outstanding" in a list that can be
   worked down; what a map adds is where the Unit's findings are
   falling, and a street of refused files is a thing a reader sees on a
@@ -51,8 +51,8 @@
 
   $answered = max(0, $figures['incompliant'] - $figures['owed']);
 
-  /* The ring's own total, all three segments, so the figure in the
-     middle is a share of the ring the reader is looking at. */
+  /* The ring's own total, both segments, so the figure in the middle
+     is a share of the ring the reader is looking at. */
   $reviewed  = array_sum($outcomes);
   $clearPct  = $reviewed ? round($outcomes['compliant'] / $reviewed * 100) : null;
   $answerPct = $figures['incompliant'] ? round($answered / $figures['incompliant'] * 100) : null;
@@ -77,7 +77,6 @@
       'outcome' => [
           route('osc.reviews', $carry + ['standing' => 'clear']),
           route('osc.reviews', $carry + ['standing' => 'owed']),
-          route('osc.reviews', $carry + ['standing' => 'undecided']),
       ],
 
       'answer' => [
@@ -294,7 +293,7 @@
         <div class="ring" id="oscOutcomeBlock">
           <div class="chart-box plot-ring">
             <canvas id="oscOutcome"
-              aria-label="Compliant {{ $outcomes['compliant'] }}, incompliant {{ $outcomes['incompliant'] }}, not decided {{ $outcomes['undecided'] }}"></canvas>
+              aria-label="Compliant {{ $outcomes['compliant'] }}, incompliant {{ $outcomes['incompliant'] }}"></canvas>
             <div class="ring-mid">
               <b>{{ $clearPct !== null ? $clearPct . '%' : '—' }}</b>
               <span>compliant</span>
@@ -303,7 +302,6 @@
           <ul class="key">
             <li><i class="sw sw-good"></i><span>Compliant</span><em>{{ number_format($outcomes['compliant']) }}</em></li>
             <li><i class="sw sw-bad"></i><span>Incompliant</span><em>{{ number_format($outcomes['incompliant']) }}</em></li>
-            <li><i class="sw sw-idle"></i><span>Not decided</span><em>{{ number_format($outcomes['undecided']) }}</em></li>
           </ul>
         </div>
       </section>
@@ -566,7 +564,6 @@
   .sw-bad{background:#B0233C;
           background-image:repeating-linear-gradient(135deg,
             rgb(255 255 255 / 45%) 0 2px, transparent 2px 4px)}
-  .sw-idle{background:#9AA7B4}
 
   /* The map's own empty state, in the map's own box. */
   .map-none{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
@@ -584,7 +581,6 @@
   .mt-clear{background:#2E7D32}
   .mt-owed{background:#B0233C}
   .mt-answered{background:#C77F0A}
-  .mt-undecided{background:#9AA7B4}
   /* How many of each is drawn, against the control that takes it off
      the map. This is where "N parcels plotted" went: beside the number
      it refers to rather than in a caption above the panel. */
@@ -769,10 +765,9 @@
     C.danger);
 
   ring('oscOutcome', 'outcome',
-    ['Compliant', 'Incompliant', 'Not decided'],
-    [{{ (int) $outcomes['compliant'] }}, {{ (int) $outcomes['incompliant'] }},
-     {{ (int) $outcomes['undecided'] }}],
-    [C.success, RED_HATCH, '#9AA7B4']);
+    ['Compliant', 'Incompliant'],
+    [{{ (int) $outcomes['compliant'] }}, {{ (int) $outcomes['incompliant'] }}],
+    [C.success, RED_HATCH]);
 
   ring('oscAnswer', 'answer',
     ['Answered', 'Still to answer'],
@@ -862,10 +857,9 @@
        thing that says which: the legend names each colour and counts
        it, and the popup spells the finding out in words. */
     var TONE = {
-      clear:     C.success,   // compliant
-      owed:      C.danger,    // incompliant
-      answered:  C.gold,      // pending - back with the Unit
-      undecided: '#9AA7B4',   // no finding recorded
+      clear:    C.success,   // compliant
+      owed:     C.danger,    // incompliant
+      answered: C.gold,      // pending - back with the Unit
     };
 
     var WORD = @json($standings);
@@ -881,7 +875,7 @@
     points.forEach(function (p) {
       bounds.push([p.lat, p.lng]);
 
-      var kind = TONE[p.kind] ? p.kind : 'undecided';
+      var kind = TONE[p.kind] ? p.kind : 'clear';
 
       /* The two findings somebody has to act on are drawn larger and
          more solid than the two nobody is waiting on, so a glance at a

@@ -63,8 +63,8 @@
 @endsection
 
 @push('styles')
-{{-- One typeface across the whole Center - see the partial. --}}
-@include('osc.partials.type')
+{{-- How the Center's screens are drawn - see the partial. --}}
+@include('osc.partials.skin')
 <style>
   .cand{list-style:none;display:grid;gap:2px;
         grid-template-columns:repeat(auto-fit,minmax(290px,1fr))}

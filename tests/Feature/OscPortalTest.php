@@ -618,9 +618,10 @@ class OscPortalTest extends TestCase
     /**
      * The column the office reads down, in the Center's own words.
      *
-     * Compliant, Pending, Incompliant, Not decided - and never "In
-     * draft", which is the one state of a review this portal does not
-     * present at all.
+     * Compliant, Pending, Incompliant. Never "In draft", and never
+     * "Not decided" either: a review that records no finding does not
+     * reach this portal, by the Center's own decision - see
+     * OscRegister::presentable().
      */
     public function test_the_status_column_reads_in_the_centers_own_words(): void
     {
@@ -648,22 +649,24 @@ class OscPortalTest extends TestCase
         ]);
 
         /* Read, signed off, and recording no finding - which is the
-           state 180 of the production register's 644 are in. */
+           state 180 of the production register's 644 are in, and which
+           this screen does not show. */
         $this->review($this->premises('1/02/05/03/4779'), ['decision' => null]);
 
         $html = $this->actingAs($officer)->get('/osc/reviews')->assertOk()->getContent();
 
-        foreach (['Compliant', 'Pending', 'Incompliant', 'Not decided'] as $word) {
+        foreach (['Compliant', 'Pending', 'Incompliant'] as $word) {
             $this->assertStringContainsString('>' . $word . '</span>', $html,
                 "The list does not read \"{$word}\" anywhere.");
         }
 
         $this->assertStringNotContainsString('In draft', $html);
+        $this->assertStringNotContainsString('Not decided', $html);
+        $this->assertStringNotContainsString('1/02/05/03/4779', $html);
 
         /* One tab per word and no more. */
         $this->assertSame(
-            ['clear' => 'Compliant', 'answered' => 'Pending',
-             'owed' => 'Incompliant', 'undecided' => 'Not decided'],
+            ['clear' => 'Compliant', 'answered' => 'Pending', 'owed' => 'Incompliant'],
             \App\Services\OscRegister::STANDINGS
         );
     }
@@ -705,7 +708,9 @@ class OscPortalTest extends TestCase
             'actor_role'    => 'OSC Team Leader',
         ]);
 
-        /* The three shapes of "decided nothing". */
+        /* The three shapes of "decided nothing", none of which this
+           portal counts: a reading with no finding is nothing the Center
+           can act on, and they are on the Unit's own queue instead. */
         $this->review($this->premises('1/02/05/03/4784'), ['decision' => null]);
         $this->review($this->premises('1/02/05/03/4785'), ['decision' => []]);
         $this->review($this->premises('1/02/05/03/4786'), ['decision' => [Inspection::DECISION_FINE]]);
@@ -725,24 +730,23 @@ class OscPortalTest extends TestCase
         $this->assertSame($total, $counts->sum(),
             'The states no longer add up to All reviews.');
 
-        $this->assertSame(6, $total);
+        $this->assertSame(3, $total);
         $this->assertSame(1, $counts['clear']);
         $this->assertSame(1, $counts['answered']);
         $this->assertSame(1, $counts['owed']);
-        $this->assertSame(3, $counts['undecided']);
 
         /* The outcome ring on the dashboard is the same register split
-           three ways, so it adds up to the same figure. */
+           two ways, so it adds up to the same figure. */
         $outcomes = $register->outcomeMix($filters);
         $this->assertSame($total, array_sum($outcomes));
-        $this->assertSame(3, $outcomes['undecided']);
+        $this->assertSame(2, count($outcomes));
 
         /* And the strip on the screen says so. */
         $html = $this->actingAs($officer)->get('/osc/reviews')->assertOk()->getContent();
 
         preg_match_all('~<b>(\d+)</b><span>~', $html, $m);
 
-        $this->assertCount(5, $m[1], 'The strip should carry All reviews and four states.');
+        $this->assertCount(4, $m[1], 'The strip should carry All reviews and three states.');
         $this->assertSame((int) $m[1][0], array_sum(array_map('intval', array_slice($m[1], 1))));
     }
 
@@ -1361,7 +1365,6 @@ class OscPortalTest extends TestCase
         /* And the rings open the review list at the matching state. */
         $this->assertStringContainsString('standing=owed', $html);
         $this->assertStringContainsString('standing=clear', $html);
-        $this->assertStringContainsString('standing=undecided', $html);
     }
 
     /**
@@ -1425,6 +1428,10 @@ class OscPortalTest extends TestCase
             'actor_role'    => 'OSC Team Leader',
         ]);
 
+        /* Signed off with no finding recorded. Not on the map and not
+           in the portal's figures at all - the Center asked for the
+           decided reviews only, and this one is on the Unit's queue
+           instead. */
         $undecided = $this->premises('1/02/05/03/4786', [
             'name' => 'PLOTTED UNDECIDED', 'latitude' => -1.960, 'longitude' => 30.084,
         ]);
@@ -1454,7 +1461,9 @@ class OscPortalTest extends TestCase
         $this->assertSame('clear',     $byUpi['1/02/05/03/4781']['kind'] ?? null);
         $this->assertSame('owed',      $byUpi['1/02/05/03/4782']['kind'] ?? null);
         $this->assertSame('answered',  $byUpi['1/02/05/03/4785']['kind'] ?? null);
-        $this->assertSame('undecided', $byUpi['1/02/05/03/4786']['kind'] ?? null);
+
+        $this->assertArrayNotHasKey('1/02/05/03/4786', $byUpi->all(),
+            'a review that decided nothing is not on this map');
 
         $this->assertArrayNotHasKey('1/02/05/03/4783', $byUpi->all(),
             'a review whose parcel has no coordinates must not be plotted');
@@ -1467,17 +1476,17 @@ class OscPortalTest extends TestCase
         $this->assertSame('New Construction Permit', $byUpi['1/02/05/03/4782']['permit'] ?? null);
         $this->assertNotNull($byUpi['1/02/05/03/4782']['on'] ?? null);
 
-        /* And the panel can say what it is leaving out: five reviews,
-           four of them placeable. */
-        $this->assertSame(5, $map['total']);
-        $this->assertSame(4, $map['plotted']);
+        /* And the panel can say what it is leaving out: four decided
+           reviews, three of them placeable. */
+        $this->assertSame(4, $map['total']);
+        $this->assertSame(3, $map['plotted']);
 
         /* Counted per finding, which is what the legend prints beside
            the control that takes each one off the map. */
         $this->assertSame(1, $map['counts']['clear']);
         $this->assertSame(1, $map['counts']['owed']);
         $this->assertSame(1, $map['counts']['answered']);
-        $this->assertSame(1, $map['counts']['undecided']);
+        $this->assertArrayNotHasKey('undecided', $map['counts']->all());
     }
 
     /** The dashboard draws the map panel when there is anything to plot. */
@@ -1508,7 +1517,7 @@ class OscPortalTest extends TestCase
             ->assertSee('mt-sw mt-clear', false)
             ->assertSee('mt-sw mt-owed', false)
             ->assertSee('mt-sw mt-answered', false)
-            ->assertSee('mt-sw mt-undecided', false)
+            ->assertDontSee('mt-undecided', false)
             /* And the map opens full size from the same shared frame the
                executive dashboard uses. */
             ->assertSee('data-chart="cok-map"', false)
@@ -1757,7 +1766,7 @@ class OscPortalTest extends TestCase
         }
 
         /* The dashboard takes it from the shared skin and the rest from
-           osc/partials/type, so the Inter stylesheet is requested once
+           osc/partials/skin, so the Inter stylesheet is requested once
            per page and never twice. */
         $dash = $this->actingAs($officer)->get('/osc')->assertOk()->getContent();
 

@@ -173,8 +173,8 @@
 @endsection
 
 @push('styles')
-{{-- One typeface across the whole Center - see the partial. --}}
-@include('osc.partials.type')
+{{-- How the Center's screens are drawn - see the partial. --}}
+@include('osc.partials.skin')
 <style>
   /* The row number is a position in the list, not a figure in it - the
      same treatment the desk review register gives it. */

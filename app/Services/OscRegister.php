@@ -54,12 +54,18 @@ use Illuminate\Support\Collection;
  * "All reviews" asked only whether the report was sealed, so on the
  * production register 644 reviews showed as 312 compliant, 0 pending
  * and 152 incompliant - the 180 with a NULL decision in no state at
- * all. The three states are now written as complements of one string,
- * NULL included, so they sum to the register by construction:
+ * all. What this portal counts is now the decided reviews, and the two
+ * states are complements of one string inside that, so they sum to the
+ * register by construction:
  *
+ *   LIKE '%compliant%'                               decided at all
  *   LIKE '%compliant%' AND NOT LIKE '%incompliant%'  compliant
  *   LIKE '%incompliant%'                             incompliant
- *   NULL OR NOT LIKE '%compliant%'                   decided nothing
+ *
+ * The reviews that decided nothing are counted on the Inspection Unit's
+ * own queue instead - see App\Services\DeskReviewDecisions - which asks
+ * for the complement of the first line and does not read this file's
+ * gate.
  */
 class OscRegister
 {
@@ -320,17 +326,28 @@ class OscRegister
      *              but the figures below partition on this, so it is
      *              asked rather than assumed
      *
-     * What is deliberately NOT asked here is whether the review decided
-     * anything, and 180 of the production register's 644 have decided
-     * nothing: completed, sealed, decision NULL. They were hidden for
-     * about an hour and that was the wrong call. The Center's first
-     * question at the counter is "has this file been read", and the
-     * answer for those 180 is yes - the Unit read it and signed off on
-     * the reading. What it did not do is record a finding, which is a
-     * gap in the record and is said as one: they stand in the register
-     * as "Not decided", with a figure on the strip. Dropping a quarter
-     * of the register to make three numbers add up would have been
-     * arithmetic tidied at the cost of the thing the portal is for.
+     *   DECIDED    it says whether the submission complies. The LIKE
+     *              matches both codes because one contains the other -
+     *              see the note at the head of this file
+     *
+     * That third condition has been in and out of here twice and is in
+     * by the Center's own decision. 180 of the production register's 644
+     * reviews are completed and sealed with no finding recorded, and the
+     * argument for keeping them was that the Center's first question at
+     * the counter is "has this file been read" - to which the answer for
+     * those 180 is yes.
+     *
+     * The office's answer is that a reading with no finding is nothing
+     * this portal can act on or quote at a counter, and that a register
+     * a quarter of which it cannot use is worse than one counting only
+     * what it can. So the Center's figures are the decided reviews and
+     * nothing else.
+     *
+     * Which loses none of them. They are on the Inspection Unit's own
+     * queue, waiting on the office that can actually answer them: see
+     * App\Services\DeskReviewDecisions, which asks for the complement of
+     * this condition and does not read this gate. The gap is still
+     * counted - it is counted where somebody can close it.
      */
     private function presentable(Builder $q): Builder
     {
@@ -338,16 +355,16 @@ class OscRegister
             ->whereHas('documents', fn ($d) => $d
                 ->where('type', 'report')
                 ->whereNotNull('sealed_at'))
-            ->where('status', Inspection::COMPLETED);
+            ->where('status', Inspection::COMPLETED)
+            ->where('decision', 'like', '%' . Inspection::DECISION_COMPLIANT . '%');
     }
 
     /**
      * Reviews that found the submission wanting.
      *
-     * One of the three slices of what presentable() admits, the other
-     * two being compliantQuery() and undecidedQuery(). All three turn on
-     * one string, which is what makes them exhaustive - see the note at
-     * the head of this file.
+     * One of the two halves of what presentable() admits, the other
+     * being compliantQuery(). Both turn on one string, which is what
+     * makes them complements - see the note at the head of this file.
      */
     private function incompliant(array $f): Builder
     {
@@ -361,24 +378,6 @@ class OscRegister
         return $this->reviewQuery($f)
             ->where('decision', 'like', '%' . Inspection::DECISION_COMPLIANT . '%')
             ->where('decision', 'not like', '%' . Inspection::DECISION_INCOMPLIANT . '%');
-    }
-
-    /**
-     * And it spoke to compliance not at all.
-     *
-     * The exact complement of the LIKE the other two share, NULL
-     * included - which has to be spelled out, because in SQL a NULL
-     * compared with LIKE is neither true nor false and a row holding one
-     * falls out of every side of a comparison. That is precisely how 180
-     * reviews came to be in none of the three states on the production
-     * dashboard.
-     */
-    private function undecidedQuery(array $f): Builder
-    {
-        return $this->reviewQuery($f)
-            ->where(fn (Builder $q) => $q
-                ->whereNull('decision')
-                ->orWhere('decision', 'not like', '%' . Inspection::DECISION_COMPLIANT . '%'));
     }
 
     /* ==============================================================
@@ -414,13 +413,12 @@ class OscRegister
     }
 
     /**
-     * What the reviews decided: compliant, incompliant, or nothing.
+     * What the reviews decided: compliant, or incompliant.
      *
-     * The third slice used to be "still in draft" and briefly was not
-     * drawn at all. It is the reviews that were signed off deciding
-     * nothing, which on the production register is 180 of 644 - better
-     * than a quarter of the ring, and the single most useful thing this
-     * chart has to tell the Center about the state of its own register.
+     * Two slices. A third has been here twice - "still in draft", then
+     * "decided nothing" - and both are gone for the same reason: the
+     * portal counts the reviews it can act on, and a reading with no
+     * finding is not one of them. See presentable().
      */
     public function outcomeMix(array $f): array
     {
@@ -432,7 +430,6 @@ class OscRegister
         return [
             'compliant'   => $this->compliantQuery($f)->count(),
             'incompliant' => $this->incompliant($f)->count(),
-            'undecided'   => $this->undecidedQuery($f)->count(),
         ];
     }
 
@@ -689,18 +686,17 @@ class OscRegister
      *   INCOMPLIANT  found incompliant with nothing on record that
      *                closes it. This is the office's own worklist, and
      *                the only state the list offers a Report button on
-     *   NOT DECIDED  read, signed off, and recording no finding either
-     *                way. Nothing for this office to do and nothing for
-     *                it to rely on; the gap belongs to the Unit, and 180
-     *                of the 644 on the production register are in it,
-     *                which is why it is a figure on the strip and not a
-     *                footnote
+     *
+     * "Not decided" was a fourth for a release and has gone with the
+     * rows it counted: a review recording no finding no longer reaches
+     * this portal at all - see presentable() - so a tab counting them
+     * could only ever be empty. They are on the Unit's own queue
+     * instead, which is where somebody can answer them.
      */
     public const STANDINGS = [
-        'clear'     => 'Compliant',
-        'answered'  => 'Pending',
-        'owed'      => 'Incompliant',
-        'undecided' => 'Not decided',
+        'clear'    => 'Compliant',
+        'answered' => 'Pending',
+        'owed'     => 'Incompliant',
     ];
 
     /**
@@ -719,12 +715,12 @@ class OscRegister
      * Now presentable() carries what "All reviews" asks, and the states
      * split what it admits rather than narrowing it further:
      *
-     *   compliant + incompliant + undecided = every presentable review
-     *   answered  + owed                    = every incompliant one
+     *   compliant + incompliant = every presentable review
+     *   answered  + owed         = every incompliant one
      *
-     * The first line holds because its three arms test one string three
-     * complementary ways, NULL included. Add a state here and the sum
-     * breaks again unless it is carved out of one of these.
+     * The first line holds because its two arms test one string two
+     * complementary ways. Add a state here and the sum breaks again
+     * unless it is carved out of one of these.
      */
     public function standingQuery(array $f, ?string $standing): Builder
     {
@@ -733,7 +729,6 @@ class OscRegister
             'answered'  => $this->incompliant($f)
                                 ->answeredSinceDecision(),
             'clear'     => $this->compliantQuery($f),
-            'undecided' => $this->undecidedQuery($f),
             default     => $this->reviewQuery($f),
         };
     }
@@ -1213,7 +1208,6 @@ class OscRegister
                 && ($review->decided_at === null || ! $answeredAt->lt($review->decided_at));
 
             $review->oscStanding = match (true) {
-                ! $incompliant && ! $review->hasDecision(Inspection::DECISION_COMPLIANT) => 'undecided',
                 ! $incompliant => 'clear',
                 $answered => 'answered',
                 default => 'owed',
