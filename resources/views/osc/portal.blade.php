@@ -20,6 +20,20 @@
   column on the right. The map is the biggest thing on the page because
   it is the only panel worth more the bigger it is.
 
+  It fits in the window. The grid takes what is left under the two
+  strips of chrome and no more, measured rather than calculated - this
+  page carries a tab band and a filter bar that the executive dashboard
+  does not, and a guess at their height clips a chart instead of
+  scrolling it. Below a floor the page scrolls, because a window can be
+  shorter than four charts can usefully shrink to.
+
+  The map plots desk reviews and nothing else, coloured by what each
+  one found, in the same four words the review list is counted by. The
+  issue register answers "what is outstanding" in a list that can be
+  worked down; what a map adds is where the Unit's findings are
+  falling, and a street of refused files is a thing a reader sees on a
+  map and cannot see in a register.
+
   Four panels and not five. "Permits by type of application" was one,
   and what it answered - what the work is made of - the office does not
   ask at this screen; the permit register answers it one tab away, by
@@ -142,7 +156,7 @@
           <section class="card map-card">
             <div class="map-wrap">
               <div id="cok-map"
-                aria-label="Parcels carrying an issue, and parcels the Center has permitted"></div>
+                aria-label="Desk reviews, coloured by what each one found"></div>
 
               @if($map['points']->count())
                 <div class="map-btns" id="osc-map-btns">
@@ -176,7 +190,7 @@
                   </button>
 
                   <button type="button" class="chart-expand map-expand" data-chart="cok-map"
-                          data-title="The parcels on the map" title="Full view" aria-label="Full view">
+                          data-title="Desk reviews on the map" title="Full view" aria-label="Full view">
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                       <path d="M1.2 1.2h5.3v1.8H3v3.5H1.2zM9.5 1.2h5.3v5.3H13V3H9.5zM1.2 9.5H3V13h3.5v1.8H1.2zM13 9.5h1.8v5.3H9.5V13H13z"/>
                     </svg>
@@ -196,27 +210,40 @@
                 {{-- A key and a filter at once: the swatch is the colour
                      that kind is drawn in, and the box beside it takes
                      that kind off the map. --}}
+                {{-- A key and a filter at once: the swatch is the colour
+                     that finding wears on the map, the count beside it
+                     is how many are drawn, and the box takes that
+                     finding off the map. No reload - it changes what is
+                     drawn and nothing else on the page claims to count
+                     the same thing. --}}
                 <div class="map-tools" id="osc-map-tools" hidden>
                   <section class="mt-sec">
-                    <h4>What is drawn</h4>
-                    <label class="mt-row">
-                      <input type="checkbox" class="osc-kind" value="issue" checked>
-                      <i class="mt-sw" style="background:#B0233C"></i>
-                      <span>Carrying something</span>
-                      <em id="osc-n-issue"></em>
-                    </label>
-                    <label class="mt-row">
-                      <input type="checkbox" class="osc-kind" value="permit" checked>
-                      <i class="mt-sw" style="background:#1F6FA8"></i>
-                      <span>Permitted, nothing outstanding</span>
-                      <em id="osc-n-permit"></em>
-                    </label>
+                    <h4>Desk reviews drawn</h4>
+                    @foreach($standings as $key => $label)
+                      <label class="mt-row">
+                        <input type="checkbox" class="osc-kind" value="{{ $key }}" checked>
+                        <i class="mt-sw mt-{{ $key }}"></i>
+                        <span>{{ $label }}</span>
+                        <em>{{ number_format($map['counts'][$key] ?? 0) }}</em>
+                      </label>
+                    @endforeach
+                    @if($map['plotted'] < $map['total'])
+                      {{-- What the map cannot show, said rather than left
+                           to be discovered. A review whose parcel this
+                           platform has never surveyed has no pin, and a
+                           reader counting dots against the tiles above is
+                           owed the difference. --}}
+                      <p class="mt-note">{{ number_format($map['plotted']) }} of
+                        {{ number_format($map['total']) }} plotted&nbsp;&mdash;
+                        the rest carry no coordinates on the premises register.</p>
+                    @endif
                   </section>
                 </div>
+
               @else
                 <div class="map-none">
                   <b>Nothing to plot</b>
-                  <span>No parcel in this scope carries coordinates on the premises register.</span>
+                  <span>No desk review in this scope has a parcel with coordinates on the premises register.</span>
                 </div>
               @endif
             </div>
@@ -256,7 +283,7 @@
 
     <div class="ops-right">
       <section class="card ops-mix">
-        <button type="button" class="chart-expand" data-chart="oscOutcome"
+        <button type="button" class="chart-expand" data-chart="oscOutcomeBlock"
                 data-title="What the desk reviews decided"
                 title="Full view" aria-label="Full view">
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -264,7 +291,7 @@
           </svg>
         </button>
         <h3>Review outcomes</h3>
-        <div class="ring">
+        <div class="ring" id="oscOutcomeBlock">
           <div class="chart-box plot-ring">
             <canvas id="oscOutcome"
               aria-label="Compliant {{ $outcomes['compliant'] }}, incompliant {{ $outcomes['incompliant'] }}, not decided {{ $outcomes['undecided'] }}"></canvas>
@@ -282,7 +309,7 @@
       </section>
 
       <section class="card ops-answer">
-        <button type="button" class="chart-expand" data-chart="oscAnswer"
+        <button type="button" class="chart-expand" data-chart="oscAnswerBlock"
                 data-title="Refused files this office has answered"
                 title="Full view" aria-label="Full view">
           <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
@@ -290,7 +317,7 @@
           </svg>
         </button>
         <h3>Files we have answered</h3>
-        <div class="ring">
+        <div class="ring" id="oscAnswerBlock">
           <div class="chart-box plot-ring">
             <canvas id="oscAnswer"
               aria-label="Answered {{ $answered }}, still to answer {{ $figures['owed'] }}"></canvas>
@@ -323,13 +350,37 @@
   @include('dashboard.partials.ops-skin')
 
   /* ═══════ What this page adds to the shared skin ═══════
-     Three strips of chrome the executive dashboard does not carry - the
-     search band, the tab strip and the filter bar - outlined like every
-     other panel here, and tightened so the grid below keeps its share
-     of the screen. */
-  .osc-ops .fbar,.osc-ops .find-band{background:var(--esri-el);border:1px solid var(--esri-line);
-        box-shadow:none;border-radius:0;margin-bottom:6px;padding:6px 10px}
-  .osc-ops .fb-group label{margin-bottom:3px}
+     Two strips of chrome the executive dashboard does not carry: the
+     band holding the tab strip and the parcel search, and the filter
+     bar. Both are outlined like every other panel here rather than
+     shadowed, and both are tightened - between them they were taking
+     106px off the top of a screen the whole point of which is that it
+     fits in one, and every pixel they keep is a pixel off the map. */
+  .osc-ops .osc-bar{gap:6px;margin-bottom:6px}
+  .osc-ops .osc-tab{padding:0 12px;background:var(--esri-el);box-shadow:none;
+        border:1px solid var(--esri-line);font-size:10.5px;letter-spacing:.4px;
+        color:var(--esri-text)}
+  .osc-ops .osc-tab:hover{background:var(--esri-tint);color:var(--esri-greenDark);
+        border-color:var(--esri-green)}
+  .osc-ops .osc-tab.on{background:var(--esri-green);border-color:var(--esri-green);
+        color:#fff;border-bottom-color:var(--esri-green)}
+  .osc-ops .osc-find{background:var(--esri-el);border:1px solid var(--esri-line);
+        box-shadow:none;padding:3px}
+  .osc-ops .osc-find input{font-size:12.5px;padding:4px 8px}
+  .osc-ops .fbar{background:var(--esri-el);border:1px solid var(--esri-line);
+        box-shadow:none;border-radius:0;margin-bottom:6px;padding:5px 9px}
+  .osc-ops .fb-group label{margin-bottom:2px;font-size:9.5px}
+  .osc-ops .fbar select,.osc-ops .fbar input{height:27px}
+
+  /* The grid takes what the window has left and no more. The shared
+     skin floors it at 480px, which is right on a page whose only
+     chrome is one filter line and wrong here: with two strips above it
+     that floor pushes the page past the bottom of a short window, and
+     the office asked for the whole of it to fit. The floor moves into
+     the script, which measures instead - see fitGrid(). */
+  @media(min-width:900px){
+    .ops-grid{min-height:0}
+  }
 
   /* The indicator tiles are the shared ones; these are the two things
      this page's differ in. They are links, because every figure here
@@ -394,6 +445,22 @@
   .sw-good{background:#2E7D32}
   .sw-blue{background:#1F6FA8}
 
+  /* ═══════ A ring at full size ═══════
+     What the frame takes in is the whole block - the ring, the figure
+     in its middle and the key with the counts - so the numbers are
+     there at full size and not only in the small card. The key turns
+     along the bottom, where there is width to spare and no height. */
+  .chart-modal-body .ring{height:100%;gap:18px}
+  .chart-modal-body .plot-ring{min-height:0}
+  .chart-modal-body .ring-mid b{font-size:52px;letter-spacing:-1.5px}
+  .chart-modal-body .ring-mid span{font-size:13px;letter-spacing:1px;margin-top:4px}
+  .chart-modal-body .key{flex-direction:row;justify-content:center;gap:34px;flex-wrap:wrap}
+  .chart-modal-body .key li{font-size:15px;gap:9px}
+  .chart-modal-body .key li span{flex:0 0 auto}
+  .chart-modal-body .key li em{font-size:17px}
+  .chart-modal-body .key .sw{width:13px;height:13px}
+  .chart-modal-body .key li small{font-size:12px}
+
   /* The series named beside a card's title. The trend's two lines wear
      these instead of a legend under the plot - see the note beside the
      panel. Set on the heading's own line so they cost no plot height,
@@ -421,9 +488,31 @@
   .map-none span{font-family:var(--f-head);font-size:11px;color:var(--tertiary);
                  line-height:1.4;max-width:36ch}
 
-  /* A swatch inside the map's own panel, which the shared skin draws
-     for the executive page's bands and not for these two kinds. */
-  .mt-sw{width:9px;height:9px;flex-shrink:0;display:inline-block}
+  /* A swatch inside the map's own legend, one per finding, in the same
+     four colours the pins wear. Size and shape are the shared skin's -
+     .mt-row i is a round swatch with a white ring, which is what a pin
+     on the map looks like, so the key and the ground are unmistakably
+     the same thing. Only the fills are this page's, and they are the
+     Center's four words: see OscRegister::STANDINGS. */
+  .mt-clear{background:#2E7D32}
+  .mt-owed{background:#B0233C}
+  .mt-answered{background:#C77F0A}
+  .mt-undecided{background:#9AA7B4}
+  /* How many of each is drawn, against the control that takes it off
+     the map. This is where "N parcels plotted" went: beside the number
+     it refers to rather than in a caption above the panel. */
+  .mt-row em{font-style:normal;font-weight:700;font-variant-numeric:tabular-nums;
+             flex-shrink:0;color:var(--esri-figure)}
+
+  /* What the map cannot show, under the legend that says what it can. */
+  .mt-note{margin:7px 0 0;font-family:var(--f-head);font-size:9.5px;line-height:1.45;
+           color:var(--tertiary)}
+
+  /* The finding, named in the pin's own popup. Green against red is the
+     one pair a red-green reader cannot separate, so the colour is never
+     the only thing that says which one this is. */
+  .pop-find{font-family:var(--f-head);font-weight:700;font-size:10px;
+            letter-spacing:.4px;text-transform:uppercase}
 
   .plot-map .leaflet-popup-content{margin:9px 11px;font-size:11px}
   .plot-map .leaflet-popup-content b{font-size:12px}
@@ -454,14 +543,36 @@
   function fitGrid() {
     if (! grid) return;
 
+    /* Below 900px the page is a plain stack and scrolls, which is right
+       there: four panels and five tiles at phone width is not one
+       screen anybody can read. */
     if (window.innerWidth < 900) { grid.style.height = ''; return; }
 
-    var top = grid.getBoundingClientRect().top;
-    grid.style.height = Math.max(430, window.innerHeight - top - 12) + 'px';
+    /* The top of the grid, measured against the window rather than
+       against the document, so a page that has been scrolled still
+       reports the room that is actually left. */
+    var top  = grid.getBoundingClientRect().top + (window.scrollY || 0);
+    var room = window.innerHeight - top - 10;
+
+    /* A floor, because a window can be shorter than the panels can
+       usefully shrink to - and below it the page scrolls rather than
+       crushing four charts into nothing. 300px is where the map stops
+       being a map and the rings stop showing a key, so it is where the
+       scrollbar is the lesser fault. */
+    grid.style.height = Math.max(300, room) + 'px';
   }
 
   fitGrid();
   window.addEventListener('resize', fitGrid);
+
+  /* The web font lands after first paint and the chrome above the grid
+     changes height when it does, so the measurement is taken again once
+     it has settled. Without this the grid keeps the height it had while
+     the fallback face was still being used, and the page is a few
+     pixels too tall or too short for the window. */
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(fitGrid);
+  }
 
   function clickable(key) {
     var urls = drill[key] || [];
@@ -539,7 +650,15 @@
       },
     });
 
+    /* Registered twice, under the canvas and under the block around
+       it. The full-view frame moves one element and then resizes
+       whatever is registered under that element's id - and what these
+       two cards open is the block, so that the figure in the middle of
+       the ring and the key with the counts travel into the frame with
+       the chart. A ring at full size with no numbers beside it is a
+       coloured circle. */
     window.__charts[id] = chart;
+    window.__charts[id + 'Block'] = chart;
     withClick(chart, key);
   }
 
@@ -646,22 +765,46 @@
         { maxZoom: 16 }).addTo(map);
     }
 
-    var TONE   = { issue: C.danger, permit: C.primary };
+    /* One colour per finding, and the same four words the review list
+       is counted by - see OscRegister::STANDINGS. A pin and a tab mean
+       the same thing, which is the whole reason the page draws them
+       from one definition.
+
+       Green for compliant and red for incompliant is the one pair a
+       red-green reader cannot separate, so the pin is never the only
+       thing that says which: the legend names each colour and counts
+       it, and the popup spells the finding out in words. */
+    var TONE = {
+      clear:     C.success,   // compliant
+      owed:      C.danger,    // incompliant
+      answered:  C.gold,      // pending - back with the Unit
+      undecided: '#9AA7B4',   // no finding recorded
+    };
+
+    var WORD = @json($standings);
+
     var parcel = @json(route('osc.upi', ['upi' => '__UPI__']));
 
-    var layers = { issue: L.layerGroup().addTo(map), permit: L.layerGroup().addTo(map) };
+    var layers = {};
+    Object.keys(TONE).forEach(function (k) { layers[k] = L.layerGroup().addTo(map); });
+
     var marks  = [];
     var bounds = [];
 
     points.forEach(function (p) {
       bounds.push([p.lat, p.lng]);
 
-      var kind = TONE[p.kind] ? p.kind : 'permit';
+      var kind = TONE[p.kind] ? p.kind : 'undecided';
+
+      /* The two findings somebody has to act on are drawn larger and
+         more solid than the two nobody is waiting on, so a glance at a
+         street reads the weight before it reads the hue. */
+      var pressing = kind === 'owed' || kind === 'answered';
 
       var marker = L.circleMarker([p.lat, p.lng], {
-        radius: kind === 'issue' ? 6 : 4.5,
+        radius: pressing ? 6 : 4.5,
         color: '#fff', weight: 1.5,
-        fillColor: TONE[kind], fillOpacity: kind === 'issue' ? 0.92 : 0.75,
+        fillColor: TONE[kind], fillOpacity: pressing ? 0.92 : 0.78,
       }).addTo(layers[kind]);
 
       var url = parcel.replace('__UPI__', encodeURI(p.upi));
@@ -670,7 +813,11 @@
         '<b>' + (p.name || p.upi) + '</b>' +
         (p.owner ? p.owner + '<br>' : '') +
         (p.where ? p.where + '<br>' : '') +
-        '<a href="' + url + '">' + p.upi + '</a>'
+        '<span class="pop-find" style="color:' + TONE[kind] + '">'
+          + (WORD[kind] || kind) + '</span>' +
+        (p.permit ? ' &middot; ' + p.permit : '') +
+        (p.on ? '<br>reviewed ' + p.on : '') +
+        '<br><a href="' + url + '">' + p.upi + '</a>'
       );
 
       marks.push({ kind: kind, marker: marker, point: p });
@@ -756,11 +903,6 @@
        beside it takes that kind off it. No reload: it changes what is
        drawn and nothing else on the page claims to count the same
        thing. */
-    ['issue', 'permit'].forEach(function (kind) {
-      var n = btn('osc-n-' + kind);
-      if (n) n.textContent = marks.filter(function (m) { return m.kind === kind; }).length;
-    });
-
     Array.prototype.forEach.call(document.querySelectorAll('.osc-kind'), function (box) {
       box.addEventListener('change', function () {
         if (box.checked) { layers[box.value].addTo(map); }

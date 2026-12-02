@@ -82,6 +82,11 @@ class OscController extends Controller
                else called it, and a query kept warm for no reader is
                the thing it is hardest to notice has stopped being
                right. */
+            /* The four words a desk review can stand in. The map colours
+               its pins by them and its legend names them, so a pin and a
+               tab on the review list mean the same thing - read from the
+               one place they are defined. */
+            'standings'  => OscRegister::STANDINGS,
             'outcomes'   => $this->register->outcomeMix($filters),
             'trend'      => $this->register->monthlyTrend($filters),
             'byDistrict' => $this->register->issuesByDistrict($filters),

@@ -1394,21 +1394,54 @@ class OscPortalTest extends TestCase
      * honest, and visible in the figure beside the panel, rather than a
      * marker dropped at the centre of a district.
      */
-    public function test_the_map_plots_issues_and_permits_but_never_guesses_a_position(): void
+    public function test_the_map_plots_desk_reviews_coloured_by_their_finding(): void
     {
-        $carrying = $this->premises('1/02/05/03/4781', [
-            'name' => 'PLOTTED ISSUE', 'latitude' => -1.944, 'longitude' => 30.061,
-        ]);
-        $this->fine($carrying, ['reference' => 'F/MAP/1', 'amount' => 200000]);
+        $officer = $this->osc('OSC Team Leader');
 
-        $permitted = $this->premises('1/02/05/03/4782', [
-            'name' => 'PLOTTED PERMIT', 'latitude' => -1.951, 'longitude' => 30.072,
+        /* One of each finding, on a parcel the register has placed. */
+        $compliant = $this->premises('1/02/05/03/4781', [
+            'name' => 'PLOTTED COMPLIANT', 'latitude' => -1.944, 'longitude' => 30.061,
         ]);
-        $this->permit('1/02/05/03/4782', ['permit_number' => 'CoK/OSC/MAPPED']);
+        $this->review($compliant, ['decision' => [Inspection::DECISION_COMPLIANT]]);
 
-        /* Carrying something, but the register has never placed it. */
+        $refused = $this->premises('1/02/05/03/4782', [
+            'name' => 'PLOTTED INCOMPLIANT', 'latitude' => -1.951, 'longitude' => 30.072,
+        ]);
+        $this->review($refused);
+
+        $pending = $this->premises('1/02/05/03/4785', [
+            'name' => 'PLOTTED PENDING', 'latitude' => -1.955, 'longitude' => 30.079,
+        ]);
+        $answered = $this->review($pending);
+
+        OscAction::create([
+            'inspection_id' => $answered->id,
+            'upi'           => '1/02/05/03/4785',
+            'action'        => 'file_returned',
+            'detail'        => 'The submission went back to the applicant for the stamp.',
+            'acted_on'      => now()->toDateString(),
+            'resolved'      => true,
+            'actor_id'      => $officer->id,
+            'actor_role'    => 'OSC Team Leader',
+        ]);
+
+        $undecided = $this->premises('1/02/05/03/4786', [
+            'name' => 'PLOTTED UNDECIDED', 'latitude' => -1.960, 'longitude' => 30.084,
+        ]);
+        $this->review($undecided, ['decision' => null]);
+
+        /* Reviewed, but the register has never placed the parcel. */
         $unplaced = $this->premises('1/02/05/03/4783', ['name' => 'NO COORDINATES']);
-        $this->fine($unplaced, ['reference' => 'F/MAP/2', 'amount' => 300000]);
+        $this->review($unplaced);
+
+        /* And a parcel carrying a fine with no desk review at all, which
+           used to be the thing this map drew and is now none of its
+           business: the issue register answers what is outstanding, in a
+           list that can be worked down. */
+        $fined = $this->premises('1/02/05/03/4787', [
+            'name' => 'FINED NOT REVIEWED', 'latitude' => -1.965, 'longitude' => 30.090,
+        ]);
+        $this->fine($fined, ['reference' => 'F/MAP/1', 'amount' => 200000]);
 
         $map = app(\App\Services\OscRegister::class)->mapPoints(
             ['q' => '', 'district' => null, 'kind' => null]
@@ -1416,27 +1449,44 @@ class OscPortalTest extends TestCase
 
         $byUpi = $map['points']->keyBy('upi');
 
-        $this->assertSame('issue', $byUpi['1/02/05/03/4781']['kind'] ?? null,
-            'a parcel carrying a fine should be pinned as an issue');
-        $this->assertSame('permit', $byUpi['1/02/05/03/4782']['kind'] ?? null,
-            'a permitted parcel with nothing outstanding should be pinned as a permit');
+        /* The pin wears the same word the review list counts the row
+           under - see OscRegister::STANDINGS. */
+        $this->assertSame('clear',     $byUpi['1/02/05/03/4781']['kind'] ?? null);
+        $this->assertSame('owed',      $byUpi['1/02/05/03/4782']['kind'] ?? null);
+        $this->assertSame('answered',  $byUpi['1/02/05/03/4785']['kind'] ?? null);
+        $this->assertSame('undecided', $byUpi['1/02/05/03/4786']['kind'] ?? null);
 
         $this->assertArrayNotHasKey('1/02/05/03/4783', $byUpi->all(),
-            'a parcel with no coordinates must not be plotted');
+            'a review whose parcel has no coordinates must not be plotted');
 
-        /* And the panel can say what it is leaving out: two parcels
-           carry something, only one of them can be placed. */
-        $this->assertSame(2, $map['issues']);
-        $this->assertSame(2, $map['plotted']);
+        $this->assertArrayNotHasKey('1/02/05/03/4787', $byUpi->all(),
+            'a fine with no desk review behind it is not on this map');
+
+        /* The pin carries what the popup needs: the kind of permit the
+           review read, and the day it was read. */
+        $this->assertSame('New Construction Permit', $byUpi['1/02/05/03/4782']['permit'] ?? null);
+        $this->assertNotNull($byUpi['1/02/05/03/4782']['on'] ?? null);
+
+        /* And the panel can say what it is leaving out: five reviews,
+           four of them placeable. */
+        $this->assertSame(5, $map['total']);
+        $this->assertSame(4, $map['plotted']);
+
+        /* Counted per finding, which is what the legend prints beside
+           the control that takes each one off the map. */
+        $this->assertSame(1, $map['counts']['clear']);
+        $this->assertSame(1, $map['counts']['owed']);
+        $this->assertSame(1, $map['counts']['answered']);
+        $this->assertSame(1, $map['counts']['undecided']);
     }
 
     /** The dashboard draws the map panel when there is anything to plot. */
     public function test_the_dashboard_carries_the_map(): void
     {
-        $carrying = $this->premises('1/02/05/03/4784', [
+        $reviewed = $this->premises('1/02/05/03/4784', [
             'name' => 'ON THE MAP', 'latitude' => -1.944, 'longitude' => 30.061,
         ]);
-        $this->fine($carrying, ['reference' => 'F/MAP/3', 'amount' => 200000]);
+        $this->review($reviewed);
 
         $this->actingAs($this->osc())
             ->get('/osc')
@@ -1448,17 +1498,58 @@ class OscPortalTest extends TestCase
             ->assertSee('id="cok-map"', false)
             /* No heading and no caption above it. The map is the panel
                edge to edge, with its controls standing on it, which is
-               how the executive dashboard draws its own; the count of
-               what is plotted lives in the panel that changes it - the
-               legend, one button along - where a reader looking at the
-               control can see the number it refers to. */
+               how the executive dashboard draws its own; what is plotted
+               is counted in the panel that changes it - the legend, one
+               button along - where a reader looking at the control can
+               see the number it refers to. */
             ->assertSee('id="osc-map-tools"', false)
-            ->assertSee('id="osc-n-issue"', false)
-            ->assertSee('Carrying something')
-            /* And a chart's own canvas can be opened full size, from the
-               same shared frame the executive dashboard uses. */
+            ->assertSee('Desk reviews drawn')
+            /* One row per finding, each with its own swatch colour. */
+            ->assertSee('mt-sw mt-clear', false)
+            ->assertSee('mt-sw mt-owed', false)
+            ->assertSee('mt-sw mt-answered', false)
+            ->assertSee('mt-sw mt-undecided', false)
+            /* And the map opens full size from the same shared frame the
+               executive dashboard uses. */
             ->assertSee('data-chart="cok-map"', false)
             ->assertSee('id="chart-modal"', false);
+    }
+
+    /**
+     * The rings take their numbers into the full view with them.
+     *
+     * The frame moves one element and resizes whatever is registered
+     * under that element's id. Pointed at the canvas, the full view was
+     * a coloured circle: the figure in the middle of the ring and the
+     * key with the counts stayed behind in the small card. It is pointed
+     * at the block around all three instead, and the chart is registered
+     * under both ids so the moved block still resizes.
+     */
+    public function test_a_ring_opens_full_size_with_its_numbers(): void
+    {
+        $this->review($this->premises('1/02/05/03/4788'),
+            ['decision' => [Inspection::DECISION_COMPLIANT]]);
+
+        $html = $this->actingAs($this->osc())->get('/osc')->assertOk()->getContent();
+
+        foreach (['oscOutcome', 'oscAnswer'] as $ring) {
+            /* The button opens the block, not the canvas. */
+            $this->assertStringContainsString('data-chart="' . $ring . 'Block"', $html);
+            $this->assertStringContainsString('id="' . $ring . 'Block"', $html);
+            /* And the block holds the canvas, the centre figure and the
+               key, so all three travel into the frame. */
+            $this->assertStringContainsString('id="' . $ring . '"', $html);
+        }
+
+        $this->assertStringContainsString('class="ring-mid"', $html);
+        $this->assertStringContainsString('class="key"', $html);
+
+        /* The chart answers to both ids, or the moved block would open
+           at the size the small card had. */
+        $this->assertStringContainsString("window.__charts[id + 'Block'] = chart;", $html);
+
+        /* And the frame knows how to draw a ring at full size. */
+        $this->assertStringContainsString('.chart-modal-body .ring{height:100%', $html);
     }
 
     /**

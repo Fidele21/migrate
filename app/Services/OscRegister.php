@@ -505,21 +505,41 @@ class OscRegister
     }
 
     /**
-     * The parcels this dashboard is about, as points on a map.
+     * The desk reviews this dashboard is about, as points on a map.
      *
-     * Two kinds and no more: a parcel carrying something, and a parcel
-     * the Center has permitted that is carrying nothing. The first is
-     * what the office chases and the second is what it has given out,
-     * and seeing them on the same ground is the one question a bar
-     * chart by district can only answer three bars' worth of - a
-     * district is a quarter of the city, and "where" at that grain
-     * tells nobody which way to drive.
+     * Desk reviews and nothing else. It plotted two kinds of parcel
+     * before - one carrying something, one merely permitted - and the
+     * office asked for the reviews instead, which is the better
+     * question: the issue register answers "what is outstanding" in a
+     * list that can be worked down, and what a map adds is where the
+     * Unit's findings are falling. A street of refused files is a thing
+     * a reader sees on a map and cannot see in a register.
+     *
+     * Coloured by the same four states the review list is counted by -
+     * see STANDINGS - so a pin and a tab mean the same word:
+     *
+     *   COMPLIANT    green
+     *   INCOMPLIANT  red
+     *   PENDING      amber - answered by this office, back with the Unit
+     *   NOT DECIDED  grey
+     *
+     * The fourth is grey rather than absent. The office named three
+     * colours and this state is the one they did not name, but it is
+     * 180 of the production register's 644: left off the map those
+     * parcels would read as having no review at all, which is the one
+     * thing they are not. Grey is what the outcome ring already draws
+     * them in.
+     *
+     * One pin per review and not per parcel. A plot can carry several
+     * reviews - a new construction permit and an occupation permit on
+     * the same ground - and collapsing them would mean choosing which
+     * finding the pin stated. They sit on the same coordinates and the
+     * popup names which review each one is.
      *
      * Coordinates come from the premises register and from nowhere
-     * else. A permit is filed against a parcel rather than a point, so
-     * a permit whose parcel this platform has never surveyed simply has
-     * no pin - which is honest, and visible, rather than a marker
-     * dropped at the centre of a district.
+     * else, so a review whose parcel this platform has never surveyed
+     * simply has no pin - which is honest, and visible, rather than a
+     * marker dropped at the centre of a district.
      *
      * Capped, because a map is read at a glance and ten thousand
      * overlapping pins is a coloured rectangle. The cap is reported
@@ -527,56 +547,48 @@ class OscRegister
      */
     public function mapPoints(array $f, int $limit = 400): array
     {
-        $withCoordinates = fn ($q) => $q
-            ->whereNotNull('entities.latitude')
-            ->whereNotNull('entities.longitude');
-
-        /* The parcels carrying something. These matter most, so they
-           are taken first and the cap bites on the permitted ones. */
-        $issues = $withCoordinates($this->issueQuery($f))
-            ->with('upis')
+        $reviews = $this->reviewQuery($f)
+            ->whereHas('entity', fn ($e) => $e
+                ->whereNotNull('latitude')
+                ->whereNotNull('longitude'))
+            ->with(['entity.upis'])
+            /* Newest first, so what the cap drops is the oldest reading
+               rather than an arbitrary slice. */
+            ->orderByDesc('inspection_date')
+            ->orderByDesc('id')
             ->limit($limit)
-            ->get(['entities.id', 'entities.name', 'entities.owner', 'entities.upi',
-                   'entities.district', 'entities.sector',
-                   'entities.latitude', 'entities.longitude']);
+            ->get();
 
-        $room = max(0, $limit - $issues->count());
+        /* The same standing the list labels each row with, worked out
+           for the whole page in two queries rather than per pin. */
+        $this->attachStandings($reviews);
 
-        /* Everything the Center has permitted, minus what is already
-           pinned as an issue - a parcel is one pin, and the heavier of
-           the two meanings wins. */
-        $permitted = $room === 0 ? collect() : $withCoordinates(
-                Entity::query()
-                    ->whereKeyNot($issues->pluck('id')->all() ?: [0])
-                    ->whereIn('entities.upi', $this->permitQuery($f)->select('upi'))
-            )
-            ->with('upis')
-            ->limit($room)
-            ->get(['entities.id', 'entities.name', 'entities.owner', 'entities.upi',
-                   'entities.district', 'entities.sector',
-                   'entities.latitude', 'entities.longitude']);
+        $points = $reviews->map(fn (Inspection $r) => [
+            'upi'      => $r->entity?->upiList()[0] ?? $r->entity?->upi,
+            'name'     => $r->entity?->fullName(),
+            'owner'    => $r->entity?->owner,
+            'where'    => collect([$r->entity?->sector, $r->entity?->district])->filter()->join(', '),
+            'lat'      => (float) $r->entity?->latitude,
+            'lng'      => (float) $r->entity?->longitude,
+            'kind'     => $r->oscStanding,
+            'permit'   => config('construction.desk_review_kinds.' . $r->stage),
+            'on'       => ($r->reviewed_on ?? $r->inspection_date)?->format('j M Y'),
+        ])->values();
 
-        $point = fn (Entity $e, string $kind) => [
-            'upi'      => $e->upiList()[0] ?? $e->upi,
-            'name'     => $e->fullName(),
-            'owner'    => $e->owner,
-            'where'    => collect([$e->sector, $e->district])->filter()->join(', '),
-            'lat'      => (float) $e->latitude,
-            'lng'      => (float) $e->longitude,
-            'kind'     => $kind,
-        ];
-
-        $points = $issues->map(fn (Entity $e) => $point($e, 'issue'))
-            ->merge($permitted->map(fn (Entity $e) => $point($e, 'permit')))
-            ->values();
+        /* Counted per state so the legend can say how many of each it is
+           drawing, which is where the plotted figure lives now - beside
+           the control that takes a state off the map. */
+        $counts = collect(self::STANDINGS)
+            ->map(fn ($label, $standing) => $points->where('kind', $standing)->count());
 
         return [
             'points'  => $points,
+            'counts'  => $counts,
             /* What the map cannot show, said rather than left to be
-               discovered: parcels with no coordinates on the register,
+               discovered: reviews whose parcel carries no coordinates,
                and anything past the cap. */
             'plotted' => $points->count(),
-            'issues'  => $this->issueQuery($f)->count(),
+            'total'   => $this->reviewQuery($f)->count(),
             'capped'  => $points->count() >= $limit,
         ];
     }
