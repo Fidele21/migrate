@@ -216,6 +216,8 @@
 @endsection
 
 @push('styles')
+{{-- One typeface across the whole Center - see the partial. --}}
+@include('osc.partials.type')
 <style>
   /* The count beside the panel's own heading, so the heading reads as
      one thing - "Incompliant 14" - rather than a heading and a figure

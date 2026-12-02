@@ -587,7 +587,16 @@
     <summary>Overview</summary>
     <div class="nav-body">
       <a class="nav-link {{ $routeName === 'dashboard' ? 'active' : '' }}" href="{{ route('dashboard') }}">Dashboard</a>
-      <a class="nav-link {{ $routeName === 'entity.search' ? 'active' : '' }}" href="{{ route('entity.search') }}">Search</a>
+      {{-- Search reaches the whole platform - cases, premises, letters
+           and fines - so it belongs to the offices that work those, and
+           entity.search is the permission that says which. The One Stop
+           Center holds none of it: the portal is sealed off from the
+           Unit's work by design, and a global search was the one door
+           in it that had been left on the latch. Gated at the route as
+           well, because hiding a link is not closing a door. --}}
+      @can('entity.search')
+        <a class="nav-link {{ $routeName === 'entity.search' ? 'active' : '' }}" href="{{ route('entity.search') }}">Search</a>
+      @endcan
       {{-- The E-Archive and the inspection-type screens below both gate
            on inspection.view.own - see ArchiveController::index() and
            InspectionTypeController::show() - so an account without it
@@ -606,6 +615,43 @@
       @can('letter.reference')
         <a class="nav-link {{ $routeName === 'secretary.desk' ? 'active' : '' }}" href="{{ route('secretary.desk') }}">Registry</a>
       @endcan
+      {{-- What is waiting on this account, queues first: both of
+           these carry a count, and a count is only worth printing
+           where a reader will see it before they go looking. --}}
+      {{-- Desk reviews still waiting on a finding from this office: one
+           sealed with no decision recorded, and a refused file the One
+           Stop Center has since answered and needs a second reading of.
+           Offered only where something is actually waiting - this is a
+           queue, and an empty queue is not a menu entry worth a line.
+           The count comes from the view composer, beside $leaveRequests.
+           See App\Services\DeskReviewDecisions. --}}
+      @if(($reviewsToDecide ?? 0) > 0)
+        <a class="nav-link {{ str_starts_with($routeName ?? '', 'review.decide') || $routeName === 'review.decisions' ? 'active' : '' }}"
+           href="{{ route('review.decisions') }}">
+          To Decide ({{ $reviewsToDecide }})
+        </a>
+      @endif
+      @can('fine.view')
+        <a class="nav-link {{ str_starts_with($routeName, 'appeal.') ? 'active' : '' }}" href="{{ route('appeal.index') }}">Appeals</a>
+      @endcan
+      {{-- A report over many premises for a period. Open to any officer who
+           inspects: the rule about who may draw one up is about whose work it
+           covers, not about rank, so it is enforced when one is created
+           rather than by hiding the screen. --}}
+      {{-- A report over many premises for a period, drawn up by an
+           officer who inspected at least one of them. Gated on the same
+           permission the E-Archive above uses, for the same reason: an
+           account that does not read the inspection record has nothing
+           to draw a combined report from, and was being offered a link
+           to a screen that could only ever be empty for it. The One
+           Stop Center and the Administrator both lose it by that rule,
+           and neither has ever had a part in one. --}}
+      @can('inspection.view.own')
+        <a class="nav-link {{ Str::startsWith($routeName, 'combined.') ? 'active' : '' }}" href="{{ route('combined.index') }}">Combined Reports</a>
+      @endcan
+
+      {{-- Who is doing what, and when. None of it is waiting on
+           the reader, so it sits under the queues that are. --}}
       {{-- Shown only to a role that can actually assign work
            (AssignmentController::MAY_ASSIGN_TO) - an Inspector never
            gives work out, only receives it, reaching their own plan
@@ -634,27 +680,6 @@
           @if(($leaveRequests ?? 0) > 0) ({{ $leaveRequests }}) @endif
         </a>
       @endif
-      @can('fine.view')
-        <a class="nav-link {{ str_starts_with($routeName, 'appeal.') ? 'active' : '' }}" href="{{ route('appeal.index') }}">Appeals</a>
-      @endcan
-      {{-- Desk reviews still waiting on a finding from this office: one
-           sealed with no decision recorded, and a refused file the One
-           Stop Center has since answered and needs a second reading of.
-           Offered only where something is actually waiting - this is a
-           queue, and an empty queue is not a menu entry worth a line.
-           The count comes from the view composer, beside $leaveRequests.
-           See App\Services\DeskReviewDecisions. --}}
-      @if(($reviewsToDecide ?? 0) > 0)
-        <a class="nav-link {{ str_starts_with($routeName ?? '', 'review.decide') || $routeName === 'review.decisions' ? 'active' : '' }}"
-           href="{{ route('review.decisions') }}">
-          To Decide ({{ $reviewsToDecide }})
-        </a>
-      @endif
-      {{-- A report over many premises for a period. Open to any officer who
-           inspects: the rule about who may draw one up is about whose work it
-           covers, not about rank, so it is enforced when one is created
-           rather than by hiding the screen. --}}
-      <a class="nav-link {{ Str::startsWith($routeName, 'combined.') ? 'active' : '' }}" href="{{ route('combined.index') }}">Combined Reports</a>
       <a class="nav-link {{ $routeName === 'profile.edit' ? 'active' : '' }}" href="{{ route('profile.edit') }}">My Account</a>
 
     </div>

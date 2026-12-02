@@ -118,3 +118,8 @@
 </section>
 
 @endsection
+
+@push('styles')
+{{-- One typeface across the whole Center - see the partial. --}}
+@include('osc.partials.type')
+@endpush

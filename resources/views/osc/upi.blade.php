@@ -479,6 +479,8 @@
 @endsection
 
 @push('styles')
+{{-- One typeface across the whole Center - see the partial. --}}
+@include('osc.partials.type')
 <style>
   .upi-head{font-variant-numeric:tabular-nums;letter-spacing:-.5px}
   .money{font-variant-numeric:tabular-nums}

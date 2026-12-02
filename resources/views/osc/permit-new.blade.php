@@ -246,6 +246,8 @@
 @endsection
 
 @push('styles')
+{{-- One typeface across the whole Center - see the partial. --}}
+@include('osc.partials.type')
 <style>
   .pf-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
   .pf-field.pf-wide{grid-column:1 / -1;max-width:560px}

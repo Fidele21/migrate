@@ -1662,6 +1662,109 @@ class OscPortalTest extends TestCase
         $this->assertStringNotContainsString('Every figure and every chart', $html);
     }
 
+    /**
+     * The global search is the Unit's, not the Center's.
+     *
+     * It returns cases, premises, letters and fines across every
+     * district, and it had no gate at all - any signed-in account could
+     * open it. The portal is sealed off from the Inspection Unit's work
+     * and the Unit from the portal: an OSC officer holds no inspection,
+     * letter or fine permission anywhere else in the platform, and this
+     * was the one door in that wall left on the latch.
+     *
+     * Hidden from the menu and refused at the route, because a hidden
+     * link is not a closed door and an address can be typed.
+     */
+    public function test_the_center_cannot_reach_the_units_global_search(): void
+    {
+        $officer = $this->osc('Director of OSC');
+
+        $this->assertFalse($officer->can('entity.search'));
+
+        $this->actingAs($officer)->get('/search')->assertForbidden();
+
+        $html = $this->actingAs($officer)->get('/osc')->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('>Search</a>', $html);
+
+        /* And the Unit still has it. */
+        $inspector = $this->inspector();
+
+        $this->assertTrue($inspector->can('entity.search'));
+        $this->actingAs($inspector)->get('/search')->assertOk();
+    }
+
+    /**
+     * Nor is a combined report offered to an office that has no part in
+     * one.
+     *
+     * It covers inspections, so it is gated on the permission that reads
+     * them - the same one the E-Archive beside it uses. The Center held
+     * a link to a screen that could only ever be empty for it.
+     */
+    public function test_the_center_is_not_offered_a_combined_report(): void
+    {
+        $officer = $this->osc();
+
+        $this->assertFalse($officer->can('inspection.view.own'));
+
+        $html = $this->actingAs($officer)->get('/osc')->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('Combined Reports', $html);
+
+        /* The Unit keeps it. */
+        $html = $this->actingAs($this->inspector())->get('/')->assertOk()->getContent();
+
+        $this->assertStringContainsString('Combined Reports', $html);
+    }
+
+    /**
+     * One typeface across the whole Center.
+     *
+     * The dashboard took Inter from the executive dashboard's skin while
+     * the Center's other screens kept the platform's Montserrat and
+     * Merriweather, so the face changed every time an officer moved
+     * along the tab strip - and the tab strip is on all five screens.
+     * One band of chrome rendering in two faces depending on which tab
+     * is lit reads as a broken page rather than as a choice.
+     */
+    public function test_every_osc_screen_wears_one_typeface(): void
+    {
+        $officer = $this->osc('OSC Team Leader');
+
+        $this->permit('1/02/05/03/4791');
+        $this->review($this->premises('1/02/05/03/4792'));
+
+        $screens = [
+            '/osc',
+            '/osc/permits',
+            '/osc/reviews',
+            '/osc/issues',
+            '/osc/permits/new',
+        ];
+
+        foreach ($screens as $screen) {
+            $html = $this->actingAs($officer)->get($screen)->assertOk()->getContent();
+
+            $this->assertStringContainsString(
+                "--f-head:'Inter'", $html,
+                "{$screen} does not set the Center's own heading face."
+            );
+            $this->assertStringContainsString(
+                "--f-body:'Inter'", $html,
+                "{$screen} does not set the Center's own body face."
+            );
+        }
+
+        /* The dashboard takes it from the shared skin and the rest from
+           osc/partials/type, so the Inter stylesheet is requested once
+           per page and never twice. */
+        $dash = $this->actingAs($officer)->get('/osc')->assertOk()->getContent();
+
+        $this->assertSame(1, substr_count($dash, 'family=Inter'),
+            'The dashboard asks for Inter more than once.');
+    }
+
     public function test_a_malformed_parcel_is_not_a_page(): void
     {
         $this->actingAs($this->osc())

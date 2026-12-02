@@ -212,6 +212,8 @@
 @endsection
 
 @push('styles')
+{{-- One typeface across the whole Center - see the partial. --}}
+@include('osc.partials.type')
 <style>
   .sec-head{display:flex;justify-content:space-between;align-items:baseline;
             gap:var(--gap);margin-bottom:var(--gap-tight);flex-wrap:wrap}

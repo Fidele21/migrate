@@ -22,6 +22,22 @@ class SearchController extends Controller
 {
     public function index(Request $request)
     {
+        /* This screen returns cases, premises, letters and fines - the
+           whole platform, across every district - and it was open to
+           any signed-in account because it had no gate at all.
+           entity.search is the permission that says whose work this is;
+           the field roles, the Secretary, the recovery desk and the
+           Administrator hold it.
+
+           The One Stop Center does not, deliberately: the portal is
+           sealed off from the Inspection Unit's work and the Unit from
+           the portal - an OSC officer holds no inspection, letter or
+           fine permission - and this was the one door in that wall left
+           on the latch. The menu entry is hidden by the same permission,
+           but a hidden link is not a closed door and an address can be
+           typed. */
+        abort_unless($request->user()?->can('entity.search'), 403);
+
         $term = trim((string) $request->query('q', ''));
 
         if ($term === '') {
