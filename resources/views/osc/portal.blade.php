@@ -417,17 +417,61 @@
     .map-card{flex:0 0 70%}
     .trend-card{flex:1;min-height:0;display:flex;flex-direction:column}
     .trend-card .chart-box{flex:1;min-height:96px}
-    .ops-mix{flex:1;min-height:0}
-    .ops-answer{flex:1;min-height:0}
-    .ops-mix .chart-box,.ops-answer .chart-box{min-height:0}
   }
 
   /* ═══════ A ring and the key that names it ═══════
      The ring above its key, not beside it: side by side the labels were
      squeezed between a canvas Chart.js sizes for itself and the card's
      edge, and ellipsised to "C." and "I..." depending on the window. */
-  .ring{display:flex;flex-direction:column;gap:5px;flex:1;min-height:0}
-  .plot-ring{position:relative;flex:1;min-height:74px}
+  /* The box the ring is drawn in, and the one rule in this file that
+     has to be got right.
+
+     A canvas told to fill its box needs an ancestor with a definite
+     height. Give it flex:1 inside a box whose own height is decided by
+     its content and Chart.js grows the canvas, the grown canvas grows
+     the box, the bigger box grows the canvas - and the ring walks off
+     the bottom of its card and down the page. Which is what it did:
+     flex:1 here replaced the stated height .chart-box carries in the
+     shared skin, and below 900px - where the grid above has no measured
+     height for anything to divide - there was nothing left to bound it.
+
+     So a stated height by default, at every width. The ring divides a
+     share of its column only inside the one-screen layout, where the
+     grid has a measured height and the chain from it down to here is
+     unbroken: see the media query below, which also makes the two cards
+     flex columns so the share can actually reach this element. */
+  .ring{display:flex;flex-direction:column;gap:5px;min-height:0}
+  .plot-ring{position:relative;flex:0 0 auto;height:200px;min-height:0}
+  .ops-mix .chart-box,.ops-answer .chart-box{height:200px;min-height:0}
+
+  /* And the one-screen layout, which trades that height for a share of
+     the column. It has to come after the rules above and not with the
+     rest of the layout block further up: a media query adds no
+     specificity, so between two rules of equal weight the later one
+     wins - and written first, this was being overridden by the stated
+     height it exists to replace. The rings would have been 200px tall
+     on a tall screen with a band of white under them.
+
+     Each card is a flex column too, or the share it is given stops at
+     the card and never reaches the ring inside it. overflow:hidden is
+     the backstop: if this chain is broken again the ring is clipped to
+     its card rather than drawn down the page. */
+  @media(min-width:900px){
+    .ops-mix,.ops-answer{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+    .ops-mix .ring,.ops-answer .ring{flex:1;min-height:0}
+    .ops-mix .chart-box,.ops-answer .chart-box,.plot-ring{flex:1 1 0;height:auto;min-height:60px}
+  }
+
+  /* And the same guard for the bars, for the same reason. The shared
+     skin gives .geo-card .chart-box flex:1 with a min-height and no
+     height, which is right inside a one-screen grid and is a growth
+     loop waiting to happen outside one - below 900px the card is a
+     plain block and there is no share for flex:1 to take. A stated
+     height there and the loop cannot start. */
+  @media(max-width:899px){
+    .geo-card .chart-box{height:240px}
+    .trend-card .chart-box{height:220px}
+  }
   .ring-mid{position:absolute;inset:0;display:flex;flex-direction:column;
             align-items:center;justify-content:center;pointer-events:none}
   .ring-mid b{font-family:var(--f-head);font-size:19px;font-weight:800;line-height:1;
@@ -451,7 +495,12 @@
      there at full size and not only in the small card. The key turns
      along the bottom, where there is width to spare and no height. */
   .chart-modal-body .ring{height:100%;gap:18px}
-  .chart-modal-body .plot-ring{min-height:0}
+  /* The frame is a definite height, so here the ring takes a share of
+     it rather than the stated 200px it wears in its card - which would
+     otherwise follow the block into the frame and leave a full-size
+     view no bigger than the small one. Two classes beat one, so this
+     wins wherever it is written. */
+  .chart-modal-body .plot-ring{flex:1 1 0;height:auto;min-height:0}
   .chart-modal-body .ring-mid b{font-size:52px;letter-spacing:-1.5px}
   .chart-modal-body .ring-mid span{font-size:13px;letter-spacing:1px;margin-top:4px}
   .chart-modal-body .key{flex-direction:row;justify-content:center;gap:34px;flex-wrap:wrap}

@@ -1516,6 +1516,55 @@ class OscPortalTest extends TestCase
     }
 
     /**
+     * Every chart box is bounded at every width.
+     *
+     * A canvas told to fill its box needs an ancestor with a definite
+     * height. Given flex:1 inside a box whose height is decided by its
+     * content, Chart.js grows the canvas, the grown canvas grows the
+     * box, and the chart walks off the bottom of its card and down the
+     * page - which is exactly what the answered ring did: flex:1 on
+     * .plot-ring replaced the stated height .chart-box carries in the
+     * shared skin, and below 900px, where the grid has no measured
+     * height for anything to divide, nothing was left to bound it.
+     *
+     * The rule is that a height may only be traded for a share of the
+     * column inside the one-screen layout. This checks the shape of
+     * that rule rather than the pixels: outside any min-width:900px
+     * block, every box a chart is drawn in states a height.
+     */
+    public function test_every_chart_box_states_a_height_outside_the_one_screen_layout(): void
+    {
+        $portal = file_get_contents(resource_path('views/osc/portal.blade.php'));
+
+        /* The page's own stylesheet, with every min-width:900px block
+           taken out of it - what is left is what a narrow window gets,
+           and a narrow window is where the growth loop starts. */
+        $css = $portal;
+        $css = preg_replace('~@media\(min-width:900px\)\{.*?\n  \}~s', '', $css);
+
+        foreach (['.plot-ring', '.ops-mix .chart-box', '.ops-answer .chart-box'] as $box) {
+            $this->assertMatchesRegularExpression(
+                /* height:, and not the tail of min-height: or
+                   max-height:. Without the lookbehind this passed on the
+                   very declaration that caused the bug - "min-height:74px"
+                   contains "height:7" - which is a test that cannot fail
+                   and so says nothing. */
+                '~' . preg_quote($box, '~') . '[^{]*\{[^}]*(?<![-a-z])height:\s*\d~',
+                $css,
+                "{$box} must state a height outside the one-screen layout, "
+                . 'or Chart.js grows it without bound.'
+            );
+        }
+
+        /* And inside the layout, the share has to be able to reach the
+           ring: the card is a flex column, or it stops at the card. */
+        $this->assertStringContainsString(
+            '.ops-mix,.ops-answer{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}',
+            $portal
+        );
+    }
+
+    /**
      * The rings take their numbers into the full view with them.
      *
      * The frame moves one element and resizes whatever is registered
