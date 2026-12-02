@@ -56,7 +56,33 @@ class DeskReviewDecisionTest extends TestCase
        Fixtures
        ============================================================== */
 
+    /**
+     * An officer of the Unit. 'Inspector' by default, which is the role
+     * that conducts a desk review - and, since the office asked for it,
+     * the role that may no longer decide one that has come back. The two
+     * senior offices are asked for by name where the decision is the
+     * thing under test.
+     */
     private function inspector(string $role = 'Inspector'): User
+    {
+        $user = User::factory()->create([
+            'is_active'   => true,
+            'district_id' => District::where('code', 'GASABO')->value('id'),
+        ]);
+        $user->assignRole($role);
+
+        return $user->fresh();
+    }
+
+    /**
+     * An office that may decide a review that has come back.
+     *
+     * The Chief Inspector, city-wide. Deciding a returned review is
+     * review.decide, which is theirs and the Senior Inspector's alone -
+     * see DeskReviewDecisionController::mayDecide(). A plain Inspector
+     * conducts the reading and may no longer re-decide it.
+     */
+    private function decider(string $role = 'Chief Inspector'): User
     {
         $user = User::factory()->create([
             'is_active'   => true,
@@ -154,7 +180,7 @@ class DeskReviewDecisionTest extends TestCase
 
         $this->assertTrue($review->awaitsReviewerDecision());
 
-        $this->actingAs($inspector)
+        $this->actingAs($this->decider())
             ->get(route('review.decisions'))
             ->assertOk()
             ->assertSee('1/02/05/03/5001')
@@ -176,7 +202,7 @@ class DeskReviewDecisionTest extends TestCase
         $this->assertFalse($review->fresh()->awaitsReviewerDecision());
         $this->assertSame(1, app(OscRegister::class)
             ->standingQuery($this->filters(), 'owed')->count());
-        $this->assertSame(0, app(DeskReviewDecisions::class)->count($inspector));
+        $this->assertSame(0, app(DeskReviewDecisions::class)->count($this->decider()));
 
         $this->centerClosed($review, $officer);
 
@@ -186,9 +212,9 @@ class DeskReviewDecisionTest extends TestCase
             ->standingQuery($this->filters(), 'owed')->count());
         $this->assertSame(1, app(OscRegister::class)
             ->standingQuery($this->filters(), 'answered')->count());
-        $this->assertSame(1, app(DeskReviewDecisions::class)->count($inspector));
+        $this->assertSame(1, app(DeskReviewDecisions::class)->count($this->decider()));
 
-        $this->actingAs($inspector)
+        $this->actingAs($this->decider())
             ->get(route('review.decisions'))
             ->assertOk()
             ->assertSee('1/02/05/03/5002')
@@ -204,7 +230,7 @@ class DeskReviewDecisionTest extends TestCase
         ]);
 
         $this->assertFalse($review->awaitsReviewerDecision());
-        $this->assertSame(0, app(DeskReviewDecisions::class)->count($inspector));
+        $this->assertSame(0, app(DeskReviewDecisions::class)->count($this->decider()));
     }
 
     /**
@@ -231,9 +257,9 @@ class DeskReviewDecisionTest extends TestCase
         ]);
 
         $this->assertFalse($review->awaitsReviewerDecision());
-        $this->assertSame(0, app(DeskReviewDecisions::class)->count($inspector));
+        $this->assertSame(0, app(DeskReviewDecisions::class)->count($this->decider()));
 
-        $this->actingAs($inspector)->get(route('review.decide', $review))->assertNotFound();
+        $this->actingAs($this->decider())->get(route('review.decide', $review))->assertNotFound();
     }
 
     /* ==============================================================
@@ -249,15 +275,16 @@ class DeskReviewDecisionTest extends TestCase
 
         $this->centerClosed($review, $officer);
 
-        $sealed = $review->report()->sealed_at;
+        $sealed  = $review->report()->sealed_at;
+        $decider = $this->decider();
 
-        $this->actingAs($inspector)
+        $this->actingAs($decider)
             ->get(route('review.decide', $review))
             ->assertOk()
             ->assertSee('Does the submission comply?')
             ->assertSee('What the One Stop Center did');
 
-        $this->actingAs($inspector)->post(route('review.decide.store', $review), [
+        $this->actingAs($decider)->post(route('review.decide.store', $review), [
             'decision' => Inspection::DECISION_COMPLIANT,
             'note'     => 'The stamped structural drawings were resubmitted and answer the finding.',
         ])->assertRedirect(route('review.decisions'));
@@ -265,7 +292,12 @@ class DeskReviewDecisionTest extends TestCase
         $fresh = $review->fresh();
 
         $this->assertSame([Inspection::DECISION_COMPLIANT], $fresh->decisions());
-        $this->assertSame($inspector->id, $fresh->decided_by);
+        /* The office that decided it, which is not the officer who read
+           the file: a finding changed after a report was sealed is a
+           decision the Chief Inspector or the Senior Inspector answers
+           for, and decided_by is where that is kept. */
+        $this->assertSame($decider->id, $fresh->decided_by);
+        $this->assertNotSame($inspector->id, $fresh->decided_by);
         $this->assertNotNull($fresh->decided_at);
 
         /* What the sealed report states, kept - and the seal itself
@@ -287,7 +319,7 @@ class DeskReviewDecisionTest extends TestCase
         $this->assertStringContainsString('answer the finding', $fresh->recommendations);
 
         /* Off the queue, and compliant on the Center's own register. */
-        $this->assertSame(0, app(DeskReviewDecisions::class)->count($inspector));
+        $this->assertSame(0, app(DeskReviewDecisions::class)->count($this->decider()));
         $this->assertSame(1, app(OscRegister::class)
             ->standingQuery($this->filters(), 'clear')->count());
     }
@@ -319,7 +351,7 @@ class DeskReviewDecisionTest extends TestCase
            use never runs this fast; a test does. */
         $this->travel(2)->seconds();
 
-        $this->actingAs($inspector)->post(route('review.decide.store', $review), [
+        $this->actingAs($this->decider())->post(route('review.decide.store', $review), [
             'decision' => Inspection::DECISION_INCOMPLIANT,
             'note'     => 'What came back still carries no engineer\'s stamp on the drawings.',
         ])->assertRedirect();
@@ -330,13 +362,13 @@ class DeskReviewDecisionTest extends TestCase
             ->standingQuery($this->filters(), 'owed')->count());
         $this->assertSame(0, app(OscRegister::class)
             ->standingQuery($this->filters(), 'answered')->count());
-        $this->assertSame(0, app(DeskReviewDecisions::class)->count($inspector));
+        $this->assertSame(0, app(DeskReviewDecisions::class)->count($this->decider()));
 
         /* The Center answers once more, and it is the Unit's again. */
         $this->travel(2)->seconds();
         $this->centerClosed($review->fresh(), $officer);
 
-        $this->assertSame(1, app(DeskReviewDecisions::class)->count($inspector));
+        $this->assertSame(1, app(DeskReviewDecisions::class)->count($this->decider()));
     }
 
     /** Only the two findings a desk review may reach, and a reason in words. */
@@ -348,12 +380,12 @@ class DeskReviewDecisionTest extends TestCase
             'decided_at' => null,
         ]);
 
-        $this->actingAs($inspector)->post(route('review.decide.store', $review), [
+        $this->actingAs($this->decider())->post(route('review.decide.store', $review), [
             'decision' => Inspection::DECISION_FINE,
             'note'     => 'A fine is not a finding a desk review may reach.',
         ])->assertSessionHasErrors('decision');
 
-        $this->actingAs($inspector)->post(route('review.decide.store', $review), [
+        $this->actingAs($this->decider())->post(route('review.decide.store', $review), [
             'decision' => Inspection::DECISION_COMPLIANT,
             'note'     => 'fine',
         ])->assertSessionHasErrors('note');
@@ -435,25 +467,84 @@ class DeskReviewDecisionTest extends TestCase
                 $this->actingAs($officer)->get($screen)->assertOk();
             }
 
-            /* The way in sits under Enforcement, and the Center's own
-               navigation group is not duplicated for them. */
+            /* The whole group, and the cross-link under Enforcement as
+               well. It was the cross-link alone for a release, on the
+               reasoning that the portal's screens carry their own tab
+               strip - and what that actually gave these two offices was
+               one way in and no sight of what was behind it. The office
+               asked for the whole thing. */
             $html = $this->actingAs($officer)->get('/osc')->assertOk()->getContent();
 
+            $this->assertStringContainsString('<summary>One Stop Center</summary>', $html);
             $this->assertStringContainsString('One Stop Center &rarr;', $html);
-            $this->assertStringNotContainsString('<summary>One Stop Center</summary>', $html);
-            $this->assertFalse($officer->belongsToTheCenter());
+
+            foreach (['OSC Portal', 'Permits', 'Desk Reviews', 'UPIs with Issues'] as $entry) {
+                $this->assertStringContainsString('>' . $entry . '</a>', $html,
+                    "{$role} is not offered {$entry}.");
+            }
 
             /* And the two acts are refused, not merely hidden. */
             $this->actingAs($officer)->get('/osc/permits/new')->assertForbidden();
         }
     }
 
+    /**
+     * Deciding a returned review belongs to the two senior offices.
+     *
+     * The screen opened on inspection.create to start with, which every
+     * officer who records an inspection holds - so every field inspector
+     * could re-decide a sealed finding, including one they had read
+     * themselves and one the Center had already acted on. The office
+     * asked for it to be theirs alone.
+     */
+    public function test_only_the_two_senior_offices_may_decide_a_returned_review(): void
+    {
+        $inspector = $this->inspector();
+        $review    = $this->review($inspector, $this->premises('1/02/05/03/5010'), [
+            'decision'   => null,
+            'decided_at' => null,
+        ]);
+
+        /* The officer who read the file may not re-decide it. */
+        $this->assertFalse($inspector->can('review.decide'));
+
+        $this->actingAs($inspector)->get(route('review.decisions'))->assertForbidden();
+        $this->actingAs($inspector)->get(route('review.decide', $review))->assertForbidden();
+
+        $this->actingAs($inspector)->post(route('review.decide.store', $review), [
+            'decision' => Inspection::DECISION_COMPLIANT,
+            'note'     => 'An inspector may not answer for a finding at this stage.',
+        ])->assertForbidden();
+
+        $this->assertNull($review->fresh()->decided_at);
+
+        /* Nor is the queue offered to them in the sidebar. */
+        $html = $this->actingAs($inspector)->get('/')->assertOk()->getContent();
+        $this->assertStringNotContainsString('To Decide', $html);
+
+        /* Both senior offices may, and are offered it. */
+        foreach (['Chief Inspector', 'Senior Inspector'] as $role) {
+            $office = $this->decider($role);
+
+            $this->assertTrue($office->can('review.decide'), "{$role} may not decide.");
+            $this->actingAs($office)->get(route('review.decide', $review))->assertOk();
+
+            $html = $this->actingAs($office)->get('/')->assertOk()->getContent();
+            $this->assertStringContainsString('To Decide', $html, "{$role} is not offered the queue.");
+        }
+
+        /* And the Director of Inspection, who signs a report, is not one
+           of the two - the office named this deliberately. */
+        $director = $this->inspector('Director of Inspection');
+
+        $this->assertFalse($director->can('review.decide'));
+        $this->actingAs($director)->get(route('review.decisions'))->assertForbidden();
+    }
+
     /** The Center's own offices keep their full navigation group. */
     public function test_the_centers_offices_keep_their_own_navigation(): void
     {
         $officer = $this->osc('Director of OSC');
-
-        $this->assertTrue($officer->belongsToTheCenter());
 
         $html = $this->actingAs($officer)->get('/osc')->assertOk()->getContent();
 

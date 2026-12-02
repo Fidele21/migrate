@@ -691,13 +691,19 @@
        the Center's four offices this is the whole application - they
        hold no inspection, letter or fine permission at all, so every
        other group here is correctly empty for them. --}}
-  {{-- Shown in full to the Center's own offices, for whom this is the
-       whole application. The Chief Inspector and the Senior Inspector
-       hold osc.portal too and get one cross-link under Enforcement
-       instead - see below: the portal's screens carry their own tab
-       strip, so a second copy of it in this sidebar would be four
-       links to say what one says. --}}
-  @if(auth()->check() && auth()->user()->belongsToTheCenter())
+  {{-- Shown in full to everybody who holds the portal, which is the
+       Center's four offices and the two inspector offices that read it
+       alongside their own work.
+
+       It was the Center's four alone for a release, on the reasoning
+       that the portal's screens carry their own tab strip and a second
+       copy of it here would be four links saying what one says. The
+       Chief Inspector and the Senior Inspector had the cross-link under
+       Enforcement and nothing else, and what that actually gave them
+       was one way in and no sight of what was behind it. The office
+       asked for the whole thing. The cross-link stays as well, because
+       it is where those two are standing when the question comes up. --}}
+  @can('osc.portal')
     <details class="nav-group" {{ Str::startsWith($routeName, 'osc.') ? 'open' : '' }}>
       <summary>One Stop Center</summary>
       <div class="nav-body">
@@ -710,7 +716,7 @@
              carries at the top. --}}
       </div>
     </details>
-  @endif
+  @endcan
 
   {{-- Enforcement is its own work, not an overview of anything: money owed,
        the register it was loaded from, and the premises ordered demolished.

@@ -104,7 +104,7 @@ class AppServiceProvider extends ServiceProvider
                the sidebar renders on every request, migration state
                included. */
             $view->with('reviewsToDecide', $user
-                && $user->can('inspection.create')
+                && $user->can('review.decide')
                 && \Schema::hasTable('osc_actions')
                 && \Schema::hasColumn('inspections', 'decided_at')
                 ? app(\App\Services\DeskReviewDecisions::class)->count($user)

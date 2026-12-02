@@ -136,6 +136,15 @@ class RolePermissionSeeder extends Seeder
                record, and granting it the Unit's own view permissions
                would have opened every other inspection screen with it. */
             'osc.portal',
+            /* Saying whether a desk review's submission complies, on
+               a review sent back for a decision: one sealed with no
+               finding recorded, or a refused file the Center has since
+               answered. The Unit's act and not the Center's, and inside
+               the Unit it belongs to the two senior offices rather than
+               to whoever carried out the reading - a finding changed
+               after a report was sealed is a decision somebody answers
+               for. See App\Services\DeskReviewDecisions. */
+            'review.decide',
             /* Loading a permit the Center granted into the register. */
             'osc.permit.load',
             /* Reporting what the Center did about a desk review that
@@ -206,6 +215,13 @@ class RolePermissionSeeder extends Seeder
                acts and not this office's. See the note beside
                $oneStopCenter below. */
             'osc.portal',
+            /* And the decision on a desk review that has come back for
+               one. The office asked for this to be theirs and the
+               Senior Inspector's alone: before it, every officer who
+               could record an inspection could also re-decide a sealed
+               finding, which is a great deal of authority to have
+               arrived by default. */
+            'review.decide',
         ]);
 
         /* The Mayors and the DEA work from the same reach as the Chief
@@ -294,6 +310,9 @@ class RolePermissionSeeder extends Seeder
                    office does, and what the Center granted is half of
                    what a desk review is checking. */
                 'osc.portal',
+                /* And the decision on a review sent back for one, as the
+                   Chief Inspector. */
+                'review.decide',
             ]),
 
             'Chief Inspector' => $chief,

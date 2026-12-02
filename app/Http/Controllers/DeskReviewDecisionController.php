@@ -42,14 +42,24 @@ class DeskReviewDecisionController extends Controller
     /**
      * Who may be here at all.
      *
-     * Recording a desk review is recording an inspection, so the
-     * permission that opens this is the one that lets an officer record
-     * one. Whose files they then see is a separate question and is
-     * answered per row - see DeskReviewDecisions::awaitingQuery().
+     * The Chief Inspector and the Senior Inspector, and nobody else.
+     *
+     * It was inspection.create to start with - the permission that lets
+     * an officer record an inspection - on the reasoning that recording
+     * a desk review is recording an inspection. That let every field
+     * inspector re-decide a sealed finding, including one they had read
+     * themselves and one the Center had already acted on, which is a
+     * great deal of authority to have arrived by default. The office
+     * asked for it to be the two senior offices', and that is what
+     * review.decide now says.
+     *
+     * Whose files they then see is a separate question, answered per row
+     * - see DeskReviewDecisions::awaitingQuery(). Both of these offices
+     * read the whole city, so in practice it is the whole queue.
      */
     private function mayDecide(): void
     {
-        abort_unless(auth()->user()->can('inspection.create'), 403);
+        abort_unless(auth()->user()->can('review.decide'), 403);
     }
 
     public function index(Request $request)
