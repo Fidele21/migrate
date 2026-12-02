@@ -356,8 +356,8 @@
      shadowed, and both are tightened - between them they were taking
      106px off the top of a screen the whole point of which is that it
      fits in one, and every pixel they keep is a pixel off the map. */
-  .osc-ops .osc-bar{gap:6px;margin-bottom:6px}
-  .osc-ops .osc-tab{padding:0 12px;background:var(--esri-el);box-shadow:none;
+  .osc-ops .osc-bar{gap:5px;margin-bottom:5px}
+  .osc-ops .osc-tab{padding:0 11px;background:var(--esri-el);box-shadow:none;
         border:1px solid var(--esri-line);font-size:10.5px;letter-spacing:.4px;
         color:var(--esri-text)}
   .osc-ops .osc-tab:hover{background:var(--esri-tint);color:var(--esri-greenDark);
@@ -365,12 +365,40 @@
   .osc-ops .osc-tab.on{background:var(--esri-green);border-color:var(--esri-green);
         color:#fff;border-bottom-color:var(--esri-green)}
   .osc-ops .osc-find{background:var(--esri-el);border:1px solid var(--esri-line);
-        box-shadow:none;padding:3px}
-  .osc-ops .osc-find input{font-size:12.5px;padding:4px 8px}
+        box-shadow:none;padding:2px}
+  .osc-ops .osc-find input{font-size:12px;padding:3px 8px}
+
+  /* The filter strip. Its height is set by the tallest control in it,
+     which is the date pair and not the selects - .fb-dates states its
+     own 31px, so trimming the selects alone moved nothing. All four
+     controls come down together, or none of them does. */
   .osc-ops .fbar{background:var(--esri-el);border:1px solid var(--esri-line);
-        box-shadow:none;border-radius:0;margin-bottom:6px;padding:5px 9px}
-  .osc-ops .fb-group label{margin-bottom:2px;font-size:9.5px}
-  .osc-ops .fbar select,.osc-ops .fbar input{height:27px}
+        box-shadow:none;border-radius:0;margin-bottom:5px;padding:4px 8px}
+  .osc-ops .fb-group label{margin-bottom:1px;font-size:9px}
+  .osc-ops .fbar select,.osc-ops .fbar input[type=search]{height:25px;font-size:11px}
+  .osc-ops .fb-dates{height:25px}
+  .osc-ops .fb-dates input[type=date]{height:23px;font-size:11px}
+  .osc-ops .fbar .fb-reset{height:25px;padding:0 10px}
+
+  /* A panel's own caption. The shared skin draws it at 18px, which is
+     right on a page whose panels are tall and few; here it was the
+     single largest thing between the top of a card and the chart in it,
+     and four cards paid for it. Thirteen reads as a caption rather than
+     a heading, which is what it is - and it is still the size the
+     indicator tiles above wear, so a panel heading and a tile caption
+     go on reading as the same kind of label.
+
+     The padding-right stays clear of the full-view button, which is
+     positioned in the card's own corner and would otherwise be sat
+     under a long title. */
+  .osc-ops .card>h3{font-size:13px;line-height:1.3;margin:0 0 4px;padding-right:26px}
+  .osc-ops .card{padding:6px 9px}
+
+  /* And the space between the panels. Six where the skin says eight:
+     every pixel between two cards is a pixel the chart inside them does
+     not have, and on this page there is one more strip of chrome above
+     the grid than that page has to pay for. */
+  .osc-ops .ops-grid{gap:6px}
 
   /* The grid takes what the window has left and no more. The shared
      skin floors it at 480px, which is right on a page whose only
@@ -417,6 +445,16 @@
     .map-card{flex:0 0 70%}
     .trend-card{flex:1;min-height:0;display:flex;flex-direction:column}
     .trend-card .chart-box{flex:1;min-height:96px}
+
+    /* The indicator row is the one band on this page that takes its
+       height and gives none back - it sits at flex:0 0 auto above a
+       grid that divides what is left. Trimmed a little here: the
+       figures are still the largest thing on the screen and read from
+       a metre away, and what comes off the band goes straight into the
+       map and the charts under it. */
+    .ops-indicators .stat{padding:5px 10px 6px}
+    .ops-indicators .stat b{font-size:clamp(24px,2.2vw,36px)}
+    .ops-indicators .stat span{font-size:clamp(11px,0.9vw,13px)}
   }
 
   /* ═══════ A ring and the key that names it ═══════
