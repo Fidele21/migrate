@@ -23,7 +23,17 @@
   Chart.defaults.font.family = getComputedStyle(document.body)
     .getPropertyValue('--f-head').trim() || 'Arial, sans-serif';
   Chart.defaults.font.size = 13;
-  Chart.defaults.color = '#141916';
+  /* Canvas text, unlike every DOM element on the page, answers to
+     nothing but what Chart.js was told at the moment a chart was
+     built - a fixed hex here read as near-black in light mode and
+     stayed exactly that near-black once dark mode's own --esri-text
+     turned light, which is what made every legend and axis label on
+     this page unreadable against its now-dark card. Read live off
+     the body instead, the same way the font-family just above
+     already does, so a chart built after the toggle is switched
+     reads correctly from the start. */
+  Chart.defaults.color = getComputedStyle(document.body)
+    .getPropertyValue('--esri-text').trim() || '#141916';
   Chart.defaults.plugins.tooltip.backgroundColor = '#141916';
   Chart.defaults.plugins.tooltip.titleFont = { family: Chart.defaults.font.family, weight: '700' };
   Chart.defaults.plugins.legend.labels.padding = 10;

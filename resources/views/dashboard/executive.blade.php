@@ -214,11 +214,38 @@
            title="Drop every filter">Clear <i>{{ $activeCount }}</i></a>
       @endif
 
-      {{-- Where the way into My Box used to sit - not needed here,
-           since the theme toggle takes the spot instead. The global
-           topbar's own copy is hidden on this page (see the style
-           block below), so this is the only one a reader sees. --}}
-      <button type="button" class="of-inbox js-theme-toggle" title="Switch theme" aria-label="Switch theme">
+      {{-- The way into My Box, which is where a Chief Inspector, a
+           Senior Inspector or a Director does their actual work:
+           this page says how the city stands, that box holds what is
+           waiting on them. The topbar's own My Box button is hidden
+           on this page (see the style block), so without this the
+           three roles that now read this screen would have no way to
+           their pile from it. The count is the box's own - see
+           Document::scopeAwaitingAction(). --}}
+      @php
+        /* Each reason spelled out, so the number says what it is
+           made of rather than only that something is there. */
+        $inboxWhy = collect($inbox['reasons'])
+            ->map(fn ($n, $why) => $n . ' ' . $why)
+            ->implode(' · ');
+      @endphp
+
+      <a href="{{ route('mybox') }}" class="of-inbox {{ $inbox['total'] ? 'live' : '' }}"
+         title="{{ $inbox['total'] ? 'My Box — ' . $inboxWhy : 'My Box — nothing is waiting on you' }}">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M1.4 2.2h13.2v7.1h-3.6a2.6 2.6 0 0 1-5.2 0H1.4zM1.4 10.7h3.1a4 4 0 0 0 7 0h3.1v3.1H1.4z"/>
+        </svg>
+        <span>Inbox</span>
+        @if($inbox['total'])<i>{{ $inbox['total'] }}</i>@endif
+      </a>
+
+      {{-- Where the headline-figures collapse used to sit - the
+           theme toggle takes its place instead, in the same square
+           icon-button style. The global topbar's own copy is hidden
+           on this page (see the style block below), so this is the
+           only one a reader sees. The headline tiles below no longer
+           fold away; they always show. --}}
+      <button type="button" class="sc-btn js-theme-toggle" title="Switch theme" aria-label="Switch theme">
         <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="5"></circle>
@@ -234,20 +261,6 @@
         <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-        </svg>
-        <span>Theme</span>
-      </button>
-
-      {{-- The four headline figures fold away behind this, and the
-           choice is remembered: a reader who wants the map and the
-           charts at full height should not have to put the tiles away
-           again on every visit. It lives out here rather than on the
-           row itself, because a button inside something that can be
-           hidden cannot bring it back. --}}
-      <button type="button" id="ops-stats-toggle" class="sc-btn" aria-controls="ops-stats"
-              aria-expanded="true" title="Headline figures" aria-label="Headline figures">
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M1.2 8.8h3.1v6H1.2zM6.4 4.3h3.2v10.5H6.4zM11.7 1.2h3.1v13.6h-3.1z"/>
         </svg>
       </button>
 
@@ -2646,44 +2659,10 @@
 })();
 
 
-/* ═══════ The headline figures fold away ═══════
-   Four tiles across the top of a page built to fit one screen: worth
-   having, and worth being able to put away when the map and the
-   charts are what is being read. The choice is remembered per
-   browser, because a reader who wants them away wants them away
-   tomorrow too - and a browser that refuses to remember (private
-   windows do) simply opens with them showing. */
-(function () {
-  var btn = document.getElementById('ops-stats-toggle');
-  var row = document.getElementById('ops-stats');
-  if (!btn || !row) return;
-
-  var KEY = 'cok.exec.headline';
-
-  function set(open, remember) {
-    row.hidden = !open;
-    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    btn.classList.toggle('on', open);
-
-    if (remember) {
-      try { localStorage.setItem(KEY, open ? '1' : '0'); } catch (e) { /* nothing to do */ }
-    }
-
-    /* Every card below just changed height. Chart.js watches its own
-       container and redraws itself; Leaflet does not, and has to be
-       told once the browser has laid the new height out. */
-    if (window.__charts && window.__charts['cok-map']) {
-      setTimeout(function () { window.__charts['cok-map'].resize(); }, 60);
-    }
-  }
-
-  var saved = null;
-  try { saved = localStorage.getItem(KEY); } catch (e) { /* nothing to do */ }
-
-  set(saved !== '0', false);
-
-  btn.addEventListener('click', function () { set(row.hidden, true); });
-})();
+/* The headline figures' own fold-away toggle used to live here -
+   #ops-stats-toggle, which the theme switch now sits in place of in
+   the row above. The tiles in #ops-stats just always show now; there
+   is no button left to hide them. */
 
 @include('dashboard.partials.full-view-script')
 
@@ -3044,20 +3023,6 @@
             background:var(--esri-page);border:1px solid var(--esri-line);
             height:22px;padding:0 7px;transition:all .15s}
   .of-inbox svg{width:11px;height:11px;fill:currentColor;display:block}
-  /* The theme toggle reuses .of-inbox's pill (icon, label, same
-     height as every other control on this row) but is a <button>,
-     not a link, and its icons are stroked outlines rather than the
-     inbox glyph's flat fill - reset what the shared rule above
-     assumes about both. */
-  button.of-inbox{cursor:pointer;font:inherit;color:var(--tertiary)}
-  .of-inbox .theme-icon{width:13px;height:13px;fill:none}
-  {{-- .of-inbox svg above forces display:block at a specificity the
-       base layout's plain .theme-icon-sun{display:none} cannot beat,
-       so the sun never hid here without a selector scoped the same
-       way. --}}
-  .of-inbox .theme-icon-sun{display:none}
-  :root[data-theme="dark"] .of-inbox .theme-icon-sun{display:block}
-  :root[data-theme="dark"] .of-inbox .theme-icon-moon{display:none}
   .of-inbox:hover{border-color:var(--esri-green);color:var(--esri-greenDark);background:var(--esri-tint)}
   .of-inbox.live{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
   .of-inbox.live:hover{background:var(--esri-greenDark);border-color:var(--esri-greenDark);color:#fff}
@@ -3086,6 +3051,17 @@
   .sc-btn svg{width:11px;height:11px;fill:currentColor;display:block}
   .sc-btn:hover{border-color:var(--esri-green);background:var(--esri-tint);color:var(--esri-greenDark)}
   .sc-btn.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
+  {{-- The theme toggle now reuses this square icon-button for its
+       own two stroked-outline icons, which .sc-btn svg above was
+       never written for: it forces display:block and a flat fill at
+       a specificity the base layout's plain .theme-icon-sun{display:
+       none} cannot beat, so without a selector scoped the same way
+       the sun would never hide here. See .of-inbox's own version of
+       this, above, for the Inbox icon it was written for. --}}
+  .sc-btn .theme-icon{width:13px;height:13px;fill:none}
+  .sc-btn .theme-icon-sun{display:none}
+  :root[data-theme="dark"] .sc-btn .theme-icon-sun{display:block}
+  :root[data-theme="dark"] .sc-btn .theme-icon-moon{display:none}
 
   /* ═══════ Fines ═══════
      Three figures across the band under the map, built like the

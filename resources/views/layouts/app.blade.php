@@ -1177,7 +1177,13 @@ if (window.L) {
 if (window.Chart) {
   Chart.defaults.font.family = "'Montserrat', sans-serif";
   Chart.defaults.font.size = 11.5;
-  Chart.defaults.color = '#555555';
+  /* Read live rather than fixed, for the same reason
+     dashboard/partials/chart-base.blade.php now does: a chart's
+     canvas text is set once, at the moment Chart.js builds it, and
+     never answers to --body-text turning light under dark mode the
+     way every other piece of text on the page already does. */
+  Chart.defaults.color = getComputedStyle(document.body)
+    .getPropertyValue('--body-text').trim() || '#555555';
   Chart.defaults.plugins.legend.labels.boxWidth = 10;
   Chart.defaults.plugins.legend.labels.boxHeight = 10;
   Chart.defaults.plugins.legend.labels.usePointStyle = true;

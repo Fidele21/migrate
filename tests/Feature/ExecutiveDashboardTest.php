@@ -1304,11 +1304,13 @@ class ExecutiveDashboardTest extends TestCase
     }
 
     /**
-     * The four headline tiles fold away behind a button that is not
-     * itself inside them - a control a reader can hide has no way of
-     * bringing anything back.
+     * The four headline tiles no longer fold away - the button that
+     * used to hide them was retired in favour of the theme toggle,
+     * which took its exact spot in the scope strip. The tiles
+     * themselves are unaffected: #ops-stats still renders, just with
+     * nothing left that can ever hide it.
      */
-    public function test_the_headline_figures_can_be_folded_away(): void
+    public function test_the_headline_figures_always_show_and_the_theme_toggle_took_their_fold_button(): void
     {
         $this->inspection($this->entity());
 
@@ -1316,14 +1318,9 @@ class ExecutiveDashboardTest extends TestCase
             ->assertOk()->getContent();
 
         $this->assertStringContainsString('id="ops-stats"', $html);
-        $this->assertStringContainsString('id="ops-stats-toggle"', $html);
-        $this->assertStringContainsString('aria-controls="ops-stats"', $html);
-
-        /* The button sits in the scope strip, which never folds. */
-        $this->assertTrue(
-            strpos($html, 'id="ops-stats-toggle"') < strpos($html, 'id="ops-stats"'),
-            'the toggle must render outside, and before, the row it hides'
-        );
+        $this->assertStringNotContainsString('id="ops-stats-toggle"', $html);
+        $this->assertStringNotContainsString('aria-controls="ops-stats"', $html);
+        $this->assertStringContainsString('js-theme-toggle', $html);
     }
 
     /**
