@@ -507,11 +507,28 @@ class Document extends Model
      */
     public function scopeAtRegistryStage($query, string $stage)
     {
-        $blank = fn (string $column) => fn ($q) => $q
-            ->whereNull($column)->orWhere($column, '');
+        /* printed_at and dispatched_at are TIMESTAMP columns, not
+           strings - the one thing they can never honestly hold is '',
+           only NULL or a real moment. MySQL 8 runs STRICT_TRANS_TABLES
+           by default, under which comparing a TIMESTAMP column to ''
+           is invalid: the CLI refuses it outright (error 1525,
+           "Incorrect TIMESTAMP value"), and the very same comparison
+           run as a prepared statement through PDO does not error - it
+           just never matches, silently, so printed_at != '' excluded
+           every letter that had in fact been printed from the
+           "Awaiting reference" count in production, while a lookup by
+           id still found them. Dropping the '' arm for these two
+           columns is not a style choice; whereNull() is the only test
+           a TIMESTAMP column can correctly answer. */
+        $temporal = ['printed_at', 'dispatched_at'];
 
-        $filled = fn ($q, string $column) => $q
-            ->whereNotNull($column)->where($column, '!=', '');
+        $blank = fn (string $column) => fn ($q) => in_array($column, $temporal, true)
+            ? $q->whereNull($column)
+            : $q->whereNull($column)->orWhere($column, '');
+
+        $filled = fn ($q, string $column) => in_array($column, $temporal, true)
+            ? $q->whereNotNull($column)
+            : $q->whereNotNull($column)->where($column, '!=', '');
 
         /* A letter the record already calls issued has left the registry,
            whatever the four columns above say, so the four earlier stages
