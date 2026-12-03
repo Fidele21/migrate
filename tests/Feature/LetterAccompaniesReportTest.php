@@ -76,6 +76,7 @@ class LetterAccompaniesReportTest extends TestCase
         ?array $decision = null,
         float $compliance = 64,
         string $typeCode = 'building',
+        ?string $stage = null,
     ): Inspection {
         $entity = Entity::create([
             'type_code' => 'BUILDING',
@@ -88,6 +89,7 @@ class LetterAccompaniesReportTest extends TestCase
         $inspection = Inspection::create([
             'entity_id'       => $entity->id,
             'type_code'       => $typeCode,
+            'stage'           => $stage,
             'inspection_date' => now()->subDay()->toDateString(),
             'inspector_id'    => $lead->id,
             'inspector_name'  => $lead->name,
@@ -466,6 +468,57 @@ class LetterAccompaniesReportTest extends TestCase
         }
     }
 
+    /**
+     * And none is written from a substructure-stage visit either, whatever
+     * it decided.
+     *
+     * Foundation work is buried and finished before superstructure begins
+     * (see Inspection::SUBSTRUCTURE_DECISIONS), so there is nothing left
+     * standing for a letter to require of anyone - the report is the
+     * whole answer, exactly as it is for a desk review.
+     */
+    public function test_no_letter_is_drafted_from_a_substructure_inspection(): void
+    {
+        $one = $this->officer();
+
+        foreach ([
+            Inspection::DECISION_COMPLIANT,
+            Inspection::DECISION_PARTIAL_COMPLY,
+            Inspection::DECISION_INCOMPLIANT,
+            Inspection::DECISION_REMOVAL,
+        ] as $decision) {
+            $inspection = $this->inspection([$one], [$decision], 41, 'construction', 'substructure');
+            $report     = $this->report($inspection);
+            $this->signedBy($report, $one);
+
+            $inspection = $inspection->fresh();
+
+            $this->assertFalse($inspection->letterIsRequired());
+            $this->assertFalse($inspection->letterMayBeDraftedBy($one),
+                'no Draft Letter on a substructure visit, whatever the decision');
+
+            $this->actingAs($one)
+                ->get(route('letter.create', $inspection))
+                ->assertStatus(422);
+        }
+    }
+
+    /**
+     * A superstructure visit on the same site keeps the ordinary rule -
+     * only the stage, not the category, is letterless.
+     */
+    public function test_a_superstructure_inspection_still_owes_a_letter(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection(
+            [$one], [Inspection::DECISION_INCOMPLIANT], 41, 'construction', 'superstructure'
+        );
+        $this->signedBy($this->report($inspection), $one);
+
+        $this->assertTrue($inspection->fresh()->letterIsRequired());
+    }
+
     /** And the refusal says why, rather than calling the review compliant. */
     public function test_the_refusal_says_a_review_is_answered_by_its_report(): void
     {
@@ -501,6 +554,29 @@ class LetterAccompaniesReportTest extends TestCase
             array_keys(Inspection::DECISIONS),
             array_keys(Inspection::decisionsFor('building')),
             'every other category keeps the whole ladder',
+        );
+    }
+
+    /**
+     * Four answers, and only four, once construction is on its
+     * substructure stage - see Inspection::SUBSTRUCTURE_DECISIONS.
+     */
+    public function test_a_substructure_visit_decides_only_from_its_own_four(): void
+    {
+        $this->assertSame(
+            [
+                Inspection::DECISION_COMPLIANT,
+                Inspection::DECISION_PARTIAL_COMPLY,
+                Inspection::DECISION_INCOMPLIANT,
+                Inspection::DECISION_REMOVAL,
+            ],
+            array_keys(Inspection::decisionsFor('construction', 'substructure')),
+        );
+
+        $this->assertSame(
+            array_keys(Inspection::DECISIONS),
+            array_keys(Inspection::decisionsFor('construction', 'superstructure')),
+            'superstructure keeps the whole ladder',
         );
     }
 

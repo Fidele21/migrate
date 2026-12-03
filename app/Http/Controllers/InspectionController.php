@@ -1072,14 +1072,21 @@ class InspectionController extends Controller
                         $fail('Compliant cannot be combined with any other decision.');
                     }
                 }],
-            /* Only what this category may decide. A desk review reads an
-               application and either passes it or does not, so the
-               sanctions - a fine, a closure, a removal order - are not
-               offered on its form and are not accepted here either; the
-               list is the model's, so the two cannot drift apart. See
-               Inspection::decisionsFor(). */
+            /* Only what this category - and, for construction, this
+               stage - may decide. A desk review reads an application and
+               either passes it or does not, and a substructure visit has
+               nothing standing for a fine, a closure or an improvement
+               letter to act on, so neither offers the sanctions on its
+               form, and neither accepts them here; the list is the
+               model's, so the form and the validator cannot drift apart.
+               See Inspection::decisionsFor(). */
             'decision.*' => ['in:' . implode(',', array_keys(
-                \App\Models\Inspection::decisionsFor($code)
+                \App\Models\Inspection::decisionsFor(
+                    $code,
+                    $code === 'construction'
+                        ? strtolower(trim((string) $request->input('building_status')))
+                        : null
+                )
             ))],
             'permit_number'     => ['nullable', 'string', 'max:60'],
             'permit_expiry'     => ['nullable', 'date'],

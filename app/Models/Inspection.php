@@ -46,6 +46,18 @@ class Inspection extends Model
     public const DECISION_COMPLIANT          = 'compliant';
 
     /**
+     * Met in part - some of what was required is in place, some is not.
+     *
+     * Only offered on a substructure-stage construction inspection (see
+     * SUBSTRUCTURE_DECISIONS): foundation work is either there or it
+     * isn't for most of what the checklist asks, but a site can still be
+     * found partly short of it. Substructure work is never answered by
+     * a letter regardless of which of its four decisions is recorded -
+     * see letterNeverApplies() - so this carries no sanction of its own.
+     */
+    public const DECISION_PARTIAL_COMPLY     = 'partial_comply';
+
+    /**
      * Not compliant, with nothing further named.
      *
      * The team found the requirements unmet and says so, without the
@@ -67,6 +79,11 @@ class Inspection extends Model
         self::DECISION_COMPLIANT => [
             'label' => 'Compliant', 'short' => 'Compliant', 'colour' => '#4CAF50', 'tone' => 'good',
             'note'  => 'Decided by the inspection team: no action required.',
+        ],
+        self::DECISION_PARTIAL_COMPLY => [
+            'label' => 'Partial Comply', 'short' => 'Partial', 'colour' => '#F39C12', 'tone' => 'fair',
+            'note'  => 'Decided by the inspection team: some of what is required is met, some is not. '
+                     . 'Substructure only - no letter follows, see letterNeverApplies().',
         ],
         self::DECISION_INCOMPLIANT => [
             'label' => 'Incompliant', 'short' => 'Incompliant', 'colour' => '#E57373', 'tone' => 'weak',
@@ -116,16 +133,41 @@ class Inspection extends Model
     ];
 
     /**
-     * The decisions a category may choose from, in the same shape and
-     * order as DECISIONS itself - so the form offering the choice and
-     * the validator accepting it read one list, not two.
+     * The decisions a substructure-stage construction inspection may
+     * record.
+     *
+     * Foundation work is buried and finished before superstructure
+     * begins - see the migration that added the stage column - so there
+     * is nothing left standing for a fine, a closure or an improvement
+     * letter to act on once the visit is over. What is left to say is
+     * whether the foundation met the requirements, partly met them, or
+     * did not - and, where it did not, whether what is already in the
+     * ground has to come out. None of the four is ever answered by a
+     * letter; see letterNeverApplies().
+     */
+    public const SUBSTRUCTURE_DECISIONS = [
+        self::DECISION_COMPLIANT,
+        self::DECISION_PARTIAL_COMPLY,
+        self::DECISION_INCOMPLIANT,
+        self::DECISION_REMOVAL,
+    ];
+
+    /**
+     * The decisions a category - and, for construction, a stage - may
+     * choose from, in the same shape and order as DECISIONS itself - so
+     * the form offering the choice and the validator accepting it read
+     * one list, not two.
      *
      * @return array<string, array<string, string>>
      */
-    public static function decisionsFor(?string $typeCode): array
+    public static function decisionsFor(?string $typeCode, ?string $stage = null): array
     {
         if ($typeCode === 'desk_review') {
             return array_intersect_key(self::DECISIONS, array_flip(self::DESK_REVIEW_DECISIONS));
+        }
+
+        if ($typeCode === 'construction' && strtolower((string) $stage) === 'substructure') {
+            return array_intersect_key(self::DECISIONS, array_flip(self::SUBSTRUCTURE_DECISIONS));
         }
 
         return self::DECISIONS;
@@ -142,6 +184,9 @@ class Inspection extends Model
      */
     public const DECISION_SEVERITY = [
         self::DECISION_COMPLIANT,
+        /* Short of compliant but short of plain incompliant too - see
+           SUBSTRUCTURE_DECISIONS. */
+        self::DECISION_PARTIAL_COMPLY,
         /* Least severe of the findings that are not compliant: it says
            the requirements are unmet and no more, so where a specific
            sanction is chosen alongside it that sanction is the headline
@@ -990,9 +1035,22 @@ class Inspection extends Model
         return Str::headline((string) $this->type_code);
     }
 
-    /** Is this a category whose report is the whole answer? */
+    /**
+     * Is this a category - or, for construction, a stage - whose report
+     * is the whole answer?
+     *
+     * Substructure work is buried and finished before superstructure
+     * begins (see SUBSTRUCTURE_DECISIONS); there is nothing standing
+     * for a letter to require of anyone, whichever of its four
+     * decisions was recorded, so it is letterless exactly as a desk
+     * review is - and, via mayBeFined(), fineless with it.
+     */
     public function letterNeverApplies(): bool
     {
+        if ($this->type_code === 'construction' && $this->stage === 'substructure') {
+            return true;
+        }
+
         return in_array($this->type_code, self::LETTERLESS_TYPES, true);
     }
 

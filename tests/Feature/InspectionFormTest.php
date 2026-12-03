@@ -626,6 +626,43 @@ class InspectionFormTest extends TestCase
     }
 
     /**
+     * A substructure visit has nothing standing for a fine to act on
+     * either - see Inspection::SUBSTRUCTURE_DECISIONS - so one posted
+     * against it is refused the same way.
+     */
+    public function test_a_substructure_visit_cannot_record_a_fine(): void
+    {
+        $template = $this->checklist('construction', 'substructure');
+
+        $officer = $this->officer();
+
+        $this->actingAs($officer)
+            ->post(route('inspection.store', 'construction'), [
+                'action'            => 'complete',
+                'visit_type'        => 'routine',
+                'name'              => 'KIGALI HEIGHTS PHASE III',
+                'inspection_date'   => '2026-09-20',
+                'owner'             => 'MURERWA ANNET',
+                'telephone'         => '0788123456',
+                'zonings'           => ['R1'],
+                'use_type'          => 'Commercial',
+                'district'          => 'Gasabo',
+                'sector'            => 'Remera',
+                'cell'              => 'Rukiri I',
+                'upis'              => ['1/02/13/02/762'],
+                'latitude'          => '-1.9441',
+                'longitude'         => '30.0619',
+                'team'              => [['user_id' => $officer->id]],
+                'stage'             => 'substructure',
+                'building_status'   => 'Substructure',
+                'decision'          => [\App\Models\Inspection::DECISION_FINE],
+                'answers'           => $this->everyItemAnswered($template->id),
+                'building_category' => 'Category 3',
+            ])
+            ->assertSessionHasErrors('decision.0');
+    }
+
+    /**
      * One building category field, on the form's own partial.
      *
      * FaultRecordingTest asserts this for the categories that record

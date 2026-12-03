@@ -213,11 +213,14 @@
     <td class="k">Visit type</td>
     <td>{{ $inspection->visit_type ? \Illuminate\Support\Str::headline($inspection->visit_type) : '—' }}</td>
   </tr>
-  @if($inspection->letterNeverApplies())
+  @if($inspection->type_code === 'desk_review')
     {{-- What the review was of. The kind of application decides which
          checklist it was scored against, so a report that does not state
          it cannot be read against the right one - and it is named here as
-         the unit names it, not as the code in the stage column. --}}
+         the unit names it, not as the code in the stage column. Gated on
+         the category itself rather than letterNeverApplies(), which a
+         substructure-stage construction visit now also answers true to
+         but has no "application" to name. --}}
     <tr>
       <td class="k">Kind of application</td>
       <td>{{ config('construction.desk_review_kinds.' . $inspection->stage)

@@ -587,6 +587,9 @@
               <label class="dchk">
                 <input type="checkbox" name="decision[]" value="{{ $code }}" class="dchk-input"
                        data-compliant="{{ $code === \App\Models\Inspection::DECISION_COMPLIANT ? '1' : '0' }}"
+                       @if(($type['code'] ?? null) === 'construction')
+                         data-substructure="{{ in_array($code, \App\Models\Inspection::SUBSTRUCTURE_DECISIONS, true) ? '1' : '0' }}"
+                       @endif
                        @checked(in_array($code, $chosenDecisions, true))>
                 {{ $d['label'] }}
               </label>
@@ -599,6 +602,16 @@
               there are two answers and they are exclusive. No letter is drafted either way:
               the report is the answer the applicant receives, and it is sealed on the
               Director's signature alone.
+            @elseif(($type['code'] ?? null) === 'construction')
+              What the team decided, having seen the whole visit and the recommendations above -
+              not the checklist score. Required to complete the inspection. For
+              <b>substructure</b> work, choose between <b>Compliant</b>, <b>Partial Comply</b>,
+              <b>Incompliant</b> and <b>Removal</b> &mdash; no letter is ever drafted for a
+              substructure visit, whichever is chosen, because the foundation is buried and
+              finished before superstructure begins. For <b>superstructure</b>, the full set
+              applies: <b>Compliant</b> closes the matter on its own, and anything else is
+              answered by a letter, with more than one choosable together &mdash;
+              <b>Incompliant</b> and a fine, say.
             @else
               What the team decided, having seen the whole visit and the recommendations above -
               not the checklist score. Required to complete the inspection: it settles whether a
@@ -814,6 +827,25 @@ function activeSet(form) {
       label.textContent = live.dataset.tplName
         + ' \u00b7 version ' + live.dataset.tplVersion
         + ' \u00b7 ' + live.dataset.tplItems + ' items';
+    }
+
+    /* Substructure work has nothing standing for a fine, a closure or
+       an improvement letter to act on - see Inspection::SUBSTRUCTURE_
+       DECISIONS - so those choices are hidden and disabled rather than
+       merely refused on submit, the same way the checklist not in use
+       is disabled above. Only construction's decision checkboxes carry
+       data-substructure at all, so this is a no-op for every other
+       category. */
+    var decisionInputs = document.querySelectorAll('.dchk-input[data-substructure]');
+    if (decisionInputs.length) {
+      var restrict = sel.value.toLowerCase() === 'substructure';
+
+      decisionInputs.forEach(function (inp) {
+        var hide = restrict && inp.dataset.substructure !== '1';
+        inp.closest('.dchk').style.display = hide ? 'none' : '';
+        inp.disabled = hide;
+        if (hide) inp.checked = false;
+      });
     }
 
     document.dispatchEvent(new Event('stage:changed'));

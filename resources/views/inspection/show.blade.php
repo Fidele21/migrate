@@ -267,11 +267,17 @@
               Director with the report: the report is not sealed without it.
             @elseif($inspection->letterNeverApplies())
               {{-- Said in its own terms rather than borrowed from the compliant
-                   case: a desk review that failed is not compliant, and telling
-                   its reviewer it was would be plainly wrong. --}}
-              A desk review is answered by its report, so nothing accompanies it and
-              the report is sealed on the Director's signature alone &mdash; whether the
-              application was found to comply or not.
+                   case: a finding that failed is not compliant, and telling
+                   the team it was would be plainly wrong. --}}
+              @if($inspection->type_code === 'construction')
+                A substructure-stage inspection is answered by its report, so nothing
+                accompanies it and the report is sealed on the Director's signature alone
+                &mdash; whatever the decision.
+              @else
+                A desk review is answered by its report, so nothing accompanies it and
+                the report is sealed on the Director's signature alone &mdash; whether the
+                application was found to comply or not.
+              @endif
             @else
               The inspection was found compliant, so no letter accompanies it and the
               report is sealed on its own.
