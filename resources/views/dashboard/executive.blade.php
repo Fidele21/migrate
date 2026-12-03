@@ -214,30 +214,29 @@
            title="Drop every filter">Clear <i>{{ $activeCount }}</i></a>
       @endif
 
-      {{-- The way into My Box, which is where a Chief Inspector, a
-           Senior Inspector or a Director does their actual work:
-           this page says how the city stands, that box holds what is
-           waiting on them. The topbar's own My Box button is hidden
-           on this page (see the style block), so without this the
-           three roles that now read this screen would have no way to
-           their pile from it. The count is the box's own - see
-           Document::scopeAwaitingAction(). --}}
-      @php
-        /* Each reason spelled out, so the number says what it is
-           made of rather than only that something is there. */
-        $inboxWhy = collect($inbox['reasons'])
-            ->map(fn ($n, $why) => $n . ' ' . $why)
-            ->implode(' · ');
-      @endphp
-
-      <a href="{{ route('mybox') }}" class="of-inbox {{ $inbox['total'] ? 'live' : '' }}"
-         title="{{ $inbox['total'] ? 'My Box — ' . $inboxWhy : 'My Box — nothing is waiting on you' }}">
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M1.4 2.2h13.2v7.1h-3.6a2.6 2.6 0 0 1-5.2 0H1.4zM1.4 10.7h3.1a4 4 0 0 0 7 0h3.1v3.1H1.4z"/>
+      {{-- Where the way into My Box used to sit - not needed here,
+           since the theme toggle takes the spot instead. The global
+           topbar's own copy is hidden on this page (see the style
+           block below), so this is the only one a reader sees. --}}
+      <button type="button" class="of-inbox js-theme-toggle" title="Switch theme" aria-label="Switch theme">
+        <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="5"></circle>
+          <line x1="12" y1="1" x2="12" y2="3"></line>
+          <line x1="12" y1="21" x2="12" y2="23"></line>
+          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+          <line x1="1" y1="12" x2="3" y2="12"></line>
+          <line x1="21" y1="12" x2="23" y2="12"></line>
+          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
         </svg>
-        <span>Inbox</span>
-        @if($inbox['total'])<i>{{ $inbox['total'] }}</i>@endif
-      </a>
+        <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+        </svg>
+        <span>Theme</span>
+      </button>
 
       {{-- The four headline figures fold away behind this, and the
            choice is remembered: a reader who wants the map and the
@@ -2939,6 +2938,13 @@
   {{-- The skin, the panels and the map's chrome, shared with the One
        Stop Center portal so the two screens are one look. --}}
   @include('dashboard.partials.ops-skin')
+  {{-- The global topbar's own theme button, hidden here and only
+       here - not in ops-skin.blade.php, which the One Stop Center
+       portal also includes and where it is still the only way to
+       reach the toggle. This page draws its own, in the row above,
+       where Inbox used to sit - so the topbar on this one screen is
+       left with just the profile avatar on its right. --}}
+  .tb-theme{display:none}
   /* ═══════ The filter ═══════
      One outlined line: activity, a hairline, then where and when.
      --scope-h is what the grid below subtracts from the viewport (see
@@ -3038,6 +3044,20 @@
             background:var(--esri-page);border:1px solid var(--esri-line);
             height:22px;padding:0 7px;transition:all .15s}
   .of-inbox svg{width:11px;height:11px;fill:currentColor;display:block}
+  /* The theme toggle reuses .of-inbox's pill (icon, label, same
+     height as every other control on this row) but is a <button>,
+     not a link, and its icons are stroked outlines rather than the
+     inbox glyph's flat fill - reset what the shared rule above
+     assumes about both. */
+  button.of-inbox{cursor:pointer;font:inherit;color:var(--tertiary)}
+  .of-inbox .theme-icon{width:13px;height:13px;fill:none}
+  {{-- .of-inbox svg above forces display:block at a specificity the
+       base layout's plain .theme-icon-sun{display:none} cannot beat,
+       so the sun never hid here without a selector scoped the same
+       way. --}}
+  .of-inbox .theme-icon-sun{display:none}
+  :root[data-theme="dark"] .of-inbox .theme-icon-sun{display:block}
+  :root[data-theme="dark"] .of-inbox .theme-icon-moon{display:none}
   .of-inbox:hover{border-color:var(--esri-green);color:var(--esri-greenDark);background:var(--esri-tint)}
   .of-inbox.live{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
   .of-inbox.live:hover{background:var(--esri-greenDark);border-color:var(--esri-greenDark);color:#fff}

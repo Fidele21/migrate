@@ -112,6 +112,11 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
        address while it is being judged. See RecoveryPilotController. */
     Route::get('/recovery', [\App\Http\Controllers\RecoveryPilotController::class, 'index'])
         ->name('recovery.pilot');
+    /* The same Blade recovery desk DashboardController::index() already
+       sends the four revenue roles to at '/' - at its own address for
+       the Lord Mayor and the Vice Mayor, whose own '/' answers to the
+       executive view instead. See DashboardController::recoveryDesk(). */
+    Route::get('/recovery-desk', [DashboardController::class, 'recoveryDesk'])->name('recovery.desk');
     Route::get('/staff',  [StaffPerformanceController::class, 'index'])->name('staff.index');
     Route::get('/staff/{inspector}/{type}', [StaffPerformanceController::class, 'show'])->name('staff.show');
     /* The Work Plan: the same assignments, read by period instead of by

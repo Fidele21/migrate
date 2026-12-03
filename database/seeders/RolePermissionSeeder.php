@@ -322,10 +322,14 @@ class RolePermissionSeeder extends Seeder
             'DEA' => $oversight,
 
             /* As DEA, plus the one signature that is theirs: a notice that
-               shuts a premises, permanently or temporarily. */
-            'Lord Mayor' => array_merge($oversight, ['document.approve.closure.permanent']),
+               shuts a premises, permanently or temporarily. And, unlike
+               the DEA, the Center's portal - read only, as the Chief
+               Inspector and the Senior Inspector hold it: see
+               2026_12_03_090000_the_mayors_read_the_centers_portal.php
+               for why that grant is also carried in a migration. */
+            'Lord Mayor' => array_merge($oversight, ['document.approve.closure.permanent', 'osc.portal']),
 
-            'Vice Mayor' => array_merge($oversight, ['document.approve.closure.temporary']),
+            'Vice Mayor' => array_merge($oversight, ['document.approve.closure.temporary', 'osc.portal']),
 
             'Secretary' => [
                 'inspection.view.all', 'entity.search', 'checklist.view',

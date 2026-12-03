@@ -123,7 +123,14 @@
 
     <div class="fb-group fb-end">
       <label>&nbsp;</label>
-      <a href="{{ route('dashboard') }}" class="fb-reset {{ $active ? 'live' : '' }}">
+      {{-- route('dashboard') is this same screen for the four revenue
+           roles, who land on it straight from '/'. The Lord Mayor and
+           the Vice Mayor reach it at its own address instead - see
+           DashboardController::recoveryDesk() - because their own '/'
+           answers to the executive view, so "Reset" has to send them
+           back there rather than off this page entirely. --}}
+      <a href="{{ auth()->user()->isCityMayor() ? route('recovery.desk') : route('dashboard') }}"
+         class="fb-reset {{ $active ? 'live' : '' }}">
         Reset @if($active)<i>{{ $active }}</i>@endif
       </a>
     </div>
@@ -136,7 +143,13 @@
     {{-- The same desk rebuilt on Vue, at its own address. A link
          rather than a redirect while it is being judged: whoever is
          trying it can always come straight back here, and nobody who
-         is not trying it has to see it. --}}
+         is not trying it has to see it.
+
+         Not offered to the Lord Mayor or the Vice Mayor: recovery.pilot
+         answers to the four revenue roles alone (see
+         RecoveryPilotController::ROLES), so this would be a link to a
+         403 for either of them. See User::isCityMayor(). --}}
+    @unless(auth()->user()->isCityMayor())
     <div class="fb-group fb-end">
       <label>&nbsp;</label>
       <a href="{{ route('recovery.pilot') }}" class="btn btn-ghost btn-sm" style="gap:6px">
@@ -144,6 +157,7 @@
           text-transform:uppercase;color:var(--primary)">beta</span>
       </a>
     </div>
+    @endunless
 
     <noscript>
       <div class="fb-group fb-end">

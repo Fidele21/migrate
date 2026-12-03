@@ -20,7 +20,10 @@ use Inertia\Response;
  *
  * Who may open it is exactly who may open the Blade one: the four
  * revenue roles, whose reach is already narrowed inside the service
- * by district_id and sector on the account.
+ * by district_id and sector on the account. The Lord Mayor and the
+ * Vice Mayor read the same figures too, but through the Blade screen
+ * directly - see DashboardController::recoveryDesk() - rather than
+ * through this pilot.
  */
 class RecoveryPilotController extends Controller
 {

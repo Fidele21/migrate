@@ -65,6 +65,20 @@
      the body size that suited it reads large here. */
   body{font-size:14px;line-height:1.55;background:var(--canvas)}
 
+  /* Same reason as dashboard/partials/ops-skin.blade.php: a value
+     body declares for itself always beats one inherited from :root,
+     so dark mode needs its own line here too rather than reaching
+     this page through the base layout's override. --white is left
+     alone - this skin never reassigns it, so a dark panel still
+     comes from the layout's own :root[data-theme="dark"]. */
+  :root[data-theme="dark"] body{
+    --ink:#E8E8E8;
+    --body-text:#C7C7C7;
+    --tertiary:#D9B36C;
+    --canvas:#14181D;
+    --border:#333B44;
+  }
+
   /* ---------- The panel ----------
      White, outlined, and no shadow: the ground is a clear step darker,
      so the edge is read as an edge without one. */

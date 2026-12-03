@@ -81,7 +81,7 @@ watch(
 
                 <a
                     href="/"
-                    class="hidden text-[11.5px] font-semibold text-brand-600 hover:underline md:inline"
+                    class="hidden text-[11.5px] font-semibold text-brand-700 hover:underline md:inline"
                 >
                     Classic view
                 </a>

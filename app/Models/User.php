@@ -467,6 +467,22 @@ class User extends Authenticatable
     }
 
     /**
+     * The two city elected offices, as distinct from the DEA, Senior
+     * Inspector and Director of Inspection - the oversight roles that
+     * also sit somewhere in the approval chain.
+     *
+     * Asked by the sidebar to trim Appeals, Combined Reports and Work
+     * Plan from the menu for these two alone: both still hold the
+     * permissions behind those screens, this only keeps the links off
+     * the Lord Mayor's and the Vice Mayor's own dashboard, which must
+     * match each other and not the Chief Inspector's.
+     */
+    public function isCityMayor(): bool
+    {
+        return $this->hasAnyRole(['Lord Mayor', 'Vice Mayor']);
+    }
+
+    /**
      * Still waiting out a lockout from three wrong passwords in a row.
      * Checked before the password is even looked at - see
      * AuthController::login() - so a correct password typed into a

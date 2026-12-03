@@ -7,6 +7,19 @@
      dashboard panels' own exports, which send up the rows the reader
      has narrowed to. Laravel refuses a POST without it. --}}
 <meta name="csrf-token" content="{{ csrf_token() }}">
+{{-- Set before the stylesheet below ever paints anything, so a saved
+     dark preference never flashes light first on the next page this
+     account opens - this is a fresh request every navigation, not a
+     single-page app that could just leave the attribute as it was. --}}
+<script>
+(function(){
+  try{
+    var t=localStorage.getItem('theme');
+    if(!t){t=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}
+    document.documentElement.setAttribute('data-theme',t);
+  }catch(e){}
+})();
+</script>
 <title>@yield('title', 'Dashboard') &mdash; CoK Inspection Data Management System</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%2334A8DB'/><text x='50' y='68' font-size='40' font-family='sans-serif' font-weight='800' fill='%23FFFFFF' text-anchor='middle'>CoK</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -122,6 +135,32 @@
     --topbar-h:64px;
   }
 
+  /* Every screen in this system is built on the tokens above rather
+     than a literal hex buried in its own markup - --canvas for the
+     page, --white for a panel, --ink/--body-text for what is written
+     on either, --border/--line for the rule between them. Because of
+     that this one override carries dark mode across all of it: the
+     screens never see a class named "dark," only the variables they
+     already read changing underneath them. --primary and the status
+     hues are left exactly as they stand - all of them were already
+     deepened to read as text (see --blue, --green, --amber, --red
+     above), and a colour that holds up on white generally holds up
+     on near-black too; retuning each for a second background was a
+     distinct piece of work this does not attempt. */
+  :root[data-theme="dark"]{
+    --ink:#E8E8E8;
+    --body-text:#C7C7C7;
+    --canvas:#14181D;
+    --white:#1E242B;
+    --border:#333B44;
+    --line:#333B44;
+    --disabled:#6B7278;
+    --tertiary:#D9B36C;
+    --muted:#D9B36C;
+    --shadow:0.5084rem 1.1419rem 2.5rem 0 rgb(0 0 0 / 35%);
+    --shadow-sm:0 2px 8px rgb(0 0 0 / 30%);
+  }
+
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:var(--f-body);font-size:15px;font-weight:400;line-height:1.6;
        color:var(--body-text);background:var(--canvas);-webkit-font-smoothing:antialiased}
@@ -156,24 +195,80 @@
   body.nav-open .bars i:nth-child(3){transform:translateY(-5.5px) rotate(-45deg)}
 
   .tb-right{display:flex;align-items:center;gap:12px}
-  .who{text-align:right;line-height:1.3;text-decoration:none}
+  .profile-menu{position:relative}
+  .who-link{display:flex;align-items:center;gap:10px;background:none;border:none;padding:0;
+    font:inherit;text-align:inherit;cursor:pointer}
+  .avatar{width:36px;height:36px;border-radius:50%;background:var(--canvas);flex-shrink:0;
+    display:flex;align-items:center;justify-content:center;font-family:var(--f-head);
+    font-size:13px;font-weight:700;color:var(--primary);transition:background .2s}
+  .who-link:hover .avatar{background:var(--primary);color:var(--white)}
+  .who{display:flex;flex-direction:column;align-items:flex-end;text-align:right;line-height:1.3}
   .who b{display:block;font-family:var(--f-head);font-size:13px;font-weight:600;color:var(--ink)}
   .who span{font-family:var(--f-head);font-size:10px;color:var(--tertiary);
             text-transform:uppercase;letter-spacing:.8px;font-weight:600}
-  .tb-btn{font-family:var(--f-head);font-size:11.5px;font-weight:600;letter-spacing:1px;
-          text-transform:uppercase;border:1px solid var(--border);background:transparent;
-          color:var(--ink);padding:9px 14px;cursor:pointer;text-decoration:none;white-space:nowrap;
-          transition:all .2s}
+
+  /* ---------- Profile pop-up ----------
+     Name, post and email to identify the account, and the one action
+     that belongs to the account rather than to any screen - signing
+     out. Everything else this header offers (My Box, Accounts) stays
+     a direct button; this is the one place reached by first opening
+     a menu, because unlike those it is not something reached often. */
+  .profile-pop{display:none;position:absolute;top:calc(100% + 10px);right:0;min-width:240px;
+    background:var(--white);border:1px solid var(--border);box-shadow:var(--shadow);
+    padding:16px;z-index:250}
+  .profile-menu.open .profile-pop{display:block}
+  .pp-id{display:flex;align-items:center;gap:12px;padding-bottom:14px;margin-bottom:14px;
+    border-bottom:1px solid var(--border)}
+  .avatar-lg{width:42px;height:42px;font-size:15px}
+  .pp-id-text{display:flex;flex-direction:column;gap:3px;min-width:0}
+  .pp-id-text b{font-family:var(--f-head);font-size:14px;font-weight:700;color:var(--ink)}
+  .pp-id-text span{font-family:var(--f-head);font-size:10.5px;color:var(--tertiary);
+    text-transform:uppercase;letter-spacing:.6px;font-weight:600}
+  .pp-id-text .pp-email{text-transform:none;letter-spacing:0;color:var(--body-text);
+    font-weight:500;word-break:break-all}
+  .pp-logout{width:100%;font-family:var(--f-head);font-size:12px;font-weight:700;
+    letter-spacing:.8px;text-transform:uppercase;background:transparent;
+    border:1px solid var(--danger);color:var(--danger);padding:9px 12px;cursor:pointer;
+    transition:all .2s}
+  .pp-logout:hover{background:var(--danger);color:var(--white)}
+
+  .tb-btn{display:inline-flex;align-items:center;font-family:var(--f-head);font-size:11.5px;
+          font-weight:600;letter-spacing:1px;text-transform:uppercase;border:1px solid var(--border);
+          background:transparent;color:var(--ink);padding:9px 14px;cursor:pointer;
+          text-decoration:none;white-space:nowrap;transition:all .2s}
   .tb-btn:hover{border-color:var(--primary);color:var(--primary)}
+
+  /* Sun shows while dark is in force - tapping it is "go back to
+     light" - and the two never both show at once. */
+  .tb-theme{padding:9px 10px}
+  .theme-icon{width:17px;height:17px}
+  .theme-icon-sun{display:none}
+  :root[data-theme="dark"] .theme-icon-sun{display:block}
+  :root[data-theme="dark"] .theme-icon-moon{display:none}
 
   .tb-btn.tb-box{border-color:var(--primary);color:var(--primary);font-weight:700}
   .tb-btn.tb-box:hover,.tb-btn.tb-box.on{background:var(--primary);color:#fff}
 
-  /* ---------- Sidebar ---------- */
-  .sidebar{width:var(--sidebar-w);background:var(--white);padding:6px 0 40px;position:fixed;
-           left:0;top:var(--topbar-h);bottom:0;z-index:210;overflow-y:auto;
+  /* ---------- Sidebar ----------
+     A flex column rather than one scrolling block: the nav list grows
+     as long as the groups above add up to, and scrolls on its own
+     inside sidebar-nav, while sidebar-footer stays pinned to the
+     bottom of the viewport underneath it - a settings link an officer
+     can always reach without scrolling past whichever group happens
+     to be open. */
+  .sidebar{width:var(--sidebar-w);background:var(--white);position:fixed;
+           left:0;top:var(--topbar-h);bottom:0;z-index:210;
+           display:flex;flex-direction:column;
            transform:translateX(-100%);transition:transform .3s cubic-bezier(.645,.045,.355,1)}
   body.nav-open .sidebar{transform:translateX(0);box-shadow:var(--shadow)}
+  .sidebar-nav{flex:1 1 auto;overflow-y:auto;padding:6px 0 10px}
+  .sidebar-footer{flex:0 0 auto;border-top:1px solid var(--border);padding:8px 10px;
+    background:var(--white)}
+  .sidebar-footer a{display:flex;align-items:center;gap:10px;padding:9px 10px;
+    font-family:var(--f-head);font-size:13px;font-weight:600;color:var(--ink);
+    text-decoration:none;border-radius:4px;transition:all .2s}
+  .sidebar-footer a:hover{background:var(--canvas);color:var(--primary)}
+  .sidebar-footer svg{width:18px;height:18px;flex-shrink:0}
   .nav-group{border-bottom:1px solid var(--border)}
   .nav-group:last-of-type{border-bottom:none}
   .nav-group>summary{list-style:none;cursor:pointer;padding:14px 20px;font-family:var(--f-head);
@@ -185,6 +280,9 @@
   .nav-group>summary:hover,.nav-group[open]>summary{color:var(--primary)}
   .nav-group[open]>summary::after{transform:rotate(-135deg);margin-bottom:-2px}
   .nav-body{padding-bottom:10px}
+  .nav-group .nav-group{border-bottom:none}
+  .nav-group .nav-group>summary{padding-left:32px}
+  .nav-group .nav-group .nav-link{padding-left:32px}
   .nav-link{display:flex;align-items:center;gap:10px;padding:9px 20px;font-family:var(--f-head);
     font-size:13px;font-weight:500;color:var(--ink);text-decoration:none;
     border-left:3px solid transparent;transition:all .2s}
@@ -519,7 +617,24 @@
 </head>
 <body>
 
-@php $routeName = Route::currentRouteName(); $activeType = request()->route('code'); @endphp
+@php
+  $routeName = Route::currentRouteName();
+  /* A planned type still carries its code as the 'code' route
+     parameter of type.show; a live one now opens the dashboard route
+     instead, carrying it as a ?type= query string. Either way, this
+     is what lights up the matching sidebar link and opens the group
+     it sits in - see partials/nav-type-group.blade.php. */
+  $activeType = request()->route('code') ?? request()->query('type');
+  /* The initials shown in the topbar's profile avatar - the first
+     letter of the first two words of the account's name, so "Mukamana
+     Alice" reads MA and a single-word name still reads as one letter
+     rather than turning up blank. */
+  $initials = collect(preg_split('/\s+/', trim(auth()->user()->name ?? '')))
+      ->filter()
+      ->take(2)
+      ->map(fn ($w) => mb_strtoupper(mb_substr($w, 0, 1)))
+      ->implode('');
+@endphp
 
 <header class="topbar">
   <div class="tb-left">
@@ -540,17 +655,44 @@
   </div>
   <div class="tb-right">
     @auth
-      <a href="{{ route('profile.edit') }}" class="who">
-        <b>{{ auth()->user()->name }}</b>
-        {{-- The job post an officer actually holds, not the system role
-             that governs what they may do - the two often differ (an
-             Inspector's own post might read "Environmental Officer"),
-             and a name is introduced by who someone is at work, not by
-             the permission tier the platform happens to file them
-             under. Falls back to the role only where no position has
-             been set yet, so the line is never left blank. --}}
-        <span>{{ auth()->user()->position ?: (auth()->user()->roles->pluck('name')->first() ?? 'User') }}</span>
-      </a>
+      {{-- The avatar is the profile icon: on its own it is the only
+           way back to this account's own page on a narrow screen,
+           where .who's name and role are hidden for space - see the
+           @media rule below. Clicking it opens the pop-up below
+           rather than navigating straight to profile.edit - signing
+           out moved into that pop-up too, so the only thing still a
+           direct button here is what is reached often. --}}
+      <div class="profile-menu" id="profile-menu">
+        <button type="button" class="who-link" id="profile-toggle"
+                aria-haspopup="true" aria-expanded="false" title="My profile">
+          <span class="avatar">{{ $initials }}</span>
+          <span class="who">
+            <b>{{ auth()->user()->name }}</b>
+            {{-- The job post an officer actually holds, not the system role
+                 that governs what they may do - the two often differ (an
+                 Inspector's own post might read "Environmental Officer"),
+                 and a name is introduced by who someone is at work, not by
+                 the permission tier the platform happens to file them
+                 under. Falls back to the role only where no position has
+                 been set yet, so the line is never left blank. --}}
+            <span>{{ auth()->user()->position ?: (auth()->user()->roles->pluck('name')->first() ?? 'User') }}</span>
+          </span>
+        </button>
+        <div class="profile-pop" id="profile-pop">
+          <div class="pp-id">
+            <span class="avatar avatar-lg">{{ $initials }}</span>
+            <div class="pp-id-text">
+              <b>{{ auth()->user()->name }}</b>
+              <span>{{ auth()->user()->position ?: (auth()->user()->roles->pluck('name')->first() ?? 'User') }}</span>
+              <span class="pp-email">{{ auth()->user()->email }}</span>
+            </div>
+          </div>
+          <form method="post" action="{{ route('logout') }}">
+            @csrf
+            <button type="submit" class="pp-logout">Sign out</button>
+          </form>
+        </div>
+      </div>
       @can('user.manage')
         <a href="{{ route('users.index') }}" class="tb-btn">Accounts</a>
       @endcan
@@ -573,14 +715,35 @@
           </span>
         @endif
       </a>
-      <form method="post" action="{{ route('logout') }}" style="display:inline">
-        @csrf<button type="submit" class="tb-btn">Sign out</button>
-      </form>
+      {{-- Where "Sign out" used to sit as its own button - that
+           action lives in the profile pop-up now, and this is a
+           direct one again in its place: light and dark read every
+           screen off the same tokens (see :root[data-theme="dark"]
+           above), so one button here reaches the whole system. --}}
+      <button type="button" class="tb-btn tb-theme js-theme-toggle" title="Switch theme" aria-label="Switch theme">
+        <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="5"></circle>
+          <line x1="12" y1="1" x2="12" y2="3"></line>
+          <line x1="12" y1="21" x2="12" y2="23"></line>
+          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+          <line x1="1" y1="12" x2="3" y2="12"></line>
+          <line x1="21" y1="12" x2="23" y2="12"></line>
+          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+        </svg>
+        <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+        </svg>
+      </button>
     @endauth
   </div>
 </header>
 
 <nav class="sidebar" id="sidebar">
+<div class="sidebar-nav">
 
   <details class="nav-group" {{ (in_array($routeName, ['dashboard','mybox','showcase','entity.search','inspection.drafts','archive.index','archive.case','profile.edit','secretary.desk','workplan'])
       || Str::startsWith($routeName, ['assignment.', 'appeal.'])) ? 'open' : '' }}>
@@ -631,9 +794,13 @@
           To Decide ({{ $reviewsToDecide }})
         </a>
       @endif
-      @can('fine.view')
+      {{-- Off the Lord Mayor's and the Vice Mayor's own menu: the two
+           city elected offices must match each other, not the Chief
+           Inspector, who keeps this link. Both still hold fine.view -
+           see User::isCityMayor(). --}}
+      @if(auth()->user()->can('fine.view') && ! auth()->user()->isCityMayor())
         <a class="nav-link {{ str_starts_with($routeName, 'appeal.') ? 'active' : '' }}" href="{{ route('appeal.index') }}">Appeals</a>
-      @endcan
+      @endif
       {{-- A report over many premises for a period. Open to any officer who
            inspects: the rule about who may draw one up is about whose work it
            covers, not about rank, so it is enforced when one is created
@@ -646,9 +813,11 @@
            to a screen that could only ever be empty for it. The One
            Stop Center and the Administrator both lose it by that rule,
            and neither has ever had a part in one. --}}
-      @can('inspection.view.own')
+      {{-- Same trim as Appeals above, and for the same reason -
+           see User::isCityMayor(). --}}
+      @if(auth()->user()->can('inspection.view.own') && ! auth()->user()->isCityMayor())
         <a class="nav-link {{ Str::startsWith($routeName, 'combined.') ? 'active' : '' }}" href="{{ route('combined.index') }}">Combined Reports</a>
-      @endcan
+      @endif
 
       {{-- Who is doing what, and when. None of it is waiting on
            the reader, so it sits under the queues that are. --}}
@@ -666,7 +835,9 @@
            may assign it: the Mayors, the Vice Mayor and the DEA read it
            without ever giving work out, and an Inspector reads their own
            share of it. See User::workPlanScope(). --}}
-      @if(auth()->user()->maySeeWorkPlan())
+      {{-- Same trim as Appeals above, and for the same reason -
+           see User::isCityMayor(). --}}
+      @if(auth()->user()->maySeeWorkPlan() && ! auth()->user()->isCityMayor())
         <a class="nav-link {{ $routeName === 'workplan' ? 'active' : '' }}" href="{{ route('workplan') }}">Work Plan</a>
       @endif
       {{-- Offered to whoever may request cover, to whoever is holding an
@@ -702,8 +873,15 @@
        Enforcement and nothing else, and what that actually gave them
        was one way in and no sight of what was behind it. The office
        asked for the whole thing. The cross-link stays as well, because
-       it is where those two are standing when the question comes up. --}}
+       it is where those two are standing when the question comes up.
+
+       Not offered in this form to the Lord Mayor or the Vice Mayor,
+       who also hold osc.portal: both get one link instead, beside
+       Inspection below, because neither loads a permit or answers for
+       a refused file and so has no use for the other three tabs. See
+       User::isCityMayor(). --}}
   @can('osc.portal')
+    @unless(auth()->user()->isCityMayor())
     <details class="nav-group" {{ Str::startsWith($routeName, 'osc.') ? 'open' : '' }}>
       <summary>One Stop Center</summary>
       <div class="nav-body">
@@ -716,13 +894,21 @@
              carries at the top. --}}
       </div>
     </details>
+    @endunless
   @endcan
 
   {{-- Enforcement is its own work, not an overview of anything: money owed,
        the register it was loaded from, and the premises ordered demolished.
        Grouped so an officer collecting fines is not hunting through the
-       dashboard's menu for them. --}}
-  @canany(['fine.view', 'fine.confirm', 'document.draft'])
+       dashboard's menu for them.
+
+       Not offered to the Lord Mayor or the Vice Mayor: both hold
+       fine.view only for the Fines/To Remove screens this group is
+       otherwise built from, never fine.confirm or document.draft, and
+       read what they need of it instead from the Fine Recovery link
+       beside Inspection below. See User::isCityMayor(). --}}
+  @if((auth()->user()->can('fine.view') || auth()->user()->can('fine.confirm') || auth()->user()->can('document.draft'))
+      && ! auth()->user()->isCityMayor())
     <details class="nav-group" {{ Str::startsWith($routeName, 'fine.') || Str::startsWith($routeName, 'letter.') ? 'open' : '' }}>
       <summary>Enforcement</summary>
       <div class="nav-body">
@@ -760,28 +946,90 @@
         @endcan
       </div>
     </details>
-  @endcanany
+  @endif
 
-  {{-- Roads & Utilities is not offered for now - neither its inspection
-       types nor the Road Register that used to sit alongside them. The
-       config keeps the group, so a road_inspection or road_register
-       record from before this still resolves its type name correctly
-       wherever one is shown; it is only the sidebar that skips it. --}}
+  {{-- Fire Prevention, Building Inspection, Hygiene Inspection and
+       Roads & Utilities nested under one "Inspection" button, rather
+       than four separate top-level groups taking up the sidebar.
+       Enforcement (below) was never one of the four and keeps its own
+       entry.
+
+       Roads & Utilities had been skipped here entirely - "not offered
+       for now" - but folding it in under its own still-collapsed
+       sub-group costs nothing: every one of its types is marked
+       live => false in config, so they render exactly like the other
+       planned types elsewhere in this menu rather than opening
+       anything that isn't ready. --}}
   @can('inspection.view.own')
-    @foreach(config('inspection_types.groups') as $key => $group)
-      @continue($key === 'road')
-      @php $open = array_key_exists($activeType ?? '', $group['types']); @endphp
-      <details class="nav-group" {{ $open ? 'open' : '' }}>
-        <summary>{{ $group['label'] }}</summary>
-        <div class="nav-body">
-          @foreach($group['types'] as $code => $t)
-            <a class="nav-link {{ $t['live'] ? '' : 'planned' }} {{ $activeType === $code ? 'active' : '' }}"
-               href="{{ route('type.show', $code) }}">{{ $t['name'] }}</a>
-          @endforeach
-        </div>
-      </details>
-    @endforeach
+    @php
+      $inspectionKeys = ['fire', 'building', 'environment', 'road'];
+      $inspectionOpen = collect($inspectionKeys)->contains(
+          fn ($key) => array_key_exists($activeType ?? '', config("inspection_types.groups.$key.types", []))
+      );
+    @endphp
+    <details class="nav-group" {{ $inspectionOpen ? 'open' : '' }}>
+      <summary>Inspection</summary>
+      <div class="nav-body">
+        @foreach($inspectionKeys as $key)
+          @include('partials.nav-type-group', ['group' => config("inspection_types.groups.$key")])
+        @endforeach
+      </div>
+    </details>
+
+    {{-- config('inspection_types.groups') carries one group beyond the
+         four folded in above: 'enforcement', a single placeholder type
+         (Fines, live => false) that has never had a working screen
+         behind it. Rendering it used to put a second "Enforcement" in
+         this menu, lookalike but unrelated to the real one below (gated
+         on fine.view/fine.confirm/document.draft) - confusing on any
+         account that holds inspection.view.own but not that group,
+         since removing the real one for the Lord Mayor and the Vice
+         Mayor still left this one standing with the same name. Left
+         out entirely rather than folded in, since it is not inspection
+         work and has nothing live to show. --}}
   @endcan
+
+  {{-- The Lord Mayor and the Vice Mayor read the Center's portal and
+       the recovery desk beside the inspection record, each as a single
+       entry point rather than the groups those screens otherwise live
+       under: neither office loads a permit, answers for a refused
+       file, or confirms a payment, so there is nothing behind either
+       link but a read. One group, not two - a divider after each
+       single-link section read as two fragments of the same thing
+       rather than one. Fine Recovery opens the Blade desk, not the
+       Vue pilot - see User::isCityMayor(),
+       DashboardController::recoveryDesk(). --}}
+  @if(auth()->user()->isCityMayor() && (auth()->user()->can('osc.portal') || auth()->user()->can('fine.view')))
+    <details class="nav-group" open>
+      <summary>City Oversight</summary>
+      <div class="nav-body">
+        @can('osc.portal')
+          <a class="nav-link {{ Str::startsWith($routeName, 'osc.') ? 'active' : '' }}" href="{{ route('osc.index') }}">OSC Portal</a>
+        @endcan
+        @can('fine.view')
+          <a class="nav-link {{ $routeName === 'recovery.desk' ? 'active' : '' }}" href="{{ route('recovery.desk') }}">Fine Recovery</a>
+        @endcan
+      </div>
+    </details>
+  @endif
+
+</div>
+{{-- Pinned under the scrolling list above rather than inside it, so
+     it stays reachable whatever group happens to be open and however
+     long the list under it grows. Settings is this account's own
+     page - the same one "My Account" in Overview opens - offered a
+     second time here because an officer three groups deep should not
+     have to scroll back up to find it. --}}
+<div class="sidebar-footer">
+  <a href="{{ route('profile.edit') }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+         stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="3"></circle>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+    </svg>
+    Settings
+  </a>
+</div>
 
 </nav>
 
@@ -849,6 +1097,34 @@
   function set(o){document.body.classList.toggle('nav-open',o);t.setAttribute('aria-expanded',o);}
   t.addEventListener('click',function(){set(!document.body.classList.contains('nav-open'));});
   b.addEventListener('click',function(){set(false);});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')set(false);});
+})();
+
+/* ---------- Theme ----------
+   A class rather than an id: the executive dashboard draws its own
+   copy of this button in its own toolbar (see ops-stats-toggle's old
+   spot in dashboard/executive.blade.php), and two elements cannot
+   share one id. Either one flips the same attribute, so they can
+   never show two different answers to "which theme is this." */
+(function(){
+  var btns=document.querySelectorAll('.js-theme-toggle');
+  if (!btns.length) return;
+  function toggle(){
+    var html=document.documentElement;
+    var next=html.getAttribute('data-theme')==='dark'?'light':'dark';
+    html.setAttribute('data-theme',next);
+    try{localStorage.setItem('theme',next);}catch(e){}
+  }
+  btns.forEach(function(btn){btn.addEventListener('click',toggle);});
+})();
+
+/* ---------- Profile pop-up ---------- */
+(function(){
+  var toggle=document.getElementById('profile-toggle'), menu=document.getElementById('profile-menu');
+  if (!toggle || !menu) return;
+  function set(o){menu.classList.toggle('open',o);toggle.setAttribute('aria-expanded',o);}
+  toggle.addEventListener('click',function(e){e.stopPropagation();set(!menu.classList.contains('open'));});
+  document.addEventListener('click',function(e){if (!menu.contains(e.target)) set(false);});
   document.addEventListener('keydown',function(e){if(e.key==='Escape')set(false);});
 })();
 

@@ -26,7 +26,7 @@
     "src": "node_modules/primeicons/fonts/primeicons.woff2"
   },
   "resources/css/app.css": {
-    "file": "assets/app-BXTbLfzS.css",
+    "file": "assets/app-CInghZlh.css",
     "src": "resources/css/app.css",
     "isEntry": true,
     "name": "app",
@@ -35,7 +35,7 @@
     ]
   },
   "resources/js/app.js": {
-    "file": "assets/app-CAzboccC.js",
+    "file": "assets/app-CSHl6Yy8.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,

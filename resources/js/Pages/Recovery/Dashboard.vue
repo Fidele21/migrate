@@ -162,9 +162,13 @@ const scope = computed(() => `${props.role} — ${where.value} — ${props.perio
                 />
             </div>
 
-            <!-- Row two: the worklist, and where the money sits. -->
+            <!-- Row two: the worklist, and where the money sits.
+                 Recovery rate already moved up to row one's third slot
+                 for a viewer without canConfirmPayment (see above), so
+                 it does not repeat here - the worklist just takes the
+                 whole row instead of leaving the fourth column empty. -->
             <div class="grid gap-3 xl:grid-cols-4">
-                <div class="xl:col-span-3">
+                <div :class="canConfirmPayment ? 'xl:col-span-3' : 'xl:col-span-4'">
                     <DebtorsTable :rows="topDebtors" />
                 </div>
 

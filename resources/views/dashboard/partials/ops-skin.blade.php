@@ -85,6 +85,24 @@
   }
   .content{background:var(--esri-page)}
 
+  /* This skin pins its own --ink/--canvas/--white etc. on body above,
+     which is why the layout's own [data-theme="dark"] override on
+     :root never reached this page or the One Stop Center's - a value
+     a descendant declares for itself always wins over one inherited
+     from an ancestor, whatever either rule's specificity. Carried
+     here as the same tokens, retuned the same way, rather than
+     leaving these two screens as the ones dark mode skips. The green
+     header and the figures' black are left as they are, for the same
+     reason the base layout leaves --primary and the status hues alone. */
+  :root[data-theme="dark"] body{
+    --esri-page:#14181D; --esri-el:#1E242B; --esri-line:#333B44;
+    --esri-text:#E8E8E8; --esri-figure:#F2F2F2;
+    --esri-tint:#1C2B20; --esri-tintOn:#24352A; --esri-tintDeep:#1F3024;
+
+    --ink:var(--esri-text); --body-text:#C7C7C7; --tertiary:#D9B36C;
+    --canvas:#14181D; --white:var(--esri-el); --border:var(--esri-line);
+  }
+
   /* ═══════ Header ═══════
      The reference's header, which the app's own topbar becomes here
      rather than a second bar being stacked under it: white on green,

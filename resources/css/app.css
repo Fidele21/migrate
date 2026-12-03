@@ -23,7 +23,18 @@
    class like `text-ink` or `bg-canvas` means exactly what
    layouts/app.blade.php means by it. The values are copied, not
    approximated - a pilot that is nearly the brand blue is worse than
-   one that is plainly a different colour. */
+   one that is plainly a different colour.
+
+   Every value below is read off layouts/app.blade.php's own :root,
+   not eyeballed - ink, body, canvas and line are its --ink,
+   --body-text, --canvas and --border verbatim; good/warn/bad are its
+   --green/--amber/--red, the three it deepened specifically so each
+   reads as text rather than as a tinted surface (see that file's own
+   comment beside --tertiary for the contrast numbers). brand-500 and
+   brand-600 are --primary and --primary-dark exactly; Tailwind still
+   needs a full ramp for tints and shades no single Blade variable
+   names, so the rest of the scale is interpolated from those two
+   anchors at the same hue rather than picked separately. */
 @theme {
     --font-sans: 'Montserrat', ui-sans-serif, system-ui, sans-serif;
     --font-head: 'Montserrat', ui-sans-serif, system-ui, sans-serif;
@@ -33,27 +44,27 @@
        Green and red exist only for small status marks, never as
        surfaces; that restraint is most of what makes an admin screen
        read as designed. */
-    --color-brand-50:  #EFF7FC;
-    --color-brand-100: #D8ECF7;
-    --color-brand-200: #B2D9EE;
-    --color-brand-300: #7FC0E2;
-    --color-brand-400: #45A5D4;
-    --color-brand-500: #1C87BC;
-    --color-brand-600: #156E9D;
-    --color-brand-700: #10577E;
-    --color-brand-800: #0C4260;
-    --color-brand-900: #082E44;
+    --color-brand-50:  #EEF7FC;
+    --color-brand-100: #D8EEF8;
+    --color-brand-200: #B2DDF0;
+    --color-brand-300: #83C7E7;
+    --color-brand-400: #5CB6E0;
+    --color-brand-500: #34A8DB;
+    --color-brand-600: #2980B9;
+    --color-brand-700: #1D739A;
+    --color-brand-800: #175978;
+    --color-brand-900: #104056;
 
-    --color-ink:      #1E293B;
-    --color-body:     #475569;
-    --color-muted:    #64748B;
-    --color-canvas:   #F8FAFC;
-    --color-line:     #E2E8F0;
-    --color-hair:     #F1F5F9;
+    --color-ink:      #333333;
+    --color-body:     #555555;
+    --color-muted:    #7A5C2E;
+    --color-canvas:   #F7F9FB;
+    --color-line:     #E0E0E0;
+    --color-hair:     #F0F2F5;
 
-    --color-good:     #12925C;
-    --color-warn:     #B45309;
-    --color-bad:      #D92D20;
+    --color-good:     #00843D;
+    --color-warn:     #8A6D00;
+    --color-bad:      #C0362C;
 }
 
 @layer base {

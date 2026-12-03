@@ -1769,6 +1769,32 @@ class DashboardController extends Controller
             $this->recoveryDashboard->build($user, $role, request()));
     }
 
+    /**
+     * The same Blade recovery desk, reached at its own address rather
+     * than through index() above - the Lord Mayor and the Vice Mayor
+     * have no way there otherwise, since their own dashboard route
+     * answers to executive() instead. Every role recovery() already
+     * serves reaches this screen at '/'; this route exists only
+     * because those two do not.
+     *
+     * Read-only in exactly the way the rest of their reach already is:
+     * neither holds fine.payment.confirm, so canConfirmPayment is
+     * false and the page swaps its one worklist panel for a chart
+     * instead of hiding a button nobody could press. See
+     * dashboard/recovery.blade.php and User::isCityMayor().
+     */
+    public function recoveryDesk()
+    {
+        $user = auth()->user();
+
+        abort_unless($user->isCityMayor() && $user->can('fine.view'), 403);
+
+        $role = $user->roles->pluck('name')->first() ?? 'Lord Mayor';
+
+        return view('dashboard.recovery',
+            $this->recoveryDashboard->build($user, $role, request()));
+    }
+
     /* ==============================================================
        Administrator — accounts and the system
        ============================================================== */
