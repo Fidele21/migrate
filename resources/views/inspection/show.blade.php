@@ -25,6 +25,13 @@
      and its own summary is shown in place of it further down the page. */
   $hasChecklist = (bool) $inspection->template;
 
+  /* No marks on a desk review: whether the submission complies is the
+     decision recorded under DESK_REVIEW_DECISIONS, not a percentage -
+     band() already gives the decision priority over the score for its
+     label, but the verdict block below still prints the score itself,
+     which this flag suppresses. */
+  $isDeskReview = $inspection->type_code === 'desk_review';
+
   $band = $hasChecklist ? $inspection->band() : null;
   $ww   = $hasChecklist ? null : $inspection->wastewaterInspection;
 
@@ -444,11 +451,18 @@
 
   {{-- ══════════ Verdict ══════════ --}}
   <div class="verdict {{ $band['tone'] }}">
-    <div>
-      <div class="v-label">Overall compliance</div>
-      <div class="v-score">{{ round((float) $inspection->compliance, 1) }}%</div>
-      <div class="v-sub">{{ $inspection->earned_score }} of {{ $inspection->possible_score }} points</div>
-    </div>
+    {{-- No score on a desk review: band() already gives the recorded
+         decision priority over the percentage for its own label below,
+         but the percentage itself is still nothing this screen owes a
+         desk review - compliance here is Compliant or Incompliant,
+         decided by the reviewer, not a mark. --}}
+    @unless($isDeskReview)
+      <div>
+        <div class="v-label">Overall compliance</div>
+        <div class="v-score">{{ round((float) $inspection->compliance, 1) }}%</div>
+        <div class="v-sub">{{ $inspection->earned_score }} of {{ $inspection->possible_score }} points</div>
+      </div>
+    @endunless
     <div style="text-align:right">
       <div class="v-label">Deliberation</div>
       <div class="v-verdict">{{ $band['label'] }}</div>

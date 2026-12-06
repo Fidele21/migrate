@@ -33,9 +33,14 @@
   the Inspection Unit's own queue, waiting on the office that can answer
   them. See OscRegister::presentable().
 
+  Nor is a compliant one. This list is the office's own worklist for the
+  files the Unit refused, and a compliant review is nothing on it to work
+  - see OscRegister::incompliant(), which every query on this screen is
+  built on.
+
   Three states, one at a time, counted over the whole register and shown
-  in the strip below: compliant, pending, incompliant. They add up to
-  All reviews, which is a property of how they are defined and not a
+  in the strip below: pending, revoked, modification. They add up to
+  Incompliant, which is a property of how they are defined and not a
   coincidence - see the note on OscRegister::standingQuery(), and the
   figures that were wrong before it. The key rides in the address, so an
   officer working the files still to answer can bookmark ?standing=owed.
@@ -60,14 +65,14 @@
 ])
 
 {{-- The states as one strip. No arrows between them: these are not
-     steps a review passes through in order - a compliant review never
-     reaches "incompliant" at all. --}}
+     steps a review passes through in order - a review settled as
+     "revoked" never passes through "modification" on the way. --}}
 <div class="flow">
   <a class="flow-step {{ $standing === null ? 'on' : '' }}" href="{{ route('osc.reviews', $carry) }}">
-    <b>{{ number_format($total) }}</b><span>All reviews</span>
+    <b>{{ number_format($total) }}</b><span>Incompliant</span>
   </a>
   @foreach($standings as $key => $label)
-    <a class="flow-step {{ $standing === $key ? 'on' : '' }} {{ $key === 'owed' && $counts[$key] ? 'due' : '' }} {{ $key === 'clear' ? 'done' : '' }}"
+    <a class="flow-step {{ $standing === $key ? 'on' : '' }} {{ $key === 'owed' && $counts[$key] ? 'due' : '' }}"
        href="{{ route('osc.reviews', $carry + ['standing' => $key]) }}">
       <b>{{ number_format($counts[$key]) }}</b><span>{{ $label }}</span>
     </a>
@@ -76,12 +81,13 @@
 
 @php
   $blurb = [
-      'owed'     => 'Found incompliant by the Unit, with nothing recorded here that closes the matter. '
+      'owed'     => 'Found incompliant by the Unit, with no decision recorded here yet. '
                   . 'This is the office\'s own worklist.',
-      'answered' => 'Found incompliant, and this office has reported what it did. '
-                  . 'Waiting on the Unit to review the file again.',
-      'clear'    => 'The submission met the requirements. Nothing is owed on these.',
-  ][$standing] ?? 'Every sealed desk review in this scope, whatever it decided and whoever has answered it.';
+      'revoked'  => 'Found incompliant, and this office has withdrawn the permit on that finding.',
+      'modified' => 'Found incompliant, and this office has amended the permit to fit what was found, '
+                  . 'rather than withdraw it.',
+  ][$standing] ?? 'Every sealed desk review the Unit found incompliant, in this scope - '
+                 . 'whichever of the three this office has made of it.';
 @endphp
 
 <section class="dense">
@@ -136,7 +142,7 @@
                  see OscRegister::STANDINGS. */
               $status = $standings[$review->oscStanding] ?? ucfirst($review->oscStanding);
               $tone   = [
-                  'clear' => 'good', 'answered' => 'weak', 'owed' => 'poor',
+                  'owed' => 'poor', 'revoked' => 'weak', 'modified' => 'fair',
               ][$review->oscStanding] ?? 'na';
             @endphp
             <tr>
@@ -173,19 +179,17 @@
               <td class="nowrap">{{ $review->inspection_date?->format('j M Y') }}</td>
               <td>
                 <span class="pill {{ $tone }}">{{ $status }}</span>
-                @if($review->oscStanding === 'answered')
-                  <small class="osc-sub">Waiting on the Unit to review again</small>
-                @elseif($review->osc_actions_count)
+                @if($review->osc_actions_count)
                   <small class="osc-sub">{{ $review->osc_actions_count }}
                     {{ Str::plural('action', $review->osc_actions_count) }} on record</small>
                 @endif
               </td>
               <td class="num">
                 @can('osc.action.record')
-                  @if($review->oscStanding === 'owed' || $review->oscStanding === 'answered')
+                  @if($review->oscStanding === 'owed')
                     <a href="{{ route('osc.report', $review) }}"
-                       class="btn {{ $review->oscStanding === 'owed' ? 'btn-primary' : 'btn-ghost' }} btn-sm">
-                      {{ $review->oscStanding === 'owed' ? 'Report' : 'Add' }}
+                       class="btn btn-primary btn-sm">
+                      Decide
                     </a>
                   @endif
                 @endcan
@@ -203,10 +207,12 @@
       @if($active)
         No desk review answers this narrowing. Reset it to read the whole register.
       @elseif($standing === 'owed')
-        Every incompliant review has an action recorded against it that closes the matter.
+        Every incompliant review has a decision recorded against it already.
+      @elseif($standing === 'revoked' || $standing === 'modified')
+        No desk review has been settled this way yet.
       @else
-        No sealed desk review has been recorded yet. They arrive here as the Inspection
-        Unit completes them and the report is signed off.
+        No desk review has been found incompliant yet. They arrive here as the
+        Inspection Unit completes them and the report is signed off.
       @endif
     </div>
   @endif

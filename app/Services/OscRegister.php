@@ -544,7 +544,10 @@ class OscRegister
      */
     public function mapPoints(array $f, int $limit = 400): array
     {
-        $reviews = $this->reviewQuery($f)
+        /* Incompliant only, by the same rule the review list itself
+           reads - see standingQuery(). A compliant review is nothing
+           this office has to act on, so it wears no pin here either. */
+        $reviews = $this->incompliant($f)
             ->whereHas('entity', fn ($e) => $e
                 ->whereNotNull('latitude')
                 ->whereNotNull('longitude'))
@@ -585,7 +588,11 @@ class OscRegister
                discovered: reviews whose parcel carries no coordinates,
                and anything past the cap. */
             'plotted' => $points->count(),
-            'total'   => $this->reviewQuery($f)->count(),
+            /* Incompliant, matching what the map actually draws now -
+               not every presentable review, or the note below would
+               count compliant ones among what "carries no coordinates"
+               when nothing is wrong with them at all. */
+            'total'   => $this->incompliant($f)->count(),
             'capped'  => $points->count() >= $limit,
         ];
     }
@@ -680,23 +687,28 @@ class OscRegister
      * The words are the Center's own, and they are the words on the
      * list's Status column rather than a second vocabulary beside it:
      *
-     *   COMPLIANT    the submission met the requirements
-     *   PENDING      found incompliant, this office has reported what it
-     *                did, and the Unit has still to review it again
-     *   INCOMPLIANT  found incompliant with nothing on record that
-     *                closes it. This is the office's own worklist, and
-     *                the only state the list offers a Report button on
+     *   PENDING     found incompliant, with nothing on record that
+     *               settles it yet. This is the office's own worklist,
+     *               and the only state the list offers a Decide button on
+     *   REVOKED     found incompliant, and this office has withdrawn the
+     *               permit on that finding
+     *   MODIFICATION found incompliant, and this office has amended the
+     *               permit to fit what was actually found, rather than
+     *               withdraw it
      *
-     * "Not decided" was a fourth for a release and has gone with the
-     * rows it counted: a review recording no finding no longer reaches
-     * this portal at all - see presentable() - so a tab counting them
-     * could only ever be empty. They are on the Unit's own queue
-     * instead, which is where somebody can answer them.
+     * Compliant reviews are not a fourth state here: they are nothing
+     * this office has to act on, and the list that counts these three
+     * never admits them at all - see incompliant() and every query this
+     * register builds on it. "Not decided" was a state for a release and
+     * is gone the same way: a review recording no finding does not reach
+     * this portal - see presentable() - so a tab counting it could only
+     * ever be empty. Both are on the Unit's own queue instead, which is
+     * where somebody can answer them.
      */
     public const STANDINGS = [
-        'clear'    => 'Compliant',
-        'answered' => 'Pending',
-        'owed'     => 'Incompliant',
+        'owed'     => 'Pending',
+        'revoked'  => 'Revoked Permit',
+        'modified' => 'Modification',
     ];
 
     /**
@@ -712,25 +724,42 @@ class OscRegister
      * decision recorded fell into no state at all, and nothing on the
      * screen said so.
      *
-     * Now presentable() carries what "All reviews" asks, and the states
-     * split what it admits rather than narrowing it further:
+     * Now presentable() carries what incompliant() asks, and the states
+     * split what that admits rather than narrowing it further:
      *
-     *   compliant + incompliant = every presentable review
-     *   answered  + owed         = every incompliant one
+     *   owed + revoked + modified = every incompliant review
      *
-     * The first line holds because its two arms test one string two
-     * complementary ways. Add a state here and the sum breaks again
-     * unless it is carved out of one of these.
+     * That holds because the three are carved out of incompliant() and
+     * nowhere else: "owed" is the complement of having a resolved
+     * action at all, and "revoked"/"modified" partition what remains by
+     * which of the two decisions that action recorded. Add a state here
+     * and the sum breaks again unless it is carved out the same way.
+     *
+     * The default - no standing asked for - is every incompliant review,
+     * whichever of the three it is in. Compliant reviews are never one
+     * of the options match() can return, which is the one place that
+     * keeps them off every tab on this list.
      */
     public function standingQuery(array $f, ?string $standing): Builder
     {
         return match ($standing) {
             'owed'      => $this->reportsOwedQuery($f),
-            'answered'  => $this->incompliant($f)
-                                ->answeredSinceDecision(),
-            'clear'     => $this->compliantQuery($f),
-            default     => $this->reviewQuery($f),
+            'revoked'   => $this->resolvedWithAction($f, OscAction::PERMIT_REVOKED),
+            'modified'  => $this->resolvedWithAction($f, OscAction::PERMIT_MODIFICATION),
+            default     => $this->incompliant($f),
         };
+    }
+
+    /**
+     * Incompliant reviews this office has settled with one particular
+     * decision - see standingQuery(). Carved out of answeredSinceDecision()
+     * rather than duplicating its date rule: an action acted on before
+     * the review's current decision answers a finding since revised and
+     * does not count here either.
+     */
+    private function resolvedWithAction(array $f, string $action): Builder
+    {
+        return $this->incompliant($f)->answeredSinceDecision(true, $action);
     }
 
     public function standingCounts(array $f): Collection
@@ -1160,27 +1189,17 @@ class OscRegister
     /**
      * Where each review stands with this office, hung on the review.
      *
-     * The same four as STANDINGS: compliant and so nothing owed, pending
-     * because this office has reported and the Unit has to look again,
-     * incompliant and still unanswered, or decided neither way. The
-     * list's own Status column reads this rather than working it out per
-     * row, which would be a query each.
+     * The same three as STANDINGS: pending because nothing recorded here
+     * settles it yet, revoked, or modified. The list's own Status column
+     * reads this rather than working it out per row, which would be a
+     * query each.
      *
-     * The arms below answer in the same order standingQuery() asks the
-     * database, and they have to stay that way: this labels the row and
-     * that counts it, so a tab reading one total over a list labelled
-     * another way is the fault this service exists to prevent. Two
-     * details carry that order:
-     *
-     * Undecided is tested first and by what is absent rather than by
-     * what is present - a decision of 'fine' alone says nothing about
-     * compliance, and the LIKE the database uses would not match it
-     * either.
-     *
-     * And incompliant is tested before compliant, because a review may
-     * record both and the database's own compliant arm excludes
-     * anything matching '%incompliant%'. The worse finding wins, in
-     * both places.
+     * Every caller of this method already queries incompliant reviews
+     * only - see incompliant() and every query built on it - so a
+     * compliant review reaching here would be this service's own fault
+     * rather than a row the reader asked to see. 'clear' is kept as that
+     * guard rather than removed: a row mislabelled by a future caller
+     * should read as plainly wrong, not quietly join the pending pile.
      */
     private function attachStandings(Collection $reviews): void
     {
@@ -1188,29 +1207,40 @@ class OscRegister
             return;
         }
 
-        /* The latest closing action per review, with its date, because
-           an action acted on before the review's current decision
-           answers a finding since revised and is not an answer to this
-           one - the same rule Inspection::scopeAnsweredSinceDecision()
-           applies in SQL, which is what counts the tab this labels. */
+        /* The latest resolved action per review, with its date and which
+           of the two decisions it recorded. An action acted on before
+           the review's current decision answers a finding since revised
+           and is not an answer to this one - the same rule
+           Inspection::scopeAnsweredSinceDecision() applies in SQL, which
+           is what counts the tabs this labels. */
         $closed = OscAction::whereIn('inspection_id', $reviews->pluck('id'))
             ->where('resolved', true)
             ->orderBy('created_at')
-            ->get(['inspection_id', 'created_at'])
+            ->get(['inspection_id', 'action', 'created_at'])
             ->groupBy('inspection_id')
-            ->map(fn ($rows) => $rows->last()->created_at);
+            ->map(fn ($rows) => $rows->last());
 
         foreach ($reviews as $review) {
-            $incompliant = $review->hasDecision(Inspection::DECISION_INCOMPLIANT);
-            $answeredAt  = $closed[$review->id] ?? null;
+            if (! $review->hasDecision(Inspection::DECISION_INCOMPLIANT)) {
+                $review->oscStanding = 'clear';
+                continue;
+            }
 
-            $answered = $answeredAt !== null
-                && ($review->decided_at === null || ! $answeredAt->lt($review->decided_at));
+            $latest   = $closed[$review->id] ?? null;
+            $resolved = $latest !== null
+                && ($review->decided_at === null || ! $latest->created_at->lt($review->decided_at));
 
             $review->oscStanding = match (true) {
-                ! $incompliant => 'clear',
-                $answered => 'answered',
-                default => 'owed',
+                ! $resolved => 'owed',
+                $latest->action === OscAction::PERMIT_REVOKED => 'revoked',
+                $latest->action === OscAction::PERMIT_MODIFICATION => 'modified',
+                /* A resolved action recorded under a code this office no
+                   longer offers - from before the decision was narrowed
+                   to the two above. Still settled, so not back on the
+                   worklist; "modified" is the closer of the two to what
+                   those older codes meant (corrected and kept, not
+                   withdrawn). */
+                default => 'modified',
             };
         }
     }

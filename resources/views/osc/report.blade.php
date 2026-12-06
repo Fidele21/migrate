@@ -13,10 +13,10 @@
   floor, because the whole point of the record is to answer "what became
   of the files we refused", and "done" is not an answer to that.
 
-  The tick at the end is the one judgement this form asks for: does this
-  close the matter. It is the officer's own, not a figure read off the
-  review - a review stays incompliant for ever, and what changes is
-  whether anything is still owed on it.
+  The choice itself is the one judgement this form asks for: cancel the
+  permit outright, or amend it to fit what the review found. Both settle
+  the matter - there is no interim report kept here, and once one of the
+  two is recorded this form does not open again for this review.
 --}}
 
 @php
@@ -144,70 +144,67 @@
 @endif
 
 {{-- ---------------------------------------------------------------
-     The report itself
+     The decision
      --------------------------------------------------------------- --}}
-<form method="post" action="{{ route('osc.action.store', $review) }}">
-  @csrf
-
-  <section>
-    <h3>What was done</h3>
+@if($review->answeredSinceTheDecision())
+  <section class="dense">
+    <h3>Decided</h3>
     <div class="desc">
-      Choose what this office did, then say it in words. Both: the choice is
-      what the register counts, the words are what somebody reads two years
-      from now.
-    </div>
-
-    <div class="ra-choices">
-      @foreach($actions as $code => $meta)
-        <label class="ra-choice">
-          <input type="radio" name="action" value="{{ $code }}" required
-                 data-closes="{{ $meta['closes'] ? '1' : '0' }}"
-                 @checked(old('action') === $code)>
-          <span>
-            <b>{{ $meta['label'] }}</b>
-            <small>{{ $meta['note'] }}</small>
-          </span>
-        </label>
-      @endforeach
+      This review already carries a decision - see "Already on record" above.
+      Permit cancelled and permit modification are the only two this office
+      chooses between, and one of them has been recorded.
     </div>
   </section>
+@else
+  <form method="post" action="{{ route('osc.action.store', $review) }}">
+    @csrf
 
-  <section>
-    <h3>The report</h3>
-
-    <div class="ra-grid">
-      <div class="ra-field ra-wide">
-        <label for="detail">What was done, in words <span class="req">*</span></label>
-        <textarea name="detail" id="detail" rows="5" required minlength="15" maxlength="4000"
-                  placeholder="Who was told, what they were told, what they sent back, and where the file now stands.">{{ old('detail') }}</textarea>
-        <div class="pf-note">At least a sentence. This is the record of it.</div>
+    <section>
+      <h3>The decision</h3>
+      <div class="desc">
+        Choose one, then say it in words. Both settle the matter - there is
+        no interim report kept here.
       </div>
 
-      <div class="ra-field">
-        <label for="acted_on">Day it was done <span class="req">*</span></label>
-        <input type="date" name="acted_on" id="acted_on" required max="{{ date('Y-m-d') }}"
-               value="{{ old('acted_on', date('Y-m-d')) }}">
+      <div class="ra-choices">
+        @foreach($actions as $code => $meta)
+          <label class="ra-choice">
+            <input type="radio" name="action" value="{{ $code }}" required
+                   @checked(old('action') === $code)>
+            <span>
+              <b>{{ $meta['label'] }}</b>
+              <small>{{ $meta['note'] }}</small>
+            </span>
+          </label>
+        @endforeach
       </div>
+    </section>
+
+    <section>
+      <h3>The report</h3>
+
+      <div class="ra-grid">
+        <div class="ra-field ra-wide">
+          <label for="detail">What was done, in words <span class="req">*</span></label>
+          <textarea name="detail" id="detail" rows="5" required minlength="15" maxlength="4000"
+                    placeholder="Who was told, what they were told, what they sent back, and where the file now stands.">{{ old('detail') }}</textarea>
+          <div class="pf-note">At least a sentence. This is the record of it.</div>
+        </div>
+
+        <div class="ra-field">
+          <label for="acted_on">Day it was done <span class="req">*</span></label>
+          <input type="date" name="acted_on" id="acted_on" required max="{{ date('Y-m-d') }}"
+                 value="{{ old('acted_on', date('Y-m-d')) }}">
+        </div>
+      </div>
+    </section>
+
+    <div class="pf-actions">
+      <button type="submit" class="btn btn-primary">Record it</button>
+      <a href="{{ route('osc.reviews', ['standing' => 'owed']) }}" class="btn btn-ghost">Cancel</a>
     </div>
-
-    {{-- The one judgement this form asks for. Seeded from the chosen
-         action's own ordinary outcome and always the officer's to
-         change: corrections can arrive and still leave a file short. --}}
-    <label class="ra-close">
-      <input type="checkbox" name="resolved" value="1" id="resolved" @checked(old('resolved'))>
-      <span>
-        <b>This closes the matter</b>
-        <small>Tick where nothing further is owed on this review. Until somebody
-               ticks it, the review stays on the office's worklist.</small>
-      </span>
-    </label>
-  </section>
-
-  <div class="pf-actions">
-    <button type="submit" class="btn btn-primary">Record it</button>
-    <a href="{{ route('osc.reviews', ['standing' => 'owed']) }}" class="btn btn-ghost">Cancel</a>
-  </div>
-</form>
+  </form>
+@endif
 
 @endsection
 
@@ -237,9 +234,9 @@
   .rev-text p{font-size:var(--fs-base);line-height:1.65;white-space:pre-line}
 
   /* ---------- Choosing what was done ----------
-     The whole list on screen rather than a select: these nine are the
-     vocabulary of the thing being recorded, and an officer choosing
-     between them should be able to read them all at once. */
+     The whole list on screen rather than a select: these two are the
+     whole of the decision this office makes, and an officer choosing
+     between them should be able to read them both at once. */
   .ra-choices{display:grid;gap:2px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
   .ra-choice{display:flex;gap:10px;align-items:flex-start;padding:12px var(--pad-tight);
              background:var(--canvas);cursor:pointer;text-transform:none;letter-spacing:0;
@@ -257,16 +254,6 @@
   .ra-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
   .ra-field.ra-wide{grid-column:1 / -1;max-width:620px}
   .pf-note{font-size:var(--fs-cap);color:var(--tertiary);margin-top:5px;line-height:1.5}
-
-  .ra-close{display:flex;gap:10px;align-items:flex-start;margin:var(--gap) 0 0;
-            padding:var(--pad-tight);background:#E9F5EE;border-left:3px solid var(--green);
-            text-transform:none;letter-spacing:0;font-family:var(--f-body);
-            font-size:var(--fs-base);color:var(--body-text);cursor:pointer}
-  .ra-close input{margin-top:3px;width:auto;flex-shrink:0}
-  .ra-close b{display:block;font-family:var(--f-head);font-size:var(--fs-base);
-              font-weight:600;color:var(--ink)}
-  .ra-close small{display:block;font-size:var(--fs-cap);color:var(--body-text);
-                  line-height:1.55;margin-top:2px}
 
   .pf-actions{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:22px}
 
@@ -287,28 +274,3 @@
 </style>
 @endpush
 
-@push('scripts')
-<script>
-/* The closing tick follows the chosen action, until the officer touches
-   it themselves.
-
-   Withholding a permit ordinarily closes the matter and telling the
-   applicant ordinarily does not, so the tick starts where the action
-   says - but it is a judgement, not a consequence, and once the officer
-   has set it by hand nothing here moves it again. */
-(function () {
-  var close = document.getElementById('resolved');
-  if (!close) return;
-
-  var touched = false;
-  close.addEventListener('change', function () { touched = true; });
-
-  document.querySelectorAll('input[name=action]').forEach(function (radio) {
-    radio.addEventListener('change', function () {
-      if (touched) return;
-      close.checked = radio.dataset.closes === '1';
-    });
-  });
-})();
-</script>
-@endpush

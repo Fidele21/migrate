@@ -285,12 +285,14 @@ class OscController extends Controller
 
         $filters = OscRegister::filters($request);
 
-        /* One of four states, or all of them. The key appears in the
-           address, so it is part of this screen's contract: an officer
-           working the files still to answer can bookmark ?standing=owed
-           and come back to it. An unrecognised word is read as "all"
-           rather than refused - a stale bookmark should show the
-           register, not an error. */
+        /* One of three states, or all of them - and "all" here already
+           means every incompliant review, never a compliant one; see
+           OscRegister::STANDINGS. The key appears in the address, so it
+           is part of this screen's contract: an officer working the
+           files still to answer can bookmark ?standing=owed and come
+           back to it. An unrecognised word is read as "all" rather than
+           refused - a stale bookmark should show the register, not an
+           error. */
         $standing = $request->query('standing');
         $standing = array_key_exists((string) $standing, OscRegister::STANDINGS) ? $standing : null;
 
@@ -408,6 +410,12 @@ class OscController extends Controller
 
         $this->mustBeADeskReview($inspection);
 
+        /* One row settles one review - see the note on OscAction. A
+           review already answered since its current decision has
+           nothing left for this form to add. */
+        abort_if($inspection->answeredSinceTheDecision(), 403,
+            'This review already has a decision on record.');
+
         $data = $request->validate([
             'action'   => ['required', Rule::in(OscAction::codes())],
             /* A length floor, not a formality. What this table is for is
@@ -415,7 +423,6 @@ class OscController extends Controller
                "done" is not an answer to it. */
             'detail'   => ['required', 'string', 'min:15', 'max:4000'],
             'acted_on' => ['required', 'date', 'before_or_equal:today'],
-            'resolved' => ['nullable', 'boolean'],
         ], [
             'detail.min' => 'Say what was actually done — this is the record of it.',
         ]);
@@ -431,7 +438,10 @@ class OscController extends Controller
             'action'        => $data['action'],
             'detail'        => $data['detail'],
             'acted_on'      => $data['acted_on'],
-            'resolved'      => (bool) ($data['resolved'] ?? false),
+            /* Always, now: the choice is between two decisions and both
+               settle the matter - see OscAction::ACTIONS. There is no
+               interim report left for this column to distinguish. */
+            'resolved'      => true,
             'actor_id'      => auth()->id(),
             /* The office held at the moment of acting, stored rather
                than derived - the same reason a signature stores it. A

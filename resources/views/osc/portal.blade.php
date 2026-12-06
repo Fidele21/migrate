@@ -75,12 +75,18 @@
           $carry + ['district' => $row['district']]))->all(),
 
       'outcome' => [
-          route('osc.reviews', $carry + ['standing' => 'clear']),
+          /* Compliant reviews have no list of their own any more - see
+             OscRegister::incompliant() - so that slice goes to the
+             register unfiltered rather than to a standing that no
+             longer exists. */
+          route('osc.reviews', $carry),
           route('osc.reviews', $carry + ['standing' => 'owed']),
       ],
 
       'answer' => [
-          route('osc.reviews', $carry + ['standing' => 'answered']),
+          /* Likewise: "answered" split into revoked/modified and is no
+             longer one standing a link can point at. */
+          route('osc.reviews', $carry),
           route('osc.reviews', $carry + ['standing' => 'owed']),
       ],
   ];
@@ -94,7 +100,10 @@
 
       ['n' => $figures['incompliant'], 'label' => 'Incompliant',
        'tone' => $figures['incompliant'] ? 'warn' : 'good',
-       'url' => route('osc.reviews', $carry + ['standing' => 'owed'])],
+       /* The whole of incompliant - the register's own default tab now
+          that it no longer carries compliant reviews too - not just the
+          "owed" slice of it. */
+       'url' => route('osc.reviews', $carry)],
 
       ['n' => $figures['owed'], 'label' => 'Action needed',
        'tone' => $figures['owed'] ? 'bad' : 'good',
@@ -573,14 +582,15 @@
                  line-height:1.4;max-width:36ch}
 
   /* A swatch inside the map's own legend, one per finding, in the same
-     four colours the pins wear. Size and shape are the shared skin's -
+     three colours the pins wear. Size and shape are the shared skin's -
      .mt-row i is a round swatch with a white ring, which is what a pin
      on the map looks like, so the key and the ground are unmistakably
      the same thing. Only the fills are this page's, and they are the
-     Center's four words: see OscRegister::STANDINGS. */
-  .mt-clear{background:#2E7D32}
+     Center's three words: see OscRegister::STANDINGS. Compliant reviews
+     carry no pin at all - see OscRegister::mapPoints(). */
   .mt-owed{background:#B0233C}
-  .mt-answered{background:#C77F0A}
+  .mt-revoked{background:#C77F0A}
+  .mt-modified{background:#2E7D32}
   /* How many of each is drawn, against the control that takes it off
      the map. This is where "N parcels plotted" went: beside the number
      it refers to rather than in a caption above the panel. */
@@ -847,19 +857,20 @@
         { maxZoom: 16 }).addTo(map);
     }
 
-    /* One colour per finding, and the same four words the review list
+    /* One colour per finding, and the same three words the review list
        is counted by - see OscRegister::STANDINGS. A pin and a tab mean
        the same thing, which is the whole reason the page draws them
-       from one definition.
+       from one definition. Compliant reviews carry no pin at all - see
+       OscRegister::mapPoints() - so there is no fourth colour here.
 
-       Green for compliant and red for incompliant is the one pair a
+       Red and green sitting in the same legend is the one pair a
        red-green reader cannot separate, so the pin is never the only
        thing that says which: the legend names each colour and counts
        it, and the popup spells the finding out in words. */
     var TONE = {
-      clear:    C.success,   // compliant
-      owed:     C.danger,    // incompliant
-      answered: C.gold,      // pending - back with the Unit
+      owed:     C.danger,    // pending - nothing recorded yet
+      revoked:  C.gold,      // permit withdrawn
+      modified: C.success,   // permit amended
     };
 
     var WORD = @json($standings);
@@ -875,12 +886,12 @@
     points.forEach(function (p) {
       bounds.push([p.lat, p.lng]);
 
-      var kind = TONE[p.kind] ? p.kind : 'clear';
+      var kind = TONE[p.kind] ? p.kind : 'owed';
 
-      /* The two findings somebody has to act on are drawn larger and
-         more solid than the two nobody is waiting on, so a glance at a
+      /* The one finding somebody still has to act on is drawn larger and
+         more solid than the two already settled, so a glance at a
          street reads the weight before it reads the hue. */
-      var pressing = kind === 'owed' || kind === 'answered';
+      var pressing = kind === 'owed';
 
       var marker = L.circleMarker([p.lat, p.lng], {
         radius: pressing ? 6 : 4.5,

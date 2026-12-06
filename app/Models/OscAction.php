@@ -16,10 +16,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * platform could show a hundred incompliant reviews and nothing at all
  * about which of them anybody had dealt with.
  *
- * Several rows may hang off one review, because answering a refused file
- * takes several steps: the applicant is told, corrections come back, the
- * permit is withheld or given. The rows are kept in order and the latest
- * of them says where the matter stands; none of them replaces another.
+ * One row settles one review: the Center's decision is either the permit
+ * is revoked or it is modified, never both and never neither, so a review
+ * carries at most one resolved action. A corrected report reaches this
+ * table as a new review from the Unit, not as a second row here.
  */
 class OscAction extends Model
 {
@@ -36,65 +36,33 @@ class OscAction extends Model
         ];
     }
 
+    /** The decision recorded when a permit already granted is withdrawn on the finding. */
+    public const PERMIT_REVOKED = 'permit_revoked';
+
+    /** The decision recorded when the permit is amended rather than withdrawn. */
+    public const PERMIT_MODIFICATION = 'permit_modification';
+
     /**
-     * What the Center can have done, and what each of them means.
+     * What the Center can decide about an incompliant review, and what
+     * each of the two means.
      *
-     * A closed list, because this is reported on: "what became of the
-     * files we refused" is a question with countable answers, and free
-     * text alone cannot be counted. The words the officer writes are
-     * still required alongside - see the detail column - so the code
-     * narrows the answer without standing in for it.
-     *
-     * 'closes' is what the action ordinarily settles. It only seeds the
-     * form's own tick: whether the matter is actually finished is the
-     * officer's judgement and is stored per row, since corrections can
-     * arrive and still leave the file short.
+     * Exactly two, because that is the whole of the decision this office
+     * is asked for: the file did not comply, and the only question left
+     * is whether the permit already granted is withdrawn outright or
+     * amended to fit what was actually found. Both settle the matter -
+     * there is no interim step kept here, because there is no third way
+     * to leave it standing.
      */
     public const ACTIONS = [
-        'applicant_informed' => [
-            'label'  => 'Applicant informed',
-            'note'   => 'The applicant was told what the review found and what is required.',
-            'closes' => false,
-        ],
-        'file_returned' => [
-            'label'  => 'File returned for correction',
-            'note'   => 'The submission went back to the applicant to be corrected.',
-            'closes' => false,
-        ],
-        'corrections_received' => [
-            'label'  => 'Corrections received',
-            'note'   => 'The applicant resubmitted. What was missing has been supplied.',
-            'closes' => false,
-        ],
-        'permit_withheld' => [
-            'label'  => 'Permit withheld',
-            'note'   => 'No permit issues until the review is satisfied.',
+        self::PERMIT_REVOKED => [
+            'label'  => 'Permit cancelled (revoked)',
+            'note'   => 'The permit already granted is withdrawn on this finding.',
             'closes' => true,
         ],
-        'permit_revoked' => [
-            'label'  => 'Permit revoked',
-            'note'   => 'A permit already granted was withdrawn on this finding.',
+        self::PERMIT_MODIFICATION => [
+            'label'  => 'Permit modification',
+            'note'   => 'The permit stands, amended to fit what the review actually found.',
             'closes' => true,
-        ],
-        'referred_inspection' => [
-            'label'  => 'Referred to the Inspection Unit',
-            'note'   => 'Sent back for a site visit or a second reading of the file.',
-            'closes' => false,
-        ],
-        'permit_issued' => [
-            'label'  => 'Permit issued after correction',
-            'note'   => 'The corrected submission met the requirements and the permit was given.',
-            'closes' => true,
-        ],
-        'no_action' => [
-            'label'  => 'No action required',
-            'note'   => 'The finding does not bear on a permit this office holds.',
-            'closes' => true,
-        ],
-        'other' => [
-            'label'  => 'Other',
-            'note'   => 'Stated in the report below.',
-            'closes' => false,
         ],
     ];
 

@@ -42,9 +42,10 @@ use Tests\TestCase;
  * A review is never written to. The Center's answer is its own row, and
  * the finding reads exactly as the Inspector recorded it afterwards.
  *
- * And the worklist turns on the officer's own judgement, not on the
- * finding: a review leaves "to answer" when somebody says the matter is
- * closed, and an action that merely reports progress leaves it there.
+ * And the worklist turns on the decision, not a judgement call: a review
+ * leaves "to answer" only once this office has recorded one of the two
+ * decisions it is asked for - the permit is revoked or it is modified -
+ * and neither decision opens the matter again afterwards.
  */
 class OscPortalTest extends TestCase
 {
@@ -507,20 +508,21 @@ class OscPortalTest extends TestCase
         $this->assertSame('desk_review', $review->type_code);
     }
 
-    public function test_a_compliant_review_is_never_on_the_worklist(): void
+    /**
+     * A compliant review is nothing this office has to act on, and this
+     * list never shows one - under any tab, including the default.
+     */
+    public function test_a_compliant_review_is_never_shown_on_this_list(): void
     {
         $premises = $this->premises('1/02/05/03/4752');
         $this->review($premises, ['decision' => [Inspection::DECISION_COMPLIANT]]);
 
-        $this->actingAs($this->osc())
-            ->get('/osc/reviews?standing=owed')
-            ->assertOk()
-            ->assertDontSee('1/02/05/03/4752');
-
-        $this->actingAs($this->osc())
-            ->get('/osc/reviews?standing=clear')
-            ->assertOk()
-            ->assertSee('1/02/05/03/4752');
+        foreach ([null, 'owed', 'revoked', 'modified'] as $standing) {
+            $this->actingAs($this->osc())
+                ->get('/osc/reviews' . ($standing ? '?standing=' . $standing : ''))
+                ->assertOk()
+                ->assertDontSee('1/02/05/03/4752');
+        }
     }
 
     /**
@@ -540,7 +542,7 @@ class OscPortalTest extends TestCase
 
         $officer = $this->osc('OSC Team Leader');
 
-        foreach ([null, 'owed', 'answered', 'clear', 'undecided'] as $standing) {
+        foreach ([null, 'owed', 'revoked', 'modified', 'undecided'] as $standing) {
             $this->actingAs($officer)
                 ->get('/osc/reviews' . ($standing ? '?standing=' . $standing : ''))
                 ->assertOk()
@@ -618,30 +620,46 @@ class OscPortalTest extends TestCase
     /**
      * The column the office reads down, in the Center's own words.
      *
-     * Compliant, Pending, Incompliant. Never "In draft", and never
+     * Pending, Revoked Permit, Modification. Never "In draft", and never
      * "Not decided" either: a review that records no finding does not
      * reach this portal, by the Center's own decision - see
-     * OscRegister::presentable().
+     * OscRegister::presentable(). And never "Compliant": a compliant
+     * review is nothing on this worklist at all - see
+     * OscRegister::incompliant().
      */
     public function test_the_status_column_reads_in_the_centers_own_words(): void
     {
         $officer = $this->osc('OSC Team Leader');
 
-        /* Compliant. */
+        /* Compliant - and so absent from the list entirely. */
         $this->review($this->premises('1/02/05/03/4770'),
             ['decision' => [Inspection::DECISION_COMPLIANT]]);
 
-        /* Incompliant, and nothing recorded that closes it. */
+        /* Incompliant, and nothing recorded that settles it. */
         $this->review($this->premises('1/02/05/03/4771'));
 
-        /* Incompliant, reported, and back with the Unit to read again. */
-        $pending = $this->review($this->premises('1/02/05/03/4772'));
+        /* Incompliant, and this office has revoked the permit on it. */
+        $revoked = $this->review($this->premises('1/02/05/03/4772'));
 
         OscAction::create([
-            'inspection_id' => $pending->id,
+            'inspection_id' => $revoked->id,
             'upi'           => '1/02/05/03/4772',
-            'action'        => 'file_returned',
-            'detail'        => 'The submission went back to the applicant for the stamp.',
+            'action'        => OscAction::PERMIT_REVOKED,
+            'detail'        => 'The permit was withdrawn on this finding.',
+            'acted_on'      => now()->toDateString(),
+            'resolved'      => true,
+            'actor_id'      => $officer->id,
+            'actor_role'    => 'OSC Team Leader',
+        ]);
+
+        /* Incompliant, and this office has amended the permit instead. */
+        $modified = $this->review($this->premises('1/02/05/03/4778'));
+
+        OscAction::create([
+            'inspection_id' => $modified->id,
+            'upi'           => '1/02/05/03/4778',
+            'action'        => OscAction::PERMIT_MODIFICATION,
+            'detail'        => 'The permit was amended to require the missing stamp.',
             'acted_on'      => now()->toDateString(),
             'resolved'      => true,
             'actor_id'      => $officer->id,
@@ -655,32 +673,35 @@ class OscPortalTest extends TestCase
 
         $html = $this->actingAs($officer)->get('/osc/reviews')->assertOk()->getContent();
 
-        foreach (['Compliant', 'Pending', 'Incompliant'] as $word) {
+        foreach (['Pending', 'Revoked Permit', 'Modification'] as $word) {
             $this->assertStringContainsString('>' . $word . '</span>', $html,
                 "The list does not read \"{$word}\" anywhere.");
         }
 
         $this->assertStringNotContainsString('In draft', $html);
         $this->assertStringNotContainsString('Not decided', $html);
+        $this->assertStringNotContainsString('>Compliant</span>', $html);
+        $this->assertStringNotContainsString('1/02/05/03/4770', $html);
         $this->assertStringNotContainsString('1/02/05/03/4779', $html);
 
         /* One tab per word and no more. */
         $this->assertSame(
-            ['clear' => 'Compliant', 'answered' => 'Pending', 'owed' => 'Incompliant'],
+            ['owed' => 'Pending', 'revoked' => 'Revoked Permit', 'modified' => 'Modification'],
             \App\Services\OscRegister::STANDINGS
         );
     }
 
     /**
-     * The states add up to All reviews, whatever the register holds.
+     * The states add up to every incompliant review, whatever the
+     * register holds - and a compliant one is never among them.
      *
-     * They did not, and the production register showed it: 644 reviews
-     * over 312 compliant, 0 pending and 152 incompliant. "All reviews"
-     * asked only whether the report was sealed while each state also
-     * matched the decision with LIKE - and a NULL decision satisfies
-     * neither a LIKE nor its negation, so the 180 reviews signed off
-     * with no finding recorded fell through every state, and no screen
-     * said so.
+     * They did not once add up, and the production register showed it:
+     * 644 reviews over 312 compliant, 0 pending and 152 incompliant.
+     * "All reviews" asked only whether the report was sealed while each
+     * state also matched the decision with LIKE - and a NULL decision
+     * satisfies neither a LIKE nor its negation, so the 180 reviews
+     * signed off with no finding recorded fell through every state, and
+     * no screen said so.
      *
      * Seeded here with one of every awkward row the register carries,
      * because the arithmetic is the assertion. A decision may be
@@ -688,20 +709,34 @@ class OscPortalTest extends TestCase
      * all, and all three of those are the same answer to the Center:
      * nothing was decided.
      */
-    public function test_the_states_add_up_to_the_whole_register(): void
+    public function test_the_states_add_up_to_every_incompliant_review(): void
     {
         $officer = $this->osc('OSC Team Leader');
 
+        /* Compliant - counted nowhere on this register at all. */
         $this->review($this->premises('1/02/05/03/4780'),
             ['decision' => [Inspection::DECISION_COMPLIANT]]);
         $this->review($this->premises('1/02/05/03/4781'));
-        $pending = $this->review($this->premises('1/02/05/03/4782'));
+        $revoked = $this->review($this->premises('1/02/05/03/4782'));
 
         OscAction::create([
-            'inspection_id' => $pending->id,
+            'inspection_id' => $revoked->id,
             'upi'           => '1/02/05/03/4782',
-            'action'        => 'file_returned',
-            'detail'        => 'The submission went back to the applicant for the stamp.',
+            'action'        => OscAction::PERMIT_REVOKED,
+            'detail'        => 'The permit was withdrawn on this finding.',
+            'acted_on'      => now()->toDateString(),
+            'resolved'      => true,
+            'actor_id'      => $officer->id,
+            'actor_role'    => 'OSC Team Leader',
+        ]);
+
+        $modified = $this->review($this->premises('1/02/05/03/4787'));
+
+        OscAction::create([
+            'inspection_id' => $modified->id,
+            'upi'           => '1/02/05/03/4787',
+            'action'        => OscAction::PERMIT_MODIFICATION,
+            'detail'        => 'The permit was amended to require the missing stamp.',
             'acted_on'      => now()->toDateString(),
             'resolved'      => true,
             'actor_id'      => $officer->id,
@@ -728,17 +763,18 @@ class OscPortalTest extends TestCase
         $total  = $register->standingQuery($filters, null)->count();
 
         $this->assertSame($total, $counts->sum(),
-            'The states no longer add up to All reviews.');
+            'The states no longer add up to every incompliant review.');
 
         $this->assertSame(3, $total);
-        $this->assertSame(1, $counts['clear']);
-        $this->assertSame(1, $counts['answered']);
         $this->assertSame(1, $counts['owed']);
+        $this->assertSame(1, $counts['revoked']);
+        $this->assertSame(1, $counts['modified']);
 
-        /* The outcome ring on the dashboard is the same register split
-           two ways, so it adds up to the same figure. */
+        /* The outcome ring on the dashboard is a different split of a
+           larger set - every decided review, compliant ones included -
+           so it is not expected to equal this register's own total. */
         $outcomes = $register->outcomeMix($filters);
-        $this->assertSame($total, array_sum($outcomes));
+        $this->assertSame(4, array_sum($outcomes));
         $this->assertSame(2, count($outcomes));
 
         /* And the strip on the screen says so. */
@@ -746,7 +782,7 @@ class OscPortalTest extends TestCase
 
         preg_match_all('~<b>(\d+)</b><span>~', $html, $m);
 
-        $this->assertCount(4, $m[1], 'The strip should carry All reviews and three states.');
+        $this->assertCount(4, $m[1], 'The strip should carry Incompliant and the three states under it.');
         $this->assertSame((int) $m[1][0], array_sum(array_map('intval', array_slice($m[1], 1))));
     }
 
@@ -785,7 +821,7 @@ class OscPortalTest extends TestCase
 
         foreach (['No,UPI,Owner,Project', '1/02/05/03/4773', 'NSENGIYUMVA Felix',
                   'Four-storey commercial block', 'New Construction Permit',
-                  'APP-2026-775', 'Category 3', 'Incompliant'] as $expected) {
+                  'APP-2026-775', 'Category 3', 'Pending'] as $expected) {
             $this->assertStringContainsString($expected, $body);
         }
 
@@ -828,7 +864,7 @@ class OscPortalTest extends TestCase
        Reporting what was done
        ============================================================== */
 
-    public function test_the_office_reports_what_it_did_and_may_close_the_matter(): void
+    public function test_the_office_decides_and_the_decision_closes_the_matter(): void
     {
         $officer  = $this->osc('OSC Team Leader');
         $premises = $this->premises('1/02/05/03/4754');
@@ -842,16 +878,18 @@ class OscPortalTest extends TestCase
             ->assertSee($permit->permit_number);
 
         $this->actingAs($officer)->post(route('osc.action.store', $review), [
-            'action'   => 'permit_withheld',
-            'detail'   => 'The applicant was told on 2 November and no permit issues '
-                        . 'until the stamped structural drawings are supplied.',
+            'action'   => OscAction::PERMIT_REVOKED,
+            'detail'   => 'The applicant was told on 2 November and the permit already '
+                        . 'granted is withdrawn on this finding.',
             'acted_on' => now()->toDateString(),
-            'resolved' => '1',
         ])->assertRedirect(route('osc.reviews'));
 
         $action = OscAction::where('inspection_id', $review->id)->firstOrFail();
 
-        $this->assertSame('permit_withheld', $action->action);
+        $this->assertSame(OscAction::PERMIT_REVOKED, $action->action);
+        /* Always true now - both decisions this office may choose
+           between settle the matter, so there is no field left for the
+           officer to leave unticked. */
         $this->assertTrue($action->resolved);
         $this->assertSame($officer->id, $action->actor_id);
         $this->assertSame($permit->id, $action->permit_id);
@@ -859,21 +897,31 @@ class OscPortalTest extends TestCase
         /* The office held at the moment of acting, stored on the row. */
         $this->assertNotEmpty($action->actor_role);
 
-        /* Answered now, and off the worklist. */
+        /* Decided now, and off the pending worklist - onto the Revoked
+           Permit tab instead. */
         $this->actingAs($officer)->get('/osc/reviews?standing=owed')
             ->assertDontSee('1/02/05/03/4754');
-        $this->actingAs($officer)->get('/osc/reviews?standing=answered')
+        $this->actingAs($officer)->get('/osc/reviews?standing=revoked')
             ->assertSee('1/02/05/03/4754');
+
+        /* And the form does not open again for a review already
+           decided. */
+        $this->actingAs($officer)->get(route('osc.report', $review))
+            ->assertOk()
+            ->assertDontSee('name="action"', false);
+
+        $this->actingAs($officer)->post(route('osc.action.store', $review), [
+            'action'   => OscAction::PERMIT_MODIFICATION,
+            'detail'   => 'A second decision, which this review should not be able to carry.',
+            'acted_on' => now()->toDateString(),
+        ])->assertForbidden();
     }
 
     /**
-     * Progress is not an answer.
-     *
-     * Telling the applicant is worth recording and does not finish the
-     * matter, so the review stays on the worklist until somebody says it
-     * is closed.
+     * Only the two decisions this office is asked for, and a reason in
+     * words for whichever one is chosen.
      */
-    public function test_an_action_that_reports_progress_leaves_the_review_waiting(): void
+    public function test_the_decision_is_one_of_two_and_needs_a_reason(): void
     {
         $officer  = $this->osc();
         $premises = $this->premises('1/02/05/03/4755');
@@ -883,10 +931,11 @@ class OscPortalTest extends TestCase
             'action'   => 'applicant_informed',
             'detail'   => 'Telephoned the applicant and sent the review by email.',
             'acted_on' => now()->toDateString(),
-        ])->assertRedirect();
+        ])->assertSessionHasErrors('action');
 
-        $this->assertFalse(OscAction::where('inspection_id', $review->id)->firstOrFail()->resolved);
+        $this->assertSame(0, OscAction::count());
 
+        /* Nothing recorded, so still pending. */
         $this->actingAs($officer)->get('/osc/reviews?standing=owed')
             ->assertSee('1/02/05/03/4755');
     }
@@ -927,7 +976,7 @@ class OscPortalTest extends TestCase
 
         $this->actingAs($this->osc())
             ->post(route('osc.action.store', $review), [
-                'action'   => 'other',
+                'action'   => OscAction::PERMIT_REVOKED,
                 'detail'   => 'done',
                 'acted_on' => now()->toDateString(),
             ])
@@ -948,7 +997,7 @@ class OscPortalTest extends TestCase
 
         $this->actingAs($this->osc())
             ->post(route('osc.action.store', $visit), [
-                'action'   => 'no_action',
+                'action'   => OscAction::PERMIT_REVOKED,
                 'detail'   => 'Nothing about this visit bears on a permit we hold.',
                 'acted_on' => now()->toDateString(),
             ])
@@ -1067,9 +1116,12 @@ class OscPortalTest extends TestCase
             'inspection_id' => $review->id,
             'permit_id'     => $permit->id,
             'upi'           => '1/02/05/03/4765',
-            'action'        => 'file_returned',
-            'detail'        => 'The submission went back for the engineer\'s stamp.',
+            'action'        => OscAction::PERMIT_MODIFICATION,
+            'detail'        => 'The permit was amended to require the engineer\'s stamp.',
             'acted_on'      => now()->toDateString(),
+            /* Unresolved only to exercise the parcel page's own "still
+               owed" branch, which reads the row's resolved flag directly
+               rather than assume a decision always closes it. */
             'resolved'      => false,
             'actor_id'      => $officer->id,
             'actor_role'    => 'OSC Officer',
@@ -1080,10 +1132,10 @@ class OscPortalTest extends TestCase
             ->assertOk()
             ->assertSee('CoK/OSC/2026/0999')
             ->assertSee('New Construction Permit')
-            ->assertSee('File returned for correction')
+            ->assertSee('Permit modification')
             ->assertSee('the engineer&#039;s stamp', false)
-            /* And it says the office still owes an answer: the action
-               recorded reports progress without closing the matter. */
+            /* And it says the office still owes an answer: the row on
+               record does not close the matter. */
             ->assertSee('This office owes an answer');
     }
 
@@ -1362,9 +1414,15 @@ class OscPortalTest extends TestCase
         /* The district bars open the issue register at that district. */
         $this->assertStringContainsString('osc\/issues?district=Gasabo', $html);
 
-        /* And the rings open the review list at the matching state. */
+        /* And the rings open the review list at the matching state.
+           Compliant is no longer one of them - a compliant review has
+           no standing of its own to link to any more - so both rings'
+           other slice points at the register unfiltered instead of at
+           a standing that no longer exists. */
         $this->assertStringContainsString('standing=owed', $html);
-        $this->assertStringContainsString('standing=clear', $html);
+        $this->assertStringContainsString('osc\/reviews?district=Gasabo"', $html);
+        $this->assertStringNotContainsString('standing=clear', $html);
+        $this->assertStringNotContainsString('standing=answered', $html);
     }
 
     /**
@@ -1397,11 +1455,13 @@ class OscPortalTest extends TestCase
      * honest, and visible in the figure beside the panel, rather than a
      * marker dropped at the centre of a district.
      */
-    public function test_the_map_plots_desk_reviews_coloured_by_their_finding(): void
+    public function test_the_map_plots_incompliant_desk_reviews_coloured_by_their_finding(): void
     {
         $officer = $this->osc('OSC Team Leader');
 
-        /* One of each finding, on a parcel the register has placed. */
+        /* Compliant, on a parcel the register has placed - and absent
+           from the map entirely, by the same gate the review list reads
+           its rows through. See OscRegister::incompliant(). */
         $compliant = $this->premises('1/02/05/03/4781', [
             'name' => 'PLOTTED COMPLIANT', 'latitude' => -1.944, 'longitude' => 30.061,
         ]);
@@ -1412,16 +1472,32 @@ class OscPortalTest extends TestCase
         ]);
         $this->review($refused);
 
-        $pending = $this->premises('1/02/05/03/4785', [
-            'name' => 'PLOTTED PENDING', 'latitude' => -1.955, 'longitude' => 30.079,
+        $revokedPremises = $this->premises('1/02/05/03/4785', [
+            'name' => 'PLOTTED REVOKED', 'latitude' => -1.955, 'longitude' => 30.079,
         ]);
-        $answered = $this->review($pending);
+        $revoked = $this->review($revokedPremises);
 
         OscAction::create([
-            'inspection_id' => $answered->id,
+            'inspection_id' => $revoked->id,
             'upi'           => '1/02/05/03/4785',
-            'action'        => 'file_returned',
-            'detail'        => 'The submission went back to the applicant for the stamp.',
+            'action'        => OscAction::PERMIT_REVOKED,
+            'detail'        => 'The permit was withdrawn on this finding.',
+            'acted_on'      => now()->toDateString(),
+            'resolved'      => true,
+            'actor_id'      => $officer->id,
+            'actor_role'    => 'OSC Team Leader',
+        ]);
+
+        $modifiedPremises = $this->premises('1/02/05/03/4788', [
+            'name' => 'PLOTTED MODIFIED', 'latitude' => -1.958, 'longitude' => 30.082,
+        ]);
+        $modified = $this->review($modifiedPremises);
+
+        OscAction::create([
+            'inspection_id' => $modified->id,
+            'upi'           => '1/02/05/03/4788',
+            'action'        => OscAction::PERMIT_MODIFICATION,
+            'detail'        => 'The permit was amended to require the missing stamp.',
             'acted_on'      => now()->toDateString(),
             'resolved'      => true,
             'actor_id'      => $officer->id,
@@ -1456,11 +1532,14 @@ class OscPortalTest extends TestCase
 
         $byUpi = $map['points']->keyBy('upi');
 
+        $this->assertArrayNotHasKey('1/02/05/03/4781', $byUpi->all(),
+            'a compliant review carries no pin at all');
+
         /* The pin wears the same word the review list counts the row
            under - see OscRegister::STANDINGS. */
-        $this->assertSame('clear',     $byUpi['1/02/05/03/4781']['kind'] ?? null);
-        $this->assertSame('owed',      $byUpi['1/02/05/03/4782']['kind'] ?? null);
-        $this->assertSame('answered',  $byUpi['1/02/05/03/4785']['kind'] ?? null);
+        $this->assertSame('owed',     $byUpi['1/02/05/03/4782']['kind'] ?? null);
+        $this->assertSame('revoked',  $byUpi['1/02/05/03/4785']['kind'] ?? null);
+        $this->assertSame('modified', $byUpi['1/02/05/03/4788']['kind'] ?? null);
 
         $this->assertArrayNotHasKey('1/02/05/03/4786', $byUpi->all(),
             'a review that decided nothing is not on this map');
@@ -1476,16 +1555,18 @@ class OscPortalTest extends TestCase
         $this->assertSame('New Construction Permit', $byUpi['1/02/05/03/4782']['permit'] ?? null);
         $this->assertNotNull($byUpi['1/02/05/03/4782']['on'] ?? null);
 
-        /* And the panel can say what it is leaving out: four decided
-           reviews, three of them placeable. */
+        /* And the panel can say what it is leaving out: four incompliant
+           reviews, three of them placeable - the compliant one was never
+           a candidate to begin with. */
         $this->assertSame(4, $map['total']);
         $this->assertSame(3, $map['plotted']);
 
         /* Counted per finding, which is what the legend prints beside
            the control that takes each one off the map. */
-        $this->assertSame(1, $map['counts']['clear']);
         $this->assertSame(1, $map['counts']['owed']);
-        $this->assertSame(1, $map['counts']['answered']);
+        $this->assertSame(1, $map['counts']['revoked']);
+        $this->assertSame(1, $map['counts']['modified']);
+        $this->assertArrayNotHasKey('clear', $map['counts']->all());
         $this->assertArrayNotHasKey('undecided', $map['counts']->all());
     }
 
@@ -1514,9 +1595,10 @@ class OscPortalTest extends TestCase
             ->assertSee('id="osc-map-tools"', false)
             ->assertSee('Desk reviews drawn')
             /* One row per finding, each with its own swatch colour. */
-            ->assertSee('mt-sw mt-clear', false)
             ->assertSee('mt-sw mt-owed', false)
-            ->assertSee('mt-sw mt-answered', false)
+            ->assertSee('mt-sw mt-revoked', false)
+            ->assertSee('mt-sw mt-modified', false)
+            ->assertDontSee('mt-sw mt-clear', false)
             ->assertDontSee('mt-undecided', false)
             /* And the map opens full size from the same shared frame the
                executive dashboard uses. */

@@ -152,8 +152,8 @@ class DeskReviewDecisionTest extends TestCase
         return OscAction::create([
             'inspection_id' => $review->id,
             'upi'           => $review->entity?->upiList()[0] ?? null,
-            'action'        => 'file_returned',
-            'detail'        => 'The submission went back to the applicant for the engineer\'s stamp.',
+            'action'        => OscAction::PERMIT_MODIFICATION,
+            'detail'        => 'The permit was amended to require the engineer\'s stamp before works resume.',
             'acted_on'      => now()->toDateString(),
             'resolved'      => true,
             'actor_id'      => $officer->id,
@@ -212,7 +212,7 @@ class DeskReviewDecisionTest extends TestCase
         $this->assertSame(0, app(OscRegister::class)
             ->standingQuery($this->filters(), 'owed')->count());
         $this->assertSame(1, app(OscRegister::class)
-            ->standingQuery($this->filters(), 'answered')->count());
+            ->standingQuery($this->filters(), 'modified')->count());
         $this->assertSame(1, app(DeskReviewDecisions::class)->count($this->decider()));
 
         $this->actingAs($this->decider())
@@ -319,10 +319,12 @@ class DeskReviewDecisionTest extends TestCase
         $this->assertStringContainsString('Resubmit the stamped drawings', $fresh->recommendations);
         $this->assertStringContainsString('answer the finding', $fresh->recommendations);
 
-        /* Off the queue, and compliant on the Center's own register. */
+        /* Off the queue, and off the Center's register entirely - a
+           compliant review is nothing this office has to act on, so it
+           no longer appears under any standing at all. */
         $this->assertSame(0, app(DeskReviewDecisions::class)->count($this->decider()));
-        $this->assertSame(1, app(OscRegister::class)
-            ->standingQuery($this->filters(), 'clear')->count());
+        $this->assertSame(0, app(OscRegister::class)
+            ->standingQuery($this->filters(), null)->count());
     }
 
     /**
@@ -342,7 +344,7 @@ class DeskReviewDecisionTest extends TestCase
         $this->centerClosed($review, $officer);
 
         $this->assertSame(1, app(OscRegister::class)
-            ->standingQuery($this->filters(), 'answered')->count());
+            ->standingQuery($this->filters(), 'modified')->count());
 
         /* A second forward before the decision, and another before the
            Center's next answer. Both timestamps are stored to the
@@ -362,7 +364,7 @@ class DeskReviewDecisionTest extends TestCase
         $this->assertSame(1, app(OscRegister::class)
             ->standingQuery($this->filters(), 'owed')->count());
         $this->assertSame(0, app(OscRegister::class)
-            ->standingQuery($this->filters(), 'answered')->count());
+            ->standingQuery($this->filters(), 'modified')->count());
         $this->assertSame(0, app(DeskReviewDecisions::class)->count($this->decider()));
 
         /* The Center answers once more, and it is the Unit's again. */

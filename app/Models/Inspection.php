@@ -1301,10 +1301,11 @@ class Inspection extends Model
      * closing action counts. That is every review on the register at
      * the moment the column was added; the migration dates the rest.
      */
-    public function scopeAnsweredSinceDecision($query, bool $answered = true)
+    public function scopeAnsweredSinceDecision($query, bool $answered = true, ?string $action = null)
     {
         $clause = fn ($a) => $a
             ->where('resolved', true)
+            ->when($action, fn ($w) => $w->where('action', $action))
             ->where(fn ($w) => $w
                 ->whereNull('inspections.decided_at')
                 ->orWhereColumn('osc_actions.created_at', '>=', 'inspections.decided_at'));

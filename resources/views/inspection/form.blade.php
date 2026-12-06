@@ -438,7 +438,13 @@
       <span class="tally yes">Compliant <b id="t-yes">0</b></span>
       <span class="tally no">Not compliant <b id="t-no">0</b></span>
       <span class="tally na">N/A <b id="t-na">0</b></span>
-      <span class="score" id="t-score">&mdash;</span>
+      {{-- No score for a desk review: whether the submission complies is
+           a decision the reviewer records separately - see
+           Inspection::DESK_REVIEW_DECISIONS - not a percentage read off
+           the checklist. --}}
+      @if($type['code'] !== 'desk_review')
+        <span class="score" id="t-score">&mdash;</span>
+      @endif
     </div>
   </div>
   {{-- Every checklist the category offers is on the page, and the officer's
@@ -473,7 +479,10 @@
         <div class="chk-item {{ $carried ? 'carried' : '' }}" data-weight="{{ $item->max_score }}">
           <div class="ci-label">
             {{ rtrim($item->label, '. ') }}
-            @if($item->max_score > 0)<span class="wt">{{ rtrim(rtrim(number_format((float) $item->max_score, 2), '0'), '.') }}</span>@endif
+            {{-- No weight shown on a desk review: compliance is Yes/No/N/A
+                 per item, decided by the reviewer afterwards, not a score
+                 built from these weights. --}}
+            @if($item->max_score > 0 && $type['code'] !== 'desk_review')<span class="wt">{{ rtrim(rtrim(number_format((float) $item->max_score, 2), '0'), '.') }}</span>@endif
             @if($carried)<span class="carried-tag">previous</span>@endif
           </div>
           <div class="ci-status">
@@ -1560,7 +1569,8 @@ const KIGALI = @json(config('kigali'));
     document.getElementById('t-yes').textContent = yes;
     document.getElementById('t-no').textContent = no;
     document.getElementById('t-na').textContent = na;
-    document.getElementById('t-score').textContent = possible > 0 ? Math.round(100 * earned / possible) + '%' : '\u2014';
+    const score = document.getElementById('t-score');
+    if (score) score.textContent = possible > 0 ? Math.round(100 * earned / possible) + '%' : '\u2014';
 
     activeSet(form).querySelectorAll('.chk-section').forEach(sec => {
       const n = sec.querySelectorAll('.chk-item input[type=radio]:checked').length;
