@@ -51,6 +51,16 @@
     </p>
   </div>
   <div class="head-actions">
+    @if($template)
+      {{-- Exports whichever checklist is currently showing below. For a
+           category with only one checklist that is settled now; for one
+           with several (construction's stages, a desk review's kinds,
+           a hygiene chapter's premises) the link is hidden until the
+           officer has chosen one, then kept in step with that choice -
+           see the "stage:changed" listener further down the page. --}}
+      <a href="{{ route('checklist.export', $template) }}" id="export-checklist-btn" class="btn btn-ghost"
+         @if(count($templates ?? []) > 1) style="display:none" @endif>Export checklist (CSV)</a>
+    @endif
     <a href="{{ route('type.show', $type['code']) }}" class="btn btn-ghost">Cancel</a>
   </div>
 </div>
@@ -443,6 +453,7 @@
          data-tpl-name="{{ $tpl->name }}"
          data-tpl-version="{{ $tpl->version }}"
          data-tpl-items="{{ $tpl->sections->sum(fn ($sec) => $sec->items->count()) }}"
+         data-export-url="{{ route('checklist.export', $tpl) }}"
          @if(count($templates ?? []) > 1) style="display:none" @endif>
 
   @foreach($tpl->sections as $section)
@@ -853,6 +864,28 @@ function activeSet(form) {
 
   sel.addEventListener('change', apply);
   apply();
+})();
+
+/* Keeps the header's "Export checklist" link pointed at whichever
+   checklist is currently showing - the stage toggle above swaps the
+   set in view without reloading, so the link has to be told rather
+   than simply being right once at render time. */
+(function () {
+  var btn = document.getElementById('export-checklist-btn');
+  if (!btn) return;
+
+  function sync() {
+    var live = document.querySelector('.stage-set.on');
+    if (live && live.dataset.exportUrl) {
+      btn.href = live.dataset.exportUrl;
+      btn.style.display = '';
+    } else if (document.querySelector('.stage-set')) {
+      btn.style.display = 'none';
+    }
+  }
+
+  document.addEventListener('stage:changed', sync);
+  sync();
 })();
 
 const KIGALI = @json(config('kigali'));

@@ -97,6 +97,13 @@
       @endif
     </a>
     <a href="{{ route('inspection.word', $inspection) }}" class="btn btn-ghost">Export Word</a>
+    {{-- The checklist this visit was scored against, not the inspection's
+         own answers — the blank criteria, for whoever wants to read or
+         print them on their own. Wastewater, and any record from before
+         a template was attached, carries none to export. --}}
+    @if($hasChecklist)
+      <a href="{{ route('checklist.export', $inspection->template) }}" class="btn btn-ghost">Export checklist (CSV)</a>
+    @endif
     <button onclick="window.print()" class="btn btn-ghost">Print</button>
 
     {{-- The report, at whatever stage it has reached --}}

@@ -160,6 +160,11 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     /* ---- Recording an inspection ----
        Declared before /inspection/{code} so the specific paths win. */
     Route::get('/inspection/{code}/new',               [InspectionController::class, 'create'])->name('inspection.create');
+    /* The checklist in force, as a spreadsheet - read on the inspection
+       form, where an "Export checklist" link sits against whichever one
+       is currently showing. */
+    Route::get('/checklist-templates/{template}/export', [InspectionController::class, 'exportChecklist'])
+        ->name('checklist.export');
     Route::get('/inspection/{code}/add',               [EntityController::class, 'addFile'])->name('entity.add');
     Route::get('/inspection/{code}/followup/{entity}', [InspectionController::class, 'followUp'])->name('inspection.followup');
     Route::post('/inspection/{code}',                  [InspectionController::class, 'store'])->name('inspection.store');

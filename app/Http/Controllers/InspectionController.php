@@ -166,6 +166,48 @@ class InspectionController extends Controller
         ]);
     }
 
+    /**
+     * The checklist currently in force, as a spreadsheet.
+     *
+     * The same sections, items, weights and flags shown on the form —
+     * taken away to read before a visit, or to hand to someone who
+     * does not have an account here, rather than only ever scored on
+     * screen.
+     */
+    public function exportChecklist(ChecklistTemplate $template)
+    {
+        $template->load('sections.items');
+
+        $stem = $template->type_code . ($template->stage ? '-' . $template->stage : '')
+            . '-checklist-v' . $template->version;
+
+        return response()->streamDownload(function () use ($template) {
+            $out = fopen('php://output', 'w');
+
+            // Excel reads a file without this as Latin-1.
+            fwrite($out, "\xEF\xBB\xBF");
+
+            fputcsv($out, [$template->name, 'Version ' . $template->version]);
+            fputcsv($out, []);
+            fputcsv($out, ['Section', 'Item code', 'Criterion', 'Max score', 'Allows N/A', 'Prohibition']);
+
+            foreach ($template->sections as $section) {
+                foreach ($section->items as $item) {
+                    fputcsv($out, [
+                        trim($section->section_number . ' ' . $section->title),
+                        $item->item_code,
+                        $item->label,
+                        rtrim(rtrim(number_format((float) $item->max_score, 2), '0'), '.'),
+                        $item->allows_na ? 'Yes' : 'No',
+                        $item->is_prohibition ? 'Yes' : 'No',
+                    ]);
+                }
+            }
+
+            fclose($out);
+        }, $stem . '.csv', ['Content-Type' => 'text/csv; charset=utf-8']);
+    }
+
     public function followUp(string $code, Entity $entity)
     {
         $this->authorizeAbility('inspection.followup');
