@@ -30,11 +30,18 @@
   dashboard is, and the heading row is a step down from the panel rather
   than the same colour as the page.
 
-  Nothing here touches the blue: the Center's registers stay the City's
-  blue-and-white and only the dashboard wears the green. Included by
-  every OSC screen except the dashboard, which has all of this from the
-  shared skin already - and a second include would ask for the Inter
-  stylesheet twice.
+  THE TOPBAR. Green, and the signed-in name hidden - the same two rules
+  dashboard/partials/ops-skin carries for the portal, copied rather than
+  shared by include: that partial also sets this page's own height and
+  overflow for its one-screen chart grid, which a register with an
+  ordinary scrolling table and pagination at the foot of it must not
+  inherit. The portal's own chrome still comes from ops-skin directly -
+  this is only the two rules needed everywhere else, so the topbar reads
+  the same office on every screen the Center opens.
+
+  Included by every OSC screen except the dashboard, which has all of
+  this from the shared skin already - and a second include would ask
+  for the Inter stylesheet twice.
 --}}
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
@@ -54,6 +61,11 @@
        it reads as white rather than as slightly warm. */
     --canvas:#eef0ee;
     --border:#d7ddd9;
+
+    /* The portal's own green, carried here too so the topbar and the
+       tab strip read as one office - see dashboard/partials/ops-skin,
+       where these three are first defined. */
+    --esri-green:#2E7D32; --esri-greenDark:#1B5E20; --esri-tint:#e7f1e8;
 
     /* Inter's text figures are proportional; a register is read down its
        columns, and without the tabular set a column of parcel numbers
@@ -78,6 +90,26 @@
     --canvas:#14181D;
     --border:#333B44;
   }
+
+  /* ---------- The topbar ----------
+     White on green, as on the portal - see dashboard/partials/ops-skin,
+     the Header section, which this copies rather than includes (that
+     partial's own .content height/overflow is tuned for its one-screen
+     chart grid and must not reach an ordinary scrolling register). The
+     menu toggle stays, so the real sidebar is still one click away; the
+     signed-in name is hidden, the same choice the portal already makes. */
+  .topbar{background:var(--esri-green);padding:0 14px;box-shadow:none;border-bottom:0}
+  .topbar .brand>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .topbar .brand h1{font-size:16px;font-weight:700;letter-spacing:0;color:#fff}
+  .topbar .brand p{font-size:11.5px;font-weight:600;letter-spacing:.6px;
+                   color:rgba(255,255,255,.88)}
+  .topbar .mark{width:26px;height:26px;background:rgba(255,255,255,.2);font-size:10px}
+  .topbar .mark-img{width:28px;height:28px}
+  .menu-toggle{border-color:rgba(255,255,255,.55);color:#fff;padding:6px 10px}
+  .menu-toggle:hover{background:rgba(255,255,255,.18);color:#fff}
+  .menu-toggle .bars i{background:#fff}
+  .menu-toggle .lbl{display:none}
+  .tb-right .who,.tb-right .tb-box,.tb-right a.tb-btn{display:none}
 
   /* ---------- The panel ----------
      White, outlined, and no shadow: the ground is a clear step darker,

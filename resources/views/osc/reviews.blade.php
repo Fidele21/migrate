@@ -170,8 +170,11 @@
               <td class="nowrap">{{ $category ?: '—' }}</td>
               <td>
                 @if($zonings)
+                  {{-- The code alone (R1B) - the full name (Rural
+                       Residential) is one more word in a row already
+                       carrying ten of them, and the code is what this
+                       office reads a zoning by at the counter. --}}
                   <strong>{{ implode(', ', $zonings) }}</strong>
-                  <small class="osc-sub">{{ \App\Models\OscPermit::zonings()[$zonings[0]] ?? '' }}</small>
                 @else
                   —
                 @endif

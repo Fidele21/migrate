@@ -88,6 +88,12 @@
      --blue, --green, --red, --amber - and never the brand tint it was
      taken from. See the palette note in the layout: white on #34A8DB is
      2.70:1 and cannot carry text.
+
+     The one exception is the tab strip's own hover and active colour,
+     which is the portal's green rather than the layout's --blue - see
+     osc/partials/skin.blade.php, where --esri-green is defined. Every
+     OSC screen opens on this same strip, so the tab a reader is on
+     reads the same colour whichever of them it is.
      ========================================================== */
 
   /* ---------- The tabs and the parcel search, one band ---------- */
@@ -99,8 +105,8 @@
            font-weight:600;letter-spacing:.5px;text-transform:uppercase;
            text-decoration:none;color:var(--tertiary);
            border-bottom:2px solid transparent;white-space:nowrap}
-  .osc-tab:hover{color:var(--blue);background:var(--canvas)}
-  .osc-tab.on{color:#fff;background:var(--blue);border-bottom-color:var(--blue)}
+  .osc-tab:hover{color:var(--esri-greenDark);background:var(--esri-tint)}
+  .osc-tab.on{color:#fff;background:var(--esri-green);border-bottom-color:var(--esri-green)}
   .osc-tab:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 
   .osc-find{display:flex;gap:6px;flex:1 1 320px;background:var(--white);

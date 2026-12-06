@@ -92,22 +92,22 @@
   ];
 
   $kpis = [
-      ['n' => $figures['permits'], 'label' => 'Permits approved', 'tone' => '',
-       'url' => route('osc.permits', $carry)],
-
-      ['n' => $figures['reviewed'], 'label' => 'Reviewed', 'tone' => '',
-       'url' => route('osc.reviews', $carry)],
-
-      ['n' => $figures['incompliant'], 'label' => 'Incompliant',
+      /* The whole of incompliant - the register's own default tab now
+         that it no longer carries compliant reviews too - not just the
+         "owed" slice of it. */
+      ['n' => $figures['incompliant'], 'label' => 'Incompliant Desk Review',
        'tone' => $figures['incompliant'] ? 'warn' : 'good',
-       /* The whole of incompliant - the register's own default tab now
-          that it no longer carries compliant reviews too - not just the
-          "owed" slice of it. */
        'url' => route('osc.reviews', $carry)],
 
-      ['n' => $figures['owed'], 'label' => 'Action needed',
+      ['n' => $figures['owed'], 'label' => 'Pending',
        'tone' => $figures['owed'] ? 'bad' : 'good',
        'url' => route('osc.reviews', $carry + ['standing' => 'owed'])],
+
+      ['n' => $figures['revoked'], 'label' => 'Canceled Permit', 'tone' => '',
+       'url' => route('osc.reviews', $carry + ['standing' => 'revoked'])],
+
+      ['n' => $figures['modified'], 'label' => 'Modification Permit', 'tone' => '',
+       'url' => route('osc.reviews', $carry + ['standing' => 'modified'])],
 
       ['n' => $figures['issues'], 'label' => 'Parcels with an issue',
        'tone' => $figures['issues'] ? 'bad' : 'good',

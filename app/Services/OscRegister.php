@@ -385,13 +385,15 @@ class OscRegister
        ============================================================== */
 
     /**
-     * The six figures the portal opens on.
+     * The figures the portal opens on.
      *
      * Each is a question the Center is asked rather than a number that
-     * happened to be available: how much have we given out, how much of
-     * it has been read, how much of it failed, how much of that is still
-     * on our desk, how many parcels are carrying something, and what is
-     * about to run out.
+     * happened to be available: how much has failed, how much of that
+     * is still on our desk, how much of it this office has cancelled or
+     * amended, how many parcels are carrying something, and what permit
+     * is about to run out. 'permits' and 'reviewed' are kept here even
+     * though the dashboard tiles no longer draw them - the export and
+     * older callers still ask the register for both.
      */
     public function figures(array $f): array
     {
@@ -404,6 +406,8 @@ class OscRegister
             'reviewed'     => $this->reviewQuery($f)->count(),
             'incompliant'  => $this->incompliant($f)->count(),
             'owed'         => $this->reportsOwedQuery($f)->count(),
+            'revoked'      => $this->standingQuery($f, 'revoked')->count(),
+            'modified'     => $this->standingQuery($f, 'modified')->count(),
             'issues'       => $this->issueQuery($f)->count(),
             'expiring'     => $this->permitQuery($f)
                                   ->whereNotNull('expires_on')
