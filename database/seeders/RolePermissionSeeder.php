@@ -140,10 +140,14 @@ class RolePermissionSeeder extends Seeder
                a review sent back for a decision: one sealed with no
                finding recorded, or a refused file the Center has since
                answered. The Unit's act and not the Center's, and inside
-               the Unit it belongs to the two senior offices rather than
-               to whoever carried out the reading - a finding changed
+               the Unit it belongs to the two senior offices and the
+               district's own Director of Inspection, rather than to
+               whoever carried out the reading - a finding changed
                after a report was sealed is a decision somebody answers
-               for. See App\Services\DeskReviewDecisions. */
+               for. Whose files each of the three may reach is scoped
+               the ordinary way, by DeskReviewDecisions::visibleTo():
+               the senior offices read the whole city and the Director
+               reads their own district. See App\Services\DeskReviewDecisions. */
             'review.decide',
             /* Loading a permit the Center granted into the register. */
             'osc.permit.load',
@@ -217,10 +221,14 @@ class RolePermissionSeeder extends Seeder
             'osc.portal',
             /* And the decision on a desk review that has come back for
                one. The office asked for this to be theirs and the
-               Senior Inspector's alone: before it, every officer who
-               could record an inspection could also re-decide a sealed
-               finding, which is a great deal of authority to have
-               arrived by default. */
+               Senior Inspector's alone to start with: before either,
+               every officer who could record an inspection could also
+               re-decide a sealed finding, which is a great deal of
+               authority to have arrived by default. Extended since to
+               the district's own Director of Inspection - see the
+               Director's own grant below - scoped to their own
+               district by DeskReviewDecisions::visibleTo() rather than
+               by this permission. */
             'review.decide',
         ]);
 
@@ -296,6 +304,14 @@ class RolePermissionSeeder extends Seeder
                    the inspection team that found the fault, and not a
                    Senior or Chief Inspector who merely outranks them. */
                 'fine.appeal.respond',
+                /* And the decision on a desk review sent back for one -
+                   held alongside the two senior offices now, rather
+                   than theirs alone. DeskReviewDecisions::visibleTo()
+                   keeps a Director to their own district's queue, the
+                   same narrowing every other screen here applies to
+                   them; it is not a wider grant than report.approve
+                   above already is. */
+                'review.decide',
             ]),
 
             'Senior Inspector' => array_merge($field, [

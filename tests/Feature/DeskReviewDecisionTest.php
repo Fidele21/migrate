@@ -77,9 +77,10 @@ class DeskReviewDecisionTest extends TestCase
     /**
      * An office that may decide a review that has come back.
      *
-     * The Chief Inspector, city-wide. Deciding a returned review is
-     * review.decide, which is theirs and the Senior Inspector's alone -
-     * see DeskReviewDecisionController::mayDecide(). A plain Inspector
+     * The Chief Inspector, city-wide, by default. Deciding a returned
+     * review is review.decide, which belongs to the two senior offices
+     * and the district's own Director of Inspection - see
+     * DeskReviewDecisionController::mayDecide(). A plain Inspector
      * conducts the reading and may no longer re-decide it.
      */
     private function decider(string $role = 'Chief Inspector'): User
@@ -489,15 +490,18 @@ class DeskReviewDecisionTest extends TestCase
     }
 
     /**
-     * Deciding a returned review belongs to the two senior offices.
+     * Deciding a returned review belongs to the two senior offices and
+     * the district's own Director of Inspection.
      *
      * The screen opened on inspection.create to start with, which every
      * officer who records an inspection holds - so every field inspector
      * could re-decide a sealed finding, including one they had read
      * themselves and one the Center had already acted on. The office
-     * asked for it to be theirs alone.
+     * asked for it to be the two senior offices' alone at first, and
+     * asked since for the Director of Inspection to answer the same way
+     * for their own district's files.
      */
-    public function test_only_the_two_senior_offices_may_decide_a_returned_review(): void
+    public function test_the_senior_offices_and_the_director_may_decide_a_returned_review(): void
     {
         $inspector = $this->inspector();
         $review    = $this->review($inspector, $this->premises('1/02/05/03/5010'), [
@@ -522,8 +526,10 @@ class DeskReviewDecisionTest extends TestCase
         $html = $this->actingAs($inspector)->get('/')->assertOk()->getContent();
         $this->assertStringNotContainsString('To Decide', $html);
 
-        /* Both senior offices may, and are offered it. */
-        foreach (['Chief Inspector', 'Senior Inspector'] as $role) {
+        /* The two senior offices and the Director of Inspection all may,
+           and are all offered it - the review was recorded in the same
+           district the Director covers, so it is theirs to decide too. */
+        foreach (['Chief Inspector', 'Senior Inspector', 'Director of Inspection'] as $role) {
             $office = $this->decider($role);
 
             $this->assertTrue($office->can('review.decide'), "{$role} may not decide.");
@@ -532,13 +538,38 @@ class DeskReviewDecisionTest extends TestCase
             $html = $this->actingAs($office)->get('/')->assertOk()->getContent();
             $this->assertStringContainsString('To Decide', $html, "{$role} is not offered the queue.");
         }
+    }
 
-        /* And the Director of Inspection, who signs a report, is not one
-           of the two - the office named this deliberately. */
-        $director = $this->inspector('Director of Inspection');
+    /**
+     * A Director of Inspection reaches their own district's reviews, not
+     * every district's - unlike the two senior offices, who hold
+     * inspection.view.all and read the whole city. The permission is the
+     * same for all three; DeskReviewDecisions::visibleTo() is what
+     * narrows it.
+     */
+    public function test_a_director_only_decides_their_own_districts_reviews(): void
+    {
+        $gasabo = $this->inspector();
+        $review = $this->review($gasabo, $this->premises('1/02/05/03/5011'), [
+            'decision'   => null,
+            'decided_at' => null,
+        ]);
 
-        $this->assertFalse($director->can('review.decide'));
-        $this->actingAs($director)->get(route('review.decisions'))->assertForbidden();
+        $ownDirector = $this->decider('Director of Inspection');
+
+        $otherDirector = User::factory()->create([
+            'is_active'   => true,
+            'district_id' => District::where('code', 'KICUKIRO')->value('id'),
+        ]);
+        $otherDirector->assignRole('Director of Inspection');
+
+        $this->assertSame(1, app(DeskReviewDecisions::class)->count($ownDirector));
+        $this->actingAs($ownDirector)->get(route('review.decide', $review))->assertOk();
+
+        $this->assertSame(0, app(DeskReviewDecisions::class)->count($otherDirector->fresh()));
+        $this->actingAs($otherDirector->fresh())
+            ->get(route('review.decide', $review))
+            ->assertForbidden();
     }
 
     /** The Center's own offices keep their full navigation group. */
