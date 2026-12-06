@@ -1490,6 +1490,27 @@ window.__charts = window.__charts || {};
      so it has to be seen. */
   body{--white:var(--paper); --canvas:var(--paper); --border:var(--line)}
 
+  {{-- This page gives itself its own palette above - --paper,
+       --band, --line, --ink, --body-text, --label - the same way
+       dashboard/partials/ops-skin.blade.php does, and for the same
+       reason the layout's own :root[data-theme="dark"] never reached
+       it: a value body declares for itself always wins over one
+       inherited from :root. --white, --canvas and --border need no
+       entry of their own here - each is only ever var(--paper) or
+       var(--line) above, so once those two move, every name built on
+       them follows without being restated. Status colours
+       (--ok/--warn/--bad/--accent/--head-green) are left exactly as
+       they stand, same as --primary and the hues beside it in the
+       base layout. --}}
+  :root[data-theme="dark"] body{
+    --paper:#1E242B;
+    --band:#262C33;
+    --line:#333B44;
+    --ink:#E8E8E8;
+    --body-text:#C7C7C7;
+    --label:#9AA5B1;
+  }
+
   .topbar{background:var(--head-green);padding:0 12px;box-shadow:none;border-bottom:0}
   .topbar .brand>div{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
   .topbar .brand h1{font-size:14px;font-weight:700;letter-spacing:0;color:#fff}

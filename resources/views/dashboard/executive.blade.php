@@ -3336,6 +3336,22 @@
      one more thing gone wrong. */
   .sum-tbl th.sum-flat{background:#75837b;color:#fff}
   .sum-tbl td.sum-flat{background:#edf0ee}
+  {{-- Every td.sum-* above is a pale wash with no colour of its own -
+       it was never meant to carry text, only to sit behind the
+       .sum-num figure drawn over it, which already answers to
+       --esri-figure. That figure turns light in dark mode like
+       everything else; these washes do not, since nothing here reads
+       a theme variable, so the pale green/amber/red/gold/grey had the
+       one job of staying readable under dark text and became exactly
+       the one surface light text disappears into. Darkened to the
+       same tint rather than switched to the page's --esri-el, so a
+       reader still sees which status column they are in. --}}
+  :root[data-theme="dark"] .sum-tbl td.sum-total{background:#1b2e1d}
+  :root[data-theme="dark"] .sum-tbl td.sum-good{background:#1f3016}
+  :root[data-theme="dark"] .sum-tbl td.sum-warn{background:#332a14}
+  :root[data-theme="dark"] .sum-tbl td.sum-bad{background:#331a1f}
+  :root[data-theme="dark"] .sum-tbl td.sum-plain{background:#332d14}
+  :root[data-theme="dark"] .sum-tbl td.sum-flat{background:#262a28}
 
   .sum-empty{padding:22px 16px;border:1px solid var(--esri-line);background:var(--white);
              text-align:center}

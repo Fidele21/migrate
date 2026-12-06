@@ -410,8 +410,12 @@
   .map-find.leaflet-control{position:static;z-index:auto;margin:6px 10px 0;clear:both}
   .mf-lab{display:block;font-size:10.5px;font-weight:700;letter-spacing:.9px;
           text-transform:uppercase;color:var(--esri-text);margin-bottom:4px}
+  {{-- background was a fixed #fff paired with the dynamic
+       --esri-text above it - exactly backwards for dark mode, where
+       that text turns light and the field stays the one white
+       surface on the page it now reads as invisible against. --}}
   #map-find-q{width:100%;height:26px;padding:0 7px;font-family:var(--f-body);font-size:12px;
-              color:var(--esri-text);background:#fff;border:1px solid var(--esri-line)}
+              color:var(--esri-text);background:var(--esri-el);border:1px solid var(--esri-line)}
   #map-find-q:focus{outline:none;border-color:var(--esri-green)}
   .mf-hits{max-height:40vh;overflow-y:auto;margin-top:5px}
   .mf-hit{display:block;width:100%;text-align:left;border:0;background:none;cursor:pointer;

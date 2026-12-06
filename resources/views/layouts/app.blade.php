@@ -1109,11 +1109,42 @@
 (function(){
   var btns=document.querySelectorAll('.js-theme-toggle');
   if (!btns.length) return;
+
+  /* A chart's canvas text is set once, from Chart.defaults.color, at
+     the moment Chart.js builds it - toggling the attribute here does
+     not reach a chart already on the page, which is how a chart
+     built under one theme was left showing that theme's text colour
+     under the other: correct on the load it was drawn for, inverted
+     on whichever theme a reader switched to afterwards without
+     reloading. Every chart on these screens leaves options.color
+     unset, relying entirely on Chart.defaults.color for its text -
+     see dashboard/partials/chart-base.blade.php and this file's own
+     Chart.defaults block - so setting it directly on each live
+     instance overrides that stale default without having to know
+     which chart carries a legend, which carries axes, or which
+     variable name the page it is on happens to read. */
+  function recolorCharts(){
+    if (!window.Chart) return;
+
+    var body = document.body;
+    var text = getComputedStyle(body).getPropertyValue('--esri-text').trim()
+            || getComputedStyle(body).getPropertyValue('--body-text').trim()
+            || '#555555';
+
+    Chart.defaults.color = text;
+
+    Object.values(Chart.instances || {}).forEach(function (chart) {
+      chart.options.color = text;
+      chart.update('none');
+    });
+  }
+
   function toggle(){
     var html=document.documentElement;
     var next=html.getAttribute('data-theme')==='dark'?'light':'dark';
     html.setAttribute('data-theme',next);
     try{localStorage.setItem('theme',next);}catch(e){}
+    recolorCharts();
   }
   btns.forEach(function(btn){btn.addEventListener('click',toggle);});
 })();
