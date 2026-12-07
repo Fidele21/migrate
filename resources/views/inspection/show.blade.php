@@ -215,7 +215,7 @@
        The sign form is withheld where it applies: offering a Director the
        button, taking their certificate password and then refusing is a
        worse way to say the letter is missing. */
-    $wouldSeal   = in_array($owedStage, \App\Models\Document::APPROVAL_STAGES, true);
+    $wouldSeal   = in_array($owedStage, $report->sealingStages(), true);
     $sealRefusal = $sealed ? null : $inspection->sealRefusal();
     $showRefusal = $sealRefusal && ($wouldSeal || $report->teamHasSigned());
     $pendingLetter = $sealRefusal ? $inspection->accompanyingLetter() : null;
@@ -275,7 +275,12 @@
               </div>
             @endif
           @elseif($report->signature_stage === 'pending_signatures')
-            Each officer who attended signs, then the Director of Inspection.
+            @if($report->isDeskReviewReport())
+              Each officer who attended signs, then the Director of Inspection verifies it,
+              then the Senior Inspector approves and seals it.
+            @else
+              Each officer who attended signs, then the Director of Inspection.
+            @endif
             @if($inspection->letterIsRequired())
               The letter is drawn up once the officers have signed, and goes to the
               Director with the report: the report is not sealed without it.
@@ -288,9 +293,11 @@
                 accompanies it and the report is sealed on the Director's signature alone
                 &mdash; whatever the decision.
               @else
-                A desk review is answered by its report, so nothing accompanies it and
-                the report is sealed on the Director's signature alone &mdash; whether the
-                application was found to comply or not.
+                A desk review is answered by its report, so nothing accompanies it &mdash;
+                whether the application was found to comply or not &mdash; but the report
+                is not sealed on the Director's signature. The Director of Inspection
+                verifies it; the Senior Inspector approves it, and that signature is
+                the seal.
               @endif
             @else
               The inspection was found compliant, so no letter accompanies it and the
@@ -345,7 +352,7 @@
           <span class="sig-mark">{{ $progress['director'] ? '✓' : '' }}</span>
           <div>
             <b>{{ $progress['director']->signer_name ?? 'Director of Inspection' }}</b>
-            <span>Director of Inspection</span>
+            <span>Director of Inspection{{ $report->isDeskReviewReport() ? ' · Verifies' : '' }}</span>
             <em>
               @if($progress['director'])
                 {{ $progress['director']->signed_at->format('j M Y, H:i') }}
@@ -357,6 +364,29 @@
             </em>
           </div>
         </div>
+
+        {{-- The seal on a desk review's report, above the Director's own
+             verification - see Document::isDeskReviewReport(). Absent
+             from every other report's grid, which has nothing to show
+             here: STAGE_SENIOR is never signed on anything else. --}}
+        @if($report->isDeskReviewReport())
+          <div class="sig director {{ $progress['senior'] ? 'done' : '' }}">
+            <span class="sig-mark">{{ $progress['senior'] ? '✓' : '' }}</span>
+            <div>
+              <b>{{ $progress['senior']->signer_name ?? 'Senior Inspector' }}</b>
+              <span>Senior Inspector &middot; Approves and seals</span>
+              <em>
+                @if($progress['senior'])
+                  {{ $progress['senior']->signed_at->format('j M Y, H:i') }}
+                @elseif($progress['director'])
+                  Ready to seal
+                @else
+                  Waiting on the Director to verify
+                @endif
+              </em>
+            </div>
+          </div>
+        @endif
       </div>
     @endif
 

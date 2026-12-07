@@ -885,9 +885,15 @@
      somebody not on the team" was the same thing only while the
      Director was never on the visit: where one officer holds both
      signatures that set is empty, and this block printed the
-     Director's name over a blank box on a report already sealed. */
+     Director's name over a blank box on a report already sealed.
+
+     REVIEW_STAGES rather than APPROVAL_STAGES: a desk review's report
+     carries both the Director's verification and the Senior Inspector's
+     seal, and both belong in this block. STAGE_SENIOR never matches a
+     signature on any other kind of report, so this is no wider for
+     them. */
   $others = $reportSignatures->filter(
-      fn ($s) => in_array($s->stage, \App\Models\Document::APPROVAL_STAGES, true)
+      fn ($s) => in_array($s->stage, \App\Models\Document::REVIEW_STAGES, true)
   )->values();
 
   /* Reports sealed before the stage was recorded reliably fall back to
@@ -920,6 +926,20 @@
                  roles rather than wondering why a name appears twice. --}}
             <br><span class="small">Signed as Director of Inspection,
               and as a member of the inspection team</span>
+          @endif
+          {{-- Which act each signature is, on a desk review's report -
+               two offices sign it above the reviewer and they do not do
+               the same thing. The Director verifies the reading; the
+               Senior Inspector approves it, and that signature is the
+               seal. Said on the document itself, because the reader
+               holding the paper at the One Stop Center's counter cannot
+               ask the platform which was which. --}}
+          @if($inspection->type_code === 'desk_review')
+            @if($s->stage === \App\Models\Document::STAGE_SENIOR)
+              <br><span class="small">Approved and sealed</span>
+            @elseif(in_array($s->stage, \App\Models\Document::APPROVAL_STAGES, true))
+              <br><span class="small">Verified</span>
+            @endif
           @endif
         </td>
         <td style="height:44pt">

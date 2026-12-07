@@ -617,7 +617,14 @@ class ProposedFineTest extends TestCase
         ]);
     }
 
-    /** The officer signs, then the Director approves and the report seals. */
+    /**
+     * The officer signs, then the Director approves and the report seals.
+     *
+     * A desk review's report takes a third signature above the
+     * Director's own - see Document::isDeskReviewReport() - so the
+     * Director's here only verifies it, and a Senior Inspector is
+     * raised to give the signature that actually seals it.
+     */
     private function seal(Inspection $inspection, User $officer, User $director): Document
     {
         $report = $this->report($inspection);
@@ -631,6 +638,14 @@ class ProposedFineTest extends TestCase
         $this->actingAs($director)
             ->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
             ->assertSessionHasNoErrors();
+
+        if ($inspection->type_code === 'desk_review') {
+            $senior = $this->officer('RUKUNDO Augustin', 'Senior Inspector');
+
+            $this->actingAs($senior)
+                ->post(route('report.sign', $report), ['password' => 'Cert-Pass-1'])
+                ->assertSessionHasNoErrors();
+        }
 
         $report = $report->fresh();
 

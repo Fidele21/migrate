@@ -680,6 +680,58 @@ class Document extends Model
     /** The stages that carry the Director's approval. */
     public const APPROVAL_STAGES = [self::STAGE_DIRECTOR, self::STAGE_BOTH];
 
+    /**
+     * The seal on a desk review's report, held by the Senior Inspector.
+     *
+     * Every other report seals on the Director's own signature - see
+     * APPROVAL_STAGES. A desk review's takes one more: the Director's
+     * signature verifies it, and the Senior Inspector's is what fixes
+     * the content and sets sealed_at - the same office that already
+     * verifies at the CoK office and already decides a review sent
+     * back for one, not the Chief Inspector. See isDeskReviewReport()
+     * and sealingStages(), which is the one place this distinction is
+     * read from rather than tested again at each caller.
+     */
+    public const STAGE_SENIOR = 'senior';
+
+    /**
+     * Every stage that carries a reviewer's signature, Inspector aside -
+     * what the signed document's own approval block prints, and what a
+     * signer is barred from giving twice. Wider than either
+     * APPROVAL_STAGES or sealingStages(): a desk review's report carries
+     * both the Director's verification and the Senior Inspector's seal,
+     * and both belong in that block.
+     *
+     * Safe to use unconditionally, for any document - self::STAGE_SENIOR
+     * is never offered by signatureOwedBy() except on a desk review's
+     * report, so it never matches a signature on anything else.
+     */
+    public const REVIEW_STAGES = [self::STAGE_DIRECTOR, self::STAGE_BOTH, self::STAGE_SENIOR];
+
+    /**
+     * Is this a desk review's own report?
+     *
+     * The one test that decides whether a third signature stands between
+     * the Director's verification and the seal - see sealingStages() and
+     * deskReviewSignatureOwedBy(), the only two places that ask it.
+     */
+    public function isDeskReviewReport(): bool
+    {
+        return $this->type === 'report' && $this->inspection?->type_code === 'desk_review';
+    }
+
+    /**
+     * The stage or stages whose signature actually seals this document.
+     *
+     * APPROVAL_STAGES for every report but a desk review's; for one of
+     * those, the Director's signature only verifies, and the seal is the
+     * Senior Inspector's alone.
+     */
+    public function sealingStages(): array
+    {
+        return $this->isDeskReviewReport() ? [self::STAGE_SENIOR] : self::APPROVAL_STAGES;
+    }
+
     /** Officers who must sign, with whether each has. */
     public function signatureProgress(): array
     {
@@ -703,6 +755,11 @@ class Document extends Model
             'director' => $signed->first(
                 fn ($sig) => in_array($sig->stage, self::APPROVAL_STAGES, true)
             ),
+
+            /* Null on every report but a desk review's - see
+               isDeskReviewReport(). Harmless to look up unconditionally:
+               nothing is ever signed at STAGE_SENIOR on any other kind. */
+            'senior' => $signed->first(fn ($sig) => $sig->stage === self::STAGE_SENIOR),
 
             'awaiting' => $team->reject(fn ($m) => $signed->has($m->user_id))->count(),
         ];
@@ -987,6 +1044,15 @@ class Document extends Model
             return null;
         }
 
+        /* A desk review's report answers to its own three-stage chain -
+           see deskReviewSignatureOwedBy() - kept apart from the rest of
+           this method rather than threaded through it, so the ordinary
+           two-stage rule below (and its acting-Director handling) stays
+           exactly as it was for every other category. */
+        if ($this->isDeskReviewReport()) {
+            return $this->deskReviewSignatureOwedBy($user);
+        }
+
         $given = $this->signatures()->where('signer_id', $user->id)->pluck('stage');
 
         /* Already approved it: there is nothing further to give. */
@@ -1060,6 +1126,108 @@ class Document extends Model
         }
 
         return $approves && $this->signatureProgress()['awaiting'] === 0
+            ? self::STAGE_DIRECTOR
+            : null;
+    }
+
+    /**
+     * Which signature this person owes on a desk review's report.
+     *
+     * The ordinary report answers to two stages - the team's, and the
+     * Director's, which seals. A desk review's answers to three: the
+     * reviewer's own signature, the district Director of Inspection's
+     * verification, and the Senior Inspector's seal above that - held
+     * city-wide, like every other final approval on this platform, so
+     * it is never asked to coversDistrict() the way the Director's own
+     * stage is. The Senior Inspector rather than the Chief Inspector,
+     * because this office already verifies at the CoK office and
+     * already decides a review sent back for one - the seal follows
+     * the same hand.
+     *
+     * Kept as its own method rather than folded into signatureOwedBy()
+     * because the two chains do not share a shape: STAGE_BOTH there
+     * collapses the team's signature into the one that seals, and here
+     * it cannot - the Director's verification never seals a desk
+     * review's report, whoever gives it, so a Director who was also the
+     * reviewer still leaves the Senior Inspector's seal outstanding.
+     *
+     * There is no combined stage for the Director and the Senior
+     * Inspector, and no acting-delegation handling at the Senior
+     * Inspector's own stage the way report.approve needs it at the
+     * Director's - this is a city-wide grant with nobody standing in
+     * for it from within the district being reviewed. Where one officer
+     * does hold both offices they sign twice, in turn, and the record
+     * shows two acts at two times rather than one standing for both.
+     * See the note on the seal below for why that is allowed at all.
+     */
+    private function deskReviewSignatureOwedBy($user): ?string
+    {
+        $given = $this->signatures()->where('signer_id', $user->id)->pluck('stage');
+
+        /* Already sealed it: there is nothing after the seal. */
+        if ($given->contains(self::STAGE_SENIOR)) {
+            return null;
+        }
+
+        $onTeam   = (bool) $this->inspection?->conductedBy($user);
+        $verifies = $user->can('report.approve') && $user->coversDistrict($this->district_id);
+        $seals    = $user->can('report.approve.senior');
+
+        $verified = $this->signatures()
+            ->whereIn('stage', self::APPROVAL_STAGES)
+            ->exists();
+
+        /* The Senior Inspector's seal: once every reviewer has signed
+           and the Director's verification is on record.
+           ------------------------------------------------------------
+           Asked before the stages below it, and deliberately without
+           regard to what this person has already signed. Barring
+           anybody who had given a verification from giving the seal
+           deadlocked two cases outright:
+
+           the officer who holds both offices - the same deadlock
+             STAGE_BOTH exists to prevent one stage lower down, and the
+             same answer: a report nobody can close is worse than two
+             signatures from one hand, which the record shows plainly
+             as two rows at two times under two stages
+
+           and every report already part-signed when this rule arrived.
+             A desk review signed under the old two-stage rule carries a
+             director or a combined signature that sealed it then and
+             verifies it now, and its seal is still owed. The same thing
+             signatureOwedBy() says of an officer who signed as a team
+             member before the rules changed: the signature that is
+             owed is still owed, and is given as its own act with its
+             own timestamp rather than by rewriting what is on record. */
+        if ($seals && $verified && $this->signatureProgress()['awaiting'] === 0) {
+            return self::STAGE_SENIOR;
+        }
+
+        /* Already verified it: the seal above was the only thing that
+           could still have been theirs, and it is not - either they do
+           not hold it, or it is not due yet. */
+        if ($given->intersect(self::APPROVAL_STAGES)->isNotEmpty()) {
+            return null;
+        }
+
+        /* Signed as a team member already, so the team's signature is
+           not asked twice - but the verification above it may still be
+           owed, and is given as its own act. */
+        if ($given->isNotEmpty()) {
+            return $verifies && $this->awaitingOtherThan($user) === 0
+                ? self::STAGE_DIRECTOR
+                : null;
+        }
+
+        if ($onTeam && $verifies) {
+            return $this->awaitingOtherThan($user) === 0 ? self::STAGE_BOTH : null;
+        }
+
+        if ($onTeam) {
+            return self::STAGE_INSPECTOR;
+        }
+
+        return $verifies && $this->signatureProgress()['awaiting'] === 0
             ? self::STAGE_DIRECTOR
             : null;
     }

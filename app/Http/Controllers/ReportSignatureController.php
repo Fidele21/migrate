@@ -40,9 +40,20 @@ use Illuminate\Validation\ValidationException;
  * Unless there is nobody to require anything of. A compliant finding
  * owes no letter, and neither does a desk review, whatever it decided:
  * it reads an application, so there is no premises to serve and no
- * corrective action to demand - its report is the answer, and it seals
- * on this signature alone. Both exceptions are reached through
+ * corrective action to demand. Both exceptions are reached through
  * Inspection::sealRefusal(), which is the one place this rule lives.
+ *
+ * A desk review's report is the one exception to "the Director's
+ * signature seals it," above. There, the Director's signature verifies
+ * rather than seals, and a third signature - the Senior Inspector's -
+ * stands above it and is what actually seals the report. The Senior
+ * Inspector rather than the Chief Inspector: this office already
+ * verifies at the CoK office and already decides a review sent back
+ * for one, and the seal follows the same hand. See
+ * Document::isDeskReviewReport() and ::sealingStages(), and
+ * Document::deskReviewSignatureOwedBy(), which is this chain's own
+ * answer to "whose turn is it", kept apart from the two-stage rule
+ * every other report answers to.
  */
 class ReportSignatureController extends Controller
 {
@@ -52,8 +63,8 @@ class ReportSignatureController extends Controller
     public const DIRECTOR  = Document::STAGE_DIRECTOR;
     public const BOTH      = Document::STAGE_BOTH;
 
-    /** The stages whose signature closes and seals the report. */
-    public const SEALING = Document::APPROVAL_STAGES;
+    /** The seal on a desk review's report, above the Director's own. */
+    public const SENIOR = Document::STAGE_SENIOR;
 
     /* ==============================================================
        Open for signature
@@ -80,8 +91,11 @@ class ReportSignatureController extends Controller
         $this->note($report, 'opened_for_signature',
             'Report opened for signature by the inspection team.');
 
-        return back()->with('status',
-            'The report is open for signature. Each officer who attended must sign, then the Director.');
+        return back()->with('status', 'The report is open for signature. '
+            . ($inspection->type_code === 'desk_review'
+                ? 'Each officer who attended must sign, then the Director of Inspection to verify it, '
+                  . 'then the Senior Inspector to seal it.'
+                : 'Each officer who attended must sign, then the Director.'));
     }
 
     /* ==============================================================
@@ -109,7 +123,7 @@ class ReportSignatureController extends Controller
            screen asks too, so the button and the rule agree. A compliant
            finding owes no letter, and nor does a desk review; both pass
            straight through. See Inspection::sealRefusal(). */
-        if ($this->seals($stage) && ($refusal = $report->inspection?->sealRefusal())) {
+        if ($this->seals($report, $stage) && ($refusal = $report->inspection?->sealRefusal())) {
             abort(422, $refusal);
         }
 
@@ -148,11 +162,12 @@ class ReportSignatureController extends Controller
                    authority produced it, and "Inspector" alone would not:
                    an Inspector cannot approve a report. See
                    User::roleForRecord(). */
-                'signer_role'         => $user->roleForRecord(
+                'signer_role'         => $user->roleForRecord(match (true) {
+                                            $stage === self::SENIOR        => 'report.approve.senior',
                                             in_array($stage, Document::APPROVAL_STAGES, true)
-                                                ? 'report.approve'
-                                                : 'document.sign.inspector'
-                                         ),
+                                                                            => 'report.approve',
+                                            default                        => 'document.sign.inspector',
+                                         }),
                 'signer_name'         => $user->name,
                 'stage'               => $stage,
                 'remark'              => $validated['remark'] ?? null,
@@ -173,13 +188,18 @@ class ReportSignatureController extends Controller
                 self::BOTH => 'Signature by ' . $user->name . $acting
                     . ', as Director of Inspection and as a member of the inspection team.',
                 self::DIRECTOR => 'Director signature by ' . $user->name . $acting . '.',
+                /* Verification, on a desk review's report - not the seal.
+                   See self::SENIOR below for the signature that is. */
+                self::SENIOR   => 'Senior Inspector signature by ' . $user->name . $acting . '.',
                 default        => 'Inspector signature by ' . $user->name . '.',
             });
 
             /* The Director's signature closes the report - whether given
                as the approval alone, or as the one signature of an officer
-               who was also on the visit. */
-            if ($this->seals($stage)) {
+               who was also on the visit. A desk review's report is the one
+               exception: there, this is the Senior Inspector's signature
+               alone - see Document::sealingStages(). */
+            if ($this->seals($report, $stage)) {
                 $frozen = [];
 
                 /* Freeze the document itself, and sign those bytes.
@@ -220,7 +240,7 @@ class ReportSignatureController extends Controller
         /* Told after the transaction, never inside it: a mail server that is
            slow or down must not roll back a signature that was properly
            given. */
-        if ($this->seals($stage)) {
+        if ($this->seals($report, $stage)) {
             return back()->with('status',
                 'Report signed and sealed. It can be downloaded and transmitted, but not altered.');
         }
@@ -352,16 +372,35 @@ class ReportSignatureController extends Controller
     private function refusal(Document $report, User $user): string
     {
         if ($report->signatures()->where('signer_id', $user->id)
+                ->where('stage', self::SENIOR)->exists()) {
+            return 'You have already sealed this report.';
+        }
+
+        if ($report->signatures()->where('signer_id', $user->id)
                 ->whereIn('stage', Document::APPROVAL_STAGES)->exists()) {
-            return 'You have already approved this report.';
+            return $report->isDeskReviewReport()
+                ? 'You have already verified this report.'
+                : 'You have already approved this report.';
         }
 
         if ($user->can('report.approve') && $user->coversDistrict($report->district_id)) {
             $outstanding = $this->outstandingOfficers($report, $user);
 
             if ($outstanding->isNotEmpty()) {
-                return 'The Director signs last. Still to sign: '
-                    . $outstanding->implode(', ') . '.';
+                return ($report->isDeskReviewReport()
+                        ? 'The Director verifies last. '
+                        : 'The Director signs last. ')
+                    . 'Still to sign: ' . $outstanding->implode(', ') . '.';
+            }
+        }
+
+        /* The Senior Inspector's own turn, on a desk review's report -
+           asked after the Director's, since a Senior Inspector who also
+           happens to cover the district as an acting Director is told
+           about that outstanding signature first. */
+        if ($report->isDeskReviewReport() && $user->can('report.approve.senior')) {
+            if (! $report->signatures()->whereIn('stage', Document::APPROVAL_STAGES)->exists()) {
+                return 'The Director of Inspection verifies this report before the Senior Inspector seals it.';
             }
         }
 
@@ -379,15 +418,16 @@ class ReportSignatureController extends Controller
     private function refusalStatus(Document $report, User $user): int
     {
         $entitled = $report->inspection?->conductedBy($user)
-            || ($user->can('report.approve') && $user->coversDistrict($report->district_id));
+            || ($user->can('report.approve') && $user->coversDistrict($report->district_id))
+            || ($report->isDeskReviewReport() && $user->can('report.approve.senior'));
 
         return $entitled ? 422 : 403;
     }
 
-    /** Does a signature at this stage close the report? */
-    private function seals(string $stage): bool
+    /** Does a signature at this stage close this report? */
+    private function seals(Document $report, string $stage): bool
     {
-        return in_array($stage, self::SEALING, true);
+        return in_array($stage, $report->sealingStages(), true);
     }
 
     /** Names of officers on the team who have not yet signed. */
@@ -415,9 +455,23 @@ class ReportSignatureController extends Controller
             : User::whereIn('id', $ids)->orderBy('name')->get();
     }
 
-    /** Those who may approve this report once the officers have signed. */
+    /**
+     * Those who may approve this report once the officers have signed.
+     *
+     * On a desk review's report, once the Director has already verified
+     * it, what is next outstanding is the Senior Inspector's seal rather
+     * than another district Director's - see Document::sealingStages().
+     */
     private function approvers(Document $report): \Illuminate\Support\Collection
     {
+        if ($report->isDeskReviewReport()
+            && $report->signatures()->whereIn('stage', Document::APPROVAL_STAGES)->exists()) {
+            return User::where('is_active', true)
+                ->get()
+                ->filter(fn (User $u) => $u->can('report.approve.senior'))
+                ->values();
+        }
+
         return User::where('is_active', true)
             ->get()
             ->filter(fn (User $u) => $u->can('report.approve')

@@ -91,8 +91,20 @@ class RolePermissionSeeder extends Seeder
             'document.approve.closure.permanent',
             'document.approve.closure.temporary',
             /* Closing an inspection report, as distinct from reviewing
-               documents in a district. The Director of Inspection alone. */
+               documents in a district. The Director of Inspection alone -
+               and, for a desk review's report only, this is the middle
+               signature that verifies rather than the one that seals. See
+               report.approve.senior below. */
             'report.approve',
+            /* The seal on a desk review's report, held by the Senior
+               Inspector alone. Every other report still seals on
+               report.approve, given by the Director of Inspection; a
+               desk review's report takes a third signature above the
+               Director's own, because the finding it carries is read
+               back at the One Stop Center's own counter and the City
+               asked for one more office to stand behind it before that
+               happens. See Document::isDeskReviewReport(). */
+            'report.approve.senior',
             'document.return',
             'document.issue',
 
@@ -329,6 +341,17 @@ class RolePermissionSeeder extends Seeder
                 /* And the decision on a review sent back for one, as the
                    Chief Inspector. */
                 'review.decide',
+                /* The seal on a desk review's report, above the
+                   district Director's own verification. Held city-wide,
+                   like every other grant in this list, and unlike
+                   report.approve above it is never scoped to a district
+                   - a desk review's report can come from any of them.
+                   The office asked for this to be the Senior
+                   Inspector's, not the Chief Inspector's: verification
+                   at the CoK office and the decision on a returned
+                   review are already this office's own work, and the
+                   seal follows the same hand. */
+                'report.approve.senior',
             ]),
 
             'Chief Inspector' => $chief,

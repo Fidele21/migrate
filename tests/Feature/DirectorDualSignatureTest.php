@@ -263,7 +263,7 @@ class DirectorDualSignatureTest extends TestCase
         $sealing->setAccessible(true);
 
         $this->assertTrue($sealing->invoke(
-            app(ReportSignatureController::class), ReportSignatureController::BOTH
+            app(ReportSignatureController::class), $report, ReportSignatureController::BOTH
         ));
     }
 
