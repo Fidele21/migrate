@@ -174,7 +174,7 @@
 
 @push('styles')
 {{-- How the Center's screens are drawn - see the partial. --}}
-@include('osc.partials.skin')
+@include('partials.unit-skin')
 <style>
   /* The row number is a position in the list, not a figure in it - the
      same treatment the desk review register gives it. */

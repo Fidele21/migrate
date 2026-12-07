@@ -169,8 +169,31 @@ final class LetterTemplates
         return ! self::producible($typeCode, $letterType);
     }
 
+    /**
+     * The same question of a letter already drafted - which can answer
+     * it from its own wording rather than from its type's.
+     *
+     * A letter whose wording is on the row is not awaiting wording. The
+     * type-level question above asks whether the unit has supplied a
+     * form or a set of clauses for letters of this kind; once a human
+     * has written this one, that is no longer what decides whether
+     * there is anything to serve.
+     *
+     * Every appeal response is in exactly that case from the moment it
+     * is started: it has no approved form and no standard clauses by
+     * design - see config('letters.appeal_bodies'), which the Director
+     * is given as a draft and writes over - so asked of its type alone
+     * it read as pending for ever, and the screens hid the Word export
+     * of a letter the export itself would have produced quite happily.
+     * LetterController::word() has always tested it this way; this is
+     * the same test, so the button and the route agree.
+     */
     public static function isPendingFor(Document $letter): bool
     {
+        if (LetterText::isEdited($letter)) {
+            return false;
+        }
+
         return self::isPending(self::typeCodeOf($letter), $letter->letter_type);
     }
 

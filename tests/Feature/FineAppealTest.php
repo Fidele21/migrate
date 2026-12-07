@@ -429,6 +429,112 @@ class FineAppealTest extends TestCase
         $this->actingAs($director)->get(route('letter.word', $document))->assertOk();
     }
 
+    /**
+     * The Word export is offered on the screen, not merely reachable by
+     * typing its address.
+     *
+     * The route worked all along - LetterController::word() has always
+     * served a letter whose wording is on the row - but the letter page
+     * hid the button behind $pending, which asked the letter's TYPE
+     * whether the unit had supplied a form or a set of clauses for it.
+     * An appeal response has neither by design, so it read as pending
+     * for ever and the Director saw no way to generate the letter at
+     * all. See LetterTemplates::isPendingFor().
+     */
+    public function test_the_letter_screen_offers_the_word_export_for_the_response(): void
+    {
+        $fine     = $this->signedFine();
+        $appeal   = $this->fileAppeal($fine);
+        $director = $this->officer('Director of Inspection');
+
+        $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'         => FineAppeal::UPHELD,
+            'proposed_amount' => 300000,
+        ]);
+        $document = $appeal->fresh()->responseDocument;
+
+        $this->assertFalse(
+            \App\Services\LetterTemplates::isPendingFor($document),
+            'a response carrying its own wording is not awaiting wording'
+        );
+
+        $this->actingAs($director)->get(route('letter.show', $document))
+            ->assertOk()
+            ->assertSee(route('letter.word', $document), false);
+
+        /* And what the button points at actually serves a Word file. */
+        $this->actingAs($director)->get(route('letter.word', $document))
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/msword; charset=UTF-8');
+    }
+
+    /**
+     * The standard form names the premises, its parcel and the day it
+     * was inspected - it does not print its own placeholders.
+     *
+     * Three of the five placeholders the forms use were never
+     * substituted, so the first sentence of every response reached the
+     * Director reading ":premises" and ":upi" on City stationery. See
+     * AppealResponseController::responseBody() and
+     * config('letters.appeal_bodies').
+     */
+    public function test_the_standard_form_fills_in_the_premises_and_the_parcel(): void
+    {
+        $fine = $this->signedFine();
+
+        /* The parcel on the premises register, which the helper's own
+           fixture leaves off - the forms name it in their first
+           sentence, so this test is the one that needs it. */
+        $fine->entity->forceFill(['upi' => '1/04/01/02/0912'])->save();
+
+        $appeal   = $this->fileAppeal($fine->fresh());
+        $director = $this->officer('Director of Inspection');
+
+        $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'         => FineAppeal::UPHELD,
+            'proposed_amount' => 300000,
+        ]);
+
+        $body = $appeal->fresh()->responseDocument->letter_body;
+
+        foreach ([':premises', ':upi', ':inspection_date', ':appeal_date', ':revision'] as $placeholder) {
+            $this->assertStringNotContainsString($placeholder, $body,
+                "the form still prints {$placeholder} instead of filling it in");
+        }
+
+        $this->assertStringContainsString('HARRINGTON PLAZA', $body);
+        $this->assertStringContainsString('1/04/01/02/0912', $body);
+        $this->assertStringContainsString(
+            $fine->inspection->inspection_date->format('d/m/Y'), $body
+        );
+    }
+
+    /**
+     * And a fine with no premises register behind it says so, rather
+     * than printing the placeholder's own name.
+     *
+     * The fines loaded from the paper register carry no parcel and
+     * sometimes no inspection: an em dash is the register's own way of
+     * saying "not recorded", and it is what the Director then fills in
+     * by hand.
+     */
+    public function test_the_standard_form_reads_as_not_recorded_where_there_is_no_parcel(): void
+    {
+        $fine     = $this->signedFine();
+        $appeal   = $this->fileAppeal($fine);
+        $director = $this->officer('Director of Inspection');
+
+        $this->actingAs($director)->post(route('appeal.response.store', $appeal), [
+            'outcome'         => FineAppeal::UPHELD,
+            'proposed_amount' => 300000,
+        ]);
+
+        $body = $appeal->fresh()->responseDocument->letter_body;
+
+        $this->assertStringNotContainsString(':upi', $body);
+        $this->assertStringContainsString('—', $body);
+    }
+
     public function test_the_director_may_import_a_word_file_for_the_response(): void
     {
         Storage::fake('local');

@@ -247,7 +247,7 @@
 
 @push('styles')
 {{-- How the Center's screens are drawn - see the partial. --}}
-@include('osc.partials.skin')
+@include('partials.unit-skin')
 <style>
   .pf-grid{display:grid;gap:var(--gap);grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
   .pf-field.pf-wide{grid-column:1 / -1;max-width:560px}

@@ -91,7 +91,7 @@
 
      The one exception is the tab strip's own hover and active colour,
      which is the portal's green rather than the layout's --blue - see
-     osc/partials/skin.blade.php, where --esri-green is defined. Every
+     partials/unit-skin.blade.php, where --esri-green is defined. Every
      OSC screen opens on this same strip, so the tab a reader is on
      reads the same colour whichever of them it is.
      ========================================================== */

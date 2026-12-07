@@ -270,11 +270,27 @@ class AppealResponseController extends Controller
                 . trim(\Illuminate\Support\Str::limit($appeal->grounds, 240));
         }
 
+        /* Every placeholder the three standard forms use, and nothing
+           they do not - see config('letters.appeal_bodies'). The
+           premises, its parcel and the day it was inspected were
+           missing here, so a letter opened in Word carried a literal
+           ":premises" and ":upi" in its first sentence, on City
+           stationery, for the Director to notice and retype. The
+           inspection is read through the fine, which is where the
+           appeal reaches it; a fine typed in from the paper register
+           carries none, and those read as an em dash rather than as
+           the placeholder's own name. */
+        $entity     = $fine->entity;
+        $inspection = $fine->inspection;
+
         $values = [
-            ':appeal_date'     => $appeal->filed_on->format('d/m/Y'),
-            ':original_amount' => number_format((float) $fine->amount),
-            ':revised_amount'  => $proposedAmount !== null ? number_format($proposedAmount) : '',
-            ':revision'        => $this->revisionSentence(
+            ':appeal_date'      => $appeal->filed_on->format('d/m/Y'),
+            ':premises'         => $entity?->name ?: '—',
+            ':upi'              => $entity?->upiList()[0] ?? ($entity?->upi ?: '—'),
+            ':inspection_date'  => $inspection?->inspection_date?->format('d/m/Y') ?: '—',
+            ':original_amount'  => number_format((float) $fine->amount),
+            ':revised_amount'   => $proposedAmount !== null ? number_format($proposedAmount) : '',
+            ':revision'         => $this->revisionSentence(
                 $fine, $proposedAmount, $data['proposed_decision'] ?? []
             ),
         ];

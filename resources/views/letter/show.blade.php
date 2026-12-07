@@ -421,6 +421,10 @@
 @endsection
 
 @push('styles')
+{{-- The same skin the dashboards wear - typeface, text colours,
+     the white panel and the green topbar. See partials/unit-skin. --}}
+@include('partials.unit-skin')
+
 <style>
   /* ---- Page setup (A4) ---- */
   @page {

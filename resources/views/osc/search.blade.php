@@ -64,7 +64,7 @@
 
 @push('styles')
 {{-- How the Center's screens are drawn - see the partial. --}}
-@include('osc.partials.skin')
+@include('partials.unit-skin')
 <style>
   .cand{list-style:none;display:grid;gap:2px;
         grid-template-columns:repeat(auto-fit,minmax(290px,1fr))}

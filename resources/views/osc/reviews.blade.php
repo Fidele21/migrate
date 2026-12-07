@@ -225,7 +225,7 @@
 
 @push('styles')
 {{-- How the Center's screens are drawn - see the partial. --}}
-@include('osc.partials.skin')
+@include('partials.unit-skin')
 <style>
   /* The count beside the panel's own heading, so the heading reads as
      one thing - "Incompliant 14" - rather than a heading and a figure

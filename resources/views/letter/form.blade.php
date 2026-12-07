@@ -329,6 +329,10 @@
 @endsection
 
 @push('styles')
+{{-- The same skin the dashboards wear - typeface, text colours,
+     the white panel and the green topbar. See partials/unit-skin. --}}
+@include('partials.unit-skin')
+
 <style>
   .type-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
   .type-card{display:block;border:1px solid var(--border);padding:18px;cursor:pointer;

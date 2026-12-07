@@ -121,5 +121,5 @@
 
 @push('styles')
 {{-- How the Center's screens are drawn - see the partial. --}}
-@include('osc.partials.skin')
+@include('partials.unit-skin')
 @endpush

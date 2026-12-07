@@ -502,6 +502,15 @@
 @endsection
 
 @push('styles')
+{{-- The same skin the dashboards wear - typeface, text colours,
+     the white panel and the green topbar. See partials/unit-skin.
+
+     This screen is the one every officer opens first, so it is the one
+     a mismatched typeface or a white bar shows up on hardest: the
+     dashboard it is reached from and the letter it sends you to both
+     wear this already. --}}
+@include('partials.unit-skin')
+
 <style>
   .fb-group input[type=text],.fb-group input[type=date]{width:100%;padding:8px 11px;
              border:1px solid var(--border);font-family:var(--f-body);font-size:13px;height:35px}

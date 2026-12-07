@@ -480,7 +480,7 @@
 
 @push('styles')
 {{-- How the Center's screens are drawn - see the partial. --}}
-@include('osc.partials.skin')
+@include('partials.unit-skin')
 <style>
   .upi-head{font-variant-numeric:tabular-nums;letter-spacing:-.5px}
   .money{font-variant-numeric:tabular-nums}

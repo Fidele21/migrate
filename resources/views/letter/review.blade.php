@@ -399,6 +399,10 @@
 @endsection
 
 @push('styles')
+{{-- The same skin the dashboards wear - typeface, text colours,
+     the white panel and the green topbar. See partials/unit-skin. --}}
+@include('partials.unit-skin')
+
 <style>
   .action-panel{display:flex;justify-content:space-between;align-items:center;gap:20px;
     flex-wrap:wrap;border-left:4px solid var(--primary)}

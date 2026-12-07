@@ -148,6 +148,10 @@
 @endsection
 
 @push('styles')
+{{-- The same skin the dashboards wear - typeface, text colours,
+     the white panel and the green topbar. See partials/unit-skin. --}}
+@include('partials.unit-skin')
+
 <style>
   td.k{color:var(--tertiary);width:30%;font-family:var(--f-head);font-size:11.5px;
        text-transform:uppercase;letter-spacing:.5px;vertical-align:top}

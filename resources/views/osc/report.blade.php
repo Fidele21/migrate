@@ -210,7 +210,7 @@
 
 @push('styles')
 {{-- How the Center's screens are drawn - see the partial. --}}
-@include('osc.partials.skin')
+@include('partials.unit-skin')
 <style>
   .sec-head{display:flex;justify-content:space-between;align-items:baseline;
             gap:var(--gap);margin-bottom:var(--gap-tight);flex-wrap:wrap}
