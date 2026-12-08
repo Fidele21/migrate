@@ -943,6 +943,13 @@ class Inspection extends Model
     /** The report for this inspection, if one has been drafted. */
     public function report(): ?Document
     {
+        /* Off the loaded documents where they are loaded, for the same
+           reason accompanyingLetter() does it: My Box asks this of
+           every row it lists, and a query a row is a query a row. */
+        if ($this->relationLoaded('documents')) {
+            return $this->documents->where('type', 'report')->sortByDesc('id')->first();
+        }
+
         return $this->documents()->where('type', 'report')->latest('id')->first();
     }
 

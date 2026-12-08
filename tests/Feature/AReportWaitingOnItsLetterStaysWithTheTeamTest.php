@@ -315,7 +315,7 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
         $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
 
         $this->assertStringContainsString('waiting on its letter', $body);
-        $this->assertStringContainsString('Draft the letter', $body);
+        $this->assertStringContainsString('Not yet drafted', $body);
         $this->assertStringContainsString($inspection->entity->name, $body);
     }
 
@@ -327,12 +327,12 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
         $inspection = $this->inspection([$one]);
         $report     = $this->report($inspection);
         $this->signedBy($report, $one);
-        $this->letter($inspection, $one, Document::DRAFT);
+        $pending = $this->letter($inspection, $one, Document::DRAFT);
 
         $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
 
-        $this->assertStringContainsString('Drafted, not yet submitted', $body);
-        $this->assertStringContainsString('Open the letter', $body);
+        $this->assertStringContainsString('Drafted, not submitted', $body);
+        $this->assertStringContainsString(route('letter.show', $pending), $body);
     }
 
     /** A letter sent back says so, because that is a different thing to do. */
@@ -430,7 +430,7 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
 
         $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
 
-        $this->assertStringContainsString('Letter attached', $body);
+        $this->assertStringContainsString('Attached', $body);
 
         /* And the row opens the screen that shows the two side by side
            rather than the report alone - see
@@ -476,8 +476,7 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
 
         $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
 
-        $this->assertStringContainsString('No letter', $body);
-        $this->assertStringContainsString('the inspection team decided this premises', $body);
+        $this->assertStringContainsString('team decided none is needed', $body);
     }
 
     /* ==============================================================
@@ -582,6 +581,155 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
         $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
 
         $this->assertStringNotContainsString('Your box is empty', $body);
+    }
+
+    /* ==============================================================
+       Longest waiting first, by inspection type
+       ============================================================== */
+
+    /**
+     * The oldest case leads, and the figure saying so is on the row.
+     *
+     * A queue in no particular order asks the reader to find the oldest
+     * case themselves, which is the whole reason the queue exists. And
+     * the elapsed figure has to be printed or the order looks
+     * arbitrary: a reader who cannot see why one row sits above another
+     * reads the list as unsorted.
+     */
+    public function test_the_longest_wait_leads_and_is_shown(): void
+    {
+        $one = $this->officer();
+
+        $old = $this->inspection([$one]);
+        $this->signedBy($this->report($old), $one);
+        DocumentSignature::where('document_id', $old->report()->id)
+            ->update(['signed_at' => now()->subDays(20)]);
+
+        $recent = $this->inspection([$one]);
+        $this->signedBy($this->report($recent), $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertLessThan(
+            strpos($body, $recent->entity->name),
+            strpos($body, $old->entity->name),
+            'twenty days outstanding outranks one signed just now'
+        );
+
+        $this->assertStringContainsString('20 days', $body);
+    }
+
+    /**
+     * A long wait is marked as one.
+     *
+     * The colour is what turns the figure into a judgement: a fortnight
+     * on one desk is not the same fact as an afternoon, and the reader
+     * should not have to do that arithmetic.
+     */
+    public function test_a_long_wait_is_flagged(): void
+    {
+        $one = $this->officer();
+
+        $late = $this->inspection([$one]);
+        $this->signedBy($this->report($late), $one);
+        DocumentSignature::where('document_id', $late->report()->id)
+            ->update(['signed_at' => now()->subDays(30)]);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertMatchesRegularExpression('/class="wait late"/', $body);
+    }
+
+    /** And a fresh one is not. */
+    public function test_a_short_wait_is_not_flagged(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $this->signedBy($this->report($inspection), $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('class="wait fresh"', $body);
+        $this->assertStringNotContainsString('class="wait late"', $body);
+    }
+
+    /**
+     * Rows are banded by inspection type.
+     *
+     * The work is not interchangeable - a petrol station and a building
+     * are read against different checklists - and an officer going down
+     * a queue does it one kind at a time.
+     */
+    public function test_rows_are_grouped_by_inspection_type(): void
+    {
+        $one = $this->officer();
+
+        $building = $this->inspection([$one]);
+        $this->signedBy($this->report($building), $one);
+
+        $petrol = $this->inspection([$one]);
+        $petrol->forceFill(['type_code' => 'petrol'])->save();
+        $this->signedBy($this->report($petrol), $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        /* A band per type, each naming the type and counting its rows. */
+        $this->assertSame(2, substr_count($body, 'tr class="grp"'),
+            'one band per inspection type in the queue');
+    }
+
+    /**
+     * And the band holding the oldest row leads the table.
+     *
+     * Ordering groups by name or by size would bury a month-old case
+     * behind a larger pile of fresh ones.
+     */
+    public function test_the_group_holding_the_oldest_row_leads(): void
+    {
+        $one = $this->officer();
+
+        /* A building inspection signed just now... */
+        $building = $this->inspection([$one]);
+        $this->signedBy($this->report($building), $one);
+
+        /* ...and a petrol one outstanding for a month. */
+        $petrol = $this->inspection([$one]);
+        $petrol->forceFill(['type_code' => 'petrol'])->save();
+        $this->signedBy($this->report($petrol), $one);
+        DocumentSignature::where('document_id', $petrol->report()->id)
+            ->update(['signed_at' => now()->subDays(30)]);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertLessThan(
+            strpos($body, $building->entity->name),
+            strpos($body, $petrol->entity->name),
+            'the band with the month-old row comes first'
+        );
+    }
+
+    /** The heading counts rows, not the inspection types they fall under. */
+    public function test_the_heading_counts_rows_not_groups(): void
+    {
+        $one = $this->officer();
+
+        foreach (['building', 'petrol', 'building'] as $code) {
+            $i = $this->inspection([$one]);
+            $i->forceFill(['type_code' => $code])->save();
+            $this->signedBy($this->report($i), $one);
+        }
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        /* Collapsed, because the heading is laid out over three lines of
+           template and the assertion is about the words, not the
+           whitespace between them. */
+        $flat = preg_replace('/\s+/', ' ', $body);
+
+        $this->assertStringContainsString('3 reports waiting on their letters', $flat);
+        $this->assertSame(2, substr_count($body, 'tr class="grp"'),
+            'three rows, falling under two inspection types');
     }
 
     /* ==============================================================

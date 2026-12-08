@@ -905,22 +905,35 @@ class Document extends Model
      * The same point Assignment::WORK_SUBMITTED describes on the work
      * plan: signed by the team, not yet sealed.
      */
+    /**
+     * When the last officer on the visit signed this report.
+     *
+     * The moment the team's part finished, whatever happens after it.
+     * handedToDirectorAt() below is this plus the letter where one is
+     * owed; My Box reads it on its own to say how long a report has
+     * been sitting with the officers waiting for that letter to be
+     * written.
+     *
+     * The approval given by an officer who was also on the visit counts
+     * as the team's: it is their team signature as much as their
+     * approval. See STAGE_BOTH.
+     */
+    public function teamSignedAt(): ?Carbon
+    {
+        $last = $this->signatures()
+            ->whereIn('stage', [self::STAGE_INSPECTOR, self::STAGE_BOTH])
+            ->max('signed_at');
+
+        return $last ? Carbon::parse($last) : null;
+    }
+
     public function handedToDirectorAt(): ?Carbon
     {
         if ($this->type !== 'report' || ! $this->teamHasSigned()) {
             return null;
         }
 
-        /* The approval given by an officer who was also on the visit
-           counts as the team's: it is their team signature as much as
-           their approval. See STAGE_BOTH. */
-        $lastTeamSignature = $this->signatures()
-            ->whereIn('stage', [self::STAGE_INSPECTOR, self::STAGE_BOTH])
-            ->max('signed_at');
-
-        $signedAt = $lastTeamSignature
-            ? Carbon::parse($lastTeamSignature)
-            : $this->sealed_at;
+        $signedAt = $this->teamSignedAt() ?? $this->sealed_at;
 
         $inspection = $this->inspection;
 

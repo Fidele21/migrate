@@ -214,6 +214,15 @@ class MyBoxController extends Controller
                 'report'       => $report,
                 'letter'       => $letter,
                 'letterIsMine' => $letter !== null && $awaitingIds->contains($letter->id),
+                /* How long this has been somebody's to act on.
+                   handedToDirectorAt() is the moment the report - with
+                   its letter, where one is owed - actually arrived on
+                   the approving desk, which is the honest start of the
+                   wait for whoever seals. It is null while the team is
+                   still signing, and then the wait began when the
+                   report was opened for signature, which is the honest
+                   start for them. */
+                'since' => $report->handedToDirectorAt() ?? $report->signatures_opened_at,
             ];
         });
 
@@ -249,6 +258,25 @@ class MyBoxController extends Controller
             ->sortByDesc('count')
             ->values();
 
+        /* The signature queue, by inspection type and longest wait first.
+           ------------------------------------------------------------
+           A flat list in no particular order asks the reader to find
+           the oldest case themselves, and the oldest case is the whole
+           reason the list exists. So the row that has waited longest
+           leads its group, and the group holding the longest wait leads
+           the table - a Director opening this meets the thing that has
+           been sitting longest, whatever kind of inspection it is.
+
+           Grouped by type because the work is not interchangeable: a
+           petrol station and a desk review are read against different
+           checklists, and an officer going through a queue does it one
+           kind at a time. The type is read off the inspection, and a
+           document resting on none is grouped as "Other" rather than
+           dropped. */
+        $toSign = $this->byTypeAndOldest(
+            $toSign, fn (array $r) => $r['report']->inspection?->type_code
+        );
+
         /* Reports finished by the team and waiting on their letter.
            ------------------------------------------------------------
            These used to sit in the Director's signature queue, marked
@@ -281,7 +309,27 @@ class MyBoxController extends Controller
             ->orderByDesc('inspection_date')
             ->get()
             ->filter(fn (Inspection $i) => $i->reportSignedByTeam() && $i->sealRefusal() !== null)
-            ->values();
+            ->map(fn (Inspection $i) => [
+                'inspection' => $i,
+                'letter'     => $i->accompanyingLetter(),
+                /* The wait began when the last officer signed: that is
+                   the moment the letter became the only thing left,
+                   and so the moment this started being late. */
+                'since'      => $i->report()?->teamSignedAt(),
+            ]);
+
+        $lettersOwed = $this->byTypeAndOldest(
+            $lettersOwed, fn (array $r) => $r['inspection']->type_code
+        );
+
+        /* Both are now lists of groups, so their own ->count() is a
+           number of inspection types and not a number of rows. The
+           headings, the summary tiles and the "is this box empty" test
+           all mean rows, and all three were counting the same thing
+           before this - so the row count is worked out once here rather
+           than three times in the template. */
+        $toSignCount      = $toSign->sum(fn ($g) => $g['rows']->count());
+        $lettersOwedCount = $lettersOwed->sum(fn ($g) => $g['rows']->count());
 
         /* Appeals waiting on this person to draft a response - the
            district's own Director of Inspection, and nobody else.
@@ -315,8 +363,10 @@ class MyBoxController extends Controller
             'documentDrafts'  => $myDocumentDrafts,
             'sentOn'          => $sentOn,
             'signed'          => $signed,
-            'toSign'          => $toSign,
-            'lettersOwed'     => $lettersOwed,
+            'toSign'           => $toSign,
+            'toSignCount'      => $toSignCount,
+            'lettersOwed'      => $lettersOwed,
+            'lettersOwedCount' => $lettersOwedCount,
             'assignmentCount' => $assignmentCount,
             'role'            => $user->roles->pluck('name')->first() ?? 'Inspector',
             /* Exactly the condition that built $awaiting above, so the two
@@ -332,6 +382,47 @@ class MyBoxController extends Controller
             'types'           => $this->liveTypes(),
             'appealsToRespond' => $appealsToRespond,
         ]);
+    }
+
+    /**
+     * Group rows by inspection type, longest wait first throughout.
+     *
+     * Both queues of outstanding reports want the same shape and must
+     * not order themselves differently: within a group the row that has
+     * waited longest leads, and the group holding the longest-waiting
+     * row leads the table. So a reader meets the oldest thing on the
+     * page first, whatever kind of inspection it belongs to, and then
+     * works down one kind at a time.
+     *
+     * A row with no start date sorts last rather than first. Null is
+     * "we do not know how long", not "forever", and putting it at the
+     * head would push a real overdue case down the page behind it.
+     *
+     * The type is resolved to its proper name here, so the view prints
+     * what the unit calls it rather than the code in the column; one
+     * with no inspection behind it is grouped as "Other" rather than
+     * dropped, so the groups still add up to the section's own count.
+     *
+     * @param  \Illuminate\Support\Collection<int, array<string, mixed>>  $rows
+     * @param  callable(array<string, mixed>): ?string  $typeOf
+     * @return \Illuminate\Support\Collection<int, array{code: string, name: string, rows: \Illuminate\Support\Collection, since: ?\Illuminate\Support\Carbon}>
+     */
+    private function byTypeAndOldest(\Illuminate\Support\Collection $rows, callable $typeOf): \Illuminate\Support\Collection
+    {
+        $oldest = fn ($row) => $row['since']?->getTimestamp() ?? PHP_INT_MAX;
+
+        return $rows
+            ->groupBy(fn ($row) => $typeOf($row) ?? '')
+            ->map(fn ($group, $code) => [
+                'code' => $code,
+                'name' => $code !== '' ? $this->typeName($code) : 'Other',
+                'rows' => $group->sortBy($oldest)->values(),
+                /* The group's own oldest, which is what orders the
+                   groups against each other. */
+                'since' => $group->sortBy($oldest)->first()['since'] ?? null,
+            ])
+            ->sortBy(fn ($group) => $group['since']?->getTimestamp() ?? PHP_INT_MAX)
+            ->values();
     }
 
     /** Every recordable inspection type, for the filter's own dropdown. */

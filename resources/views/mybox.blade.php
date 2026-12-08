@@ -13,8 +13,8 @@
          + $awaiting->count()
          + $returned->count()
          + $documentDrafts->count()
-         + $toSign->count()
-         + ($lettersOwed ?? collect())->count()
+         + $toSignCount
+         + $lettersOwedCount
          + ($appealsToRespond ?? collect())->count();
 
   /* The inspection type's full name, for anyone reading this who does
@@ -38,6 +38,49 @@
       if (! $inspection) return null;
       return collect([$inspection->entity?->upi, $typeName($inspection->type_code)])
           ->filter()->implode(' · ');
+  };
+
+  /* How long a row has been waiting, as a figure and a severity.
+     ----------------------------------------------------------------
+     The queues are ordered by this, so it has to be on the row as well
+     or the order looks arbitrary: a reader who cannot see why one case
+     is above another reads the list as unsorted.
+
+     Whole days once there is a day to report, hours before that -
+     "3 days" is what somebody would say out loud, "3 days 4 hours" is
+     a stopwatch nobody asked for. The severity is what turns the
+     figure into a judgement: a fortnight on one desk is not the same
+     fact as an afternoon, and the colour says so without the reader
+     doing the arithmetic.
+
+     The tooltip's absolute time converts to Kigali, like every other
+     time this platform puts on a screen: the application itself runs in
+     UTC and is two hours behind, which is enough to print the wrong
+     evening. App\Support\Kigali::ZONE is the one statement of it. */
+  $waited = function (?\Illuminate\Support\Carbon $since) {
+      if (! $since) {
+          return ['label' => '—', 'tone' => 'none', 'title' => 'No start date recorded'];
+      }
+
+      /* Floored to whole units on purpose. Carbon 3 returns these as
+         floats - twenty days ago is 20.00000003888889 - and printing
+         one straight gives "20.000000055532 days", which is how a
+         readable figure turns into noise. */
+      $days  = (int) floor($since->diffInDays(now()));
+      $hours = (int) floor($since->diffInHours(now()));
+
+      return [
+          'label' => $days >= 1
+              ? $days . ' ' . Str::plural('day', $days)
+              : max(1, $hours) . ' ' . Str::plural('hour', max(1, $hours)),
+          'tone'  => match (true) {
+              $days >= 14 => 'late',
+              $days >= 7  => 'slow',
+              default     => 'fresh',
+          },
+          'title' => 'Waiting since '
+              . $since->timezone(\App\Support\Kigali::ZONE)->format('j M Y, H:i'),
+      ];
   };
 @endphp
 
@@ -78,13 +121,26 @@
      sector, cell, UPI - and by the inspection itself - type, date. A
      letter or report is narrowed through the inspection it rests on, see
      MyBoxController::$onDocument, so one filter bar reaches the whole
-     page rather than one page having six different ones. --}}
-<form method="get" class="fbar" id="fpanel"
+     page rather than one page having six different ones.
+
+     One row, and a shallow one. It stood two lines deep with a stacked
+     caption over every control, which cost more vertical space than the
+     first table beneath it - on a laptop an officer scrolled past the
+     filter to reach the work. The captions are gone from the screen and
+     kept for the screen reader: every select already says what it is in
+     its own resting option ("All districts", "Any type"), and the two
+     that do not - the dates - keep a short visible one, because a bare
+     date box says nothing about which end of the range it is.
+
+     The class is the shared one plus fbar-slim, so this page's own
+     stylesheet can tighten it without touching the register, the work
+     plan or any other screen that wears the same bar. --}}
+<form method="get" class="fbar fbar-slim" id="fpanel"
       data-sector="{{ $filters['sector'] }}" data-cell="{{ $filters['cell'] }}">
   <div class="fb-fields">
     <div class="fb-group">
-      <label for="district">District</label>
-      <select name="district" id="district">
+      <label for="district" class="sr-only">District</label>
+      <select name="district" id="district" title="District">
         <option value="">All districts</option>
         @foreach(array_keys(config('kigali')) as $d)
           <option value="{{ $d }}" @selected($filters['district'] === $d)>{{ $d }}</option>
@@ -93,18 +149,18 @@
     </div>
 
     <div class="fb-group">
-      <label for="sector">Sector</label>
-      <select name="sector" id="sector"><option value="">All sectors</option></select>
+      <label for="sector" class="sr-only">Sector</label>
+      <select name="sector" id="sector" title="Sector"><option value="">All sectors</option></select>
     </div>
 
     <div class="fb-group">
-      <label for="cell">Cell</label>
-      <select name="cell" id="cell"><option value="">All cells</option></select>
+      <label for="cell" class="sr-only">Cell</label>
+      <select name="cell" id="cell" title="Cell"><option value="">All cells</option></select>
     </div>
 
     <div class="fb-group">
-      <label for="type">Inspection type</label>
-      <select name="type" id="type">
+      <label for="type" class="sr-only">Inspection type</label>
+      <select name="type" id="type" title="Inspection type">
         <option value="">Any type</option>
         @foreach($types as $code => $name)
           <option value="{{ $code }}" @selected($filters['type'] === $code)>{{ $name }}</option>
@@ -113,22 +169,22 @@
     </div>
 
     <div class="fb-group">
-      <label for="upi">UPI</label>
-      <input type="text" name="upi" id="upi" value="{{ $filters['upi'] }}" placeholder="Parcel number">
+      <label for="upi" class="sr-only">UPI</label>
+      <input type="text" name="upi" id="upi" value="{{ $filters['upi'] }}"
+             title="Parcel number" placeholder="UPI">
     </div>
 
-    <div class="fb-group">
+    <div class="fb-group fb-inline">
       <label for="from">From</label>
       <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] }}">
     </div>
 
-    <div class="fb-group">
+    <div class="fb-group fb-inline">
       <label for="to">To</label>
       <input type="date" name="to" id="to" max="{{ date('Y-m-d') }}" value="{{ $filters['to'] }}">
     </div>
 
     <div class="fb-group fb-end">
-      <label>&nbsp;</label>
       <a href="{{ route('mybox') }}" class="fb-reset {{ $active ? 'live' : '' }}">
         Reset @if($active)<i>{{ $active }}</i>@endif
       </a>
@@ -162,16 +218,16 @@
   @endif
 
   {{-- Act now --}}
-  @if($toSign->count())
-    <a href="#to-sign" class="stat r"><b>{{ $toSign->count() }}</b><span>Awaiting my signature</span></a>
+  @if($toSignCount)
+    <a href="#to-sign" class="stat r"><b>{{ $toSignCount }}</b><span>Awaiting my signature</span></a>
   @endif
   @if($canReview)
     <a href="#awaiting" class="stat r"><b>{{ $awaiting->count() }}</b><span>Awaiting my action</span></a>
   @endif
 
   {{-- Yours to finish --}}
-  @if(($lettersOwed ?? collect())->count())
-    <a href="#letters-owed" class="stat y"><b>{{ $lettersOwed->count() }}</b><span>Letters to write</span></a>
+  @if($lettersOwedCount)
+    <a href="#letters-owed" class="stat y"><b>{{ $lettersOwedCount }}</b><span>Letters to write</span></a>
   @endif
   <a href="#returned" class="stat r"><b>{{ $returned->count() }}</b><span>Returned to me</span></a>
   <a href="#document-drafts" class="stat y"><b>{{ $documentDrafts->count() }}</b><span>Letters &amp; reports in draft</span></a>
@@ -222,107 +278,93 @@
      Everything here is blocked on this person and on nobody else. It
      comes first because it is the only part of the page where somebody
      else is waiting. --}}
-@if($toSign->count() || ($canReview && $awaiting->count()) || ($appealsToRespond ?? collect())->count())
+@if($toSignCount || ($canReview && $awaiting->count()) || ($appealsToRespond ?? collect())->count())
 <div class="box-kicker">Act now &mdash; nothing moves until you do</div>
 @endif
 
-@if($toSign->count())
+@if($toSignCount)
 <section class="sign-due" id="to-sign">
   <div class="sd-head">
-    <div>
-      <h3>
-        {{ $toSign->count() }} {{ Str::plural('report', $toSign->count()) }}
-        awaiting your signature
-      </h3>
-      <div class="sd-desc">
-        Nothing further can happen on these cases until they are signed &mdash;
-        no letter can be transmitted without a sealed report. Each is shown with
-        the letter it is sealed with, so the two are read together: that is the
-        rule the seal rests on, and the row opens both side by side. A report
-        still waiting on its letter is not listed here, because it cannot be
-        sealed yet &mdash; it stays with the officers who conducted the visit
-        until they have written it.
-      </div>
+    <h3>{{ $toSignCount }} {{ Str::plural('report', $toSignCount) }} awaiting your signature</h3>
+    <div class="sd-desc">
+      Each shown with the letter it is sealed with, so the two are read together.
+      Longest waiting first, by inspection type.
     </div>
   </div>
 
-  <div class="sd-list">
-    @foreach($toSign as $row)
-      @php
-        /* The pair, built in MyBoxController: the report, the letter it
-           is sealed with, and whether that letter is also this person's
-           to verify now. Where it is, the row opens letter.review, which
-           puts the two side by side; where it is not, the report's own
-           page is the right place to land. */
-        $d        = $row['report'];
-        $letter   = $row['letter'];
-        $together = $row['letterIsMine'];
+  <div class="tbl-wrap">
+    <table class="qtbl">
+      <thead>
+        <tr>
+          <th>Premises</th>
+          <th>Location</th>
+          <th>Inspected</th>
+          <th class="num">Score</th>
+          <th>Letter</th>
+          <th>Waiting</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        @foreach($toSign as $group)
+          {{-- One band per inspection type. The work is not
+               interchangeable - a petrol station and a desk review are
+               read against different checklists - and an officer going
+               down a queue does it one kind at a time. --}}
+          <tr class="grp">
+            <th colspan="7">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
+          </tr>
 
-        $i        = $d->inspection;
-        $progress = $d->signatureProgress();
-        $mine     = $i?->conductedBy(auth()->user());
-      @endphp
-
-      <a href="{{ $together ? route('letter.review', $letter) : route('inspection.show', $i->id) }}"
-         class="sd-item">
-        <div class="sd-main">
-          <b>{{ $i->entity->name ?? $d->title }}</b>
-          <span>
-            {{ $i->locationLabel() }} ·
-            inspected {{ $i->inspection_date?->format('j M Y') }} ·
-            {{ round((float) $i->compliance, 1) }}%
-          </span>
-
-          {{-- The letter the report travels with, named on the same row.
-               It used to sit in a different section of this page with
-               nothing saying the two belonged together, so a Director
-               checking one against the other had to find the second by
-               hand. Three things can be true of it and each is said
-               plainly: it is here with the report, it is further up the
-               chain, or the inspection owes none at all. --}}
-          <span class="sd-pair">
-            @if($together)
-              <b class="pair-live">Letter attached</b> &mdash;
-              {{ \App\Services\LetterTemplates::typeName((string) $letter->letter_type) }}
-              @if($letter->reference_number) &middot; {{ $letter->reference_number }} @endif
-              &middot; verify it with this report
-            @elseif($letter)
-              <b>Letter</b> &middot;
-              {{ \App\Services\LetterTemplates::typeName((string) $letter->letter_type) }}
-              &middot; {{ Str::headline($letter->status) }}
-            @elseif($i?->letterWaived())
-              <b>No letter</b> &middot; the inspection team decided this premises
-              does not have to be written to
-            @else
-              <b>No letter</b> &middot; none is owed on this inspection
-            @endif
-          </span>
-        </div>
-
-        <div class="sd-state">
-          @if($mine)
-            <span class="sd-tag officer">Your signature</span>
-          @else
-            <span class="sd-tag director">As Director</span>
-          @endif
-
-          @if($progress['awaiting'] > 0 && ! $mine)
-            <span class="sd-note">{{ $progress['awaiting'] }} officer(s) still to sign</span>
-          @else
-            {{-- There is no "waiting on its letter" case to say here any
-                 more. A report whose seal is refused for want of its
-                 letter is no longer offered to whoever would seal it -
-                 Document::awaitingSignatureFrom() - and is listed under
-                 "waiting on their letters" for the team instead. --}}
-            <span class="sd-note">
-              Open since {{ $d->signatures_opened_at?->diffForHumans() }}
-            </span>
-          @endif
-        </div>
-
-        <span class="sd-go">{{ $together ? 'Review both' : 'Sign' }} &rsaquo;</span>
-      </a>
-    @endforeach
+          @foreach($group['rows'] as $row)
+            @php
+              $d        = $row['report'];
+              $letter   = $row['letter'];
+              $together = $row['letterIsMine'];
+              $i        = $d->inspection;
+              $mine     = $i?->conductedBy(auth()->user());
+              $w        = $waited($row['since']);
+            @endphp
+            <tr>
+              <td>
+                <strong>{{ $i->entity->name ?? $d->title }}</strong>
+                <span class="mini">{{ $mine ? 'Your signature' : 'As Director' }}</span>
+              </td>
+              <td class="sm">{{ $i?->locationLabel() ?? '—' }}</td>
+              <td class="sm nw">{{ $i?->inspection_date?->format('j M Y') ?? '—' }}</td>
+              <td class="num">
+                <span class="pill {{ \App\Services\InspectionStats::band((float) ($i->compliance ?? 0)) }}">
+                  {{ round((float) ($i->compliance ?? 0), 1) }}%
+                </span>
+              </td>
+              <td class="sm">
+                {{-- Three things can be true of the letter and each is
+                     said plainly: it is here with the report, it is
+                     elsewhere in the chain, or none is owed. A blank
+                     would read as a letter the screen failed to find. --}}
+                @if($together)
+                  <b class="pair-live">Attached</b>
+                  <span class="mini">{{ \App\Services\LetterTemplates::typeName((string) $letter->letter_type) }}</span>
+                @elseif($letter)
+                  {{ Str::headline($letter->status) }}
+                  <span class="mini">{{ \App\Services\LetterTemplates::typeName((string) $letter->letter_type) }}</span>
+                @elseif($i?->letterWaived())
+                  None
+                  <span class="mini">team decided none is needed</span>
+                @else
+                  None
+                  <span class="mini">none owed on this inspection</span>
+                @endif
+              </td>
+              <td class="nw"><span class="wait {{ $w['tone'] }}" title="{{ $w['title'] }}">{{ $w['label'] }}</span></td>
+              <td class="num">
+                <a href="{{ $together ? route('letter.review', $letter) : route('inspection.show', $i->id) }}"
+                   class="btn btn-primary btn-sm">{{ $together ? 'Review both' : 'Sign' }}</a>
+              </td>
+            </tr>
+          @endforeach
+        @endforeach
+      </tbody>
+    </table>
   </div>
 </section>
 @endif
@@ -413,63 +455,83 @@
      Work that is on this desk and stuck there, but with nobody else
      held up by it yet: a letter still to write, a document sent back,
      an inspection part-filled. --}}
-@if(($lettersOwed ?? collect())->count() || $returned->count() || $documentDrafts->count() || $myDrafts->count())
+@if($lettersOwedCount || $returned->count() || $documentDrafts->count() || $myDrafts->count())
 <div class="box-kicker">Yours to finish</div>
 @endif
 
-@if(($lettersOwed ?? collect())->count())
+@if($lettersOwedCount)
 <section class="sign-due" id="letters-owed">
   <div class="sd-head">
-    <div>
-      <h3>
-        {{ $lettersOwed->count() }} {{ Str::plural('report', $lettersOwed->count()) }}
-        waiting on {{ $lettersOwed->count() === 1 ? 'its letter' : 'their letters' }}
-      </h3>
-      <div class="sd-desc">
-        Every officer has signed {{ $lettersOwed->count() === 1 ? 'this report' : 'these reports' }},
-        so nothing is outstanding from the inspection but the letter. It does not reach the
-        Director of Inspection until the letter goes with it — the report is sealed with the
-        letter in front of them, not before it exists.
-      </div>
+    <h3>
+      {{ $lettersOwedCount }} {{ Str::plural('report', $lettersOwedCount) }}
+      waiting on {{ $lettersOwedCount === 1 ? 'its letter' : 'their letters' }}
+    </h3>
+    <div class="sd-desc">
+      Every officer has signed, so nothing is outstanding but the letter &mdash; and the
+      report does not reach the Director of Inspection until it goes with it.
+      Longest waiting first, by inspection type.
     </div>
   </div>
 
-  <div class="sd-list">
-    @foreach($lettersOwed as $i)
-      @php
-        /* At most one letter stands against an inspection at a time -
-           Inspection::activeLetter(). Where one is already written the
-           row leads to it, because what is left to do is finish and
-           submit it rather than start another. */
-        $pending = $i->accompanyingLetter();
-      @endphp
+  <div class="tbl-wrap">
+    <table class="qtbl">
+      <thead>
+        <tr>
+          <th>Premises</th>
+          <th>Location</th>
+          <th>Inspected</th>
+          <th class="num">Score</th>
+          <th>Letter</th>
+          <th>Waiting</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        @foreach($lettersOwed as $group)
+          <tr class="grp">
+            <th colspan="7">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
+          </tr>
 
-      <a href="{{ $pending ? route('letter.show', $pending) : route('inspection.show', $i->id) }}"
-         class="sd-item">
-        <div class="sd-main">
-          <b>{{ $i->entity->name ?? 'Premises' }}</b>
-          <span>
-            {{ $i->locationLabel() }} ·
-            inspected {{ $i->inspection_date?->format('j M Y') }} ·
-            {{ round((float) $i->compliance, 1) }}%
-          </span>
-        </div>
-
-        <div class="sd-state">
-          <span class="sd-tag officer">Your letter</span>
-          <span class="sd-note">
-            @if($pending)
-              {{ $pending->status === \App\Models\Document::RETURNED
-                  ? 'Returned for revision' : 'Drafted, not yet submitted' }}
-            @else
-              Not yet drafted
-            @endif
-          </span>
-        </div>
-
-        <span class="sd-go">{{ $pending ? 'Open' : 'Draft' }} the letter &rsaquo;</span>
-      </a>
-    @endforeach
+          @foreach($group['rows'] as $row)
+            @php
+              $i = $row['inspection'];
+              /* At most one letter stands against an inspection at a
+                 time - Inspection::activeLetter(). Where one is already
+                 written the row leads to it, because what is left is to
+                 finish and submit it rather than start another. */
+              $pending = $row['letter'];
+              $w       = $waited($row['since']);
+            @endphp
+            <tr>
+              <td>
+                <strong>{{ $i->entity->name ?? 'Premises' }}</strong>
+                <span class="mini">Your letter</span>
+              </td>
+              <td class="sm">{{ $i->locationLabel() }}</td>
+              <td class="sm nw">{{ $i->inspection_date?->format('j M Y') ?? '—' }}</td>
+              <td class="num">
+                <span class="pill {{ \App\Services\InspectionStats::band((float) $i->compliance) }}">
+                  {{ round((float) $i->compliance, 1) }}%
+                </span>
+              </td>
+              <td class="sm">
+                @if($pending)
+                  {{ $pending->status === \App\Models\Document::RETURNED
+                      ? 'Returned for revision' : 'Drafted, not submitted' }}
+                @else
+                  <b class="pair-live">Not yet drafted</b>
+                @endif
+              </td>
+              <td class="nw"><span class="wait {{ $w['tone'] }}" title="{{ $w['title'] }}">{{ $w['label'] }}</span></td>
+              <td class="num">
+                <a href="{{ $pending ? route('letter.show', $pending) : route('inspection.show', $i->id) }}"
+                   class="btn btn-primary btn-sm">{{ $pending ? 'Open' : 'Draft' }}</a>
+              </td>
+            </tr>
+          @endforeach
+        @endforeach
+      </tbody>
+    </table>
   </div>
 </section>
 @endif
@@ -662,6 +724,95 @@
   .fb-group input[type=text],.fb-group input[type=date]{width:100%;padding:8px 11px;
              border:1px solid var(--border);font-family:var(--f-body);font-size:13px;height:35px}
   .fb-group input:focus{outline:none;border-color:var(--primary)}
+
+  /* ── A shallower page ───────────────────────────────────────────
+     Everything below tightens the shared filter bar and summary row
+     for this screen only. The same classes dress the register, the
+     work plan and several dashboards, and those are not this page's
+     to change - so the overrides live here, in My Box's own pushed
+     stylesheet, rather than in the layout where the originals are.
+
+     The complaint they answer is simple: the header, the filter and
+     the summary together filled a laptop screen, so an officer opening
+     their own desk had to scroll before seeing a single row of work. */
+
+  /* Available to a screen reader, invisible on the page. The filter's
+     captions moved here: a select whose resting option reads "All
+     districts" does not need the word District printed above it, but
+     somebody listening to the page still does. */
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+           overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+
+  /* One row, one line deep. Scrolls sideways rather than wrapping to a
+     second line on a narrow window - a filter that changes height as
+     the window changes width moves the whole page under the reader. */
+  .fbar-slim{padding:9px 12px;margin-bottom:16px;gap:10px}
+  .fbar-slim .fb-fields{flex-wrap:nowrap;align-items:center;gap:7px;overflow-x:auto;
+                        padding-bottom:1px}
+  .fbar-slim .fb-group{flex:1 1 0;min-width:104px}
+  .fbar-slim .fb-group select,
+  .fbar-slim .fb-group input[type=text],
+  .fbar-slim .fb-group input[type=date]{height:31px;padding:5px 8px;font-size:12.5px}
+
+  /* The two that keep a visible caption, set beside the control rather
+     than over it so the row stays one line deep. */
+  .fbar-slim .fb-inline{flex-direction:row;align-items:center;gap:5px;flex:0 0 auto}
+  .fbar-slim .fb-inline label{margin:0;white-space:nowrap;font-size:9px}
+  .fbar-slim .fb-inline input[type=date]{width:128px}
+  .fbar-slim .fb-end{flex:0 0 auto;min-width:0}
+  .fbar-slim .fb-reset{height:31px;padding:0 11px;font-size:11px}
+
+  /* The summary on one row. Tiles share the width rather than reflowing
+     onto a second and third line, which is what the grid did as soon as
+     a reader held more than four kinds of work - and the row is a map
+     of the page, so a map that rewraps is a map that moves. */
+  .stats{display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;margin-bottom:18px}
+  .stats .stat{flex:1 1 0;min-width:96px;padding:9px 11px}
+  .stats .stat b{font-size:19px;line-height:1.15}
+  .stats .stat span{font-size:9.5px;letter-spacing:.4px;line-height:1.3}
+  .asg-stat{padding-left:19px !important}
+  .asg-stat::before{top:12px}
+
+  /* Tighter rules between the groups, now that there are more of them. */
+  .box-kicker{margin:22px 0 10px}
+  .sign-due{margin-bottom:16px}
+  .sd-head{margin-bottom:10px}
+  .sd-desc{font-size:12px;margin-top:2px}
+
+  /* ── The two queues, as tables ──────────────────────────────────
+     They were cards, one tall block each, which read well at three
+     rows and not at sixty. A table puts the same facts in a line an
+     eye can run down and compare, which is what a queue is for. */
+  .qtbl td{vertical-align:middle}
+  .qtbl .sm{font-size:12px}
+  .qtbl .nw{white-space:nowrap}
+  .qtbl .mini{margin-top:1px}
+
+  /* The band naming an inspection type, inside the table rather than
+     above it, so one scroll carries the reader through every type in
+     the queue without the heading leaving the screen. */
+  .qtbl tr.grp th{background:var(--canvas);font-family:var(--f-head);font-size:10px;
+                  font-weight:700;letter-spacing:1.1px;text-transform:uppercase;
+                  color:var(--tertiary);padding:6px 10px;text-align:left;
+                  border-top:1px solid var(--border)}
+  .qtbl tr.grp:first-child th{border-top:0}
+  .qtbl tr.grp th i{display:inline-flex;align-items:center;justify-content:center;
+                    min-width:17px;height:15px;padding:0 5px;margin-left:7px;
+                    background:var(--white);border:1px solid var(--border);
+                    border-radius:8px;font-style:normal;font-size:10px;color:var(--ink)}
+
+  /* How long this row has been somebody's to act on. The figure is the
+     reason the queue is in the order it is in, so it is set apart from
+     the quiet columns around it - and coloured, because a fortnight and
+     an afternoon are not the same fact and the reader should not have
+     to do that arithmetic. */
+  .wait{display:inline-block;padding:1px 7px;font-family:var(--f-head);font-size:11px;
+        font-weight:700;border:1px solid transparent;white-space:nowrap}
+  .wait.fresh{color:var(--body-text);border-color:var(--border)}
+  .wait.slow{color:#8a5a00;background:#fff4e0;border-color:#f0d9ac}
+  .wait.late{color:#8c1d18;background:#fdecea;border-color:#f3c5c0}
+  .wait.none{color:var(--tertiary)}
+  .pair-live{color:var(--primary)}
 
   section{scroll-margin-top:calc(var(--topbar-h) + 16px)}
   section.urgent{border-left:4px solid var(--danger)}
