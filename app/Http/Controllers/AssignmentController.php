@@ -498,10 +498,16 @@ class AssignmentController extends Controller
        Who may assign to whom
        ============================================================== */
 
+    /**
+     * Asked of the office held, not of the role on the account, so that
+     * an officer standing in for a Director assigns the Director's work
+     * - see User::holdsOffice() for why a handover cannot reach a check
+     * of this shape any other way.
+     */
     private function canAssign(User $user): bool
     {
         foreach (array_keys(self::MAY_ASSIGN_TO) as $role) {
-            if ($user->hasRole($role)) {
+            if ($user->holdsOffice($role)) {
                 return true;
             }
         }
@@ -557,8 +563,13 @@ class AssignmentController extends Controller
     {
         $roles = [];
 
+        /* The office, for the reason canAssign() gives. A stand-in's
+           reach then comes out right with nothing further: the district
+           narrowing below reads district_id, and a Director's stand-in
+           is one of that district's own inspectors - see
+           RoleDelegation::STAND_INS. */
         foreach (self::MAY_ASSIGN_TO as $role => $targets) {
-            if ($user->hasRole($role)) {
+            if ($user->holdsOffice($role)) {
                 $roles = array_merge($roles, $targets);
             }
         }

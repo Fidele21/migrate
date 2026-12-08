@@ -821,12 +821,15 @@
 
       {{-- Who is doing what, and when. None of it is waiting on
            the reader, so it sits under the queues that are. --}}
-      {{-- Shown only to a role that can actually assign work
+      {{-- Shown only to an officer who can actually assign work
            (AssignmentController::MAY_ASSIGN_TO) - an Inspector never
            gives work out, only receives it, reaching their own plan
            from My Box instead; Secretary, Recovery Officer,
            Administrator and the oversight roles have no part in the
-           assignment chain at all, and found only an empty list here. --}}
+           assignment chain at all, and found only an empty list here.
+           The office rather than the role, so that an Inspector
+           covering for their Director gives out that work for the days
+           of the handover - see User::holdsOffice(). --}}
       @if(auth()->user()->mayAssignWork())
         <a class="nav-link {{ str_starts_with($routeName, 'assignment.') ? 'active' : '' }}" href="{{ route('assignment.index') }}">Assign</a>
       @endif

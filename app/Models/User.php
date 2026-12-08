@@ -166,6 +166,44 @@ class User extends Authenticatable
     }
 
     /**
+     * Does this account hold the named office right now - as its own
+     * role, or by standing in for it?
+     *
+     * The role-shaped twin of actingGrants(). Gate::after lends an
+     * absent officer's permissions to their stand-in, which answers the
+     * hundred and fifty places that ask can(); it cannot answer the
+     * places that ask which office somebody holds, because a handover
+     * grants authority and never touches hasRole().
+     *
+     * Assigning work is the whole of that remainder. It has no
+     * permission of its own - RolePermissionSeeder defines none - and is
+     * gated on the rank itself, because who may assign to whom is a
+     * question about the chain of command rather than about a
+     * capability: see AssignmentController::MAY_ASSIGN_TO, which is a
+     * map of ranks to the ranks below them.
+     *
+     * So this is where a handover reaches those checks, and it is stated
+     * once here for the reason Gate::after gives: a screen that quietly
+     * refuses an acting officer with no explanation is the worse of the
+     * two failures.
+     */
+    public function holdsOffice(string $office): bool
+    {
+        return $this->hasRole($office) || $this->actingOffice() === $office;
+    }
+
+    /**
+     * Any one of several offices, held or stood in for.
+     *
+     * @param string[] $offices
+     */
+    public function holdsAnyOffice(array $offices): bool
+    {
+        return $this->hasAnyRole($offices)
+            || in_array($this->actingOffice(), $offices, true);
+    }
+
+    /**
      * Does this account hold the permission as itself, setting any
      * handover aside?
      *
@@ -401,25 +439,34 @@ class User extends Authenticatable
      */
     public function supervisesInspectors(): bool
     {
-        return $this->hasAnyRole([
+        /* Offices rather than roles: an officer standing in for a
+           Director supervises that district's inspectors for the days of
+           the handover, which is the whole point of handing the office
+           over. Only the three inspection ranks are delegable at all -
+           see RoleDelegation::DELEGABLE - so the oversight roles here
+           answer on their own account, exactly as they always did. */
+        return $this->holdsAnyOffice([
             'Director of Inspection', 'Senior Inspector', 'Chief Inspector',
             'Lord Mayor', 'Vice Mayor', 'DEA',
         ]);
     }
 
     /**
-     * Whether this role ever hands work down the chain - the three
-     * ranks AssignmentController::MAY_ASSIGN_TO actually lets assign.
+     * Whether this officer ever hands work down the chain - the three
+     * ranks AssignmentController::MAY_ASSIGN_TO actually lets assign,
+     * held outright or stood in for.
      *
      * Asked by the sidebar so "Assign" is offered only to someone who
-     * could do something there. Every other role - Inspector included,
-     * who reaches their own work plan through My Box instead - sees an
-     * empty list and nothing to create, which is not a page, it is a
-     * dead end with a link.
+     * could do something there. Anyone else - an Inspector of their own
+     * account, who reaches their own work plan through My Box instead -
+     * sees an empty list and nothing to create, which is not a page, it
+     * is a dead end with a link. An Inspector covering for their
+     * Director is not anyone else: the link has to appear, or the office
+     * has been handed over without the work that defines it.
      */
     public function mayAssignWork(): bool
     {
-        return $this->hasAnyRole(['Chief Inspector', 'Senior Inspector', 'Director of Inspection']);
+        return $this->holdsAnyOffice(['Chief Inspector', 'Senior Inspector', 'Director of Inspection']);
     }
 
     /**
@@ -442,10 +489,17 @@ class User extends Authenticatable
      * city that particular account was made to see. A Senior Inspector
      * posted to one district reads that district, and the Director of a
      * district reads theirs, by the same single rule.
+     *
+     * Asked of the office, so that a stand-in reads the plan they have
+     * been given the drawing up of - an Inspector covering for their
+     * Director would otherwise be handed the authority to give work out
+     * across the district and a plan showing only their own share of it.
+     * The binding is still the account's own, which is what keeps that
+     * at the district and not the city.
      */
     public function workPlanScope(): ?string
     {
-        $oversees = $this->hasAnyRole([
+        $oversees = $this->holdsAnyOffice([
             'Lord Mayor', 'Vice Mayor', 'Chief Inspector', 'Senior Inspector',
             'Director of Inspection', 'DEA',
         ]);
