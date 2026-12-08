@@ -73,11 +73,26 @@ class AssignmentController extends Controller
                 ->pluck('id')
             : collect();
 
-        $assignments = Assignment::with(['members', 'assigner', 'district', 'districts', 'parent'])
+        /* The desk being covered, where one is. An absent Director's own
+           assignments are not reached by any of the three clauses below
+           - the stand-in neither gave them nor holds them, and a
+           Director is not one of the district's inspectors - so without
+           this the work the office exists to place is not even on the
+           list, let alone passable on. It is the district's work, and
+           whoever holds the office today has to be able to find it. */
+        $absent = $user->standingInFor();
+
+        $assignments = Assignment::with(['members', 'assigner', 'actor', 'district', 'districts', 'parent'])
             ->where('status', '!=', Assignment::CANCELLED)
-            ->where(function ($q) use ($user, $inspectorIds) {
+            ->where(function ($q) use ($user, $absent, $inspectorIds) {
                 $q->where('assigned_by', $user->id)
+                  ->orWhere('acted_by', $user->id)
                   ->orWhereHas('members', fn ($m) => $m->where('users.id', $user->id));
+
+                if ($absent) {
+                    $q->orWhere('assigned_by', $absent->id)
+                      ->orWhereHas('members', fn ($m) => $m->where('users.id', $absent->id));
+                }
 
                 if ($inspectorIds->isNotEmpty()) {
                     $q->orWhereHas('members', fn ($m) => $m->whereIn('users.id', $inspectorIds));
@@ -97,8 +112,12 @@ class AssignmentController extends Controller
             'status'       => $a->workStatus(),
             'overdue'      => $a->isOverdue(),
             'completed'    => $a->done(),
-            'isHolder'     => $a->members->contains('id', $user->id),
-            'canManage'    => $a->assigned_by === $user->id,
+
+            /* Held in their own right or on behalf of the officer they
+               are covering for - the row means the same thing either
+               way, that this is work on their desk today. */
+            'isHolder'     => $a->holderIdFor($user) !== null,
+            'canManage'    => $a->mayBeManagedBy($user),
         ]);
 
         if ($filters['status']) {
@@ -162,9 +181,20 @@ class AssignmentController extends Controller
             ? $this->candidatesFor($user)->reject(fn ($u) => $u->hasRole('Director of Inspection'))->values()
             : $this->candidatesFor($user);
 
+        /* The share being carved up belongs to the holder, who is the
+           officer themselves or the one they are covering for. */
+        $holderId = $parent?->holderIdFor($user);
+
         return view('assignment.create', [
             'parent'     => $parent,
-            'remaining'  => $parent?->passableBy($user->id),
+            'remaining'  => $holderId ? $parent->passableBy($holderId) : null,
+            'delegated'  => $holderId ? $parent->delegatedBy($holderId) : 0,
+
+            /* Whose share, where it is not the reader's own - the form
+               says so rather than calling it theirs. */
+            'onBehalfOf' => $holderId && $holderId !== $user->id
+                ? $parent->members->firstWhere('id', $holderId)
+                : null,
             'types'      => self::assignableTypes(),
             'candidates' => $candidates,
 
@@ -195,6 +225,14 @@ class AssignmentController extends Controller
             abort_unless($this->canAssign($user), 403,
                 'Your role does not assign work to others.');
         }
+
+        /* Out of whose share this comes. Their own, unless they are
+           standing in for the officer who holds it - see
+           Assignment::holderIdFor(), and the migration for why the share
+           and the act are recorded in two columns rather than one. Null
+           for work that originates here and so comes out of nobody's
+           share. */
+        $holderId = $parent?->holderIdFor($user);
 
         $data = $request->validate([
             'parent_id'    => ['nullable', 'integer', 'exists:assignments,id'],
@@ -235,9 +273,9 @@ class AssignmentController extends Controller
         if ($parent) {
             $data['type_code'] = $parent->type_code;
 
-            if ($data['quantity'] > $parent->passableBy($user->id)) {
+            if ($data['quantity'] > $parent->passableBy($holderId)) {
                 throw ValidationException::withMessages([
-                    'quantity' => 'Only ' . $parent->passableBy($user->id) . ' of your share of '
+                    'quantity' => 'Only ' . $parent->passableBy($holderId) . ' of the share of '
                         . $parent->shareEach() . ' is still outstanding, so that is the most you may pass on.',
                 ]);
             }
@@ -255,7 +293,7 @@ class AssignmentController extends Controller
 
         $this->assertNoClashes($data['members'], $data['type_code'], $data['starts_on'], $data['due_on']);
 
-        [$assignment, $members] = DB::transaction(function () use ($data, $user, $parent) {
+        [$assignment, $members] = DB::transaction(function () use ($data, $user, $parent, $holderId) {
             $members = User::with('roles')->whereIn('id', $data['members'])->get();
 
             /* The districts explicitly chosen, where any were - a
@@ -275,7 +313,13 @@ class AssignmentController extends Controller
                 'starts_on'    => $data['starts_on'],
                 'due_on'       => $data['due_on'],
                 'instructions' => $data['instructions'] ?? null,
-                'assigned_by'  => $user->id,
+                /* The holder whose share it came out of, so that
+                   delegatedBy(), doneFor() and sealedFor() go on
+                   counting it against the share actually being worked -
+                   and the officer who placed it beside that, where the
+                   two are not the same person. */
+                'assigned_by'  => $holderId ?? $user->id,
+                'acted_by'     => $holderId !== null && $holderId !== $user->id ? $user->id : null,
                 'assigned_at'  => now(),
                 'district_id'  => $districtId,
                 'sectors'      => ! empty($data['sectors']) ? array_values($data['sectors']) : null,
@@ -304,9 +348,16 @@ class AssignmentController extends Controller
     {
         $user = auth()->user();
 
-        $isHolder = $assignment->members->contains('id', $user->id);
+        /* Whose share they are reading - their own, or that of the
+           officer they are standing in for. Every figure below is asked
+           about that holder rather than about the account, which is what
+           puts an absent Director's share, and the button that passes it
+           on, in front of the officer covering for them. */
+        $holderId = $assignment->holderIdFor($user);
+        $isHolder = $holderId !== null;
 
         $mayView = $assignment->assigned_by === $user->id
+            || $assignment->acted_by === $user->id
             || $isHolder
             || $user->can('inspection.view.all')
             || ($user->can('inspection.view.district') && $user->coversDistrict($assignment->district_id));
@@ -330,12 +381,15 @@ class AssignmentController extends Controller
             && $this->canAssign($user)
             && $this->candidatesFor($user)->isNotEmpty();
 
-        $canDelegate = $hasSomeoneBelow && $assignment->mayPassOn($user->id);
+        $canDelegate = $hasSomeoneBelow && $assignment->mayPassOn($holderId);
 
-        $canManage = $assignment->assigned_by === $user->id;
+        $canManage = $assignment->mayBeManagedBy($user);
 
         return view('assignment.show', [
-            'assignment'  => $assignment->load(['members', 'assigner', 'district', 'children.members', 'parent']),
+            'assignment'  => $assignment->load([
+                'members', 'assigner', 'actor', 'district', 'parent',
+                'children.members', 'children.actor', 'children.assigner',
+            ]),
             'perMember'   => $perMember,
             'canManage'   => $canManage,
             'canEdit'     => $canManage && $assignment->status === Assignment::ACTIVE,
@@ -348,13 +402,22 @@ class AssignmentController extends Controller
                 ? $this->whyNotPassOn($assignment)
                 : null,
             'myShare'     => $isHolder ? $assignment->shareEach() : null,
-            'myDone'      => $isHolder ? $assignment->doneFor($user->id) : null,
-            'myDelegated' => $isHolder ? $assignment->delegatedBy($user->id) : null,
+            'myDone'      => $isHolder ? $assignment->doneFor($holderId) : null,
+            'myDelegated' => $isHolder ? $assignment->delegatedBy($holderId) : null,
+
+            /* Named where the share being read is not the reader's own,
+               so the page says whose ten these are. A figure labelled
+               "your share" that is somebody else's is the one thing this
+               screen must not do. */
+            'onBehalfOf'  => $isHolder && $holderId !== $user->id
+                ? $assignment->members->firstWhere('id', $holderId)
+                : null,
 
             /* What is left of their share to see finished, which is also
                what they may still place with an inspector - not what they
                have yet to carve out of it. */
-            'myRemaining' => $isHolder ? $assignment->passableBy($user->id) : null,
+            'myRemaining' => $isHolder ? $assignment->passableBy($holderId) : null,
+            'myProgress'  => $isHolder ? $assignment->progressFor($holderId) : null,
 
             /* Every visit this assignment actually covers, with its own
                stage - the detail behind the one status shown for the
@@ -366,8 +429,8 @@ class AssignmentController extends Controller
 
     public function cancel(Assignment $assignment)
     {
-        abort_unless($assignment->assigned_by === auth()->id(), 403,
-            'Only the officer who gave this assignment may cancel it.');
+        abort_unless($assignment->mayBeManagedBy(auth()->user()), 403,
+            'Only the officer who gave this assignment, or whoever is standing in for them, may cancel it.');
 
         $assignment->update(['status' => Assignment::CANCELLED]);
 
@@ -442,7 +505,10 @@ class AssignmentController extends Controller
                measured. Never less than the share already is - resizing
                is not giving out more, and leaving a share as it stands
                must not be refused because part of it is already sealed. */
-            $available = max($parent->passableBy($user->id), $assignment->quantity);
+            $available = max(
+                $parent->passableBy($parent->holderIdFor($user) ?? $user->id),
+                $assignment->quantity
+            );
 
             if ($data['quantity'] > $available) {
                 throw ValidationException::withMessages([
@@ -487,8 +553,8 @@ class AssignmentController extends Controller
 
     private function authoriseEdit(Assignment $assignment, User $user): void
     {
-        abort_unless($assignment->assigned_by === $user->id, 403,
-            'Only the officer who gave this assignment may edit it.');
+        abort_unless($assignment->mayBeManagedBy($user), 403,
+            'Only the officer who gave this assignment, or whoever is standing in for them, may edit it.');
 
         abort_unless($assignment->status === Assignment::ACTIVE, 422,
             'This assignment is no longer active.');
@@ -518,11 +584,20 @@ class AssignmentController extends Controller
     /**
      * Passing down a share requires holding it, and having somewhere to
      * pass it to.
+     *
+     * Held in their own right, or held by the officer they are standing
+     * in for. A Director's ten are the district's work rather than that
+     * person's, so a fortnight's absence must not be a fortnight in
+     * which nobody can place them - which is the whole of why the office
+     * is handed over. Everything after this point is asked about the
+     * holder's share, never the stand-in's.
      */
     private function authorizeDelegation(Assignment $parent, User $user): void
     {
-        abort_unless($parent->members->contains('id', $user->id), 403,
-            'You may only pass on an assignment you hold.');
+        $holderId = $parent->holderIdFor($user);
+
+        abort_unless($holderId !== null, 403,
+            'You may only pass on an assignment you hold, or one held by an officer you are standing in for.');
 
         abort_unless($this->canAssign($user), 403,
             'Your role does not assign work to others.');
@@ -537,8 +612,8 @@ class AssignmentController extends Controller
             'The period for this assignment ended on '
             . $parent->due_on->format('j M Y') . ', so there is no longer time to pass it on.');
 
-        abort_unless($parent->passableBy($user->id) > 0, 422,
-            'Your share of this assignment has been met — there is nothing left to pass on.');
+        abort_unless($parent->passableBy($holderId) > 0, 422,
+            'This share of the assignment has been met — there is nothing left to pass on.');
     }
 
     /**
@@ -556,7 +631,7 @@ class AssignmentController extends Controller
                 . ', so there is no longer time to pass this on.';
         }
 
-        return 'Your whole share is sealed — there is nothing left to pass on.';
+        return 'The whole of this share is sealed — there is nothing left to pass on.';
     }
 
     private function candidatesFor(User $user)

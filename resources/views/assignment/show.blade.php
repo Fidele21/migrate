@@ -61,19 +61,35 @@
   <div class="asg-fill" style="width:{{ min(100, $assignment->progress()) }}%"></div>
 </div>
 
+{{-- The share this reader answers for. Theirs, or - while they are
+     covering for the officer who holds it - that officer's, named
+     plainly rather than called theirs: a figure labelled "your share"
+     that belongs to somebody else is the one thing this must not say.
+     See AssignmentController::show(). --}}
 @if($myShare !== null && ! $isTeam)
   <div class="my-share">
     <div>
-      <b>Your share: {{ $myDone }} of {{ $myShare }}</b>
-      @if($myRemaining > 0)
-        <span class="mini">&mdash; {{ $myRemaining }} not yet sealed and still yours to see done
-          @if($myDelegated > 0) &middot; {{ $myDelegated }} passed on so far @endif
-        </span>
+      @if($onBehalfOf)
+        <b>{{ $onBehalfOf->name }}&rsquo;s share: {{ $myDone }} of {{ $myShare }}</b>
+        @if($myRemaining > 0)
+          <span class="mini">&mdash; {{ $myRemaining }} not yet sealed and yours to see done while you cover for them
+            @if($myDelegated > 0) &middot; {{ $myDelegated }} passed on so far @endif
+          </span>
+        @else
+          <span class="mini">&mdash; the share is sealed in full</span>
+        @endif
       @else
-        <span class="mini">&mdash; your share is sealed in full</span>
+        <b>Your share: {{ $myDone }} of {{ $myShare }}</b>
+        @if($myRemaining > 0)
+          <span class="mini">&mdash; {{ $myRemaining }} not yet sealed and still yours to see done
+            @if($myDelegated > 0) &middot; {{ $myDelegated }} passed on so far @endif
+          </span>
+        @else
+          <span class="mini">&mdash; your share is sealed in full</span>
+        @endif
       @endif
     </div>
-    <span class="asg-pct">{{ $assignment->progressFor(auth()->id()) }}%</span>
+    <span class="asg-pct">{{ $myProgress }}%</span>
   </div>
 @endif
 
@@ -85,7 +101,15 @@
   <div class="stat"><b>{{ $assignment->starts_on->format('j M Y') }}</b><span>Starts</span></div>
   <div class="stat {{ $assignment->isOverdue() ? 'r' : '' }}"><b>{{ $assignment->due_on->format('j M Y') }}</b><span>Due</span></div>
   <div class="stat t"><b>{{ $assignment->members->count() }}</b><span>{{ Str::plural('Officer', $assignment->members->count()) }}</span></div>
-  <div class="stat"><b>{{ $assignment->assigner->name ?? '—' }}</b><span>Assigned by</span></div>
+  {{-- The holder whose share this came out of, and - where a stand-in
+       placed it for them - who actually did. Both, because the share and
+       the act are two different facts about one assignment. See the
+       acted_by migration. --}}
+  <div class="stat"><b>{{ $assignment->assigner->name ?? '—' }}</b><span>Assigned by</span>
+    @if($assignment->actor)
+      <span class="mini">placed by {{ $assignment->actor->name }}, acting</span>
+    @endif
+  </div>
 </div>
 
 @if($assignment->instructions)
@@ -208,7 +232,9 @@
                 <span class="who">{{ $m->name }}</span>@if(! $loop->last), @endif
               @endforeach
             </td>
-            <td style="font-size:12.5px;color:var(--tertiary)">{{ $child->assigner->name ?? '—' }}</td>
+            <td style="font-size:12.5px;color:var(--tertiary)">{{ $child->assigner->name ?? '—' }}
+              @if($child->actor)<br><span class="mini">placed by {{ $child->actor->name }}, acting</span>@endif
+            </td>
             <td style="text-align:center">{{ $child->quantity }}</td>
             <td style="text-align:center"><b>{{ $child->done() }}</b></td>
             <td><span class="pill {{ $ct }}">{{ $cv }}</span></td>

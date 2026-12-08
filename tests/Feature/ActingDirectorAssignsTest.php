@@ -301,4 +301,215 @@ class ActingDirectorAssignsTest extends TestCase
 
         $this->assertFalse($standIn->holdsOffice('Chief Inspector'));
     }
+
+    /* ==============================================================
+       The absent Director's own share
+       ============================================================== */
+
+    /**
+     * A share held by the Director, given to them from above.
+     *
+     * Four building inspections for the district, held individually,
+     * which is how a rank's own share is always held. The stand-in is
+     * not a member of this and never will be: it is the Director's
+     * share, and the question is whether whoever holds that office
+     * today can place it.
+     */
+    private function heldByTheDirector(User $director, int $quantity = 4): Assignment
+    {
+        $senior = $this->officer('Senior Inspector', 'GASABO');
+
+        $assignment = Assignment::create([
+            'type_code'   => 'building',
+            'quantity'    => $quantity,
+            'sharing'     => Assignment::INDIVIDUAL,
+            'starts_on'   => '2026-02-01',
+            'due_on'      => '2026-02-28',
+            'assigned_by' => $senior->id,
+            'district_id' => $director->district_id,
+            'status'      => Assignment::ACTIVE,
+        ]);
+
+        $assignment->members()->attach($director->id);
+
+        return $assignment->fresh('members');
+    }
+
+    private function passOn(User $actor, Assignment $parent, User $inspector, int $quantity = 2)
+    {
+        return $this->actingAs($actor)->post(route('assignment.store'), [
+            'parent_id' => $parent->id,
+            'quantity'  => $quantity,
+            'starts_on' => $parent->starts_on->toDateString(),
+            'due_on'    => $parent->due_on->toDateString(),
+            'members'   => [$inspector->id],
+        ]);
+    }
+
+    public function test_the_absent_director_s_assignment_is_on_the_stand_in_s_list(): void
+    {
+        [$director, $standIn] = $this->standingIn();
+
+        $parent = $this->heldByTheDirector($director);
+
+        $rows = $this->actingAs($standIn)->get(route('assignment.index'))
+            ->assertOk()
+            ->viewData('rows');
+
+        $this->assertTrue($rows->contains(fn ($r) => $r['assignment']->id === $parent->id),
+            'Work the office has to place must be findable by whoever holds the office.');
+
+        $row = $rows->first(fn ($r) => $r['assignment']->id === $parent->id);
+
+        $this->assertTrue($row['isHolder'],
+            'Held on behalf of the officer being covered for, which is still work on this desk.');
+    }
+
+    public function test_the_stand_in_is_offered_the_pass_on_button_on_it(): void
+    {
+        [$director, $standIn] = $this->standingIn();
+
+        $parent = $this->heldByTheDirector($director);
+        $this->officer('Inspector');
+
+        $response = $this->actingAs($standIn)->get(route('assignment.show', $parent))->assertOk();
+
+        $this->assertTrue($response->viewData('canDelegate'),
+            'Nothing stops this share being placed except the share itself.');
+
+        $this->assertSame(4, $response->viewData('myRemaining'),
+            'The four are the Director, not the stand-in who holds none of their own.');
+
+        $this->assertSame($director->id, $response->viewData('onBehalfOf')?->id,
+            'And the page says whose four they are.');
+    }
+
+    public function test_the_stand_in_may_pass_on_the_absent_director_s_share(): void
+    {
+        [$director, $standIn] = $this->standingIn();
+
+        $parent    = $this->heldByTheDirector($director);
+        $colleague = $this->officer('Inspector');
+
+        $this->passOn($standIn, $parent, $colleague)->assertRedirect();
+
+        $child = Assignment::where('parent_id', $parent->id)->first();
+
+        $this->assertNotNull($child, 'The share was placed.');
+        $this->assertSame(2, $child->quantity);
+        $this->assertTrue($child->members->contains('id', $colleague->id));
+    }
+
+    /**
+     * The share goes on being counted against the officer whose share it
+     * is - which is what keeps the ceiling honest, since passableBy() is
+     * built on sealedFor() and sealedFor() finds delegated work by
+     * assigned_by. Recorded against the stand-in instead, the Director's
+     * four would read as never worked and could be placed without end.
+     */
+    public function test_the_share_placed_still_counts_against_the_director(): void
+    {
+        [$director, $standIn] = $this->standingIn();
+
+        $parent    = $this->heldByTheDirector($director);
+        $colleague = $this->officer('Inspector');
+
+        $this->passOn($standIn, $parent, $colleague)->assertRedirect();
+
+        $parent = $parent->fresh('members');
+
+        $this->assertSame(2, $parent->delegatedBy($director->id),
+            'Out of the four, two are now out.');
+
+        $this->assertSame(0, $parent->delegatedBy($standIn->id),
+            'The stand-in holds no share of their own here, and is credited with none.');
+
+        $child = Assignment::where('parent_id', $parent->id)->first();
+
+        $this->assertSame($director->id, $child->assigned_by,
+            'Whose share it came out of.');
+
+        $this->assertSame($standIn->id, $child->acted_by,
+            'And who actually placed it - the record says both.');
+    }
+
+    public function test_the_stand_in_may_correct_what_they_placed(): void
+    {
+        [$director, $standIn] = $this->standingIn();
+
+        $parent    = $this->heldByTheDirector($director);
+        $colleague = $this->officer('Inspector');
+
+        $this->passOn($standIn, $parent, $colleague)->assertRedirect();
+
+        $child = Assignment::where('parent_id', $parent->id)->first();
+
+        $this->assertTrue($child->mayBeManagedBy($standIn->fresh()),
+            'An officer who cannot fix a date on work they just gave out has not been given much.');
+
+        $this->actingAs($standIn)->put(route('assignment.update', $child), [
+            'quantity'     => 2,
+            'starts_on'    => '2026-02-07',
+            'due_on'       => '2026-02-20',
+            'members'      => [$colleague->id],
+            'instructions' => 'Start with the two on the main road.',
+        ])->assertRedirect();
+
+        $this->assertSame('2026-02-20', $child->fresh()->due_on->toDateString());
+    }
+
+    public function test_an_inspector_standing_in_for_nobody_may_not_touch_another_officer_s_share(): void
+    {
+        $director  = $this->officer('Director of Inspection');
+        $outsider  = $this->officer('Inspector');
+        $colleague = $this->officer('Inspector');
+
+        $parent = $this->heldByTheDirector($director);
+
+        $this->passOn($outsider, $parent, $colleague)->assertForbidden();
+
+        $this->assertSame(0, Assignment::where('parent_id', $parent->id)->count());
+    }
+
+    public function test_the_directors_share_is_out_of_reach_once_the_handover_ends(): void
+    {
+        $director = $this->officer('Director of Inspection');
+        $standIn  = $this->officer('Inspector');
+
+        $this->handover($director, $standIn, Kigali::today()->subDays(9), Kigali::today()->subDay());
+
+        $parent    = $this->heldByTheDirector($director);
+        $colleague = $this->officer('Inspector');
+
+        $this->passOn($standIn->fresh(), $parent, $colleague)->assertForbidden();
+
+        $this->assertSame(0, Assignment::where('parent_id', $parent->id)->count());
+
+        $rows = $this->actingAs($standIn->fresh())->get(route('assignment.index'))
+            ->assertOk()
+            ->viewData('rows');
+
+        $this->assertFalse($rows->contains(fn ($r) => $r['assignment']->id === $parent->id),
+            'A lapsed handover puts that desk back out of sight.');
+    }
+
+    /**
+     * A Director passing on their own share records no actor, which is
+     * every pass-on that has ever happened up to now.
+     */
+    public function test_a_holder_passing_on_their_own_share_records_no_stand_in(): void
+    {
+        $director  = $this->officer('Director of Inspection');
+        $colleague = $this->officer('Inspector');
+
+        $parent = $this->heldByTheDirector($director);
+
+        $this->passOn($director, $parent, $colleague)->assertRedirect();
+
+        $child = Assignment::where('parent_id', $parent->id)->first();
+
+        $this->assertSame($director->id, $child->assigned_by);
+        $this->assertNull($child->acted_by,
+            'Nobody stood in, so there is nothing to record.');
+    }
 }

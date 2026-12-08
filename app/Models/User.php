@@ -193,6 +193,21 @@ class User extends Authenticatable
     }
 
     /**
+     * The officer this account is covering for, if any.
+     *
+     * holdsOffice() answers what authority is held; this answers whose
+     * desk it came from, which is a different question and the one
+     * anything keyed to a person rather than to a rank has to ask. An
+     * assignment is held by a named officer, so a stand-in reaching the
+     * work of an absent Director reaches it through them - see
+     * Assignment::holderIdFor().
+     */
+    public function standingInFor(): ?User
+    {
+        return $this->actingDelegation()?->delegator;
+    }
+
+    /**
      * Any one of several offices, held or stood in for.
      *
      * @param string[] $offices

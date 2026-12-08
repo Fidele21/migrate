@@ -63,6 +63,7 @@ class Assignment extends Model
         'due_on',
         'instructions',
         'assigned_by',
+        'acted_by',
         'assigned_at',
         'district_id',
         'sectors',
@@ -100,6 +101,18 @@ class Assignment extends Model
     public function assigner(): BelongsTo
     {
         return $this->belongsTo(User::class, 'assigned_by');
+    }
+
+    /**
+     * The officer who actually placed this, where that was not the
+     * holder whose share it came out of - a stand-in passing on the
+     * share of a Director who is away. Null otherwise, which is the
+     * ordinary case; see the migration for why the two are separate
+     * columns.
+     */
+    public function actor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'acted_by');
     }
 
     public function district(): BelongsTo
@@ -181,6 +194,59 @@ class Assignment extends Model
     /* ==============================================================
        Shares
        ============================================================== */
+
+    /**
+     * Whose share this officer is working when they open this
+     * assignment - their own, or that of somebody they are standing in
+     * for.
+     *
+     * Every per-holder figure below takes a user id and means "this
+     * holder's share of it". For a holder reading their own assignment
+     * that is simply themselves. For an officer covering an absent
+     * Director it has to be the Director: the ten petrol stations are
+     * the district's work, placed against the Director's share, and
+     * answered for by whoever holds that office today. Asking these
+     * figures about the stand-in instead would find a share of nothing
+     * - they are not a member - and the page would show a holder with
+     * no holding.
+     *
+     * Null where the officer neither holds this nor stands in for
+     * anybody who does, which is what the pass-on guard refuses on.
+     */
+    public function holderIdFor(User $user): ?int
+    {
+        if ($this->members->contains('id', $user->id)) {
+            return $user->id;
+        }
+
+        $absent = $user->standingInFor();
+
+        return $absent && $this->members->contains('id', $absent->id)
+            ? $absent->id
+            : null;
+    }
+
+    /**
+     * Whether this officer may change or cancel this assignment.
+     *
+     * The officer who gave it, for as long as they are the one who gave
+     * it. Also the stand-in who placed it on an absent holder's behalf,
+     * who would otherwise be unable to correct a date on work they had
+     * just given out; and, while the handover runs, the stand-in of the
+     * officer whose share it came out of, because the office answers
+     * for what was given in its name whichever of them pressed the
+     * button.
+     */
+    public function mayBeManagedBy(User $user): bool
+    {
+        if ($this->assigned_by === $user->id || $this->acted_by === $user->id) {
+            return true;
+        }
+
+        $absent = $user->standingInFor();
+
+        return $absent !== null && $this->assigned_by === $absent->id;
+    }
 
     /**
      * What one holder owns of this assignment.

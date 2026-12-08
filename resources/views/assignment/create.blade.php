@@ -25,15 +25,22 @@
 @if($parent)
   <div class="from-block">
     <div>
-      <b>{{ $parentType['name'] }}</b> &mdash; your share is {{ $parent->shareEach() }},
-      of which <b>{{ $remaining }}</b> {{ $remaining === 1 ? 'is' : 'are' }} not yet sealed and
-      still yours to see done.
+      @if($onBehalfOf)
+        <b>{{ $parentType['name'] }}</b> &mdash; {{ $onBehalfOf->name }}&rsquo;s share is
+        {{ $parent->shareEach() }}, of which <b>{{ $remaining }}</b>
+        {{ $remaining === 1 ? 'is' : 'are' }} not yet sealed and yours to place while you
+        cover for them.
+      @else
+        <b>{{ $parentType['name'] }}</b> &mdash; your share is {{ $parent->shareEach() }},
+        of which <b>{{ $remaining }}</b> {{ $remaining === 1 ? 'is' : 'are' }} not yet sealed and
+        still yours to see done.
+      @endif
     </div>
     <div class="mini">
       Given by {{ $parent->assigner->name ?? '—' }} &middot;
       {{ $parent->starts_on->format('j M') }} &ndash; {{ $parent->due_on->format('j M Y') }}
-      @if($parent->delegatedBy(auth()->id()) > 0)
-        &middot; {{ $parent->delegatedBy(auth()->id()) }} passed on so far
+      @if($delegated > 0)
+        &middot; {{ $delegated }} passed on so far
       @endif
     </div>
   </div>
@@ -92,7 +99,8 @@
             <input class="fi" type="number" name="quantity" min="1"
                    max="{{ $remaining }}" required
                    value="{{ old('quantity', $remaining) }}">
-            <div class="hint">At most {{ $remaining }} &mdash; what is still outstanding of your share.
+            <div class="hint">At most {{ $remaining }} &mdash; what is still outstanding of
+              {{ $onBehalfOf ? 'the share' : 'your share' }}.
               You may keep passing work on until the target is met or the period ends.</div>
           </div>
         @else
