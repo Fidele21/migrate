@@ -40,6 +40,28 @@
           ->filter()->implode(' · ');
   };
 
+  /* The compliance mark, where a mark means anything.
+     ----------------------------------------------------------------
+     Blank on a desk review and on a construction visit of either
+     stage. A desk review reads an application against a checklist of
+     what the file must contain; a construction visit checks works in
+     progress against the approved permit. Neither proportion stands
+     for the quality of anything - a foundation is laid correctly or it
+     is not, and 62% of a permit's conditions is not a grade - so
+     printing one as a percentage invites a reader to compare two
+     things that do not compare.
+
+     The figure is still computed and still stored. The rule is
+     Inspection::scoreIsMeaningfulFor(); this only decides whether the
+     cell prints it. */
+  $mark = function (?\App\Models\Inspection $inspection) {
+      if (! $inspection || ! $inspection->scoreIsMeaningful()) {
+          return null;
+      }
+
+      return $inspection;
+  };
+
   /* How long a row has been waiting, as a figure and a severity.
      ----------------------------------------------------------------
      The queues are ordered by this, so it has to be on the row as well
@@ -103,9 +125,12 @@
 <div class="page-head">
   <div>
     <div class="crumb">{{ $role }}</div>
+    {{-- No strapline. "Everything on your desk - inspections in
+         progress, reports and letters awaiting your action, and work
+         you have sent onward" described the page to somebody who was
+         already looking at it, and cost two lines above the first row
+         of work to do it. The sections name themselves. --}}
     <h2>My Box</h2>
-    <p>Everything on your desk &mdash; inspections in progress, reports and letters awaiting
-       your action, and work you have sent onward.</p>
   </div>
   <div class="head-actions">
     @can('inspection.create')
@@ -332,9 +357,11 @@
               <td class="sm">{{ $i?->locationLabel() ?? '—' }}</td>
               <td class="sm nw">{{ $i?->inspection_date?->format('j M Y') ?? '—' }}</td>
               <td class="num">
-                <span class="pill {{ \App\Services\InspectionStats::band((float) ($i->compliance ?? 0)) }}">
-                  {{ round((float) ($i->compliance ?? 0), 1) }}%
-                </span>
+                @if($mark($i))
+                  <span class="pill {{ \App\Services\InspectionStats::band((float) $i->compliance) }}">{{ round((float) $i->compliance, 1) }}%</span>
+                @else
+                  <span class="nomark" title="A percentage is not a grade on this kind of inspection">&mdash;</span>
+                @endif
               </td>
               <td class="sm">
                 {{-- Three things can be true of the letter and each is
@@ -371,43 +398,59 @@
 
 @if($canReview && $awaiting->count())
 <section class="urgent" id="awaiting">
-  <h3>Awaiting your action <span class="count">{{ $awaiting->count() }}</span></h3>
-  <div class="desc">These cannot move forward until you act on them</div>
-
-  {{-- By the kind of inspection behind each one, so an officer whose
-       work is really only one or two types can see at a glance how
-       much of the pile is actually theirs - each a link to the same
-       list narrowed to that type, see MyBoxController::$awaitingByType. --}}
-  @if($awaitingByType->count() > 1)
-  <div class="type-breakdown">
-    @foreach($awaitingByType as $t)
-      @if($t['code'] !== '')
-        <a href="{{ route('mybox', array_filter(array_merge($filters, ['type' => $t['code']]))) }}#awaiting"
-           class="type-chip {{ $filters['type'] === $t['code'] ? 'on' : '' }}">
-          <b>{{ $t['count'] }}</b><span>{{ $t['name'] }}</span>
-        </a>
-      @else
-        <span class="type-chip off"><b>{{ $t['count'] }}</b><span>{{ $t['name'] }}</span></span>
-      @endif
-    @endforeach
+  <div class="sd-head">
+    <h3>{{ $awaiting->count() }} {{ Str::plural('document', $awaiting->count()) }} awaiting your action</h3>
+    <div class="sd-desc">
+      These cannot move forward until you act on them. Longest waiting first, by inspection type.
+    </div>
   </div>
-  @endif
 
+  {{-- The counting chips that stood here are gone. They said how much
+       of the pile was petrol stations, which the bands inside the table
+       now say in the same glance and without a row of boxes above it -
+       and the table beneath them said nothing at all about what had
+       been sitting longest, which is the question somebody opening this
+       section is actually asking. --}}
   <div class="tbl-wrap">
-    <table>
-      <thead><tr><th>Document</th><th>Premises</th><th>Stage</th><th>From</th><th>Waiting</th><th></th></tr></thead>
+    <table class="qtbl">
+      <thead>
+        <tr>
+          <th>Document</th>
+          <th>Premises</th>
+          <th>Stage</th>
+          <th>From</th>
+          <th>Waiting</th>
+          <th></th>
+        </tr>
+      </thead>
       <tbody>
-        @foreach($awaiting as $d)
-          <tr>
-            <td><strong>{{ ucfirst($d->type) }}</strong>@if($d->reference_number)<br><span class="ref">{{ $d->reference_number }}</span>@endif</td>
-            <td>{{ $d->title }}
-              @if($line = $context($d->inspection))<br><span class="mini">{{ $line }}</span>@endif
-            </td>
-            <td><span class="pill weak">{{ Str::headline(str_replace('pending_', 'With ', $d->status)) }}</span></td>
-            <td style="font-size:12.5px">{{ $d->creator?->name ?? '—' }}</td>
-            <td style="font-size:12.5px;color:var(--body-text)">{{ $d->submitted_at?->diffForHumans() ?? '—' }}</td>
-            <td class="num"><a href="{{ route('letter.review', $d) }}" class="btn btn-primary btn-sm">Open</a></td>
+        @foreach($awaitingByType as $group)
+          <tr class="grp">
+            <th colspan="6">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
           </tr>
+
+          @foreach($group['rows'] as $row)
+            @php
+              $d = $row['document'];
+              $w = $waited($row['since']);
+            @endphp
+            <tr>
+              <td class="sm">
+                <strong>{{ $d->type === 'letter'
+                    ? \App\Services\LetterTemplates::typeName((string) $d->letter_type)
+                    : ucfirst($d->type) }}</strong>
+                @if($d->reference_number)<span class="ref">{{ $d->reference_number }}</span>@endif
+              </td>
+              <td>
+                <strong>{{ $d->title }}</strong>
+                @if($d->inspection?->entity?->upi)<span class="mini">{{ $d->inspection->entity->upi }}</span>@endif
+              </td>
+              <td class="sm"><span class="pill weak">{{ Str::headline(str_replace('pending_', 'With ', $d->status)) }}</span></td>
+              <td class="sm">{{ $d->creator?->name ?? '—' }}</td>
+              <td class="nw"><span class="wait {{ $w['tone'] }}" title="{{ $w['title'] }}">{{ $w['label'] }}</span></td>
+              <td class="num"><a href="{{ route('letter.review', $d) }}" class="btn btn-primary btn-sm">Open</a></td>
+            </tr>
+          @endforeach
         @endforeach
       </tbody>
     </table>
@@ -510,9 +553,11 @@
               <td class="sm">{{ $i->locationLabel() }}</td>
               <td class="sm nw">{{ $i->inspection_date?->format('j M Y') ?? '—' }}</td>
               <td class="num">
-                <span class="pill {{ \App\Services\InspectionStats::band((float) $i->compliance) }}">
-                  {{ round((float) $i->compliance, 1) }}%
-                </span>
+                @if($mark($i))
+                  <span class="pill {{ \App\Services\InspectionStats::band((float) $i->compliance) }}">{{ round((float) $i->compliance, 1) }}%</span>
+                @else
+                  <span class="nomark" title="A percentage is not a grade on this kind of inspection">&mdash;</span>
+                @endif
               </td>
               <td class="sm">
                 @if($pending)
@@ -695,7 +740,11 @@
             </td>
             <td style="font-size:12.5px;white-space:nowrap">{{ $i->inspection_date->format('j M Y') }}</td>
             <td class="num">
-              <span class="pill {{ \App\Services\InspectionStats::band((float) $i->compliance) }}">{{ round((float) $i->compliance, 1) }}%</span>
+              @if($mark($i))
+                <span class="pill {{ \App\Services\InspectionStats::band((float) $i->compliance) }}">{{ round((float) $i->compliance, 1) }}%</span>
+              @else
+                <span class="nomark" title="A percentage is not a grade on this kind of inspection">&mdash;</span>
+              @endif
             </td>
             <td class="num">
               <a href="{{ route('inspection.show', $i) }}" class="btn btn-ghost btn-sm">Report</a>
@@ -818,18 +867,16 @@
   section.urgent{border-left:4px solid var(--danger)}
   .ref{font-family:var(--f-head);font-size:11px;color:var(--tertiary);letter-spacing:.5px}
 
-  /* Awaiting action, split by inspection type - a box per type, each
-     the count and a click straight to that slice of the table below. */
-  .type-breakdown{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 18px}
-  .type-chip{display:flex;align-items:center;gap:8px;padding:7px 13px;
-             background:var(--canvas);border:1px solid var(--border);
-             text-decoration:none;transition:all .15s}
-  .type-chip b{font-family:var(--f-head);font-size:15px;font-weight:800;color:var(--ink)}
-  .type-chip span{font-size:11.5px;color:var(--body-text)}
-  a.type-chip:hover{border-color:var(--primary);background:var(--white)}
-  a.type-chip.on{background:var(--primary);border-color:var(--primary)}
-  a.type-chip.on b,a.type-chip.on span{color:#fff}
-  .type-chip.off{opacity:.65;cursor:default}
+  /* The counting chips over the review queue are gone: the table is
+     banded by inspection type now, which says the same thing in the
+     same glance and costs no row of its own. Their styles went with
+     them. */
+
+  /* A mark the platform declines to print. A desk review and a
+     construction visit of either stage record a percentage that is not
+     a grade - see Inspection::scoreIsMeaningfulFor() - and a dash that
+     explains itself on hover is honest where a figure would not be. */
+  .nomark{color:var(--tertiary);cursor:help}
 
   /* The muted second line under a name - a UPI, an inspection type, a
      location, who sent something back and when - the same small, quiet

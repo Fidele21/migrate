@@ -733,6 +733,125 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
     }
 
     /* ==============================================================
+       How a queue names and marks the work
+       ============================================================== */
+
+    /**
+     * A construction visit bands by its stage, not by its code.
+     *
+     * "Ongoing Construction" covers two visits with almost nothing in
+     * common: superstructure is the ongoing inspection proper, works
+     * standing above ground and answerable by a letter; substructure is
+     * the foundation inspection, buried and finished before
+     * superstructure begins and never answered by a letter at all.
+     * Banding them together put two kinds of work in one pile.
+     */
+    public function test_a_construction_visit_bands_by_its_stage(): void
+    {
+        $this->assertSame(
+            'Foundation Inspection',
+            Inspection::categoryLabelFor('construction', 'substructure')
+        );
+
+        $this->assertSame(
+            'Ongoing Inspection',
+            Inspection::categoryLabelFor('construction', 'superstructure')
+        );
+
+        /* Case and padding are the form's, not the rule's. */
+        $this->assertSame(
+            'Foundation Inspection',
+            Inspection::categoryLabelFor('construction', ' Substructure ')
+        );
+    }
+
+    /** Every other category keeps the name the unit gives it. */
+    public function test_other_categories_keep_their_own_name(): void
+    {
+        $this->assertSame('Desk Review', Inspection::categoryLabelFor('desk_review'));
+        $this->assertSame('Other', Inspection::categoryLabelFor(null));
+    }
+
+    /**
+     * And the band in My Box uses it.
+     *
+     * Asked of the signature queue rather than the letters one, because
+     * a foundation visit is never answered by a letter at all
+     * (Inspection::letterNeverApplies()) and so can never appear there.
+     * Both reports are open for signature and neither officer has
+     * signed, which is what puts them in front of the team.
+     */
+    public function test_the_queue_bands_a_foundation_visit_by_name(): void
+    {
+        $one = $this->officer();
+
+        $foundation = $this->inspection([$one]);
+        $foundation->forceFill([
+            'type_code' => 'construction', 'stage' => 'substructure',
+        ])->save();
+        $this->report($foundation);
+
+        $ongoing = $this->inspection([$one]);
+        $ongoing->forceFill([
+            'type_code' => 'construction', 'stage' => 'superstructure',
+        ])->save();
+        $this->report($ongoing);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('Foundation Inspection', $body);
+        $this->assertStringContainsString('Ongoing Inspection', $body);
+        $this->assertSame(2, substr_count($body, 'tr class="grp"'),
+            'the two stages are two bands, not one');
+    }
+
+    /**
+     * No percentage on an inspection where a percentage is not a grade.
+     *
+     * A desk review reads an application against a checklist of what
+     * the file must contain, and a construction visit checks works in
+     * progress against the permit. Printing either as a mark invites a
+     * comparison that does not hold.
+     */
+    public function test_a_percentage_is_not_shown_where_it_is_not_a_grade(): void
+    {
+        $this->assertFalse(Inspection::scoreIsMeaningfulFor('desk_review'));
+        $this->assertFalse(Inspection::scoreIsMeaningfulFor('construction'));
+        $this->assertTrue(Inspection::scoreIsMeaningfulFor('building'));
+        $this->assertTrue(Inspection::scoreIsMeaningfulFor('petrol'));
+    }
+
+    /** The queue prints a dash rather than the figure. */
+    public function test_the_queue_withholds_the_mark_on_a_construction_visit(): void
+    {
+        $one = $this->officer();
+
+        $site = $this->inspection([$one], null, null, 62.5);
+        $site->forceFill([
+            'type_code' => 'construction', 'stage' => 'superstructure',
+        ])->save();
+        $this->signedBy($this->report($site), $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('class="nomark"', $body);
+        $this->assertStringNotContainsString('62.5%', $body);
+    }
+
+    /** And still prints it where it is one. */
+    public function test_the_queue_shows_the_mark_on_a_building_inspection(): void
+    {
+        $one = $this->officer();
+
+        $site = $this->inspection([$one], null, null, 62.5);
+        $this->signedBy($this->report($site), $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('62.5%', $body);
+    }
+
+    /* ==============================================================
        The counts agree with the lists
        ============================================================== */
 

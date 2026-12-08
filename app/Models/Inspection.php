@@ -1067,6 +1067,85 @@ class Inspection extends Model
         return self::letterNeverAppliesTo($this->type_code, $this->stage);
     }
 
+    /* ==============================================================
+       How a queue names this kind of work
+       ============================================================== */
+
+    /**
+     * The kind of work this is, as a queue should band it.
+     *
+     * Usually the category's own name. Construction is the exception,
+     * and the unit's own vocabulary is the reason: "Ongoing
+     * Construction" covers two visits that have almost nothing in
+     * common. Superstructure is the ongoing inspection proper - works
+     * standing above ground, scored against the permit, answerable by
+     * a letter. Substructure is the foundation inspection: buried and
+     * finished before superstructure begins, never answered by a letter
+     * whatever it decides (see letterNeverApplies()), and chosen from
+     * four decisions of its own rather than the full set.
+     *
+     * Banding the two together put foundation visits and ongoing ones
+     * in one pile, which is not how the officers work through them. So
+     * the stage decides the name, and a queue grouped by this shows
+     * "Foundation Inspection" and "Ongoing Inspection" apart.
+     *
+     * Static and taking the parts rather than reading $this, because
+     * the queues group documents - a report or a letter, each reaching
+     * its inspection - and one of them has no inspection at all.
+     */
+    public static function categoryLabelFor(?string $typeCode, ?string $stage = null): string
+    {
+        if ($typeCode === null || $typeCode === '') {
+            return 'Other';
+        }
+
+        if ($typeCode === 'construction') {
+            return strtolower(trim((string) $stage)) === 'substructure'
+                ? 'Foundation Inspection'
+                : 'Ongoing Inspection';
+        }
+
+        try {
+            return \App\Http\Controllers\InspectionTypeController::resolve($typeCode)['name'];
+        } catch (\Throwable $e) {
+            return Str::headline($typeCode);
+        }
+    }
+
+    /** The same, asked of a record. */
+    public function categoryLabel(): string
+    {
+        return self::categoryLabelFor($this->type_code, $this->stage);
+    }
+
+    /**
+     * Does a percentage mean anything on this inspection?
+     *
+     * Not on a desk review, and not on a construction visit of either
+     * stage. A desk review reads an application against a checklist of
+     * what the file must contain; a construction visit checks works in
+     * progress against the approved permit. Both record what is present
+     * and what is not, and in neither case does the proportion stand
+     * for the quality of anything - a foundation is laid correctly or
+     * it is not, and 62% of a permit's conditions is not a grade.
+     *
+     * The figure is still computed and still stored, because the
+     * checklist is still answered and the record is still a record.
+     * What this governs is whether a screen prints it as a mark, where
+     * printing it invites a reader to compare two things that do not
+     * compare.
+     */
+    public static function scoreIsMeaningfulFor(?string $typeCode): bool
+    {
+        return ! in_array($typeCode, ['desk_review', 'construction'], true);
+    }
+
+    /** The same, asked of a record. */
+    public function scoreIsMeaningful(): bool
+    {
+        return self::scoreIsMeaningfulFor($this->type_code);
+    }
+
     /**
      * The same question asked of a category and a stage alone.
      *

@@ -236,27 +236,34 @@ class MyBoxController extends Controller
             $awaiting = $awaiting->reject(fn (Document $d) => $paired->contains($d->id))->values();
         }
 
-        /* How many of those await by the kind of inspection behind
-           them - so an officer who only handles, say, petrol stations
-           can see at a glance how much of the pile is actually theirs
-           to open, rather than counting a mixed table by eye. A closure
-           notice raised with no inspection behind it has no type to
-           report and is counted as "Other", so the boxes still add up
-           to the table's own total.
+        /* The review queue, banded and ordered like the other two.
+           ------------------------------------------------------------
+           It was a flat table in submission order under a row of
+           counting chips, which is two ways of saying the same thing
+           and neither of them the useful one: the chips said how much
+           of the pile was petrol stations, and the table said nothing
+           at all about what had been sitting longest. Everything
+           waiting to be reviewed now reads the way the signature queue
+           does - banded by the kind of inspection, longest wait first
+           within each band and across them, with the wait printed on
+           the row.
 
-           Counted here rather than where $awaiting is first fetched,
-           because the pairing above takes rows out of it and a
-           breakdown that still counted them would not add up to the
-           table underneath it. */
-        $awaitingByType = $awaiting
-            ->groupBy(fn ($d) => $d->inspection?->type_code ?? '')
-            ->map(fn ($group, $code) => [
-                'code'  => $code,
-                'name'  => $code !== '' ? $this->typeName($code) : 'Other',
-                'count' => $group->count(),
-            ])
-            ->sortByDesc('count')
-            ->values();
+           Built after the pairing above, which takes rows out of
+           $awaiting: a breakdown counted before it would not add up to
+           the table underneath it.
+
+           The wait begins when the document was submitted, which is the
+           moment it became this reader's to act on. A closure notice
+           raised with no inspection behind it has no submission date
+           of its own to fall back on and sorts last, under "Other". */
+        $awaitingRows = $awaiting->map(fn (Document $d) => [
+            'document' => $d,
+            'since'    => $d->submitted_at,
+        ]);
+
+        $awaitingByType = $this->byTypeAndOldest(
+            $awaitingRows, fn (array $r) => $this->bandFor($r['document']->inspection)
+        );
 
         /* The signature queue, by inspection type and longest wait first.
            ------------------------------------------------------------
@@ -274,7 +281,7 @@ class MyBoxController extends Controller
            document resting on none is grouped as "Other" rather than
            dropped. */
         $toSign = $this->byTypeAndOldest(
-            $toSign, fn (array $r) => $r['report']->inspection?->type_code
+            $toSign, fn (array $r) => $this->bandFor($r['report']->inspection)
         );
 
         /* Reports finished by the team and waiting on their letter.
@@ -319,7 +326,7 @@ class MyBoxController extends Controller
             ]);
 
         $lettersOwed = $this->byTypeAndOldest(
-            $lettersOwed, fn (array $r) => $r['inspection']->type_code
+            $lettersOwed, fn (array $r) => $this->bandFor($r['inspection'])
         );
 
         /* Both are now lists of groups, so their own ->count() is a
@@ -398,24 +405,26 @@ class MyBoxController extends Controller
      * "we do not know how long", not "forever", and putting it at the
      * head would push a real overdue case down the page behind it.
      *
-     * The type is resolved to its proper name here, so the view prints
-     * what the unit calls it rather than the code in the column; one
-     * with no inspection behind it is grouped as "Other" rather than
-     * dropped, so the groups still add up to the section's own count.
+     * Grouped by the label rather than by the type code, because one
+     * code is two kinds of work: a construction visit bands as
+     * "Foundation Inspection" or "Ongoing Inspection" depending on its
+     * stage, which is how the unit works through them. See
+     * Inspection::categoryLabelFor(), which is where that is decided -
+     * a row with no inspection behind it lands under "Other" there, so
+     * the groups still add up to the section's own count.
      *
      * @param  \Illuminate\Support\Collection<int, array<string, mixed>>  $rows
-     * @param  callable(array<string, mixed>): ?string  $typeOf
-     * @return \Illuminate\Support\Collection<int, array{code: string, name: string, rows: \Illuminate\Support\Collection, since: ?\Illuminate\Support\Carbon}>
+     * @param  callable(array<string, mixed>): string  $labelOf
+     * @return \Illuminate\Support\Collection<int, array{name: string, rows: \Illuminate\Support\Collection, since: ?\Illuminate\Support\Carbon}>
      */
-    private function byTypeAndOldest(\Illuminate\Support\Collection $rows, callable $typeOf): \Illuminate\Support\Collection
+    private function byTypeAndOldest(\Illuminate\Support\Collection $rows, callable $labelOf): \Illuminate\Support\Collection
     {
         $oldest = fn ($row) => $row['since']?->getTimestamp() ?? PHP_INT_MAX;
 
         return $rows
-            ->groupBy(fn ($row) => $typeOf($row) ?? '')
-            ->map(fn ($group, $code) => [
-                'code' => $code,
-                'name' => $code !== '' ? $this->typeName($code) : 'Other',
+            ->groupBy($labelOf)
+            ->map(fn ($group, $label) => [
+                'name' => $label,
                 'rows' => $group->sortBy($oldest)->values(),
                 /* The group's own oldest, which is what orders the
                    groups against each other. */
@@ -423,6 +432,18 @@ class MyBoxController extends Controller
             ])
             ->sortBy(fn ($group) => $group['since']?->getTimestamp() ?? PHP_INT_MAX)
             ->values();
+    }
+
+    /**
+     * The band a row belongs in, read off the inspection behind it.
+     *
+     * One definition for all three queues, so a premises cannot appear
+     * under "Ongoing Inspection" in one table and "Ongoing
+     * Construction" in the next.
+     */
+    private function bandFor(?Inspection $inspection): string
+    {
+        return Inspection::categoryLabelFor($inspection?->type_code, $inspection?->stage);
     }
 
     /** Every recordable inspection type, for the filter's own dropdown. */
@@ -441,13 +462,4 @@ class MyBoxController extends Controller
         return $out;
     }
 
-    /** The inspection type's full name, falling back to the code itself. */
-    private function typeName(string $code): string
-    {
-        try {
-            return InspectionTypeController::resolve($code)['name'];
-        } catch (\Throwable $e) {
-            return \Illuminate\Support\Str::headline($code);
-        }
-    }
 }

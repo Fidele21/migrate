@@ -127,9 +127,16 @@ class WorkspaceFilterTest extends TestCase
     }
 
     /**
-     * Awaiting your action is split into one clickable box per inspection
-     * type, so an officer whose work is really only one or two types can
-     * see at a glance how much of a mixed pile is actually theirs.
+     * Awaiting your action is split by inspection type, so an officer
+     * whose work is really only one or two types can see at a glance
+     * how much of a mixed pile is actually theirs.
+     *
+     * It was a row of clickable counting boxes above a flat table. It
+     * is now a band inside the table itself, which says the same thing
+     * in the same glance without a row of its own, and leaves the rows
+     * underneath each band ordered by how long they have waited. The
+     * filter still narrows the page to one type, which is what the
+     * boxes were for.
      */
     public function test_mybox_splits_awaiting_action_by_inspection_type(): void
     {
@@ -157,7 +164,8 @@ class WorkspaceFilterTest extends TestCase
             ->assertSee('Petrol Station')
             ->getContent();
 
-        $this->assertStringContainsString('type-chip', $html);
+        $this->assertSame(2, substr_count($html, 'tr class="grp"'),
+            'a band per inspection type in the review queue');
 
         $this->actingAs($chief)
             ->get(route('mybox', ['type' => 'petrol']))
