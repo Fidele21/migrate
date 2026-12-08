@@ -128,6 +128,18 @@ class LetterController extends Controller
                 . 'what the applicant must do. No letter is drafted from one.');
         }
 
+        /* Said as the team's own decision rather than borrowed from the
+           compliant refusal below it. The premises was found short of
+           what is required and telling the officer it was compliant
+           would be plainly wrong - and it would hide the one thing they
+           can act on, which is that the answer can be changed on the
+           inspection itself. See Inspection::letterIsOptional(). */
+        abort_if($inspection->letterWaived(), 422,
+            'The inspection team decided this premises does not have to be written to, '
+            . 'so no letter is drafted from it: the report goes to the Director of '
+            . 'Inspection on the officers\' signatures alone. If a letter is needed '
+            . 'after all, change that answer on the inspection first.');
+
         abort_if(! $inspection->letterIsRequired(), 422,
             'This inspection was found compliant, so there is nothing to require of '
             . 'the owner and no letter to write. Its report is sealed on its own.');

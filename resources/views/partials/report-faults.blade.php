@@ -35,11 +35,21 @@
     The following contraventions were found. The amounts are those set by
     the administrative sanctions schedule; nothing is owed until this report
     is signed and an enforcement letter issued.
-  @else
+  @elseif($inspection->letterNeverApplies())
     The following contraventions were found in the application. The action
     stated against each is the one set by the administrative sanctions
     schedule. No fine arises on a review: the sanction is the action, not a
     payment.
+  @else
+    {{-- Unpriced for the other reason there is: the inspection team
+         decided this premises does not have to be written to, and a fine
+         is confirmed against the letter that served it. Said in its own
+         terms - "found in the application" would be plainly wrong on a
+         site somebody stood on. See Inspection::mayBeFined(). --}}
+    The following contraventions were found. The action stated against each is
+    the one set by the administrative sanctions schedule. No fine arises: the
+    inspection team decided this premises does not have to be written to, and
+    a fine is payable only against the letter that serves it.
   @endif
 </p>
 

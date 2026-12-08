@@ -508,6 +508,13 @@ class InspectionController extends Controller
                    a desk review goes back to its reviewer in. */
                 'decided_at'             => ($data['decision'] ?? null) ? now() : null,
                 'decided_by'             => ($data['decision'] ?? null) ? auth()->id() : null,
+                /* Whether this premises owes a letter, where the team
+                   were asked. Null where they were not, which
+                   Inspection::letterIsRequired() reads as owing one -
+                   so it is cleared rather than kept when the decision
+                   changes to one that answers the question itself. See
+                   letterAnswer(). */
+                'letter_required'        => $this->letterAnswer($request, $code),
 
                 'application_number' => $data['application_number'] ?? null,
                 'permit_issued_on'   => $data['permit_issued_on']   ?? null,
@@ -688,6 +695,12 @@ class InspectionController extends Controller
                                          ? auth()->id()
                                          : $inspection->decided_by ?? auth()->id())
                                      : null,
+                /* Rewritten on every edit, not merged: an edit that
+                   moves the decision from a plain Incompliant to a fine
+                   closes the question, and a waiver left standing
+                   underneath it would read as the team having waived a
+                   letter that serves the fine. See letterAnswer(). */
+                'letter_required' => $this->letterAnswer($request, $inspection->type_code),
                 'status'          => $request->input('action') === 'complete' ? 'completed' : $inspection->status,
 
                 /* Named here as well as on creation, or editing would
@@ -1130,6 +1143,60 @@ class InspectionController extends Controller
                         : null
                 )
             ))],
+            /* Whether this premises owes a letter - the team's own
+               answer, asked only where the question is actually open.
+               Open means a plain Incompliant finding on a category a
+               letter can answer: see Inspection::letterIsOptional(),
+               which is the rule, this being the validator holding the
+               form to it.
+
+               Required to complete, because leaving it blank there
+               leaves the report's whole path unsettled - the waiver is
+               what sends it to the Director on the team's signatures
+               alone, and its absence is what keeps it with the team
+               until the letter is written. A draft is still a draft.
+
+               Not merely ignored where the question is closed but
+               refused: a form that quietly dropped the answer would let
+               a team believe they had waived the letter on a fine. */
+            'letter_required' => [
+                /* Implicit, and it has to be: a closure rule is skipped
+                   for an attribute that is not in the request at all, so
+                   a team completing the inspection without touching the
+                   question would have been let through. requiredIf is
+                   one of the handful of rules Laravel runs on an absent
+                   field, which is the only reason it is used here rather
+                   than a branch inside the closure below. */
+                Rule::requiredIf(fn () => $request->input('action') === 'complete'
+                    && $this->letterIsOptionalFor($request, $code)),
+                'nullable', 'boolean',
+                function ($attribute, $value, $fail) use ($request, $code) {
+                    if ($value === null) {
+                        return;
+                    }
+
+                    if (! $this->letterIsOptionalFor($request, $code)) {
+                        $fail('Whether a letter follows is not an open question on this '
+                            . 'inspection. A compliant finding owes none; a desk review and a '
+                            . 'substructure visit are never answered by one; and a fine, a '
+                            . 'closure, a removal order or an improvement letter is served by '
+                            . 'the letter, so naming one has already answered it.');
+
+                        return;
+                    }
+
+                    if (! $request->boolean('letter_required')
+                        && ($priced = $this->pricedFaultsIn($request, $code)) !== []) {
+                        $fail('This inspection records faults that carry a fine under the '
+                            . 'schedule, so a letter has to follow. The fine is confirmed '
+                            . 'against the letter that served it and collected on that '
+                            . "letter's reference - waived, the money could never be "
+                            . 'confirmed or collected. Either a letter follows, or the '
+                            . 'faults carrying a figure come off the record: '
+                            . implode(', ', $priced) . '.');
+                    }
+                },
+            ],
             'permit_number'     => ['nullable', 'string', 'max:60'],
             'permit_expiry'     => ['nullable', 'date'],
             'contractor'        => ['nullable', 'string', 'max:255'],
@@ -1231,6 +1298,18 @@ class InspectionController extends Controller
                 : 'Record what the team decided before completing the '
                 . 'inspection. It settles whether a letter is owed: Compliant closes the '
                 . 'matter, anything else is answered by a letter that travels with the report.',
+
+            /* Named plainly for the same reason the two below are. "The
+               letter required field is required" says nothing about a
+               question the officer may not have noticed appear, and it
+               is the answer that settles where the report goes next. */
+            'letter_required.required' => 'Say whether this premises has to be written to. The '
+                . 'team found the requirements unmet and named nothing further, so whether a '
+                . 'letter follows is theirs to decide. A letter follows: the report stays with '
+                . 'the inspection team until every officer has signed and the letter is drafted '
+                . 'and submitted, and the two go up to the Director of Inspection together. No '
+                . 'letter is needed: the report goes to the Director of Inspection on your '
+                . 'signatures alone, and none is drafted.',
 
             /* Named plainly, because "The latitude field is required when
                action is complete" tells an officer nothing about the
@@ -1593,6 +1672,105 @@ class InspectionController extends Controller
         $now = collect((array) $decision)->filter()->sort()->values()->all();
 
         return $was !== $now;
+    }
+
+    /* ==============================================================
+       Whether a letter follows — the team's own question
+       ============================================================== */
+
+    /**
+     * The team's answer on the letter, as it should be stored.
+     *
+     * Null where the question is not open, whatever was posted. A
+     * decision that answers the question itself - a fine, a closure, a
+     * removal order - leaves nothing for the team to say, and a stored
+     * false underneath one of those would read as a waived letter on a
+     * sanction that can only be served by letter. The validator refuses
+     * such a post outright; this is what makes an edit that *changes*
+     * the decision clear the answer that no longer applies.
+     *
+     * True and false both stored as given. Null is kept distinct from
+     * false throughout - see Inspection::letterIsRequired(), which
+     * reads null as owing a letter and false as the team having said
+     * otherwise.
+     */
+    private function letterAnswer(Request $request, string $code): ?bool
+    {
+        if (! $this->letterIsOptionalFor($request, $code)) {
+            return null;
+        }
+
+        return $request->input('letter_required') === null
+            ? null
+            : $request->boolean('letter_required');
+    }
+
+    /**
+     * Is the letter an open question on what is being submitted?
+     *
+     * The rule is the model's and is not restated here - see
+     * Inspection::letterIsOptionalForDecision(), which the inspection
+     * form asks too. What this adds is the translation: a record keeps
+     * its stage in the stage column, while the form names it in
+     * building_status, so a substructure visit is only recognisable at
+     * this point from the field the officer actually filled in.
+     *
+     * A test puts each shape through the form and then asks the model of
+     * the record it produced, so the two cannot answer differently.
+     */
+    private function letterIsOptionalFor(Request $request, string $code): bool
+    {
+        return Inspection::letterIsOptionalForDecision(
+            $code,
+            $code === 'construction' ? $request->input('building_status') : $request->input('stage'),
+            (array) $request->input('decision', []),
+        );
+    }
+
+    /**
+     * The faults being submitted that carry a figure under the schedule.
+     *
+     * Resolved exactly as saveFaults() resolves them - the same scope
+     * and the same Fault::sanctionFor() - because a figure this misses
+     * is a fine the waiver would strand: proposed on the sealed report,
+     * then never confirmable, because the Secretary confirms a fine
+     * against the letter that served it.
+     *
+     * Named rather than counted, so an officer told the waiver is
+     * refused is told which faults to take off the record.
+     *
+     * @return array<int, string>
+     */
+    private function pricedFaultsIn(Request $request, string $code): array
+    {
+        /* saveFaults() drops the lot where the category has no schedule,
+           so faults posted to such a form are never recorded and must
+           not stand in the way of a waiver. Asked of the model, the same
+           way saveFaults() asks it. */
+        if (! \App\Models\Fault::recordableFor($code)) {
+            return [];
+        }
+
+        $submitted = collect($request->input('faults', []))
+            ->filter(fn ($f) => ! empty($f['selected']));
+
+        if ($submitted->isEmpty()) {
+            return [];
+        }
+
+        $scopeFallback = $request->input('building_category');
+
+        return \App\Models\Fault::with('sanctions')
+            ->whereIn('id', $submitted->keys())
+            ->get()
+            ->filter(function ($fault) use ($submitted, $scopeFallback) {
+                $scope = $submitted[$fault->id]['scope'] ?? $scopeFallback;
+
+                return (float) ($fault->sanctionFor($scope)?->amount ?? 0) > 0;
+            })
+            ->pluck('title')
+            ->values()
+            ->all();
     }
 
     private function authorizeEdit(Inspection $inspection): void

@@ -643,6 +643,92 @@
             @endif
           </div>
         </div>
+
+        {{-- ─────── Does this premises have to be written to? ───────
+
+             Asked of the team, and only where the question is open: a
+             plain Incompliant finding on a category a letter can answer.
+             The premises is short of what is required, and whether the
+             owner has to be written to is a judgement about this
+             particular premises - the fault may have been put right
+             while the officers stood there, or already be covered by a
+             letter served the month before.
+
+             A desk review never carries it at all - no letter follows
+             one whatever it decided, so there is no question - and a
+             substructure visit never shows it, on the same rule that
+             hides the sanctions from its decision set.
+
+             Whether it starts open is worked out here, from the decision
+             already standing, and the script below takes over as the
+             officer changes that decision. Not left to the script alone:
+             an officer editing a saved inspection would see the question
+             flash in or out on every page load, and one with scripting
+             off would be asked for an answer by the validator with no
+             way on the page to give it.
+
+             Both ask the model, which is also what the validator asks -
+             Inspection::letterIsOptionalForDecision(). Three readers,
+             one rule, so none of them can drift. --}}
+        @unless(($type['code'] ?? null) === 'desk_review')
+          @php
+            /* Normalised to true, false or null before it is compared.
+               old() hands back the posted string '1' or '0' after a
+               refused submit and the model hands back a real boolean, so
+               comparing either against both forms in the markup is how
+               one of the two ends up quietly unchecked. Null stays null:
+               it is the question unanswered, and neither button is
+               pressed for it. */
+            $letterAnswer = old('letter_required', optional($inspection)->letter_required);
+            $letterAnswer = $letterAnswer === null || $letterAnswer === ''
+                ? null
+                : filter_var($letterAnswer, FILTER_VALIDATE_BOOLEAN);
+
+            /* The stage as this form names it: building_status on a
+               construction form, the stage field everywhere else - the
+               same translation InspectionController::validated() makes
+               before asking the same question. */
+            $letterQuestionStage = ($type['code'] ?? null) === 'construction'
+                ? old('building_status', optional($inspection)->building_status)
+                : old('stage', optional($inspection)->stage);
+
+            $letterQuestionOpen = \App\Models\Inspection::letterIsOptionalForDecision(
+                $type['code'] ?? null,
+                $letterQuestionStage,
+                (array) $chosenDecisions,
+            );
+          @endphp
+          <div id="letter-question"
+               data-substructure-hides="{{ ($type['code'] ?? null) === 'construction' ? '1' : '0' }}"
+               @unless($letterQuestionOpen) style="display:none" @endunless>
+            <label class="fl">Does this premises have to be written to? <span class="req">*</span></label>
+            <div class="decision-set">
+              <label class="dchk">
+                <input type="radio" name="letter_required" value="1" class="lreq-input"
+                       @checked($letterAnswer === true)>
+                A letter follows
+              </label>
+              <label class="dchk">
+                <input type="radio" name="letter_required" value="0" class="lreq-input"
+                       @checked($letterAnswer === false)>
+                No letter is needed
+              </label>
+            </div>
+            <div class="hint">
+              The team found the requirements unmet and named nothing further, so whether the
+              owner has to be written to is yours to decide. It settles where the report goes
+              once you have all signed it:
+              <b>a letter follows</b> &mdash; the report stays with the inspection team until
+              every officer has signed and the letter is drafted and submitted, and the two go
+              up to the Director of Inspection together;
+              <b>no letter is needed</b> &mdash; the report goes to the Director of Inspection
+              on your signatures alone, and no letter is drafted for this inspection at all.
+              A letter cannot be waived where the faults recorded above carry a fine under the
+              schedule: the fine is confirmed against the letter that served it, so without one
+              the money could never be collected.
+            </div>
+          </div>
+        @endunless
       </div>
     </div>
   </div>
@@ -1752,6 +1838,66 @@ const KIGALI = @json(config('kigali'));
       }
     });
   });
+</script>
+
+<script>
+/* Whether the letter question is open, kept in step with the decision
+   as it is chosen.
+
+   Open where the team checked Incompliant and nothing else, on a
+   category a letter can answer. Mirrors Inspection::letterIsOptional()
+   and the validator that holds the form to it - this is only the
+   convenience of seeing the question appear rather than being refused
+   on submit.
+
+   The answer is cleared whenever the question closes, so a team that
+   ticked "no letter is needed" and then added a fine cannot submit a
+   waiver underneath it. The server clears it too
+   (InspectionController::letterAnswer()); neither relies on the other. */
+(function () {
+  var block = document.getElementById('letter-question');
+  if (!block) return;
+
+  var boxes = document.querySelectorAll('.dchk-input');
+  var stage = document.getElementById('building_status')
+           || document.querySelector('[name="building_status"]');
+
+  function open() {
+    /* Substructure work is never answered by a letter, whichever of its
+       four decisions was recorded, so there is nothing to decide - the
+       same rule that hides the sanctions from its decision set. */
+    if (block.dataset.substructureHides === '1' && stage
+        && String(stage.value).toLowerCase() === 'substructure') {
+      return false;
+    }
+
+    var checked = Array.prototype.filter.call(boxes, function (b) {
+      return b.checked && !b.disabled;
+    });
+
+    return checked.length === 1 && checked[0].value === 'incompliant';
+  }
+
+  function apply() {
+    var on = open();
+    block.style.display = on ? '' : 'none';
+
+    if (!on) {
+      block.querySelectorAll('.lreq-input').forEach(function (r) { r.checked = false; });
+    }
+  }
+
+  boxes.forEach(function (b) { b.addEventListener('change', apply); });
+  if (stage) { stage.addEventListener('change', apply); }
+
+  /* The stage toggle enables and disables the decision checkboxes
+     themselves, and does so after its own change handler - so the
+     question is re-asked once that has settled rather than reading a
+     set that is still being rewritten. */
+  document.addEventListener('stage:changed', apply);
+
+  apply();
+})();
 </script>
 
 @endsection

@@ -180,11 +180,16 @@
 <div class="ref">
   @if($inspection->case_reference)
     Ref N<sup>o</sup> {{ $inspection->case_reference }}
-  @elseif($inspection->letterNeverApplies())
+  @elseif(! $inspection->letterIsRequired())
     {{-- A case reference is stamped when the Secretary registers the
-         letter, and a desk review has none to register. Promising one
-         on the face of a sealed report would be a promise nobody can
-         keep. --}}
+         letter, so it can only be promised where a letter is actually
+         owed. Promising one on the face of a sealed report that no
+         letter will ever follow is a promise nobody can keep - and
+         three reports are in that position, not one: a desk review and
+         a substructure visit, which never owe a letter; a compliant
+         finding, which requires nothing of the owner; and one the
+         inspection team decided needs no letter. Asked of
+         letterIsRequired(), which answers for all four at once. --}}
     Reference to be assigned
   @else
     Reference to be assigned upon issue of the letter
@@ -571,11 +576,21 @@
     The following contraventions were found. The amounts are those set by the
     administrative sanctions schedule; nothing is owed until this report is
     signed and an enforcement letter issued.
-  @else
+  @elseif($inspection->letterNeverApplies())
     The following contraventions were found in the application. The action
     stated against each is the one set by the administrative sanctions
     schedule. No fine arises on a review: the sanction is the action, not a
     payment.
+  @else
+    {{-- Unpriced for the other reason there is: the inspection team
+         decided this premises does not have to be written to, and a fine
+         is confirmed against the letter that served it. Said in its own
+         terms - "found in the application" would be plainly wrong on a
+         site somebody stood on. See Inspection::mayBeFined(). --}}
+    The following contraventions were found. The action stated against each is
+    the one set by the administrative sanctions schedule. No fine arises: the
+    inspection team decided this premises does not have to be written to, and
+    a fine is payable only against the letter that serves it.
   @endif
 </p>
 

@@ -183,6 +183,14 @@
   <div class="ref">
     @if($inspection->case_reference)
       Ref N&deg; {{ $inspection->case_reference }}
+    @elseif(! $inspection->letterIsRequired())
+      {{-- No letter will follow this one, so the reference cannot be
+           promised "upon issue of the letter": a compliant finding
+           requires nothing of the owner, and one the inspection team
+           decided needs no letter has none to issue. The two categories
+           that never owe a letter do not reach this line at all - see
+           the @unless above. --}}
+      Reference to be assigned
     @else
       Reference to be assigned upon issue of the letter
     @endif

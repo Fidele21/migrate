@@ -149,6 +149,14 @@
       <span class="pill" title="The letter is drafted once every officer who attended has signed">
         Letter opens once the team has signed
       </span>
+    @elseif($inspection->letterWaived())
+      {{-- Said rather than left as an absent button, for the same reason
+           the line above is: an officer looking for Draft Letter should
+           find out that the team answered the question, not wonder
+           whether the screen is broken. --}}
+      <span class="pill" title="The inspection team decided this premises does not have to be written to, so the report goes to the Director on the officers' signatures alone">
+        No letter &middot; decided by the team
+      </span>
     @elseif($served = $inspection->servedLetter())
       <span class="pill good" title="Served {{ $served->dispatched_at?->format('j F Y') }}">
         Letter served
@@ -299,6 +307,15 @@
                 verifies it; the Senior Inspector approves it, and that signature is
                 the seal.
               @endif
+            @elseif($inspection->letterWaived())
+              {{-- The team's own answer, said as theirs. Not the compliant
+                   wording: the premises was found short of what is required
+                   and telling the team otherwise would be wrong - what they
+                   decided is that nothing needs to be written to the owner
+                   about it. See Inspection::letterIsOptional(). --}}
+              The inspection team decided this premises does not have to be written to,
+              so no letter is drafted: the report goes to the Director of Inspection on
+              the officers' signatures alone.
             @else
               The inspection was found compliant, so no letter accompanies it and the
               report is sealed on its own.

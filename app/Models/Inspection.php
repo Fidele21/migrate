@@ -242,6 +242,10 @@ class Inspection extends Model
         'decision_appeal_id',
         'decided_at',
         'decided_by',
+        /* The team's answer to whether this premises owes a letter -
+           asked only of a plain Incompliant finding, see
+           letterIsOptional(). Null where it was never asked. */
+        'letter_required',
         'owner_recommendations',
         'owner_rep_name',
         'earned_score',
@@ -326,6 +330,12 @@ class Inspection extends Model
                column directly, only through this cast. */
             'decision'          => 'array',
             'original_decision' => 'array',
+            /* Three states, not two: true, false, and null for "the
+               team was never asked" - which letterIsRequired() reads as
+               required. A boolean cast leaves null as null (it is a
+               primitive cast), so the third state survives the cast;
+               nothing may give this column a default. */
+            'letter_required'   => 'boolean',
             'decided_at'        => 'datetime',
             'permit_expiry'     => 'date',
             'has_physical_plan' => 'boolean',
@@ -1047,11 +1057,25 @@ class Inspection extends Model
      */
     public function letterNeverApplies(): bool
     {
-        if ($this->type_code === 'construction' && $this->stage === 'substructure') {
+        return self::letterNeverAppliesTo($this->type_code, $this->stage);
+    }
+
+    /**
+     * The same question asked of a category and a stage alone.
+     *
+     * Needed because the inspection form has to ask it before there is a
+     * record to ask it of - and asks it of a different field: the stage
+     * is chosen in building_status on the form and lands in the stage
+     * column on the record. The rule itself lives here once, so the
+     * form, the validator and the model cannot come apart.
+     */
+    public static function letterNeverAppliesTo(?string $typeCode, ?string $stage): bool
+    {
+        if ($typeCode === 'construction' && strtolower(trim((string) $stage)) === 'substructure') {
             return true;
         }
 
-        return in_array($this->type_code, self::LETTERLESS_TYPES, true);
+        return in_array($typeCode, self::LETTERLESS_TYPES, true);
     }
 
     /**
@@ -1078,7 +1102,22 @@ class Inspection extends Model
      */
     public function mayBeFined(): bool
     {
-        return ! $this->letterNeverApplies();
+        if ($this->letterNeverApplies()) {
+            return false;
+        }
+
+        /* And where the team themselves said no letter follows. The
+           symmetry above is the whole point of this method: wherever
+           there is no letter there is no money, whether the category
+           never had one or the team decided this premises did not need
+           one. A figure raised here could not be confirmed or served
+           either way.
+
+           InspectionController::validated() refuses the waiver while
+           priced faults are recorded, so in practice there is nothing
+           for this to withdraw; it stands for the records waived before
+           that rule, and so that the two cannot come apart. */
+        return ! $this->letterWaived();
     }
 
     /**
@@ -1089,6 +1128,15 @@ class Inspection extends Model
      * seals on its own. Every other finding is an instruction to
      * somebody, and the instruction travels on paper - except where the
      * category has nobody to instruct, see LETTERLESS_TYPES.
+     *
+     * With one question left to the officers who were there. Where the
+     * team found the requirements unmet and named nothing further, they
+     * say whether this premises has to be written to; a plain
+     * Incompliant finding is the one case the platform cannot settle
+     * from the record alone. See letterIsOptional(), which is where
+     * that question is bounded, and which answers it for nobody else -
+     * a sanction, a desk review and a substructure visit are each
+     * decided as they always were.
      *
      * Asked through isCompliant() rather than reading the decision here,
      * so this cannot disagree with what the rest of the platform calls
@@ -1101,7 +1149,104 @@ class Inspection extends Model
             return false;
         }
 
-        return ! $this->isCompliant();
+        if ($this->isCompliant()) {
+            return false;
+        }
+
+        /* And, where the question was theirs to answer, what the team
+           answered. Null is not "no": it is an inspection the question
+           was never put to - every record made before the question
+           existed - and those owe a letter exactly as they always did.
+           See letterIsOptional() for when it is put at all. */
+        if ($this->letterIsOptional()) {
+            return $this->letter_required !== false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Is the letter the inspection team's to decide on?
+     *
+     * Not every incompliant finding leaves the question open. It is open
+     * exactly where the team found the requirements unmet and named
+     * nothing further: the premises is short of what is required, and
+     * whether the owner has to be written to is a judgement about this
+     * particular premises that nobody at a desk can make. The fault may
+     * have been put right while the officers stood there, or already be
+     * covered by a letter served the month before, and drafting a second
+     * one to satisfy the platform is paperwork pretending to be
+     * enforcement.
+     *
+     * It is not open in the other three cases:
+     *
+     *   a compliant finding, which requires nothing of anybody - there
+     *   is no letter to waive, so there is no question to ask
+     *
+     *   a category never answered by a letter: a desk review, and a
+     *   substructure visit whichever of its four decisions it recorded.
+     *   These are unchanged by any of this - see letterNeverApplies()
+     *
+     *   a finding that names a sanction - an improvement letter, a fine,
+     *   a removal order, a closure. The letter is how the sanction is
+     *   served: it states what is required, the Secretary confirms the
+     *   fine against it, and the payment is collected on its reference.
+     *   A team choosing one of those has already said a letter follows,
+     *   so they are not asked twice and cannot answer no
+     *
+     * Asked of decisions() rather than of the score, so this follows
+     * what the team actually recorded. An older inspection with no
+     * decision at all has nothing to read, and keeps the behaviour it
+     * has always had: a letter.
+     */
+    public function letterIsOptional(): bool
+    {
+        return self::letterIsOptionalForDecision(
+            $this->type_code, $this->stage, $this->decisions()
+        );
+    }
+
+    /**
+     * The same question asked of a category, a stage and a decision set.
+     *
+     * The one statement of the rule, because three readers need it and
+     * two of them have no record to read: the inspection form, which has
+     * to know whether to show the question while the decision is still
+     * being chosen, and InspectionController::validated(), which has to
+     * hold the submit to it. letterIsOptional() above is this asked of a
+     * saved inspection.
+     *
+     * The decision set is filtered here rather than by each caller - the
+     * form hands over whatever old() held and the validator whatever was
+     * posted, and an unknown code in either must not read as a decision.
+     *
+     * @param  array<int, string>  $decisions
+     */
+    public static function letterIsOptionalForDecision(
+        ?string $typeCode, ?string $stage, array $decisions
+    ): bool {
+        if (self::letterNeverAppliesTo($typeCode, $stage)) {
+            return false;
+        }
+
+        $recorded = collect($decisions)
+            ->filter(fn ($d) => isset(self::DECISIONS[$d]))
+            ->unique()
+            ->values()
+            ->all();
+
+        return $recorded === [self::DECISION_INCOMPLIANT];
+    }
+
+    /**
+     * Did the team decide this premises needs no letter?
+     *
+     * The waiver itself, as against the question being open. Read by
+     * letterIsRequired() and by mayBeFined(), which must agree.
+     */
+    public function letterWaived(): bool
+    {
+        return $this->letterIsOptional() && $this->letter_required === false;
     }
 
 
