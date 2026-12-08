@@ -1893,10 +1893,14 @@ class DashboardController extends Controller
 
             /* Owed this person's signature, which is a different
                question from the stage a document sits at. */
+            /* The inspection's documents come too, because
+               awaitingSignatureFrom() now asks whether the letter has
+               arrived - Inspection::sealRefusal() - which reads the
+               letter accompanying each inspection. */
             $signing = Document::where('type', 'report')
                 ->where('signature_stage', 'pending_signatures')
                 ->whereNull('sealed_at')
-                ->with('inspection.team', 'signatures')
+                ->with('inspection.team', 'inspection.documents', 'signatures')
                 ->get()
                 ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
                 ->pluck('id');

@@ -1259,6 +1259,20 @@ class Inspection extends Model
      */
     public function accompanyingLetter(): ?Document
     {
+        /* Read off the loaded documents where they have been loaded.
+           Two queues ask this of every row they list - My Box's
+           signature list and the dashboard's Inbox count, both through
+           sealRefusal() - and a query per row is a query per row. The
+           filtering is the same either way, so the answer is the same;
+           only the number of round trips differs. */
+        if ($this->relationLoaded('documents')) {
+            return $this->documents
+                ->where('type', 'letter')
+                ->where('status', '!=', Document::CANCELLED)
+                ->sortByDesc('id')
+                ->first();
+        }
+
         return $this->documents()
             ->where('type', 'letter')
             ->where('status', '!=', Document::CANCELLED)

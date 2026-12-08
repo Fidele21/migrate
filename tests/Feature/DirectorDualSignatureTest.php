@@ -123,6 +123,22 @@ class DirectorDualSignatureTest extends TestCase
         return $method->invoke($controller, $report, $user);
     }
 
+    /**
+     * Is a signature owed by this person at all?
+     *
+     * This file's subject is whose signature a stage belongs to and
+     * when it falls due - not whether it can be given today, which is
+     * the narrower question Document::awaitingSignatureFrom() answers
+     * for the inboxes. The two part company on a report still waiting
+     * on its letter: the Director's seal is genuinely owed, and just as
+     * genuinely cannot be given until the letter arrives. Asked of
+     * signatureOwedBy() here so these tests stay on their own subject.
+     */
+    private function owesSignature(Document $report, User $user): bool
+    {
+        return $report->signatureOwedBy($user) !== null;
+    }
+
     /** Record a signature the way the controller does, without the password. */
     private function sign(Document $report, User $user, string $stage): void
     {
@@ -240,7 +256,7 @@ class DirectorDualSignatureTest extends TestCase
         $report   = $this->report([$director]);
 
         $this->assertTrue(
-            $report->awaitingSignatureFrom($director),
+            $this->owesSignature($report, $director),
             'with nobody else on the team there is nothing to wait for'
         );
     }
@@ -279,7 +295,7 @@ class DirectorDualSignatureTest extends TestCase
         $report = $this->report([$director, $other]);
 
         $this->assertFalse(
-            $report->awaitingSignatureFrom($director),
+            $this->owesSignature($report, $director),
             'the Director signs last, even when the Director was on the visit'
         );
     }
@@ -291,7 +307,7 @@ class DirectorDualSignatureTest extends TestCase
 
         $report = $this->report([$director, $other]);
 
-        $this->assertTrue($report->awaitingSignatureFrom($other));
+        $this->assertTrue($this->owesSignature($report, $other));
     }
 
     public function test_the_director_may_sign_once_the_others_have(): void
@@ -304,7 +320,7 @@ class DirectorDualSignatureTest extends TestCase
         $this->sign($report, $other, ReportSignatureController::INSPECTOR);
 
         $this->assertTrue(
-            $report->fresh()->awaitingSignatureFrom($director),
+            $this->owesSignature($report->fresh(), $director),
             'with the team finished, the signature that seals is now owed'
         );
     }
@@ -380,7 +396,7 @@ class DirectorDualSignatureTest extends TestCase
 
         $this->sign($report, $director, ReportSignatureController::BOTH);
 
-        $this->assertFalse($report->fresh()->awaitingSignatureFrom($director));
+        $this->assertFalse($this->owesSignature($report->fresh(), $director));
     }
 
     /* ==============================================================
@@ -407,7 +423,7 @@ class DirectorDualSignatureTest extends TestCase
 
         $report = $report->fresh();
 
-        $this->assertTrue($report->awaitingSignatureFrom($director),
+        $this->assertTrue($this->owesSignature($report, $director),
             'the approval was never given, so it is still owed');
 
         $this->assertSame(
@@ -428,7 +444,7 @@ class DirectorDualSignatureTest extends TestCase
         $before = $report->signatures()->first();
 
         /* Asking the question must not change the answer. */
-        $report->fresh()->awaitingSignatureFrom($director);
+        $this->owesSignature($report->fresh(), $director);
 
         $after = $report->fresh()->signatures()->first();
 
@@ -511,7 +527,7 @@ class DirectorDualSignatureTest extends TestCase
         $report = $report->fresh();
 
         $approvers = User::where('is_active', true)->get()
-            ->filter(fn ($u) => $report->awaitingSignatureFrom($u));
+            ->filter(fn ($u) => $this->owesSignature($report, $u));
 
         $this->assertCount(0, $approvers,
             'with no Director for the district there is nobody who can approve');
@@ -527,7 +543,7 @@ class DirectorDualSignatureTest extends TestCase
 
         $director = $this->officer('MUKAMANA Claire', 'Director of Inspection', 'NYARUGENGE');
 
-        $this->assertTrue($report->fresh()->awaitingSignatureFrom($director));
+        $this->assertTrue($this->owesSignature($report->fresh(), $director));
     }
 
     /* ==============================================================
@@ -567,7 +583,7 @@ class DirectorDualSignatureTest extends TestCase
         $this->assertCount(0, $outstanding,
             'the recorder was not on the visit and owes no signature');
 
-        $this->assertTrue($report->fresh()->awaitingSignatureFrom($director),
+        $this->assertTrue($this->owesSignature($report->fresh(), $director),
             'the approval is owed, because the team has finished');
     }
 }

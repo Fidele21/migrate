@@ -1232,9 +1232,42 @@ class Document extends Model
             : null;
     }
 
-    /** May this person add their signature now? */
+    /**
+     * May this person add their signature now?
+     *
+     * A narrower question than signatureOwedBy(), and the difference is
+     * the whole reason both exist. That one answers whose signature a
+     * stage belongs to, which is what the signing screen needs in order
+     * to say "the report cannot be sealed yet" rather than "you are not
+     * among those who must sign this". This one answers whether the
+     * signature can actually be given today, which is what a queue
+     * needs: an inbox is a list of work somebody can do.
+     *
+     * So a report still waiting on the letter that answers it is not
+     * awaiting the Director's signature. They cannot give it - the seal
+     * is refused while the letter is being written, see
+     * Inspection::sealRefusal() - and sixty-four rows a Director can
+     * only open and close again is not an inbox, it is a wall. The
+     * report stays with the officers who conducted it, whose work it
+     * still is: writing the letter. See
+     * MyBoxController's $lettersOwed, which is where it sits instead.
+     *
+     * Only the sealing signature is withheld. A report waiting on its
+     * letter is still awaiting every team signature outstanding on it -
+     * those are exactly what the letter is waiting for.
+     */
     public function awaitingSignatureFrom($user): bool
     {
-        return $this->signatureOwedBy($user) !== null;
+        $stage = $this->signatureOwedBy($user);
+
+        if ($stage === null) {
+            return false;
+        }
+
+        if (! in_array($stage, $this->sealingStages(), true)) {
+            return true;
+        }
+
+        return $this->inspection?->sealRefusal() === null;
     }
 }

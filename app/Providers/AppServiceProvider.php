@@ -64,7 +64,12 @@ class AppServiceProvider extends ServiceProvider
                 ? \App\Models\Document::where('type', 'report')
                     ->where('signature_stage', 'pending_signatures')
                     ->whereNull('sealed_at')
-                    ->with('inspection.team', 'signatures')
+                    /* The inspection's documents as well: a report
+                       waiting on its letter is not owed to whoever
+                       would seal it, and that question reads the letter
+                       accompanying the inspection - one query a row
+                       without this. See Document::awaitingSignatureFrom(). */
+                    ->with('inspection.team', 'inspection.documents', 'signatures')
                     ->get()
                     ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
                     ->count()

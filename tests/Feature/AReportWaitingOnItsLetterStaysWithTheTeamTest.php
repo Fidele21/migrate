@@ -1,0 +1,487 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\District;
+use App\Models\Document;
+use App\Models\DocumentSignature;
+use App\Models\Entity;
+use App\Models\Inspection;
+use App\Models\User;
+use Database\Seeders\DistrictSeeder;
+use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+/**
+ * A report waiting on its letter is not the Director's work yet.
+ *
+ * It used to be listed as theirs. Sixty-four reports sat in one
+ * Director's signature queue, every one of them marked "waiting on its
+ * letter" - rows they could open, read and close again, because the
+ * seal is refused until the letter answering the report arrives
+ * (Inspection::sealRefusal()). A queue of work somebody cannot do is
+ * not a queue, and the one real consequence was that the officers who
+ * could do something about it - write the letter - saw nothing at all.
+ *
+ * So the report stays where the outstanding work is. It is no longer
+ * offered to whoever would seal it, and it appears instead on the desk
+ * of the officers who conducted the visit, under "waiting on their
+ * letters", with the letter to draft or finish.
+ *
+ * The distinction this rests on is between two questions that used to
+ * be one:
+ *
+ *   Document::signatureOwedBy() - whose signature this stage belongs
+ *   to. Unchanged, and still what the signing screen reads, so a
+ *   Director who opens the report is told the letter is outstanding
+ *   rather than that they are not among those who must sign it
+ *
+ *   Document::awaitingSignatureFrom() - whether that signature can be
+ *   given today. This is what every queue reads, and it is the one
+ *   that now says no
+ *
+ * Only the sealing signature is withheld. A report waiting on its
+ * letter is still awaiting every team signature outstanding on it -
+ * those are precisely what the letter is waiting for.
+ */
+class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(DistrictSeeder::class);
+        $this->seed(RolePermissionSeeder::class);
+    }
+
+    /* ==============================================================
+       Scaffolding
+       ============================================================== */
+
+    private function officer(string $role = 'Inspector'): User
+    {
+        $user = User::factory()->create([
+            'is_active'   => true,
+            'position'    => $role,
+            'district_id' => District::where('code', 'GASABO')->value('id'),
+        ]);
+        $user->assignRole($role);
+
+        return $user->fresh();
+    }
+
+    /**
+     * @param  array<int, User>  $team
+     * @param  array<int, string>|null  $decision
+     */
+    private function inspection(
+        array $team,
+        ?array $decision = null,
+        ?bool $letterRequired = null,
+        float $compliance = 64,
+    ): Inspection {
+        $entity = Entity::create([
+            'type_code' => 'BUILDING',
+            'name'      => 'PREMISES ' . fake()->unique()->numberBetween(1000, 99999),
+            'district'  => 'Gasabo', 'sector' => 'Remera',
+        ]);
+
+        $lead = $team[0];
+
+        $inspection = Inspection::create([
+            'entity_id'       => $entity->id,
+            'type_code'       => 'building',
+            'inspection_date' => now()->subDay()->toDateString(),
+            'inspector_id'    => $lead->id,
+            'inspector_name'  => $lead->name,
+            'district_id'     => $lead->district_id,
+            'status'          => 'completed',
+            'compliance'      => $compliance,
+            'decision'        => $decision,
+            'letter_required' => $letterRequired,
+        ]);
+
+        foreach ($team as $i => $member) {
+            DB::table('inspection_team')->insert([
+                'inspection_id' => $inspection->id,
+                'user_id'       => $member->id,
+                'name'          => $member->name,
+                'is_lead'       => $i === 0,
+                'created_at'    => now(),
+                'updated_at'    => now(),
+            ]);
+        }
+
+        return $inspection->fresh();
+    }
+
+    private function report(Inspection $inspection): Document
+    {
+        return Document::create([
+            'type'            => 'report',
+            'inspection_id'   => $inspection->id,
+            'district_id'     => $inspection->district_id,
+            'title'           => 'Inspection report',
+            'body_html'       => '<p>Findings</p>',
+            'created_by'      => $inspection->inspector_id,
+            'status'          => Document::DRAFT,
+            'signature_stage' => 'pending_signatures',
+        ])->fresh();
+    }
+
+    private function signedBy(Document $report, User ...$officers): void
+    {
+        foreach ($officers as $officer) {
+            DocumentSignature::create([
+                'document_id'  => $report->id,
+                'signer_id'    => $officer->id,
+                'signer_name'  => $officer->name,
+                'signer_role'  => $officer->position,
+                'stage'        => Document::STAGE_INSPECTOR,
+                'content_hash' => $report->computeHash(),
+                'signed_at'    => now(),
+            ]);
+        }
+    }
+
+    private function letter(Inspection $inspection, User $drafter, string $status = Document::DRAFT): Document
+    {
+        return Document::create([
+            'type'              => 'letter',
+            'letter_type'       => 'enforcement',
+            'inspection_id'     => $inspection->id,
+            'district_id'       => $inspection->district_id,
+            'title'             => $inspection->entity->name,
+            'subject'           => 'Corrective action required',
+            'letter_body'       => 'The premises must correct the matters listed below.',
+            'status'            => $status,
+            'created_by'        => $drafter->id,
+            'current_holder_id' => $drafter->id,
+        ])->fresh();
+    }
+
+    /* ==============================================================
+       The Director is not offered it
+       ============================================================== */
+
+    public function test_a_report_waiting_on_its_letter_is_not_awaiting_the_director(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $report = $report->fresh();
+
+        $this->assertNotNull($inspection->fresh()->sealRefusal(),
+            'the letter has not been written');
+
+        /* Whose signature it is has not changed - the signing screen
+           still needs that, so it can say what is outstanding. */
+        $this->assertSame(Document::STAGE_DIRECTOR, $report->signatureOwedBy($director));
+
+        /* But it is not work they can do, so no queue offers it. */
+        $this->assertFalse($report->awaitingSignatureFrom($director));
+    }
+
+    /** And it leaves their My Box with it. */
+    public function test_it_is_not_listed_in_the_directors_box(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringNotContainsString($inspection->entity->name, $body,
+            'the Director has nothing to do on it until the letter arrives');
+    }
+
+    /** The letter arriving is what puts it on their desk. */
+    public function test_the_letter_reaching_the_director_restores_it(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $this->letter($inspection, $one, Document::PENDING_DIRECTOR);
+
+        $this->assertNull($inspection->fresh()->sealRefusal());
+        $this->assertTrue($report->fresh()->awaitingSignatureFrom($director));
+
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString($inspection->entity->name, $body);
+    }
+
+    /**
+     * A draft letter is not an arrival.
+     *
+     * It is still in the inspector's hands, which is exactly the state
+     * the report is being held for.
+     */
+    public function test_a_letter_still_in_draft_does_not_restore_it(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+        $this->letter($inspection, $one, Document::DRAFT);
+
+        $this->assertFalse($report->fresh()->awaitingSignatureFrom($director));
+    }
+
+    /* ==============================================================
+       Only the seal is withheld
+       ============================================================== */
+
+    /**
+     * The team's own signatures are still owed and still offered.
+     *
+     * Withholding those would be the wrong fix entirely: the letter is
+     * waiting on them, so hiding them would stop the very thing that
+     * unblocks the report.
+     */
+    public function test_the_team_is_still_asked_to_sign(): void
+    {
+        $one = $this->officer();
+        $two = $this->officer();
+
+        $inspection = $this->inspection([$one, $two]);
+        $report     = $this->report($inspection);
+
+        $this->assertNotNull($inspection->sealRefusal());
+
+        $this->assertTrue($report->awaitingSignatureFrom($one));
+        $this->assertTrue($report->awaitingSignatureFrom($two));
+    }
+
+    /** A compliant report owes no letter, so nothing is withheld from the Director. */
+    public function test_a_compliant_report_still_reaches_the_director(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one], [Inspection::DECISION_COMPLIANT], null, 99);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $this->assertNull($inspection->sealRefusal());
+        $this->assertTrue($report->fresh()->awaitingSignatureFrom($director));
+    }
+
+    /** And nor does one the team decided needs no letter. */
+    public function test_a_waived_letter_sends_the_report_straight_to_the_director(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one], [Inspection::DECISION_INCOMPLIANT], false);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $this->assertTrue($report->fresh()->awaitingSignatureFrom($director));
+
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString($inspection->entity->name, $body);
+    }
+
+    /* ==============================================================
+       It sits with the team instead
+       ============================================================== */
+
+    public function test_the_team_sees_the_report_waiting_on_its_letter(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('waiting on its letter', $body);
+        $this->assertStringContainsString('Draft the letter', $body);
+        $this->assertStringContainsString($inspection->entity->name, $body);
+    }
+
+    /** With a letter already started, the row leads to it rather than offering a second. */
+    public function test_a_started_letter_is_offered_to_be_finished(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+        $this->letter($inspection, $one, Document::DRAFT);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('Drafted, not yet submitted', $body);
+        $this->assertStringContainsString('Open the letter', $body);
+    }
+
+    /** A letter sent back says so, because that is a different thing to do. */
+    public function test_a_returned_letter_says_so(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+        $this->letter($inspection, $one, Document::RETURNED);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('Returned for revision', $body);
+    }
+
+    /**
+     * Nothing is listed until the team has finished signing.
+     *
+     * The letter cannot be drafted before then
+     * (Inspection::letterMayBeDraftedBy()), so listing it as outstanding
+     * work would be listing something nobody can start - the same fault
+     * being fixed at the Director's end.
+     */
+    public function test_nothing_is_listed_while_the_team_is_still_signing(): void
+    {
+        $one = $this->officer();
+        $two = $this->officer();
+
+        $inspection = $this->inspection([$one, $two]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('waiting on its letter', $body);
+    }
+
+    /** And once the letter is submitted the team's row goes with it. */
+    public function test_the_row_clears_when_the_letter_is_submitted(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+        $this->letter($inspection, $one, Document::PENDING_DIRECTOR);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('waiting on its letter', $body);
+    }
+
+    /** It is the team's list, not the district's - a Director is not given all of them. */
+    public function test_the_director_is_not_given_the_whole_districts_letters(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('waiting on its letter', $body);
+    }
+
+    /* ==============================================================
+       The counts agree with the lists
+       ============================================================== */
+
+    /**
+     * The topbar's figure counts the same thing the box lists.
+     *
+     * A badge saying sixty-four over a box showing none is worse than
+     * either on its own, so the count reads the same rule - see
+     * AppServiceProvider's signaturesDue and
+     * DashboardController::inboxFor().
+     */
+    public function test_the_signature_count_does_not_include_it(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $due = fn () => Document::where('type', 'report')
+            ->where('signature_stage', 'pending_signatures')
+            ->whereNull('sealed_at')
+            ->with('inspection.team', 'inspection.documents', 'signatures')
+            ->get()
+            ->filter(fn ($d) => $d->awaitingSignatureFrom($director->fresh()))
+            ->count();
+
+        $this->assertSame(0, $due(), 'nothing the Director can sign today');
+
+        $this->letter($inspection, $one, Document::PENDING_DIRECTOR);
+
+        $this->assertSame(1, $due(), 'and one once the letter is with them');
+    }
+
+    /**
+     * Eager-loaded documents give the same answer as a fresh query.
+     *
+     * The queues load them to avoid a query per row - see
+     * Inspection::accompanyingLetter(), which reads the loaded relation
+     * where one is present. A shortcut that answered differently would
+     * be a queue that disagreed with the signing screen.
+     */
+    public function test_the_eager_loaded_answer_matches_the_queried_one(): void
+    {
+        $one = $this->officer();
+
+        foreach ([null, Document::DRAFT, Document::PENDING_DIRECTOR] as $status) {
+            $inspection = $this->inspection([$one]);
+            $this->report($inspection);
+
+            if ($status) {
+                $this->letter($inspection, $one, $status);
+            }
+
+            $queried = Inspection::findOrFail($inspection->id);
+            $loaded  = Inspection::with('documents')->findOrFail($inspection->id);
+
+            $this->assertSame(
+                $queried->accompanyingLetter()?->id,
+                $loaded->accompanyingLetter()?->id,
+                'the loaded relation and the query must name the same letter'
+            );
+
+            $this->assertSame($queried->sealRefusal(), $loaded->sealRefusal());
+        }
+    }
+
+    /** A cancelled letter is not an accompanying one, loaded or queried. */
+    public function test_a_cancelled_letter_accompanies_nothing(): void
+    {
+        $one        = $this->officer();
+        $inspection = $this->inspection([$one]);
+        $this->report($inspection);
+        $this->letter($inspection, $one, Document::CANCELLED);
+
+        $this->assertNull(Inspection::findOrFail($inspection->id)->accompanyingLetter());
+        $this->assertNull(
+            Inspection::with('documents')->findOrFail($inspection->id)->accompanyingLetter()
+        );
+    }
+}

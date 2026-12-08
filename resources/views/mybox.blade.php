@@ -40,9 +40,11 @@
       </h3>
       <div class="sd-desc">
         Nothing further can happen on these cases until they are signed —
-        no letter can be transmitted without a sealed report. A report that
-        is not compliant is sealed with its letter in front of you, so one
-        marked as waiting on its letter is not yours to seal yet.
+        no letter can be transmitted without a sealed report. Every one of
+        them is ready for your signature: a report still waiting on the
+        letter it is sealed with is not listed here, because it cannot be
+        sealed yet. It stays with the officers who conducted the visit
+        until they have written it.
       </div>
     </div>
   </div>
@@ -74,14 +76,12 @@
 
           @if($progress['awaiting'] > 0 && ! $mine)
             <span class="sd-note">{{ $progress['awaiting'] }} officer(s) still to sign</span>
-          @elseif(! $mine && $i->sealRefusal())
-            {{-- The officers have signed, so this is the Director's to
-                 seal - but not yet: a report that is not compliant is
-                 sealed only with the letter answering it, and that letter
-                 has not reached them. Said here rather than discovered on
-                 the signing screen. --}}
-            <span class="sd-note">Waiting on its letter</span>
           @else
+            {{-- There is no "waiting on its letter" case to say here any
+                 more. A report whose seal is refused for want of its
+                 letter is no longer offered to whoever would seal it -
+                 Document::awaitingSignatureFrom() - and is listed under
+                 "waiting on their letters" for the team instead. --}}
             <span class="sd-note">
               Open since {{ $d->signatures_opened_at?->diffForHumans() }}
             </span>
@@ -89,6 +89,71 @@
         </div>
 
         <span class="sd-go">Sign &rsaquo;</span>
+      </a>
+    @endforeach
+  </div>
+</section>
+@endif
+
+{{-- Reports the team has finished and that are waiting on their letter.
+
+     These used to appear in the Director's signature queue marked
+     "waiting on its letter" - work they could open and not act on,
+     because the seal is refused until the letter arrives. They sit here
+     now, with the officers who conducted the visit, because the letter
+     is theirs to write. See Document::awaitingSignatureFrom() and
+     MyBoxController's $lettersOwed. --}}
+@if(($lettersOwed ?? collect())->count())
+<section class="sign-due">
+  <div class="sd-head">
+    <div>
+      <h3>
+        {{ $lettersOwed->count() }} {{ Str::plural('report', $lettersOwed->count()) }}
+        waiting on {{ $lettersOwed->count() === 1 ? 'its letter' : 'their letters' }}
+      </h3>
+      <div class="sd-desc">
+        Every officer has signed {{ $lettersOwed->count() === 1 ? 'this report' : 'these reports' }},
+        so nothing is outstanding from the inspection but the letter. It does not reach the
+        Director of Inspection until the letter goes with it — the report is sealed with the
+        letter in front of them, not before it exists.
+      </div>
+    </div>
+  </div>
+
+  <div class="sd-list">
+    @foreach($lettersOwed as $i)
+      @php
+        /* At most one letter stands against an inspection at a time -
+           Inspection::activeLetter(). Where one is already written the
+           row leads to it, because what is left to do is finish and
+           submit it rather than start another. */
+        $pending = $i->accompanyingLetter();
+      @endphp
+
+      <a href="{{ $pending ? route('letter.show', $pending) : route('inspection.show', $i->id) }}"
+         class="sd-item">
+        <div class="sd-main">
+          <b>{{ $i->entity->name ?? 'Premises' }}</b>
+          <span>
+            {{ $i->locationLabel() }} ·
+            inspected {{ $i->inspection_date?->format('j M Y') }} ·
+            {{ round((float) $i->compliance, 1) }}%
+          </span>
+        </div>
+
+        <div class="sd-state">
+          <span class="sd-tag officer">Your letter</span>
+          <span class="sd-note">
+            @if($pending)
+              {{ $pending->status === \App\Models\Document::RETURNED
+                  ? 'Returned for revision' : 'Drafted, not yet submitted' }}
+            @else
+              Not yet drafted
+            @endif
+          </span>
+        </div>
+
+        <span class="sd-go">{{ $pending ? 'Open' : 'Draft' }} the letter &rsaquo;</span>
       </a>
     @endforeach
   </div>

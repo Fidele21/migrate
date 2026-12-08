@@ -188,14 +188,52 @@ class MyBoxController extends Controller
         /* Reports open for signature that this person still owes.
            Filtered in PHP rather than SQL because whether the Director
            may sign depends on every officer having signed first, which
-           is a rule rather than a column. */
+           is a rule rather than a column - and, now, on the letter
+           having arrived, which is Inspection::sealRefusal(). The
+           inspection's documents are eager-loaded for that second rule:
+           it asks each inspection for the letter accompanying it, which
+           is one query per row otherwise. */
         $toSign = Document::where('type', 'report')
             ->where('signature_stage', 'pending_signatures')
             ->whereNull('sealed_at')
             ->tap($onDocument)
-            ->with('inspection.entity', 'inspection.team', 'signatures')
+            ->with('inspection.entity', 'inspection.team', 'inspection.documents', 'signatures')
             ->get()
             ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
+            ->values();
+
+        /* Reports finished by the team and waiting on their letter.
+           ------------------------------------------------------------
+           These used to sit in the Director's signature queue, marked
+           "waiting on its letter" - sixty-four rows they could open and
+           do nothing with, because the seal is refused until the letter
+           arrives (Inspection::sealRefusal()). They are no longer
+           offered there, see Document::awaitingSignatureFrom(). They
+           belong here instead, with the officers who conducted the
+           visit, because the outstanding work is theirs: the letter.
+
+           Scoped to the team, and not to the district's Director as
+           well. A Director may still raise a letter nobody got round to
+           writing - Inspection::letterMayBeDraftedBy() allows it from
+           the inspection itself - but listing every such case on their
+           desk would move the wall rather than take it down.
+
+           Narrowed in SQL to this officer's own completed inspections
+           carrying a report that is not yet sealed, then filtered on
+           the rule itself, which reads the decision, the team's
+           signatures and the letter's status together. The documents
+           are eager-loaded because sealRefusal() asks for the
+           accompanying letter on every row. */
+        $lettersOwed = Inspection::with('entity', 'documents')
+            ->forOfficer($user)
+            ->where('status', 'completed')
+            ->whereHas('documents', fn ($q) => $q
+                ->where('type', 'report')
+                ->whereNull('sealed_at'))
+            ->tap($onInspection)
+            ->orderByDesc('inspection_date')
+            ->get()
+            ->filter(fn (Inspection $i) => $i->reportSignedByTeam() && $i->sealRefusal() !== null)
             ->values();
 
         /* Appeals waiting on this person to draft a response - the
@@ -231,6 +269,7 @@ class MyBoxController extends Controller
             'sentOn'          => $sentOn,
             'signed'          => $signed,
             'toSign'          => $toSign,
+            'lettersOwed'     => $lettersOwed,
             'assignmentCount' => $assignmentCount,
             'role'            => $user->roles->pluck('name')->first() ?? 'Inspector',
             /* Exactly the condition that built $awaiting above, so the two
