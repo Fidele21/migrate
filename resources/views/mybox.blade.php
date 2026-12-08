@@ -4,7 +4,18 @@
 @section('content')
 
 @php
-  $total = $myDrafts->count() + $awaiting->count() + $returned->count();
+  /* What is on this desk, for the "your box is empty" test below.
+     It counted three of the sections and there are now five, so an
+     officer whose only outstanding work was a report to sign or a
+     letter to write was told their box was empty - directly above the
+     panel listing it. Every section that can hold work is counted. */
+  $total = $myDrafts->count()
+         + $awaiting->count()
+         + $returned->count()
+         + $documentDrafts->count()
+         + $toSign->count()
+         + ($lettersOwed ?? collect())->count()
+         + ($appealsToRespond ?? collect())->count();
 
   /* The inspection type's full name, for anyone reading this who does
      not already carry the type codes in their head. Falls back to the
@@ -30,170 +41,21 @@
   };
 @endphp
 
-@if($toSign->count())
-<section class="sign-due">
-  <div class="sd-head">
-    <div>
-      <h3>
-        {{ $toSign->count() }} {{ Str::plural('report', $toSign->count()) }}
-        awaiting your signature
-      </h3>
-      <div class="sd-desc">
-        Nothing further can happen on these cases until they are signed —
-        no letter can be transmitted without a sealed report. Every one of
-        them is ready for your signature: a report still waiting on the
-        letter it is sealed with is not listed here, because it cannot be
-        sealed yet. It stays with the officers who conducted the visit
-        until they have written it.
-      </div>
-    </div>
-  </div>
+{{-- ══════════════════════════════════════════════════════════════
+     The page reads top to bottom in the order the work is urgent.
 
-  <div class="sd-list">
-    @foreach($toSign as $d)
-      @php
-        $i        = $d->inspection;
-        $progress = $d->signatureProgress();
-        $mine     = $i?->conductedBy(auth()->user());
-      @endphp
+     It did not. The three panels of outstanding work were printed
+     above the page's own title, so an officer landed halfway down
+     their own desk and scrolled up to find out where they were, and
+     the filter that narrows every section sat underneath the sections
+     it narrows.
 
-      <a href="{{ route('inspection.show', $i->id) }}" class="sd-item">
-        <div class="sd-main">
-          <b>{{ $i->entity->name ?? $d->title }}</b>
-          <span>
-            {{ $i->locationLabel() }} ·
-            inspected {{ $i->inspection_date?->format('j M Y') }} ·
-            {{ round((float) $i->compliance, 1) }}%
-          </span>
-        </div>
-
-        <div class="sd-state">
-          @if($mine)
-            <span class="sd-tag officer">Your signature</span>
-          @else
-            <span class="sd-tag director">As Director</span>
-          @endif
-
-          @if($progress['awaiting'] > 0 && ! $mine)
-            <span class="sd-note">{{ $progress['awaiting'] }} officer(s) still to sign</span>
-          @else
-            {{-- There is no "waiting on its letter" case to say here any
-                 more. A report whose seal is refused for want of its
-                 letter is no longer offered to whoever would seal it -
-                 Document::awaitingSignatureFrom() - and is listed under
-                 "waiting on their letters" for the team instead. --}}
-            <span class="sd-note">
-              Open since {{ $d->signatures_opened_at?->diffForHumans() }}
-            </span>
-          @endif
-        </div>
-
-        <span class="sd-go">Sign &rsaquo;</span>
-      </a>
-    @endforeach
-  </div>
-</section>
-@endif
-
-{{-- Reports the team has finished and that are waiting on their letter.
-
-     These used to appear in the Director's signature queue marked
-     "waiting on its letter" - work they could open and not act on,
-     because the seal is refused until the letter arrives. They sit here
-     now, with the officers who conducted the visit, because the letter
-     is theirs to write. See Document::awaitingSignatureFrom() and
-     MyBoxController's $lettersOwed. --}}
-@if(($lettersOwed ?? collect())->count())
-<section class="sign-due">
-  <div class="sd-head">
-    <div>
-      <h3>
-        {{ $lettersOwed->count() }} {{ Str::plural('report', $lettersOwed->count()) }}
-        waiting on {{ $lettersOwed->count() === 1 ? 'its letter' : 'their letters' }}
-      </h3>
-      <div class="sd-desc">
-        Every officer has signed {{ $lettersOwed->count() === 1 ? 'this report' : 'these reports' }},
-        so nothing is outstanding from the inspection but the letter. It does not reach the
-        Director of Inspection until the letter goes with it — the report is sealed with the
-        letter in front of them, not before it exists.
-      </div>
-    </div>
-  </div>
-
-  <div class="sd-list">
-    @foreach($lettersOwed as $i)
-      @php
-        /* At most one letter stands against an inspection at a time -
-           Inspection::activeLetter(). Where one is already written the
-           row leads to it, because what is left to do is finish and
-           submit it rather than start another. */
-        $pending = $i->accompanyingLetter();
-      @endphp
-
-      <a href="{{ $pending ? route('letter.show', $pending) : route('inspection.show', $i->id) }}"
-         class="sd-item">
-        <div class="sd-main">
-          <b>{{ $i->entity->name ?? 'Premises' }}</b>
-          <span>
-            {{ $i->locationLabel() }} ·
-            inspected {{ $i->inspection_date?->format('j M Y') }} ·
-            {{ round((float) $i->compliance, 1) }}%
-          </span>
-        </div>
-
-        <div class="sd-state">
-          <span class="sd-tag officer">Your letter</span>
-          <span class="sd-note">
-            @if($pending)
-              {{ $pending->status === \App\Models\Document::RETURNED
-                  ? 'Returned for revision' : 'Drafted, not yet submitted' }}
-            @else
-              Not yet drafted
-            @endif
-          </span>
-        </div>
-
-        <span class="sd-go">{{ $pending ? 'Open' : 'Draft' }} the letter &rsaquo;</span>
-      </a>
-    @endforeach
-  </div>
-</section>
-@endif
-
-@if(($appealsToRespond ?? collect())->count())
-<section class="sign-due">
-  <div class="sd-head">
-    <div>
-      <h3>
-        {{ $appealsToRespond->count() }} {{ Str::plural('appeal', $appealsToRespond->count()) }}
-        awaiting your response
-      </h3>
-      <div class="sd-desc">
-        An owner has disputed a fine already served. Nothing further happens on these
-        until a response is drafted.
-      </div>
-    </div>
-  </div>
-
-  <div class="sd-list">
-    @foreach($appealsToRespond as $a)
-      <a href="{{ route('appeal.show', $a) }}" class="sd-item">
-        <div class="sd-main">
-          <b>{{ $a->fine->entity->name ?? 'Premises' }}</b>
-          <span>
-            Filed {{ $a->filed_on->format('j M Y') }} ·
-            FRW {{ number_format((float) $a->fine->amount) }}
-          </span>
-        </div>
-        <div class="sd-state">
-          <span class="sd-tag director">Your response</span>
-        </div>
-        <span class="sd-go">Respond &rsaquo;</span>
-      </a>
-    @endforeach
-  </div>
-</section>
-@endif
+     The order now is: what the page is, the control that narrows it,
+     a map of what is on it, and then the work itself in three groups -
+     what cannot move without you, what is yours to finish, and what
+     has already gone. Nothing that needs no action from you appears
+     above something that does.
+     ══════════════════════════════════════════════════════════════ --}}
 
 <div class="page-head">
   <div>
@@ -209,6 +71,7 @@
     <a href="{{ route('dashboard') }}" class="btn btn-ghost">Dashboard</a>
   </div>
 </div>
+
 
 {{-- ══════════ Filter bar ══════════
      Narrows every section below by the premises it concerns - district,
@@ -280,8 +143,14 @@
      underneath. Assignments lead the row when there are any: work given
      to you by someone else is the one thing here you did not choose to
      start, and the one most easily forgotten. --}}
+
 <div class="box-kicker kicker-lead">At a glance</div>
 <div class="stats">
+  {{-- In the order the sections themselves run, so the row reads as a
+       map of the page rather than a set of numbers in their own order.
+       Each tile jumps to the section it counts. A tile is printed only
+       where its section exists for this person: a figure that opens
+       nothing is worse than no figure. --}}
   @if(($assignmentCount ?? 0) > 0)
     {{-- Opens the Work Plan rather than the Assignments list: an
          Inspector never gives work out, so what they want from here is
@@ -291,15 +160,28 @@
       <b>{{ $assignmentCount }}</b><span>{{ Str::plural('Assignment', $assignmentCount) }} to work</span>
     </a>
   @endif
+
+  {{-- Act now --}}
+  @if($toSign->count())
+    <a href="#to-sign" class="stat r"><b>{{ $toSign->count() }}</b><span>Awaiting my signature</span></a>
+  @endif
   @if($canReview)
     <a href="#awaiting" class="stat r"><b>{{ $awaiting->count() }}</b><span>Awaiting my action</span></a>
   @endif
+
+  {{-- Yours to finish --}}
+  @if(($lettersOwed ?? collect())->count())
+    <a href="#letters-owed" class="stat y"><b>{{ $lettersOwed->count() }}</b><span>Letters to write</span></a>
+  @endif
   <a href="#returned" class="stat r"><b>{{ $returned->count() }}</b><span>Returned to me</span></a>
-  <a href="#drafts" class="stat y"><b>{{ $myDrafts->count() }}</b><span>Inspections in progress</span></a>
   <a href="#document-drafts" class="stat y"><b>{{ $documentDrafts->count() }}</b><span>Letters &amp; reports in draft</span></a>
+  <a href="#drafts" class="stat y"><b>{{ $myDrafts->count() }}</b><span>Inspections in progress</span></a>
+
+  {{-- Already moved on --}}
   <a href="#sent-on" class="stat"><b>{{ $sentOn->count() }}</b><span>Sent onward</span></a>
   <a href="#completed" class="stat g"><b>{{ $myCompleted->count() }}</b><span>Completed by me</span></a>
 </div>
+
 
 @if($total === 0 && $myCompleted->count() === 0)
   <section>
@@ -335,12 +217,116 @@
   </section>
 @endif
 
-{{-- ══════════ Group: needs your attention ══════════ --}}
-@if(($canReview && $awaiting->count()) || $returned->count())
-<div class="box-kicker">Needs your attention</div>
+{{-- ══════════ Group 1: nothing moves until you act ══════════
+
+     Everything here is blocked on this person and on nobody else. It
+     comes first because it is the only part of the page where somebody
+     else is waiting. --}}
+@if($toSign->count() || ($canReview && $awaiting->count()) || ($appealsToRespond ?? collect())->count())
+<div class="box-kicker">Act now &mdash; nothing moves until you do</div>
 @endif
 
-{{-- ---------- Awaiting my action ---------- --}}
+@if($toSign->count())
+<section class="sign-due" id="to-sign">
+  <div class="sd-head">
+    <div>
+      <h3>
+        {{ $toSign->count() }} {{ Str::plural('report', $toSign->count()) }}
+        awaiting your signature
+      </h3>
+      <div class="sd-desc">
+        Nothing further can happen on these cases until they are signed &mdash;
+        no letter can be transmitted without a sealed report. Each is shown with
+        the letter it is sealed with, so the two are read together: that is the
+        rule the seal rests on, and the row opens both side by side. A report
+        still waiting on its letter is not listed here, because it cannot be
+        sealed yet &mdash; it stays with the officers who conducted the visit
+        until they have written it.
+      </div>
+    </div>
+  </div>
+
+  <div class="sd-list">
+    @foreach($toSign as $row)
+      @php
+        /* The pair, built in MyBoxController: the report, the letter it
+           is sealed with, and whether that letter is also this person's
+           to verify now. Where it is, the row opens letter.review, which
+           puts the two side by side; where it is not, the report's own
+           page is the right place to land. */
+        $d        = $row['report'];
+        $letter   = $row['letter'];
+        $together = $row['letterIsMine'];
+
+        $i        = $d->inspection;
+        $progress = $d->signatureProgress();
+        $mine     = $i?->conductedBy(auth()->user());
+      @endphp
+
+      <a href="{{ $together ? route('letter.review', $letter) : route('inspection.show', $i->id) }}"
+         class="sd-item">
+        <div class="sd-main">
+          <b>{{ $i->entity->name ?? $d->title }}</b>
+          <span>
+            {{ $i->locationLabel() }} ·
+            inspected {{ $i->inspection_date?->format('j M Y') }} ·
+            {{ round((float) $i->compliance, 1) }}%
+          </span>
+
+          {{-- The letter the report travels with, named on the same row.
+               It used to sit in a different section of this page with
+               nothing saying the two belonged together, so a Director
+               checking one against the other had to find the second by
+               hand. Three things can be true of it and each is said
+               plainly: it is here with the report, it is further up the
+               chain, or the inspection owes none at all. --}}
+          <span class="sd-pair">
+            @if($together)
+              <b class="pair-live">Letter attached</b> &mdash;
+              {{ \App\Services\LetterTemplates::typeName((string) $letter->letter_type) }}
+              @if($letter->reference_number) &middot; {{ $letter->reference_number }} @endif
+              &middot; verify it with this report
+            @elseif($letter)
+              <b>Letter</b> &middot;
+              {{ \App\Services\LetterTemplates::typeName((string) $letter->letter_type) }}
+              &middot; {{ Str::headline($letter->status) }}
+            @elseif($i?->letterWaived())
+              <b>No letter</b> &middot; the inspection team decided this premises
+              does not have to be written to
+            @else
+              <b>No letter</b> &middot; none is owed on this inspection
+            @endif
+          </span>
+        </div>
+
+        <div class="sd-state">
+          @if($mine)
+            <span class="sd-tag officer">Your signature</span>
+          @else
+            <span class="sd-tag director">As Director</span>
+          @endif
+
+          @if($progress['awaiting'] > 0 && ! $mine)
+            <span class="sd-note">{{ $progress['awaiting'] }} officer(s) still to sign</span>
+          @else
+            {{-- There is no "waiting on its letter" case to say here any
+                 more. A report whose seal is refused for want of its
+                 letter is no longer offered to whoever would seal it -
+                 Document::awaitingSignatureFrom() - and is listed under
+                 "waiting on their letters" for the team instead. --}}
+            <span class="sd-note">
+              Open since {{ $d->signatures_opened_at?->diffForHumans() }}
+            </span>
+          @endif
+        </div>
+
+        <span class="sd-go">{{ $together ? 'Review both' : 'Sign' }} &rsaquo;</span>
+      </a>
+    @endforeach
+  </div>
+</section>
+@endif
+
 @if($canReview && $awaiting->count())
 <section class="urgent" id="awaiting">
   <h3>Awaiting your action <span class="count">{{ $awaiting->count() }}</span></h3>
@@ -387,6 +373,107 @@
 </section>
 @endif
 
+@if(($appealsToRespond ?? collect())->count())
+<section class="sign-due" id="appeals">
+  <div class="sd-head">
+    <div>
+      <h3>
+        {{ $appealsToRespond->count() }} {{ Str::plural('appeal', $appealsToRespond->count()) }}
+        awaiting your response
+      </h3>
+      <div class="sd-desc">
+        An owner has disputed a fine already served. Nothing further happens on these
+        until a response is drafted.
+      </div>
+    </div>
+  </div>
+
+  <div class="sd-list">
+    @foreach($appealsToRespond as $a)
+      <a href="{{ route('appeal.show', $a) }}" class="sd-item">
+        <div class="sd-main">
+          <b>{{ $a->fine->entity->name ?? 'Premises' }}</b>
+          <span>
+            Filed {{ $a->filed_on->format('j M Y') }} ·
+            FRW {{ number_format((float) $a->fine->amount) }}
+          </span>
+        </div>
+        <div class="sd-state">
+          <span class="sd-tag director">Your response</span>
+        </div>
+        <span class="sd-go">Respond &rsaquo;</span>
+      </a>
+    @endforeach
+  </div>
+</section>
+@endif
+
+{{-- ══════════ Group 2: yours to finish ══════════
+
+     Work that is on this desk and stuck there, but with nobody else
+     held up by it yet: a letter still to write, a document sent back,
+     an inspection part-filled. --}}
+@if(($lettersOwed ?? collect())->count() || $returned->count() || $documentDrafts->count() || $myDrafts->count())
+<div class="box-kicker">Yours to finish</div>
+@endif
+
+@if(($lettersOwed ?? collect())->count())
+<section class="sign-due" id="letters-owed">
+  <div class="sd-head">
+    <div>
+      <h3>
+        {{ $lettersOwed->count() }} {{ Str::plural('report', $lettersOwed->count()) }}
+        waiting on {{ $lettersOwed->count() === 1 ? 'its letter' : 'their letters' }}
+      </h3>
+      <div class="sd-desc">
+        Every officer has signed {{ $lettersOwed->count() === 1 ? 'this report' : 'these reports' }},
+        so nothing is outstanding from the inspection but the letter. It does not reach the
+        Director of Inspection until the letter goes with it — the report is sealed with the
+        letter in front of them, not before it exists.
+      </div>
+    </div>
+  </div>
+
+  <div class="sd-list">
+    @foreach($lettersOwed as $i)
+      @php
+        /* At most one letter stands against an inspection at a time -
+           Inspection::activeLetter(). Where one is already written the
+           row leads to it, because what is left to do is finish and
+           submit it rather than start another. */
+        $pending = $i->accompanyingLetter();
+      @endphp
+
+      <a href="{{ $pending ? route('letter.show', $pending) : route('inspection.show', $i->id) }}"
+         class="sd-item">
+        <div class="sd-main">
+          <b>{{ $i->entity->name ?? 'Premises' }}</b>
+          <span>
+            {{ $i->locationLabel() }} ·
+            inspected {{ $i->inspection_date?->format('j M Y') }} ·
+            {{ round((float) $i->compliance, 1) }}%
+          </span>
+        </div>
+
+        <div class="sd-state">
+          <span class="sd-tag officer">Your letter</span>
+          <span class="sd-note">
+            @if($pending)
+              {{ $pending->status === \App\Models\Document::RETURNED
+                  ? 'Returned for revision' : 'Drafted, not yet submitted' }}
+            @else
+              Not yet drafted
+            @endif
+          </span>
+        </div>
+
+        <span class="sd-go">{{ $pending ? 'Open' : 'Draft' }} the letter &rsaquo;</span>
+      </a>
+    @endforeach
+  </div>
+</section>
+@endif
+
 {{--
   ---------- Returned to me ----------
 
@@ -428,11 +515,6 @@
     </table>
   </div>
 </section>
-@endif
-
-{{-- ══════════ Group: your own work ══════════ --}}
-@if($documentDrafts->count() || $myDrafts->count())
-<div class="box-kicker">Your own work</div>
 @endif
 
 {{-- ---------- My own drafts, not yet submitted ---------- --}}
@@ -501,9 +583,9 @@
 </section>
 @endif
 
-{{-- ══════════ Group: history ══════════ --}}
+{{-- ══════════ Group 3: gone from this desk ══════════ --}}
 @if($sentOn->count() || $myCompleted->count())
-<div class="box-kicker">History</div>
+<div class="box-kicker">Already moved on</div>
 @endif
 
 {{-- ---------- Sent onward ---------- --}}
@@ -655,6 +737,16 @@
   .sd-tag.officer{background:var(--primary)}
   .sd-tag.director{background:var(--tertiary)}
   .sd-note{display:block;font-size:11px;color:var(--tertiary);margin-top:3px}
+
+  /* The letter named on the report's own row. Set apart from the
+     location line above it by a rule rather than by spacing alone, so
+     the pair reads as one row carrying two documents rather than as
+     three lines of detail about one. */
+  .sd-pair{display:block;font-size:11.5px;color:var(--body-text);margin-top:6px;
+           padding-top:5px;border-top:1px dotted var(--border)}
+  .sd-pair b{font-family:var(--f-head);font-size:10.5px;letter-spacing:.3px;
+             text-transform:uppercase;color:var(--tertiary)}
+  .sd-pair b.pair-live{color:var(--primary)}
   .sd-go{font-family:var(--f-head);font-size:11px;font-weight:600;letter-spacing:.7px;
          text-transform:uppercase;color:var(--primary);flex-shrink:0}
 

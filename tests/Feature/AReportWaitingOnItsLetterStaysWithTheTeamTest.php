@@ -403,6 +403,188 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
     }
 
     /* ==============================================================
+       The report and its letter are read together
+       ============================================================== */
+
+    /**
+     * One row, both documents.
+     *
+     * A report that is not compliant is sealed with the letter
+     * answering it in front of the Director - that is the rule the seal
+     * rests on - and yet the report was listed under "awaiting your
+     * signature" while its letter sat further down the page under
+     * "awaiting your action", with nothing saying they belonged
+     * together. A Director checking one against the other had to find
+     * the second by hand.
+     */
+    public function test_the_report_names_the_letter_it_is_sealed_with(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $letter = $this->letter($inspection, $one, Document::PENDING_DIRECTOR);
+
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('Letter attached', $body);
+
+        /* And the row opens the screen that shows the two side by side
+           rather than the report alone - see
+           LetterWorkflowController::review(). */
+        $this->assertStringContainsString(route('letter.review', $letter), $body);
+        $this->assertStringContainsString('Review both', $body);
+    }
+
+    /** And it is listed once, not once as a report and again as a letter. */
+    public function test_the_paired_letter_is_not_listed_twice(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+        $this->letter($inspection, $one, Document::PENDING_DIRECTOR);
+
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+
+        /* The review table renders only if something is left in it.
+           With the one letter paired away, there is not. */
+        $this->assertStringNotContainsString('Awaiting your action', $body,
+            'the letter moved into the pair, so the review queue is empty');
+    }
+
+    /**
+     * A report owing no letter says so rather than saying nothing.
+     *
+     * Silence on that line would read as a letter the screen had failed
+     * to find, which is the one thing a Director must not have to
+     * wonder about before sealing.
+     */
+    public function test_a_waived_report_says_no_letter_is_owed(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one], [Inspection::DECISION_INCOMPLIANT], false);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('No letter', $body);
+        $this->assertStringContainsString('the inspection team decided this premises', $body);
+    }
+
+    /* ==============================================================
+       The page reads in the order the work is urgent
+       ============================================================== */
+
+    /**
+     * Title, then filter, then the work.
+     *
+     * The three panels of outstanding work used to print above the
+     * page's own title, so an officer landed halfway down their own
+     * desk, and the filter that narrows every section sat underneath
+     * the sections it narrows.
+     */
+    public function test_the_page_leads_with_its_title_and_filter(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $title  = strpos($body, 'page-head');
+        $filter = strpos($body, 'id="fpanel"');
+        $work   = strpos($body, 'id="letters-owed"');
+
+        $this->assertNotFalse($title);
+        $this->assertNotFalse($filter);
+        $this->assertNotFalse($work);
+
+        $this->assertLessThan($filter, $title, 'the title comes before the filter');
+        $this->assertLessThan($work, $filter, 'the filter comes before what it narrows');
+    }
+
+    /**
+     * And nothing that needs no action outranks something that does.
+     *
+     * A Director with a report to sign and an inspection of their own
+     * part-filled meets the signature first: somebody else is waiting
+     * on the one and nobody at all on the other.
+     */
+    public function test_work_that_blocks_others_comes_first(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+        $this->letter($inspection, $one, Document::PENDING_DIRECTOR);
+
+        /* Something of the Director's own, which blocks nobody. */
+        $this->inspection([$director])->forceFill(['status' => 'draft'])->save();
+
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+
+        $signing = strpos($body, 'id="to-sign"');
+        $drafts  = strpos($body, 'id="drafts"');
+
+        $this->assertNotFalse($signing);
+        $this->assertNotFalse($drafts);
+        $this->assertLessThan($drafts, $signing,
+            'a signature somebody is waiting on outranks your own unfinished draft');
+    }
+
+    /** The team's own page puts the letters they owe above their drafts. */
+    public function test_a_letter_owed_outranks_the_officers_own_drafts(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $this->inspection([$one])->forceFill(['status' => 'draft'])->save();
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertLessThan(
+            strpos($body, 'id="drafts"'),
+            strpos($body, 'id="letters-owed"')
+        );
+    }
+
+    /**
+     * A box with only a letter to write is not an empty box.
+     *
+     * The emptiness test counted three of the page's sections and there
+     * are now five, so this officer was told their box was empty
+     * directly above the panel listing their work.
+     */
+    public function test_a_letter_owed_is_not_an_empty_box(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('Your box is empty', $body);
+    }
+
+    /* ==============================================================
        The counts agree with the lists
        ============================================================== */
 

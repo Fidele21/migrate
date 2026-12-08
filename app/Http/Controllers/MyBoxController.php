@@ -129,24 +129,6 @@ class MyBoxController extends Controller
                     ->get();
             }
 
-            /* How many of those await by the kind of inspection behind
-               them - so an officer who only handles, say, petrol
-               stations can see at a glance how much of the pile is
-               actually theirs to open, rather than counting a mixed
-               table by eye. A closure notice raised with no inspection
-               behind it has no type to report and is counted as
-               "Other", so the boxes still add up to the table's own
-               total. */
-            $awaitingByType = $awaiting
-                ->groupBy(fn ($d) => $d->inspection?->type_code ?? '')
-                ->map(fn ($group, $code) => [
-                    'code'  => $code,
-                    'name'  => $code !== '' ? $this->typeName($code) : 'Other',
-                    'count' => $group->count(),
-                ])
-                ->sortByDesc('count')
-                ->values();
-
             /* Returned means returned.
 
                This asked for RETURNED or DRAFT, so every draft an officer
@@ -200,6 +182,71 @@ class MyBoxController extends Controller
             ->with('inspection.entity', 'inspection.team', 'inspection.documents', 'signatures')
             ->get()
             ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
+            ->values();
+
+        /* Each report shown with the letter it is sealed with.
+           ------------------------------------------------------------
+           The two are one piece of work and were listed as two. A
+           report that is not compliant is sealed with the letter
+           answering it in front of the Director - that is the whole
+           rule the seal rests on - and yet the report appeared under
+           "awaiting your signature" while its letter appeared further
+           down the page under "awaiting your action", with nothing
+           saying they belonged together. A Director checking one
+           against the other had to find the second by hand.
+
+           So they travel as a pair. Where the letter is also this
+           person's to verify, the row carries both and leads to
+           letter.review, which is the screen that already puts the
+           letter and its report side by side - see
+           LetterWorkflowController::review(). Where it is not theirs
+           (already verified, or further up the chain) the letter is
+           still named, because knowing where it has got to is part of
+           reading the report.
+
+           @return \Illuminate\Support\Collection<int, array{report: Document, letter: ?Document, letterIsMine: bool}> */
+        $awaitingIds = $awaiting->pluck('id');
+
+        $toSign = $toSign->map(function (Document $report) use ($awaitingIds) {
+            $letter = $report->inspection?->accompanyingLetter();
+
+            return [
+                'report'       => $report,
+                'letter'       => $letter,
+                'letterIsMine' => $letter !== null && $awaitingIds->contains($letter->id),
+            ];
+        });
+
+        /* And the letters that moved into those pairs come out of the
+           review queue, so one piece of work is listed once. Only the
+           ones that actually paired: a letter whose report this person
+           does not sign is theirs to verify on its own, and stays. */
+        $paired = $toSign->where('letterIsMine', true)->pluck('letter.id');
+
+        if ($paired->isNotEmpty()) {
+            $awaiting = $awaiting->reject(fn (Document $d) => $paired->contains($d->id))->values();
+        }
+
+        /* How many of those await by the kind of inspection behind
+           them - so an officer who only handles, say, petrol stations
+           can see at a glance how much of the pile is actually theirs
+           to open, rather than counting a mixed table by eye. A closure
+           notice raised with no inspection behind it has no type to
+           report and is counted as "Other", so the boxes still add up
+           to the table's own total.
+
+           Counted here rather than where $awaiting is first fetched,
+           because the pairing above takes rows out of it and a
+           breakdown that still counted them would not add up to the
+           table underneath it. */
+        $awaitingByType = $awaiting
+            ->groupBy(fn ($d) => $d->inspection?->type_code ?? '')
+            ->map(fn ($group, $code) => [
+                'code'  => $code,
+                'name'  => $code !== '' ? $this->typeName($code) : 'Other',
+                'count' => $group->count(),
+            ])
+            ->sortByDesc('count')
             ->values();
 
         /* Reports finished by the team and waiting on their letter.
