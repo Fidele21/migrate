@@ -1884,67 +1884,13 @@ class DashboardController extends Controller
      */
     private function inboxFor(User $user): array
     {
-        $reasons = [];
-
-        if (Schema::hasTable('documents')) {
-            /* At a stage this person answers for - see
-               Document::scopeAwaitingAction(). */
-            $review = Document::awaitingAction($user)->pluck('id');
-
-            /* Owed this person's signature, which is a different
-               question from the stage a document sits at. */
-            /* The inspection's documents come too, because
-               awaitingSignatureFrom() now asks whether the letter has
-               arrived - Inspection::sealRefusal() - which reads the
-               letter accompanying each inspection. */
-            $signing = Document::where('type', 'report')
-                ->where('signature_stage', 'pending_signatures')
-                ->whereNull('sealed_at')
-                ->with('inspection.team', 'inspection.documents', 'signatures')
-                ->get()
-                ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
-                ->pluck('id');
-
-            /* A report can sit at a review stage and owe this person a
-               signature at once. It is one thing to open, so it counts
-               once - a button that double-counts is a button nobody
-               trusts twice. */
-            $documents = $review->merge($signing)->unique()->count();
-
-            if ($documents) {
-                $reasons['to review or sign'] = $documents;
-            }
-
-            $returned = Document::where('created_by', $user->id)
-                ->where('status', Document::RETURNED)
-                ->count();
-
-            if ($returned) {
-                $reasons['returned for revision'] = $returned;
-            }
-        }
-
-        if (Schema::hasTable('assignments')) {
-            $open = AssignmentController::openCountFor($user);
-
-            if ($open) {
-                $reasons['assigned and not yet done'] = $open;
-            }
-        }
-
-        if (Schema::hasTable('fine_appeals')) {
-            $appeals = \App\Models\FineAppeal::where('status', \App\Models\FineAppeal::OPEN)
-                ->whereNull('response_document_id')
-                ->get()
-                ->filter(fn ($a) => $a->mayBeDraftedBy($user))
-                ->count();
-
-            if ($appeals) {
-                $reasons['awaiting your response'] = $appeals;
-            }
-        }
-
-        return ['total' => array_sum($reasons), 'reasons' => $reasons];
+        /* One definition, read by three screens. This counted
+           documents, so a report and the letter it is sealed with
+           counted twice - two rows in a table, one piece of work - and
+           the topbar counted only signatures, so everything at a review
+           stage was missing from it. The three disagreed on the same
+           desk. See App\Services\Workload. */
+        return app(\App\Services\Workload::class)->summaryFor($user);
     }
 
     /**

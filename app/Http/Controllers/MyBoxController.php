@@ -102,12 +102,11 @@ class MyBoxController extends Controller
 
             /* Which stages this person answers for, and the Mayors'
                own narrower case, are stated once on the model - see
-               Document::scopeAwaitingAction(). The dashboard's Inbox
-               button counts the same query this lists, so the number
-               on the button and the rows in the box cannot disagree.
-
-               $statuses is still worked out here because the view
-               below reports it. */
+               Document::scopeAwaitingAction(), which App\Services\Workload
+               reads to build the queue itself. Worked out again here
+               only because the view reports it: a reader with no review
+               stage at all is shown a different page, not an empty
+               table. */
             $statuses = [];
             if ($has('document.verify.district')) $statuses[] = Document::PENDING_DIRECTOR;
             if ($has('document.verify.city'))     $statuses[] = Document::PENDING_SENIOR;
@@ -120,34 +119,6 @@ class MyBoxController extends Controller
             ])->filter(fn ($permission) => $has($permission))->keys()->all();
 
             $closureOnly = ! $has('document.approve') && $closureTypes !== [];
-
-            if ($statuses || $closureOnly) {
-                $awaiting = Document::with(['creator', 'inspection.entity'])
-                    ->awaitingAction($user)
-                    ->tap($onDocument)
-                    ->orderBy('submitted_at')
-                    ->get();
-            }
-
-            /* Returned means returned.
-
-               This asked for RETURNED or DRAFT, so every draft an officer
-               had ever started appeared under "Returned for revision -
-               sent back with comments", over a Revise button. Nothing had
-               been sent back and there were no comments to read: a letter
-               begun that morning was reported as a reviewer's rejection.
-               A warning that cries wolf about ordinary work is worse than
-               no warning, because it teaches the officer to close the
-               panel without reading it - and a letter the Director really
-               did return is sitting in the same list.
-
-               An officer's own drafts are below, under their own heading
-               and without the alarm. */
-            $returned = Document::with(['inspection.entity', 'transitionLog.actor'])
-                ->where('created_by', $user->id)
-                ->where('status', Document::RETURNED)
-                ->tap($onDocument)
-                ->orderByDesc('updated_at')->get();
 
             /* And the drafts they have not yet submitted, said plainly. */
             $myDocumentDrafts = Document::with('inspection.entity')
@@ -167,74 +138,27 @@ class MyBoxController extends Controller
                 ->orderByDesc('approved_at')->limit(15)->get();
         }
 
-        /* Reports open for signature that this person still owes.
-           Filtered in PHP rather than SQL because whether the Director
-           may sign depends on every officer having signed first, which
-           is a rule rather than a column - and, now, on the letter
-           having arrived, which is Inspection::sealRefusal(). The
-           inspection's documents are eager-loaded for that second rule:
-           it asks each inspection for the letter accompanying it, which
-           is one query per row otherwise. */
-        $toSign = Document::where('type', 'report')
-            ->where('signature_stage', 'pending_signatures')
-            ->whereNull('sealed_at')
-            ->tap($onDocument)
-            ->with('inspection.entity', 'inspection.team', 'inspection.documents', 'signatures')
-            ->get()
-            ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
-            ->values();
-
-        /* Each report shown with the letter it is sealed with.
+        /* What is on this desk, asked once.
            ------------------------------------------------------------
-           The two are one piece of work and were listed as two. A
-           report that is not compliant is sealed with the letter
-           answering it in front of the Director - that is the whole
-           rule the seal rests on - and yet the report appeared under
-           "awaiting your signature" while its letter appeared further
-           down the page under "awaiting your action", with nothing
-           saying they belonged together. A Director checking one
-           against the other had to find the second by hand.
+           These queues used to be built here, and the counting that
+           feeds the topbar badge and the dashboard's Inbox button was
+           written separately in each of those places. The three
+           disagreed on the same desk: 20 in the topbar, 42 on the
+           dashboard, thirty-three rows here. The pairing rule - a
+           report and the letter it is sealed with are one piece of
+           work - lived only in this controller, so nothing else could
+           see it.
 
-           So they travel as a pair. Where the letter is also this
-           person's to verify, the row carries both and leads to
-           letter.review, which is the screen that already puts the
-           letter and its report side by side - see
-           LetterWorkflowController::review(). Where it is not theirs
-           (already verified, or further up the chain) the letter is
-           still named, because knowing where it has got to is part of
-           reading the report.
+           It lives in App\Services\Workload now, which the badges read
+           too. This page passes its filter bar in; the badges pass
+           nothing, because a badge reports the whole desk rather than
+           what a reader has narrowed their page to. */
+        $desk = app(\App\Services\Workload::class)->desk($user, $onDocument, $onInspection);
 
-           @return \Illuminate\Support\Collection<int, array{report: Document, letter: ?Document, letterIsMine: bool}> */
-        $awaitingIds = $awaiting->pluck('id');
-
-        $toSign = $toSign->map(function (Document $report) use ($awaitingIds) {
-            $letter = $report->inspection?->accompanyingLetter();
-
-            return [
-                'report'       => $report,
-                'letter'       => $letter,
-                'letterIsMine' => $letter !== null && $awaitingIds->contains($letter->id),
-                /* How long this has been somebody's to act on.
-                   handedToDirectorAt() is the moment the report - with
-                   its letter, where one is owed - actually arrived on
-                   the approving desk, which is the honest start of the
-                   wait for whoever seals. It is null while the team is
-                   still signing, and then the wait began when the
-                   report was opened for signature, which is the honest
-                   start for them. */
-                'since' => $report->handedToDirectorAt() ?? $report->signatures_opened_at,
-            ];
-        });
-
-        /* And the letters that moved into those pairs come out of the
-           review queue, so one piece of work is listed once. Only the
-           ones that actually paired: a letter whose report this person
-           does not sign is theirs to verify on its own, and stays. */
-        $paired = $toSign->where('letterIsMine', true)->pluck('letter.id');
-
-        if ($paired->isNotEmpty()) {
-            $awaiting = $awaiting->reject(fn (Document $d) => $paired->contains($d->id))->values();
-        }
+        $toSign      = $desk['toSign'];
+        $awaiting    = $desk['awaiting'];
+        $lettersOwed = $desk['lettersOwed'];
+        $returned    = $desk['returned'];
 
         /* The review queue, banded and ordered like the other two.
            ------------------------------------------------------------
@@ -284,46 +208,6 @@ class MyBoxController extends Controller
             $toSign, fn (array $r) => $this->bandFor($r['report']->inspection)
         );
 
-        /* Reports finished by the team and waiting on their letter.
-           ------------------------------------------------------------
-           These used to sit in the Director's signature queue, marked
-           "waiting on its letter" - sixty-four rows they could open and
-           do nothing with, because the seal is refused until the letter
-           arrives (Inspection::sealRefusal()). They are no longer
-           offered there, see Document::awaitingSignatureFrom(). They
-           belong here instead, with the officers who conducted the
-           visit, because the outstanding work is theirs: the letter.
-
-           Scoped to the team, and not to the district's Director as
-           well. A Director may still raise a letter nobody got round to
-           writing - Inspection::letterMayBeDraftedBy() allows it from
-           the inspection itself - but listing every such case on their
-           desk would move the wall rather than take it down.
-
-           Narrowed in SQL to this officer's own completed inspections
-           carrying a report that is not yet sealed, then filtered on
-           the rule itself, which reads the decision, the team's
-           signatures and the letter's status together. The documents
-           are eager-loaded because sealRefusal() asks for the
-           accompanying letter on every row. */
-        $lettersOwed = Inspection::with('entity', 'documents')
-            ->forOfficer($user)
-            ->where('status', 'completed')
-            ->whereHas('documents', fn ($q) => $q
-                ->where('type', 'report')
-                ->whereNull('sealed_at'))
-            ->tap($onInspection)
-            ->orderByDesc('inspection_date')
-            ->get()
-            ->filter(fn (Inspection $i) => $i->reportSignedByTeam() && $i->sealRefusal() !== null)
-            ->map(fn (Inspection $i) => [
-                'inspection' => $i,
-                'letter'     => $i->accompanyingLetter(),
-                /* The wait began when the last officer signed: that is
-                   the moment the letter became the only thing left,
-                   and so the moment this started being late. */
-                'since'      => $i->report()?->teamSignedAt(),
-            ]);
 
         $lettersOwed = $this->byTypeAndOldest(
             $lettersOwed, fn (array $r) => $this->bandFor($r['inspection'])

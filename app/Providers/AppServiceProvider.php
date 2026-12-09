@@ -60,30 +60,30 @@ class AppServiceProvider extends ServiceProvider
         View::composer('layouts.app', function ($view) {
             $user = auth()->user();
 
-            $view->with('signaturesDue', $user
-                ? \App\Models\Document::where('type', 'report')
-                    ->where('signature_stage', 'pending_signatures')
-                    ->whereNull('sealed_at')
-                    /* The inspection's documents as well: a report
-                       waiting on its letter is not owed to whoever
-                       would seal it, and that question reads the letter
-                       accompanying the inspection - one query a row
-                       without this. See Document::awaitingSignatureFrom(). */
-                    ->with('inspection.team', 'inspection.documents', 'signatures')
-                    ->get()
-                    ->filter(fn ($d) => $d->awaitingSignatureFrom($user))
-                    ->count()
-                : 0);
+            /* One definition, read by three screens.
+               ----------------------------------------------------------
+               This badge counted reports owed a signature and nothing
+               else, so every document sitting at a review stage was
+               missing from it: a Director saw "My Box 20" here, "Inbox
+               42" on the dashboard and thirty-three rows when they
+               opened My Box. A badge that disagrees with the page it
+               opens teaches the reader not to trust it.
 
-            $view->with('lettersToRevise', $user && \Schema::hasTable('documents')
-                ? \App\Models\Document::where('created_by', $user->id)
-                    ->where('status', \App\Models\Document::RETURNED)
-                    ->count()
-                : 0);
+               The counting - including the rule that a report and the
+               letter it is sealed with are one piece of work, not two -
+               now lives in App\Services\Workload, which the dashboard's
+               Inbox button and My Box itself read as well. */
+            $desk = $user
+                ? app(\App\Services\Workload::class)->summaryFor($user)
+                : ['total' => 0, 'reasons' => []];
 
-            $view->with('assignmentsDue', $user && \Schema::hasTable('assignments')
-                ? \App\Http\Controllers\AssignmentController::openCountFor($user)
-                : 0);
+            $view->with('deskTotal', $desk['total']);
+            $view->with('deskReasons', $desk['reasons']);
+
+            $view->with('toReviewOrSign', $desk['reasons']['to review or sign'] ?? 0);
+            $view->with('lettersToWrite', $desk['reasons']['a letter to write'] ?? 0);
+            $view->with('lettersToRevise', $desk['reasons']['returned for revision'] ?? 0);
+            $view->with('assignmentsDue', $desk['reasons']['assigned and not yet done'] ?? 0);
 
             /* Cover requests waiting on this person's answer. Counted so
                the sidebar can offer Leave to somebody asked to cover who
@@ -115,13 +115,10 @@ class AppServiceProvider extends ServiceProvider
                 ? app(\App\Services\DeskReviewDecisions::class)->count($user)
                 : 0);
 
-            $view->with('appealsToRespond', $user && \Schema::hasTable('fine_appeals')
-                ? \App\Models\FineAppeal::where('status', \App\Models\FineAppeal::OPEN)
-                    ->whereNull('response_document_id')
-                    ->get()
-                    ->filter(fn ($a) => $a->mayBeDraftedBy($user))
-                    ->count()
-                : 0);
+            /* Read off the same summary as the badges above it, rather
+               than asked a second time here with a second copy of the
+               rule. */
+            $view->with('appealsToRespond', $desk['reasons']['awaiting your response'] ?? 0);
         });
     }
 }

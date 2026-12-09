@@ -974,6 +974,146 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
     }
 
     /* ==============================================================
+       One desk, one number
+       ============================================================== */
+
+    /**
+     * The badges and the page count the same desk.
+     *
+     * They did not. A Director saw "My Box 20" in the topbar, "Inbox
+     * 42" on the dashboard and thirty-three rows when they opened My
+     * Box - three numbers for one desk, none wrong on its own terms:
+     * the topbar counted only signatures, the dashboard counted
+     * documents so a report and its letter counted twice, and the page
+     * counted rows, which is right. The rule that makes them one - a
+     * report shown with its letter is one piece of work - lived in the
+     * controller that drew the table and nowhere else.
+     *
+     * It is App\Services\Workload now, and all three read it.
+     */
+    public function test_the_badge_counts_what_the_page_lists(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        /* Three reports to sign, each carrying the letter it is sealed
+           with - and each of those letters is also the Director's to
+           verify. Six documents, three pieces of work: this is exactly
+           the case the document-counting version reported as six.
+
+           Every one of them needs its letter to be signable at all: a
+           report whose letter is still being written cannot be sealed,
+           so it would not be in this queue - see sealRefusal(). */
+        foreach (range(1, 3) as $n) {
+            $i = $this->inspection([$one]);
+            $this->signedBy($this->report($i), $one);
+            $this->letter($i, $one, Document::PENDING_DIRECTOR);
+        }
+
+        $desk = app(\App\Services\Workload::class)->desk($director->fresh());
+
+        $this->assertCount(3, $desk['toSign'], 'three reports to sign');
+        $this->assertCount(0, $desk['awaiting'],
+            'and no loose letters: each paired into the report it seals');
+
+        $summary = app(\App\Services\Workload::class)->summaryFor($director->fresh());
+
+        $this->assertSame(3, $summary['reasons']['to review or sign'],
+            'three pieces of work, not six documents');
+        $this->assertSame(3, $summary['total']);
+
+        /* And the page draws exactly that many rows. */
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+        $flat = preg_replace('/\s+/', ' ', strip_tags($body));
+
+        $this->assertStringContainsString('3 reports awaiting your signature', $flat);
+    }
+
+    /**
+     * A letter nobody signs the report for stays its own piece of work.
+     *
+     * The pairing removes a letter from the review queue only where
+     * the same person signs the report it belongs to. One they verify
+     * on its own still counts, or the fix would hide work rather than
+     * stop counting it twice.
+     */
+    public function test_an_unpaired_letter_still_counts(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        /* A letter with the Director, on an inspection whose report is
+           already sealed - so there is no signature to pair it to. */
+        $inspection = $this->inspection([$one]);
+        $report     = $this->report($inspection);
+        $this->signedBy($report, $one);
+        $this->letter($inspection, $one, Document::PENDING_DIRECTOR);
+
+        $report->forceFill([
+            'signature_stage' => 'signed',
+            'sealed_at'       => now(),
+            'status'          => Document::APPROVED,
+        ])->save();
+
+        $summary = app(\App\Services\Workload::class)->summaryFor($director->fresh());
+
+        $this->assertSame(1, $summary['reasons']['to review or sign'] ?? 0,
+            'the letter is verified on its own and is still one piece of work');
+    }
+
+    /** The team's own letters to write are counted as work too. */
+    public function test_a_letter_to_write_counts_on_the_badge(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $this->signedBy($this->report($inspection), $one);
+
+        $summary = app(\App\Services\Workload::class)->summaryFor($one->fresh());
+
+        $this->assertSame(1, $summary['reasons']['a letter to write'] ?? 0);
+        $this->assertSame(1, $summary['total']);
+    }
+
+    /** An empty desk reports nothing rather than a zero. */
+    public function test_an_empty_desk_carries_no_badge(): void
+    {
+        $summary = app(\App\Services\Workload::class)->summaryFor($this->officer());
+
+        $this->assertSame(0, $summary['total']);
+        $this->assertSame([], $summary['reasons']);
+    }
+
+    /**
+     * The badge reports the whole desk, not the filtered page.
+     *
+     * A reader who has narrowed My Box to one sector has not made the
+     * rest of their work go away, and a badge that followed the filter
+     * would say so.
+     */
+    public function test_the_badge_ignores_the_pages_own_filter(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $this->signedBy($this->report($inspection), $one);
+
+        $narrowed = app(\App\Services\Workload::class)->desk(
+            $one->fresh(),
+            fn ($q) => $q->whereRaw('1 = 0'),
+            fn ($q) => $q->whereRaw('1 = 0'),
+        );
+
+        $this->assertCount(0, $narrowed['lettersOwed'], 'the page can be narrowed');
+
+        $this->assertSame(
+            1,
+            app(\App\Services\Workload::class)->summaryFor($one->fresh())['total'],
+            'and the badge still reports the whole desk'
+        );
+    }
+
+    /* ==============================================================
        The counts agree with the lists
        ============================================================== */
 

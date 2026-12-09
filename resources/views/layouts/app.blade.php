@@ -553,6 +553,7 @@
      signature owed, a letter sent back. */
   .tb-count-assign{background:#1565C0}
   .tb-count-sign{background:#E65100}
+  .tb-count-letter{background:#00695C}
   .tb-count-revise{background:var(--danger)}
   .tb-count-appeal{background:#6A1B9A}
 
@@ -698,13 +699,29 @@
       @endcan
       <a href="{{ route('mybox') }}" class="tb-btn tb-box {{ $routeName === 'mybox' ? 'on' : '' }}">
         My Box
-        @if((($assignmentsDue ?? 0) + ($signaturesDue ?? 0) + ($lettersToRevise ?? 0) + ($appealsToRespond ?? 0)) > 0)
+        {{-- One badge per reason, every one of them read off the same
+             summary the dashboard's Inbox button and My Box itself
+             read - App\Services\Workload. They disagreed before: this
+             counted reports owed a signature and nothing else, so a
+             Director with a dozen letters to verify was told 20 here
+             and 42 on the dashboard, and found thirty-three rows when
+             they opened the page. A badge that disagrees with what it
+             opens teaches the reader not to trust it.
+
+             Still one pill per reason rather than one total. A number
+             that says only "something is waiting" does not say whether
+             it is worth opening; these say what, and together they add
+             up to the dashboard's figure. --}}
+        @if((($assignmentsDue ?? 0) + ($toReviewOrSign ?? 0) + ($lettersToWrite ?? 0) + ($lettersToRevise ?? 0) + ($appealsToRespond ?? 0)) > 0)
           <span class="tb-counts">
             @if(($assignmentsDue ?? 0) > 0)
               <i class="tb-count tb-count-assign" title="{{ $assignmentsDue }} {{ Str::plural('assignment', $assignmentsDue) }} not yet done">{{ $assignmentsDue }}</i>
             @endif
-            @if(($signaturesDue ?? 0) > 0)
-              <i class="tb-count tb-count-sign" title="{{ $signaturesDue }} {{ Str::plural('report', $signaturesDue) }} awaiting your signature">{{ $signaturesDue }}</i>
+            @if(($toReviewOrSign ?? 0) > 0)
+              <i class="tb-count tb-count-sign" title="{{ $toReviewOrSign }} {{ Str::plural('document', $toReviewOrSign) }} to review or sign">{{ $toReviewOrSign }}</i>
+            @endif
+            @if(($lettersToWrite ?? 0) > 0)
+              <i class="tb-count tb-count-letter" title="{{ $lettersToWrite }} {{ Str::plural('report', $lettersToWrite) }} waiting on a letter you have to write">{{ $lettersToWrite }}</i>
             @endif
             @if(($lettersToRevise ?? 0) > 0)
               <i class="tb-count tb-count-revise" title="{{ $lettersToRevise }} {{ Str::plural('letter', $lettersToRevise) }} returned for revision">{{ $lettersToRevise }}</i>
