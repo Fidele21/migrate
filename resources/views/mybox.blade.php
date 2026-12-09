@@ -938,6 +938,26 @@
   .sd-head{margin-bottom:10px}
   .sd-desc{font-size:12px;margin-top:2px}
 
+  /* ── Row height ─────────────────────────────────────────────────
+     The shared cell padding is 12px top and bottom, which with a
+     second line under the premises name makes a row near fifty pixels
+     tall - so a queue of twenty fills a screen and a half on its own.
+     Halved here, for this page only: these tables are read by running
+     an eye down a column and comparing, and the vertical air that
+     helps a three-row table hurts a thirty-row one.
+
+     Everything the rows are built from comes down with the padding -
+     the muted second line, the compliance pill, the row button - or
+     the cell gets shorter while its contents do not, and nothing is
+     saved. */
+  .tbl-wrap td{padding:6px 10px}
+  .tbl-wrap th{padding:7px 10px}
+  .tbl-wrap .mini{font-size:11px;line-height:1.25;margin-top:0}
+  .tbl-wrap .pill{padding:1px 8px;font-size:10.5px}
+  .tbl-wrap .ref{display:block;margin-top:1px}
+  .tbl-wrap .btn-sm{padding:3px 10px;font-size:11px}
+  .tbl-wrap .ins-progress{height:5px;margin-bottom:2px}
+
   /* ── The two queues, as tables ──────────────────────────────────
      They were cards, one tall block each, which read well at three
      rows and not at sixty. A table puts the same facts in a line an
@@ -952,7 +972,7 @@
      the queue without the heading leaving the screen. */
   .qtbl tr.grp th{background:var(--canvas);font-family:var(--f-head);font-size:10px;
                   font-weight:700;letter-spacing:1.1px;text-transform:uppercase;
-                  color:var(--tertiary);padding:6px 10px;text-align:left;
+                  color:var(--tertiary);padding:4px 10px;text-align:left;
                   border-top:1px solid var(--border)}
   .qtbl tr.grp:first-child th{border-top:0}
   .qtbl tr.grp th i{display:inline-flex;align-items:center;justify-content:center;
