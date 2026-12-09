@@ -122,7 +122,10 @@
      above something that does.
      ══════════════════════════════════════════════════════════════ --}}
 
-<div class="page-head">
+{{-- ph-tight because there is no paragraph under the title any more:
+     the shared rule already keeps less room beneath a head that does
+     not explain its screen. --}}
+<div class="page-head ph-tight">
   <div>
     <div class="crumb">{{ $role }}</div>
     {{-- No strapline. "Everything on your desk - inspections in
@@ -924,19 +927,42 @@
   /* The summary on one row. Tiles share the width rather than reflowing
      onto a second and third line, which is what the grid did as soon as
      a reader held more than four kinds of work - and the row is a map
-     of the page, so a map that rewraps is a map that moves. */
-  .stats{display:flex;flex-wrap:nowrap;gap:8px;overflow-x:auto;margin-bottom:18px}
-  .stats .stat{flex:1 1 0;min-width:96px;padding:9px 11px}
-  .stats .stat b{font-size:19px;line-height:1.15}
-  .stats .stat span{font-size:9.5px;letter-spacing:.4px;line-height:1.3}
-  .asg-stat{padding-left:19px !important}
-  .asg-stat::before{top:12px}
+     of the page, so a map that rewraps is a map that moves.
+
+     The caption is set small and tight enough to hold on one line at
+     this width. It is the tallest thing in the row when it wraps, and
+     because the tiles are a grid of equal height one wrapped caption
+     made every tile taller. */
+  .stats{display:flex;flex-wrap:nowrap;gap:7px;overflow-x:auto;margin-bottom:10px}
+  .stats .stat{flex:1 1 0;min-width:96px;padding:7px 10px;border-top-width:2px}
+  .stats .stat b{font-size:18px;line-height:1.1}
+  .stats .stat span{font-size:9px;letter-spacing:.25px;line-height:1.25;margin-top:2px}
+  .asg-stat{padding-left:18px !important}
+  .asg-stat::before{top:10px;width:7px;height:7px}
+
+  /* ── The space above the first row of work ──────────────────────
+     The header, the filter, the summary and the picker are four
+     things a reader passes before reaching any work at all, and each
+     of them carried a margin sized for a page with one or two. Taken
+     together they cost most of a screen.
+
+     None of them is removed - each earns its place - but the air
+     between them is set for four stacked controls rather than for a
+     single banner. */
+  .page-head.ph-tight{margin-bottom:12px}
+  .page-head h2{font-size:23px;margin-bottom:0}
+  .crumb{margin-bottom:3px}
+  .fbar-slim{margin-bottom:10px}
+  .band-pick{margin-bottom:10px}
 
   /* Tighter rules between the groups, now that there are more of them. */
-  .box-kicker{margin:22px 0 10px}
-  .sign-due{margin-bottom:16px}
-  .sd-head{margin-bottom:10px}
-  .sd-desc{font-size:12px;margin-top:2px}
+  .box-kicker{margin:14px 0 7px}
+  .box-kicker.kicker-lead{margin-top:0;margin-bottom:5px}
+  .sign-due{margin-bottom:12px}
+  section.urgent{margin-bottom:12px}
+  .sd-head{margin-bottom:7px}
+  .sd-head h3{font-size:16px}
+  .sd-desc{font-size:11.5px;margin-top:1px;line-height:1.45}
 
   /* ── Row height ─────────────────────────────────────────────────
      The shared cell padding is 12px top and bottom, which with a
