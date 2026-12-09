@@ -385,6 +385,47 @@ class OscRegister
        ============================================================== */
 
     /**
+     * The reviews behind one of the dashboard's own figures.
+     *
+     * Each tile on the dashboard counts one of these three sets, and
+     * each is the very query that counted it - figures()'s 'reviewed'
+     * is reviewQuery(), outcomeMix()'s 'compliant' is compliantQuery(),
+     * figures()'s 'incompliant' is incompliant(). So a tile and the
+     * rows it opens cannot disagree about what they hold: they are not
+     * two definitions kept in step, they are one query asked twice.
+     *
+     * That is the whole reason this exists. The Center's own review
+     * list is every incompliant review and never a compliant one - see
+     * STANDINGS - so the two figures the executive screen adds have no
+     * tab on it to point at, and pointing them at the default tab would
+     * open a list that does not add up to the figure above it.
+     */
+    public function reviewedQuery(array $f, ?string $outcome = null): Builder
+    {
+        return match ($outcome) {
+            'compliant'   => $this->compliantQuery($f),
+            'incompliant' => $this->incompliant($f),
+            default       => $this->reviewQuery($f),
+        };
+    }
+
+    /**
+     * The same set as bare ids, for a panel that draws its rows through
+     * the dashboard's own list.
+     *
+     * Ids and not models: InspectionStats::listByIds() selects the
+     * twenty-odd columns that list needs, with the premises joined, so
+     * every panel on the page has the same columns, the same order and
+     * the same export - see DashboardController::executiveList().
+     */
+    public function reviewedIds(array $f, ?string $outcome = null): array
+    {
+        return $this->reviewedQuery($f, $outcome)
+            ->pluck('inspections.id')
+            ->all();
+    }
+
+    /**
      * The figures the portal opens on.
      *
      * Each is a question the Center is asked rather than a number that

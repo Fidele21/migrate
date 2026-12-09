@@ -10,9 +10,12 @@
   What the caller supplies:
 
     kpis       the indicator tiles, in the order they are drawn, each
-               ['n', 'label', 'tone', 'url'] - a null url draws the
-               figure without a way underneath it, which is what a
-               reader who cannot open the Center's own register gets
+               ['n', 'label', 'tone'] and one way underneath the figure:
+               'url' for a page, or 'pane' for the shared full-view
+               frame - ['chart', 'src', 'title', 'open']. Neither draws
+               the figure with no way underneath it at all, which is
+               what a reader who cannot open the Center's own register
+               gets. See the note above the row
     issues     whether to draw the issues-by-district bars. The portal
                draws them; the executive screen does not carry the
                issue strand at all - see the note on its own tiles
@@ -42,11 +45,29 @@
   <div class="ops-grid" id="{{ $gridId }}">
     <div class="ops-left">
 
-      {{-- Every tile opens the rows behind it, where the reader can
-           reach them. A figure nobody can get underneath is a figure
-           nobody can act on - and a figure that opens a page the
-           reader is refused is worse, so a tile with no url is drawn
-           as a plain tile rather than a link into a 403. --}}
+      {{-- Every tile opens the rows behind it, and the whole tile is
+           the control either way - a figure nobody can get underneath
+           is a figure nobody can act on.
+
+           Two ways of getting underneath one, because the two screens
+           that draw this panel reach their rows differently:
+
+             url    a page. The Center's own review register, narrowed
+                    to the tab that holds exactly what the tile counted
+             pane   the dashboard's shared full-view frame, with the
+                    rows fetched into it - for a figure that has no tab
+                    on that register to point at, and for a reader who
+                    does not hold the Center's screens at all
+
+           A pane tile carries the frame's own corner mark so it reads
+           as "this opens a list" rather than as a link somewhere, and
+           the mark is decoration: the button is the tile around it, and
+           a button inside a button is not markup a browser will keep.
+
+           A tile with neither is drawn as a plain figure. That is not a
+           fallback worth reaching for - it is what a reader gets when
+           the rows behind a figure are a page they are refused, and a
+           tile that opens a 403 is worse than one that opens nothing. --}}
       <div class="ops-indicators">
         @foreach($kpis as $k)
           @if($k['url'] ?? null)
@@ -54,6 +75,21 @@
               <b>{{ number_format($k['n']) }}</b>
               <span>{{ $k['label'] }}</span>
             </a>
+          @elseif($k['pane'] ?? null)
+            <button type="button"
+                    class="stat has-open chart-expand tone-{{ $k['tone'] ?: 'plain' }}"
+                    data-chart="{{ $k['pane']['chart'] }}"
+                    data-src="{{ $k['pane']['src'] }}"
+                    data-title="{{ $k['pane']['title'] }}"
+                    title="{{ $k['pane']['open'] }}" aria-label="{{ $k['pane']['open'] }}">
+              <b>{{ number_format($k['n']) }}</b>
+              <span>{{ $k['label'] }}</span>
+              <span class="stat-open" aria-hidden="true">
+                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                  <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
+                </svg>
+              </span>
+            </button>
           @else
             <div class="stat tone-{{ $k['tone'] ?: 'plain' }}">
               <b>{{ number_format($k['n']) }}</b>

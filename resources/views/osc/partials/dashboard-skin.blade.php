@@ -36,6 +36,46 @@
   .ops-indicators .stat.tone-warn{border-top-color:#C77F0A}
   .ops-indicators .stat.tone-bad{border-top-color:#B0233C}
 
+  /* ═══════ A tile that opens the frame rather than a page ═══════
+     The whole tile is the control, as it is for the tiles beside it
+     that are links. .chart-expand is a 24px button in a card's corner
+     everywhere else on these screens, so its position, size and the
+     centring that goes with it are taken back here - the same thing
+     the map's own button row does to it a few hundred lines down.
+
+     Specificity is why this reads as three classes: .chart-expand sets
+     position and width at one class, and .ops-indicators .stat sets
+     the tile's own box at two, so an override has to beat both.
+
+     A button, so it answers the keyboard - and font and text
+     alignment are reset because a button inherits neither. */
+  .ops-indicators .stat.chart-expand{position:relative;top:auto;right:auto;
+        width:auto;height:auto;z-index:auto;
+        align-items:stretch;justify-content:flex-start;
+        font:inherit;text-align:left;color:var(--esri-text);
+        transition:background .15s}
+  .ops-indicators .stat.chart-expand:hover{background:var(--esri-tint);
+        border-color:var(--esri-line)}
+  .ops-indicators .stat.chart-expand:focus-visible{outline:2px solid var(--esri-greenDark);
+        outline-offset:1px}
+
+  /* The frame's own mark, in the tile's corner. Decoration and not a
+     control - the tile around it is the button - and the caption keeps
+     clear of it rather than running underneath on a narrow tile.
+
+     Written here and not only in the executive dashboard's own sheet,
+     where the same mark sits on that page's tiles: this panel is drawn
+     on two screens and may not depend on the stylesheet of one. */
+  .ops-indicators .stat .stat-open{position:absolute;top:4px;right:4px;
+        width:20px;height:20px;display:flex;align-items:center;justify-content:center;
+        border:1px solid var(--esri-line);background:var(--esri-el);
+        color:var(--tertiary);pointer-events:none}
+  .ops-indicators .stat .stat-open svg{width:10px;height:10px;fill:currentColor;display:block}
+  .ops-indicators .stat.chart-expand:hover .stat-open{border-color:var(--esri-green);
+        color:var(--esri-greenDark);background:var(--esri-tint)}
+  .ops-indicators .has-open span{padding-right:22px}
+  .ops-indicators .has-open .stat-open{padding:0}
+
   /* The column widths and the gaps are the shared skin's, inherited
      rather than restated - that is the point of sharing it, and a second
      set of numbers here is how the two screens drifted apart the first

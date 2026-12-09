@@ -39,6 +39,35 @@
 @endphp
 
 @php
+  /* ═══════ What a panel is asked for ═══════
+     A panel is a second request, and it reads the scope the same way
+     the page did - so every part of the scope has to travel with it,
+     the custom range, the band and the corridor flag included. The
+     fines panel takes the whole scope too: the three cards above it
+     answer to the activity, so the rows behind them have to as well,
+     or a figure would open a list that does not add up to it.
+
+     Built at the top of the page rather than beside the shells it
+     fills, because the Desk Review screen's own tiles name their panel
+     up here as well - and two screens building the same scope twice is
+     how two lists come to be narrowed differently. */
+  $paneWhere = array_filter([
+      'band'     => $filters['band'] ?? null,
+      'district' => $filters['district'] ?? null,
+      'sector'   => $filters['sector'] ?? null,
+      'cell'     => $filters['cell'] ?? null,
+      'period'   => $filters['period'] ?? null,
+      'from'     => $filters['from'] ?? null,
+      'to'       => $filters['to'] ?? null,
+  ], fn ($v) => $v !== null && $v !== '');
+
+  $paneScope = array_filter([
+      'type'     => $filters['type'] ?? null,
+      'corridor' => $filters['corridor'] ?? null,
+  ], fn ($v) => $v !== null && $v !== '') + $paneWhere;
+@endphp
+
+@php
   /* ═══════ Desk Review ═══════
      The tiles and the chart links for the One Stop Center's dashboard,
      which this page draws in place of its own panels when it has been
@@ -63,12 +92,37 @@
        figure and no link rather than a link into a 403. */
     $review = fn (array $extra = []) => $mayOsc ? route('osc.reviews', $carry + $extra) : null;
 
+    /* The two tiles this screen adds open their rows in the page's own
+       full-view frame rather than on the Center's register, which holds
+       the refused files and not the compliant ones - so neither figure
+       has a tab there to point at. One shell serves both: the frame
+       re-points it at whichever tile was clicked and re-fetches, which
+       is what the Summary's own figures already do. See
+       DashboardController::executiveList()'s 'desk-reviews'.
+
+       And this way round the figures are openable by every office that
+       reads this dashboard, not only the two that hold the Center's
+       screens. */
+    $pane = fn (?string $outcome, string $title, string $open) => [
+        'chart' => 'list-desk-reviews',
+        'src'   => route('dashboard.list', array_filter(
+                       ['pane' => 'desk-reviews', 'outcome' => $outcome] + $paneScope,
+                       fn ($v) => $v !== null && $v !== ''
+                   )),
+        'title' => $title,
+        'open'  => $open,
+    ];
+
     $deskKpis = [
         ['n' => $dr['figures']['reviewed'], 'label' => 'Total reviewed projects',
-         'tone' => '', 'url' => null],
+         'tone' => '',
+         'pane' => $pane(null, 'Every project reviewed',
+                         'List every project reviewed')],
 
         ['n' => $dr['outcomes']['compliant'], 'label' => 'Compliant',
-         'tone' => $dr['outcomes']['compliant'] ? 'good' : '', 'url' => null],
+         'tone' => $dr['outcomes']['compliant'] ? 'good' : '',
+         'pane' => $pane('compliant', 'The reviews that complied',
+                         'List the reviews that complied')],
 
         /* The whole of incompliant, which is the Center's register's own
            default tab - so the tile and the list it opens are one set. */
@@ -403,6 +457,14 @@
       'standings'  => $dr['standings'],
       'oldest'     => $dr['oldest'],
   ])
+
+  {{-- The rows behind the two tiles above. One shell for both rather
+       than one each: the frame re-points it at whichever tile was
+       clicked and fetches again, and two empty panels would be two
+       requests waiting to happen where a reader opens one. Empty here
+       and filled on the first click - a city-wide year of reviews is
+       thousands of rows no page should carry before anybody asks. --}}
+  <div id="list-desk-reviews" class="list-pane"></div>
 @else
 <div class="ops-grid">
   <div class="ops-left">
@@ -1167,30 +1229,6 @@
        for panels most readers never open; fetched on the first click
        they cost the page nothing and the reader one request. See
        DashboardController::executiveList(). --}}
-  @php
-    /* A panel is a second request, and it reads the scope the same
-       way the page did - so every part of the scope has to travel
-       with it, the custom range, the band and the corridor flag
-       included. The fines panel takes the whole scope too: the three
-       cards above it now answer to the activity, so the rows behind
-       them have to as well, or a figure would open a list that does
-       not add up to it. */
-    $paneWhere = array_filter([
-        'band'     => $filters['band'] ?? null,
-        'district' => $filters['district'] ?? null,
-        'sector'   => $filters['sector'] ?? null,
-        'cell'     => $filters['cell'] ?? null,
-        'period'   => $filters['period'] ?? null,
-        'from'     => $filters['from'] ?? null,
-        'to'       => $filters['to'] ?? null,
-    ], fn ($v) => $v !== null && $v !== '');
-
-    $paneScope = array_filter([
-        'type'     => $filters['type'] ?? null,
-        'corridor' => $filters['corridor'] ?? null,
-    ], fn ($v) => $v !== null && $v !== '') + $paneWhere;
-  @endphp
-
   <div id="list-inspections" class="list-pane"
        data-src="{{ route('dashboard.list', ['pane' => 'inspections'] + $paneScope) }}"></div>
 

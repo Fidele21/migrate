@@ -901,33 +901,12 @@ class DashboardController extends Controller
     }
 
     /**
-     * What the petrol category page shows, for the executive screen.
-     *
-     * Petrol is the one activity carrying findings no other has: a
-     * station can be sited somewhere it may never lawfully operate -
-     * a wetland, under a power line, too close to a school - and no
-     * operating score redeems that. The category page at
-     * /inspection/petrol has always answered it; this puts the same
-     * answers under the executive dashboard when petrol is the chosen
-     * activity, rather than leaving a reader to go and find a second
-     * screen.
-     *
-     * The figures are the category page's, read through the same
-     * InspectionStats methods on the same $filters, so the two screens
-     * agree. What differs is only the surround - the executive map and
-     * cards, not this page's own.
-     *
-     * $petrol and $dangerPetrol are passed in rather than resolved
-     * again: executive() has already asked for both, and petrol's
-     * latestPerPremises() is not a query worth running twice to save
-     * two arguments.
-     */
-    /**
      * The One Stop Center's dashboard, for the executive screen.
      *
-     * Every figure, chart and pin on it is asked of App\Services     * OscRegister - the same service the Center's own portal reads - so
-     * the two screens cannot come to disagree about what a desk review
-     * is or how many of them there are. Nothing is recounted here.
+     * Every figure, chart and pin on it is asked of OscRegister - the
+     * same service the Center's own portal reads - so the two screens
+     * cannot come to disagree about what a desk review is or how many of
+     * them there are. Nothing is recounted here.
      *
      * The narrowing is carried across rather than re-read: this page's
      * district, sector, cell and date window are four of the words the
@@ -941,19 +920,7 @@ class DashboardController extends Controller
      */
     private function deskReviewPanels(array $filters): array
     {
-        $f = [
-            'q'        => null,
-            'district' => $filters['district'] ?? null,
-            'sector'   => $filters['sector'] ?? null,
-            'cell'     => $filters['cell'] ?? null,
-            'from'     => $filters['from'] ?? null,
-            'to'       => $filters['to'] ?? null,
-            'category' => null,
-            'zoning'   => null,
-            'kind'     => null,
-            'validity' => null,
-            'issue'    => null,
-        ];
+        $f = $this->oscFilters($filters);
 
         return [
             'filters'    => $f,
@@ -976,6 +943,58 @@ class DashboardController extends Controller
         ];
     }
 
+    /**
+     * This page's narrowing, in the words the Center's register uses.
+     *
+     * Its own method because two callers need it and only one of them
+     * wants the dashboard: the panel behind a tile asks for the rows
+     * under the same scope the figure was counted under, and running
+     * every chart's query to get at the filter array would be a dozen
+     * queries to build a list of five words.
+     *
+     * Every key the register accepts is named, including the ones this
+     * page cannot narrow by, so a filter added there shows up here as a
+     * missing key rather than as a screen quietly ignoring it.
+     */
+    private function oscFilters(array $filters): array
+    {
+        return [
+            'q'        => null,
+            'district' => $filters['district'] ?? null,
+            'sector'   => $filters['sector'] ?? null,
+            'cell'     => $filters['cell'] ?? null,
+            'from'     => $filters['from'] ?? null,
+            'to'       => $filters['to'] ?? null,
+            'category' => null,
+            'zoning'   => null,
+            'kind'     => null,
+            'validity' => null,
+            'issue'    => null,
+        ];
+    }
+
+    /**
+     * What the petrol category page shows, for the executive screen.
+     *
+     * Petrol is the one activity carrying findings no other has: a
+     * station can be sited somewhere it may never lawfully operate -
+     * a wetland, under a power line, too close to a school - and no
+     * operating score redeems that. The category page at
+     * /inspection/petrol has always answered it; this puts the same
+     * answers under the executive dashboard when petrol is the chosen
+     * activity, rather than leaving a reader to go and find a second
+     * screen.
+     *
+     * The figures are the category page's, read through the same
+     * InspectionStats methods on the same $filters, so the two screens
+     * agree. What differs is only the surround - the executive map and
+     * cards, not this page's own.
+     *
+     * $petrol and $dangerPetrol are passed in rather than resolved
+     * again: executive() has already asked for both, and petrol's
+     * latestPerPremises() is not a query worth running twice to save
+     * two arguments.
+     */
     private function petrolPanels(array $filters, Collection $petrol, Collection $dangerPetrol): array
     {
         return [
@@ -1482,6 +1501,45 @@ class DashboardController extends Controller
                 'exportName' => 'Premises',
                 'liveTypes'  => $liveTypes,
             ]),
+
+            /* The desk reviews behind one of the Desk Review screen's
+               two added tiles - every project read, or the ones that
+               complied.
+
+               Asked of OscRegister and not of the inspection scope,
+               because those tiles count the register's own reviews:
+               sealed, finished and carrying a finding. The scope here
+               holds every desk_review inspection, drafts included, so a
+               list drawn from it would open more rows than the tile
+               above it counted - which is the one thing a figure on this
+               page may never do. See OscRegister::reviewedQuery(), which
+               is the very query each figure was counted with.
+
+               Rendered through the same list every other panel uses, so
+               the columns, the filters and the export are the page's and
+               not this panel's own. An unknown outcome is read as "all"
+               rather than refused: a stale link should open the register,
+               not an error. */
+            'desk-reviews' => (function () use ($filters, $liveTypes) {
+                $outcome = request()->query('outcome');
+                $outcome = in_array($outcome, ['compliant', 'incompliant'], true)
+                               ? $outcome
+                               : null;
+
+                $list = $this->stats->listByIds(
+                    $this->osc->reviewedIds($this->oscFilters($filters), $outcome)
+                );
+
+                return view('dashboard.partials.list-rows', [
+                    'rows'       => $list['rows'],
+                    'total'      => $list['total'],
+                    'noun'       => 'desk review',
+                    'exportName' => $outcome
+                                        ? 'Desk reviews - ' . $outcome
+                                        : 'Desk reviews',
+                    'liveTypes'  => $liveTypes,
+                ]);
+            })(),
 
             /* The Summary itself: the cards, the filter row and every
                table under it.

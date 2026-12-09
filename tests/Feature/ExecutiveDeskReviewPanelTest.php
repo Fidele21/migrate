@@ -37,8 +37,11 @@ use Tests\TestCase;
  *                   the Center's own work on its own register.
  *
  *   NO DEAD LINKS   the DEA and the Director of Inspection read these
- *                   figures and hold no osc.portal, so their tiles carry
- *                   the figure without a link into a 403.
+ *                   figures and hold no osc.portal, so the four tiles
+ *                   that open the Center's register carry the figure
+ *                   without a link into a 403. The two added ones open
+ *                   the page's own frame instead, so those are openable
+ *                   by every office that reads this dashboard.
  *
  * And that it is instead of, not as well as: the executive page's own
  * panels are not drawn underneath, because every chart in them would be
@@ -218,6 +221,102 @@ class ExecutiveDeskReviewPanelTest extends TestCase
        The two tiles this screen adds
        ============================================================== */
 
+    /**
+     * Both added tiles open the rows behind them, and open the ones
+     * they counted.
+     *
+     * Not the Center's register: that list is every incompliant review
+     * and never a compliant one, so neither figure has a tab on it to
+     * point at. They open the page's own frame, pointed at the pane
+     * that asks OscRegister the very query each figure was counted with
+     * - see DashboardController::executiveList()'s 'desk-reviews'.
+     */
+    public function test_both_added_tiles_open_the_rows_they_counted(): void
+    {
+        $this->review(Inspection::DECISION_COMPLIANT);
+        $this->review(Inspection::DECISION_INCOMPLIANT);
+
+        $html = $this->dashboard(['type' => 'desk_review']);
+
+        /* The shell the frame fills, and the two tiles that point at
+           it - each with its own rows. */
+        $this->assertStringContainsString('id="list-desk-reviews"', $html);
+
+        $all = route('dashboard.list', ['pane' => 'desk-reviews', 'type' => 'desk_review']);
+        $compliant = route('dashboard.list', [
+            'pane' => 'desk-reviews', 'outcome' => 'compliant', 'type' => 'desk_review',
+        ]);
+
+        $this->assertStringContainsString('data-src="' . e($all) . '"', $html);
+        $this->assertStringContainsString('data-src="' . e($compliant) . '"', $html);
+
+        /* And the panes themselves hold what the tiles said: two
+           reviews in all, one of which complied. */
+        $rows = $this->actingAs($this->chiefInspector())
+            ->get($all)->assertOk()->getContent();
+        $this->assertStringContainsString('<b class="lf-count">2</b>', $rows);
+        $this->assertStringContainsString('desk reviews in this scope', $rows);
+
+        $rows = $this->actingAs($this->chiefInspector())
+            ->get($compliant)->assertOk()->getContent();
+        $this->assertStringContainsString('<b class="lf-count">1</b>', $rows);
+        $this->assertStringContainsString('desk review in this scope', $rows);
+    }
+
+    /**
+     * And the tile looks like a tile.
+     *
+     * .chart-expand is a 24px button in a card's corner everywhere else
+     * on these screens, so a tile wearing it needs the override that
+     * takes its position and size back. Without the panel's own skin on
+     * the page the two added tiles collapse into icons in the corner of
+     * the row, which is the kind of fault a passing test suite happily
+     * ships - so the rule is asserted rather than assumed.
+     */
+    public function test_a_tile_that_opens_the_frame_is_still_drawn_as_a_tile(): void
+    {
+        $this->review(Inspection::DECISION_COMPLIANT);
+
+        $html = $this->dashboard(['type' => 'desk_review']);
+
+        $this->assertStringContainsString('.ops-indicators .stat.chart-expand{position:relative', $html);
+        $this->assertStringContainsString('.ops-indicators .stat .stat-open{position:absolute', $html);
+    }
+
+    /**
+     * And the pane counts the register, not the inspection scope.
+     *
+     * The scope holds every desk_review inspection, an unsealed draft
+     * included; the tile counts the sealed, finished, decided ones. A
+     * pane drawn from the scope would open more rows than the figure
+     * above it, which is the defect this pane exists to avoid.
+     */
+    public function test_the_pane_leaves_out_what_the_tile_did_not_count(): void
+    {
+        $this->review(Inspection::DECISION_COMPLIANT);
+
+        $draft = $this->review(Inspection::DECISION_COMPLIANT);
+        $draft->documents()->update(['sealed_at' => null, 'status' => 'draft']);
+
+        $url = route('dashboard.list', ['pane' => 'desk-reviews', 'type' => 'desk_review']);
+
+        $html = $this->dashboard(['type' => 'desk_review']);
+        $this->assertSame('1', $this->tile($html, 'Total reviewed projects'));
+
+        $rows = $this->actingAs($this->chiefInspector())
+            ->get($url)->assertOk()->getContent();
+
+        $this->assertStringContainsString('<b class="lf-count">1</b>', $rows);
+    }
+
+    /** A panel is the dashboard's own data, and no wider than it. */
+    public function test_the_pane_is_refused_to_an_office_the_dashboard_is_not_for(): void
+    {
+        $this->actingAs($this->inspector())
+            ->get(route('dashboard.list', ['pane' => 'desk-reviews']))
+            ->assertForbidden();
+    }
+
     public function test_the_two_added_tiles_count_the_register_the_rings_are_drawn_from(): void
     {
         $this->review(Inspection::DECISION_COMPLIANT);
@@ -316,7 +415,14 @@ class ExecutiveDeskReviewPanelTest extends TestCase
 
         $this->assertSame('1', $this->tile($html, 'Total reviewed projects'));
         $this->assertSame('1', $this->tile($html, 'Incompliant Desk Review'));
+
+        /* Nothing of the Center's is linked to. */
         $this->assertStringNotContainsString(route('osc.reviews'), $html);
         $this->assertStringNotContainsString(route('osc.index'), $html);
+
+        /* The two that open the page's own frame still do: those rows
+           are this dashboard's, and this office reads this dashboard. */
+        $this->assertStringContainsString('id="list-desk-reviews"', $html);
+        $this->assertStringContainsString('data-chart="list-desk-reviews"', $html);
     }
 }
