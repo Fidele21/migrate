@@ -12,6 +12,7 @@ use App\Http\Controllers\EntityController;
 use App\Http\Controllers\FineAppealController;
 use App\Http\Controllers\FineController;
 use App\Http\Controllers\FineImportController;
+use App\Http\Controllers\FineOverrideController;
 use App\Http\Controllers\FineExportController;
 use App\Http\Controllers\ForgotPasswordController;
 use App\Http\Controllers\InspectionController;
@@ -385,6 +386,22 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::put('/fines/{fine}/payments/{payment}',          [FineController::class, 'editPayment'])->name('fine.payment.edit');
     Route::delete('/fines/{fine}/payments/{payment}',       [FineController::class, 'destroyPayment'])->name('fine.payment.destroy');
     Route::post('/fines/payments/confirm-bulk', [FineController::class, 'confirmPaymentsBulk'])->name('fine.payment.confirm.bulk');
+
+    /* Correcting a fine after it was confirmed, and deleting one.
+       Governed by fine.override, which the Senior Inspector alone holds -
+       every other route into a fine is one-way, and this is the only way
+       back for a row confirmed with the wrong figure, status or premises
+       name. A reason is required and recorded. See FineOverrideController.
+       On /fines/{fine} itself rather than a verb of its own: it is the
+       fine being changed and removed, not a stage of it. */
+    Route::put('/fines/{fine}',    [FineOverrideController::class, 'update'])->name('fine.override');
+    Route::delete('/fines/{fine}', [FineOverrideController::class, 'destroy'])->name('fine.destroy');
+    /* The signed letter that waived a fine. Read by fine.view and not by
+       fine.override: the Recovery Officer who would otherwise be chasing
+       the money is who most needs to read why they are not. Declared
+       before the two above only for readability - the verbs differ, so
+       no ordering question arises. */
+    Route::get('/fines/{fine}/waiver', [FineOverrideController::class, 'waiver'])->name('fine.waiver');
 
     /* ---- An owner's appeal against a fine ----
        Filing is FineAppealController's; answering it is a separate

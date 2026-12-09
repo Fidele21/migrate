@@ -278,7 +278,7 @@ class FineController extends Controller
         $fine->load([
             'entity', 'inspection.faults.fault', 'document',
             'proposer', 'confirmer', 'adjuster', 'payments.recorder',
-            'appeals.recorder',
+            'appeals.recorder', 'amendments.actor', 'waiverUploader',
         ]);
 
         return view('fine.show', [
@@ -298,6 +298,27 @@ class FineController extends Controller
             'canConfirmPayment' => $user->can('fine.payment.confirm')
                                     && $user->coversDistrict($fine->district_id),
             'canEditPayment'    => $user->can('fine.payment.edit'),
+
+            /* Correcting the fine itself after it was confirmed, or
+               removing it - the Senior Inspector's alone, and the only
+               way back for a row confirmed with the wrong figure,
+               status or premises name. Offered whatever the status: a
+               proposal has the import screen's own edit form, but a
+               fine raised from an inspection has never had one, and
+               the office that may correct a confirmed fine is not
+               sensibly refused the easier case. See
+               FineOverrideController. */
+            'canOverride' => $user->can('fine.override'),
+
+            /* Whether the paid figure on this fine is the sum of
+               recorded payments rather than a column off the paper
+               register. Where it is, the correction form shows it
+               read-only and says where it is corrected instead -
+               typing over it would be undone by the next payment
+               confirmed or removed. Mirrors
+               FineOverrideController::moneyIsDerived(), which is what
+               actually enforces it. */
+            'paidFromPayments' => $fine->payments->isNotEmpty(),
         ]);
     }
 

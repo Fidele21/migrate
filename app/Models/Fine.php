@@ -30,6 +30,10 @@ class Fine extends Model
            category and the two dates live. */
         'issued_on', 'inspected_on', 'building_category',
         'evidence_path', 'evidence_name', 'evidence_uploaded_at', 'evidence_uploaded_by',
+        /* The signed letter that waived the fine - a different document
+           from the served one above, and never a replacement for it.
+           See FineOverrideController::waiverLetter(). */
+        'waiver_path', 'waiver_name', 'waiver_uploaded_at', 'waiver_uploaded_by',
     ];
 
     protected function casts(): array
@@ -41,6 +45,7 @@ class Fine extends Model
             'issued_on'    => 'date',
             'inspected_on' => 'date',
             'evidence_uploaded_at' => 'datetime',
+            'waiver_uploaded_at'   => 'datetime',
             'proposed_at'  => 'datetime',
             'confirmed_at' => 'datetime',
             'settled_at'   => 'datetime',
@@ -62,6 +67,18 @@ class Fine extends Model
     public function appeals(): HasMany
     {
         return $this->hasMany(FineAppeal::class)->orderByDesc('filed_on');
+    }
+
+    /**
+     * Corrections made to this fine after it was confirmed.
+     *
+     * Insert-only rows, newest first - who changed what, from what, and
+     * why. Written by FineOverrideController alone, which is the only
+     * route that may change a confirmed fine at all.
+     */
+    public function amendments(): HasMany
+    {
+        return $this->hasMany(FineAmendment::class)->orderByDesc('created_at')->orderByDesc('id');
     }
 
     /**
@@ -101,6 +118,30 @@ class Fine extends Model
     public function evidenceUploader(): BelongsTo
     {
         return $this->belongsTo(User::class, 'evidence_uploaded_by');
+    }
+
+    public function waiverUploader(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'waiver_uploaded_by');
+    }
+
+    /**
+     * Is the signed letter that waived this fine on file?
+     *
+     * Asked before a fine may be waived through
+     * FineOverrideController. A reason recorded in the platform is not
+     * what the City would be asked to produce if a waiver of six
+     * million francs were ever questioned; the signed letter is.
+     *
+     * Fines waived before this was required - through
+     * FineController::adjust(), or by an appeal's outcome - have none,
+     * and are not retrospectively broken by it: nothing reads this
+     * except the correction form, which asks for the letter only when
+     * it is the one doing the waiving.
+     */
+    public function hasWaiverLetter(): bool
+    {
+        return $this->waiver_path !== null && $this->waiver_path !== '';
     }
 
     /**

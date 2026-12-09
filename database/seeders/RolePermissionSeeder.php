@@ -136,6 +136,21 @@ class RolePermissionSeeder extends Seeder
                alone. See FineController::confirmPayment() and
                editPayment(). */
             'fine.payment.confirm', 'fine.payment.edit',
+            /* Correcting a fine that has already been confirmed, and
+               deleting one. Every other route into a fine is one-way -
+               the Secretary confirms and may then change nothing, an
+               adjustment may only reduce and only before the letter is
+               signed, the import screen locks on confirmation - which
+               left a row confirmed with the wrong premises name, paid
+               figure or status with no remedy at all. This is that
+               remedy, and it is narrow in who rather than in what: the
+               Senior Inspector alone, never the Secretary who merely
+               checks a figure against a letter, and never by widening
+               fine.confirm or fine.adjust, which between them are held
+               by seven other offices. Every use takes a written reason
+               and is kept in fine_amendments. See
+               FineOverrideController. */
+            'fine.override',
 
             // ---- Fine appeals ----
             'fine.appeal.record', 'fine.appeal.respond',
@@ -352,6 +367,19 @@ class RolePermissionSeeder extends Seeder
                    review are already this office's own work, and the
                    seal follows the same hand. */
                 'report.approve.senior',
+                /* Correcting a fine that has already been confirmed -
+                   the paid figure, the status, the premises name, back
+                   to a proposal, or deleted outright. This office
+                   alone, deliberately: fine.confirm is held by the
+                   Secretary and the Chief Inspector too, and
+                   fine.adjust by six roles, and neither could carry
+                   this without handing every one of them the power to
+                   rewrite a confirmed debt. Every use of it writes a
+                   reason to fine_amendments. See
+                   FineOverrideController, and the migration beside it
+                   that carries this grant to an installation the
+                   seeder has already run on. */
+                'fine.override',
             ]),
 
             'Chief Inspector' => $chief,

@@ -26,6 +26,12 @@
       <a href="{{ $link['url'] }}" class="btn btn-ghost"
          @if($link['kind'] === 'scan') target="_blank" @endif>Letter</a>
     @endif
+    {{-- The Senior Inspector's own way in. The form itself is at the
+         foot of the page, where an override belongs - this is so it can
+         be reached without reading past the payments to find it. --}}
+    @if($canOverride)
+      <a href="#correct" class="btn btn-ghost">Correct</a>
+    @endif
     <a href="{{ route('fine.index') }}" class="btn btn-ghost">Register</a>
   </div>
 </div>
@@ -97,6 +103,23 @@
             @endif
           </td>
         </tr>
+        {{-- The letter that waived it, where one did. Shown to anyone who
+             may read the fine: the Recovery Officer who would otherwise
+             be chasing this money is who most needs to see why they are
+             not. --}}
+        @if($fine->hasWaiverLetter())
+          <tr>
+            <td class="k">Waiver</td>
+            <td>
+              <a href="{{ route('fine.waiver', $fine) }}" target="_blank" rel="noopener">
+                {{ $fine->waiver_name }}
+              </a>
+              @if($fine->waiverUploader)
+                <br><span class="mini">attached by {{ $fine->waiverUploader->name }}</span>
+              @endif
+            </td>
+          </tr>
+        @endif
       </tbody>
     </table>
   </section>
@@ -389,10 +412,282 @@
   @endif
 </section>
 
+{{--
+  Correcting the fine after it was confirmed - the Senior Inspector's
+  alone, behind fine.override.
+
+  Every other route into a fine is one-way: the Secretary confirms and
+  may then change nothing, an adjustment may only reduce and only before
+  the letter is signed, and the import screen's edit form locks on
+  confirmation. That left a confirmed row with the wrong premises name,
+  paid figure or status with no remedy at all, which is why hundreds of
+  the paper register's rows were standing wrong. This is the remedy, and
+  what holds it is the permission and the written reason rather than a
+  narrower set of fields. See FineOverrideController.
+--}}
+@if($canOverride)
+<section id="correct">
+  <h3>Correct this fine</h3>
+  <div class="desc">For a fine already confirmed &mdash; the figures, the status, the
+    premises name, or back to a proposal. A fine already settled in full is reached the
+    same way. Every change is kept with your name and the reason you give.</div>
+
+  <form method="post" action="{{ route('fine.override', $fine) }}"
+        enctype="multipart/form-data">
+    @csrf
+    @method('PUT')
+
+    <div class="ov-grid">
+      <div>
+        <label>Status</label>
+        <select name="status" id="ov-status" required>
+          @foreach(\App\Http\Controllers\FineOverrideController::STATUSES as $value => $label)
+            <option value="{{ $value }}" @selected(old('status', $fine->status) === $value)>
+              {{ $label }}
+            </option>
+          @endforeach
+        </select>
+        <div class="hint">
+          &ldquo;Paid in full&rdquo; sets the paid figure to the whole amount;
+          &ldquo;Unpaid&rdquo; and &ldquo;Proposal&rdquo; set it to nothing.
+          Waiving takes the signed letter below.
+        </div>
+      </div>
+
+      <div>
+        <label>Fine to be paid (RWF)</label>
+        <input type="number" name="amount" step="0.01" min="1"
+               value="{{ old('amount', (float) $fine->amount) }}" required>
+        <div class="hint">May be raised as well as reduced. What the schedule first set is kept.</div>
+      </div>
+
+      <div>
+        <label>Paid (RWF)</label>
+        <input type="number" name="amount_paid" step="0.01" min="0"
+               value="{{ old('amount_paid', (float) $fine->amount_paid) }}" required>
+        <div class="hint">
+          @if($paidFromPayments)
+            {{ $fine->payments->count() }}
+            {{ \Illuminate\Support\Str::plural('entry', $fine->payments->count()) }}
+            {{ $fine->payments->count() === 1 ? 'is' : 'are' }} recorded above. Changing this
+            figure reverses {{ $fine->payments->count() === 1 ? 'it' : 'them' }} &mdash; kept on
+            record, with your reason &mdash; and restates what you enter here as the amount
+            received. Leave it as it stands to correct anything else without touching the money.
+          @else
+            Nothing was collected through the platform on this fine, so this column is the only
+            record of what was paid.
+          @endif
+        </div>
+      </div>
+
+      <div>
+        <label>Premises</label>
+        <input type="text" name="premises_name" maxlength="255"
+               value="{{ old('premises_name', $fine->entity->name) }}" required>
+        <div class="hint">Changing this changes the premises everywhere, not only on this fine.</div>
+      </div>
+
+      <div>
+        <label>Owner</label>
+        <input type="text" name="premises_owner" maxlength="255"
+               value="{{ old('premises_owner', $fine->entity->owner) }}">
+      </div>
+
+      <div>
+        <label>Letter reference</label>
+        <input type="text" name="case_reference" maxlength="60"
+               value="{{ old('case_reference', $fine->case_reference) }}">
+        <div class="hint">As it is written on the letter.</div>
+      </div>
+
+      <div>
+        <label>Letter issued</label>
+        <input type="date" name="issued_on" value="{{ old('issued_on', $fine->issued_on?->format('Y-m-d')) }}">
+      </div>
+
+      <div>
+        <label>Premises inspected</label>
+        <input type="date" name="inspected_on" value="{{ old('inspected_on', $fine->inspected_on?->format('Y-m-d')) }}">
+      </div>
+
+      <div>
+        <label>Due</label>
+        <input type="date" name="due_date" value="{{ old('due_date', $fine->due_date?->format('Y-m-d')) }}">
+      </div>
+
+      <div>
+        <label>Building category</label>
+        <input type="text" name="building_category" maxlength="40"
+               value="{{ old('building_category', $fine->building_category) }}">
+      </div>
+
+      <div>
+        <label>Action taken</label>
+        <input type="text" name="legal_basis" maxlength="255"
+               value="{{ old('legal_basis', $fine->legal_basis) }}">
+      </div>
+
+      <div>
+        <label>&nbsp;</label>
+        <label style="font-size:13px;display:inline-flex;gap:8px;align-items:center;padding-top:8px">
+          <input type="checkbox" name="removal_ordered" value="1"
+                 @checked(old('removal_ordered', $fine->removal_ordered))>
+          Removal ordered
+        </label>
+      </div>
+    </div>
+
+    <div style="margin-top:14px">
+      <label>Faults</label>
+      <textarea name="faults" rows="2" maxlength="2000" required>{{ old('faults', $fine->reason) }}</textarea>
+    </div>
+
+    {{--
+      The letter that waives the fine.
+
+      Required to waive and asked for nowhere else, because waiving is
+      the one correction here that gives money away: the written reason
+      stands behind a misspelt name, but not behind six million francs
+      the register says is owed and is not going to be collected. Shown
+      only when Waived is chosen - the server requires it on that status
+      regardless of what this does, so the toggle is a courtesy.
+
+      A fine already carrying a waiver keeps it; choosing another file
+      replaces it.
+    --}}
+    <div style="margin-top:14px" id="ov-waiver" hidden>
+      <label>Signed waiver letter
+        <span style="font-weight:400">(required to waive)</span></label>
+      <input type="file" name="waiver" accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff">
+      <div class="hint">
+        PDF or a scan, up to {{ \App\Http\Controllers\FineOverrideController::WAIVER_MAX_MB }} MB.
+        @if($fine->hasWaiverLetter())
+          On file:
+          <a href="{{ route('fine.waiver', $fine) }}" target="_blank" rel="noopener">{{ $fine->waiver_name }}</a>
+          @if($fine->waiver_uploaded_at)
+            &middot; {{ $fine->waiver_uploaded_at->copy()->setTimezone(\App\Services\TableExport::ZONE)->format('j M Y') }}
+          @endif
+          &middot; choosing another file replaces it.
+        @else
+          This is what the City would be asked to produce if the waiver were ever questioned.
+        @endif
+      </div>
+    </div>
+
+    <div style="margin-top:14px">
+      <label>Reason for this correction <span style="font-weight:400">(required)</span></label>
+      <textarea name="reason" rows="2" required
+                placeholder="e.g. typed from the wrong line of the register - this letter was served on the neighbouring parcel">{{ old('reason') }}</textarea>
+      <div class="hint">Kept against the fine with your name, whatever is changed.</div>
+    </div>
+
+    <div style="margin-top:14px">
+      <button type="submit" class="btn btn-success">Save correction</button>
+    </div>
+  </form>
+
+  <script>
+    (function () {
+      var status = document.getElementById('ov-status');
+      var waiver = document.getElementById('ov-waiver');
+
+      function sync() { waiver.hidden = status.value !== 'waived'; }
+
+      status.addEventListener('change', sync);
+      /* Run once on load, so a form coming back from a refused save -
+         the waiver was the thing missing - reopens showing the field
+         that was asked for rather than hiding it again. */
+      sync();
+    })();
+  </script>
+
+  {{--
+    And deleting it outright. Behind a link and a reason, the way the
+    whole register's deletion is: soft-deleted, so it stops counting
+    anywhere while what it was worth stays on the record.
+  --}}
+  <div style="margin-top:26px;padding-top:18px;border-top:1px solid var(--line)">
+    <button type="button" class="link-danger" id="fine-del-link"
+            onclick="document.getElementById('fine-del').hidden=false;this.hidden=true">
+      Delete this fine
+    </button>
+
+    <div id="fine-del" hidden style="margin-top:12px">
+      <form method="post" action="{{ route('fine.destroy', $fine) }}">
+        @csrf
+        @method('DELETE')
+        <div class="alert-bad" style="margin-bottom:12px">
+          This fine stops counting in the register and in every arrears total.
+          @if($fine->payments->count())
+            <strong>FRW {{ number_format((float) $fine->amount_paid) }} has been recorded as paid
+            against it</strong> &mdash; those payments stay on record and are not reversed by this.
+          @endif
+          @if($fine->appeals->count())
+            An appeal has been filed against it.
+          @endif
+          Correct it above instead, unless it should never have existed.
+        </div>
+        <label>Reason for deleting this fine <span style="font-weight:400">(required)</span></label>
+        <textarea name="reason" rows="2" required
+                  placeholder="e.g. the same letter was loaded twice and this is the duplicate row"></textarea>
+        <div style="margin-top:12px;display:flex;gap:10px">
+          <button type="submit" class="btn btn-danger btn-sm"
+                  onclick="return confirm('Delete this fine? It will stop counting anywhere in the register.')">
+            Delete the fine
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm"
+                  onclick="document.getElementById('fine-del').hidden=true;document.getElementById('fine-del-link').hidden=false">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+@endif
+
+{{--
+  What has been corrected on this fine, and why.
+
+  Shown to anyone who may read the fine rather than only to the office
+  that may correct it: a Recovery Officer chasing a figure that changed
+  last week is the person who most needs to know it changed, and by
+  whose hand.
+--}}
+@if($fine->amendments->isNotEmpty())
+<section>
+  <h3>Corrections</h3>
+  <div class="desc">{{ $fine->amendments->count() }} recorded against this fine since it was confirmed</div>
+  <div class="tbl-wrap">
+    <table>
+      <thead><tr><th>When</th><th>What</th><th>Was</th><th>Now</th><th>By</th><th>Reason</th></tr></thead>
+      <tbody>
+        @foreach($fine->amendments as $a)
+          <tr>
+            {{-- Kigali time. The column is written in UTC, which the app
+                 still runs on, so a correction made at four would read
+                 as two if it were printed raw. --}}
+            <td style="white-space:nowrap;font-size:12.5px">{{ $a->created_at->copy()->setTimezone(\App\Services\TableExport::ZONE)->format('j M Y, H:i') }}</td>
+            <td style="font-size:12.5px">{{ $a->label() }}</td>
+            <td style="font-size:12.5px">{{ $a->was() }}</td>
+            <td style="font-size:12.5px"><strong>{{ $a->now() }}</strong></td>
+            <td style="font-size:12.5px">{{ $a->actor?->name ?: '—' }}<br>
+              <span class="mini">{{ $a->actor_role }}</span></td>
+            <td style="font-size:12.5px">{{ $a->reason }}</td>
+          </tr>
+        @endforeach
+      </tbody>
+    </table>
+  </div>
+</section>
+@endif
+
 @endsection
 
 @push('styles')
 <style>
+  .ov-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+  .ov-grid .hint,#correct .hint{font-size:11.5px;color:var(--tertiary);margin-top:4px}
   .money{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:20px;
          padding:24px 26px;margin-bottom:22px;color:#fff;align-items:center}
   .money.good{background:var(--success)} .money.weak{background:var(--warning)}
