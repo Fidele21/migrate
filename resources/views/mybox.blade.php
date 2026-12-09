@@ -62,6 +62,123 @@
       return $inspection;
   };
 
+  /* What the Master Plan zones the plot as, and which category the
+     building falls in.
+     ----------------------------------------------------------------
+     Both are facts about the place inspected rather than about the
+     paperwork, and both decide what the finding is worth: thirty-nine
+     of the fifty-two sanctions in the fault schedule are priced by
+     building category, and a wetland zoning is a siting violation
+     whatever a petrol station scores elsewhere.
+
+     They share a column because they answer the same question - what
+     is this place - and because a queue bears only so many columns.
+     Every zoning the premises spans is printed, primary first: a plot
+     can straddle a boundary, and the second code is as true as the
+     first. See Entity::zoningLabel().
+
+     The category is the inspection's own, not the premises': a
+     building is categorised when it is inspected. A hygiene
+     inspection is never asked for one, so its rows say nothing rather
+     than reporting a gap that is not a gap - App\Support\BuildingCategory
+     is where that is decided. */
+  $zoning = fn (?\App\Models\Inspection $inspection) => $inspection?->entity?->zoningLabel() ?: '—';
+
+  $category = function (?\App\Models\Inspection $inspection) {
+      if (! $inspection) {
+          return null;
+      }
+
+      if ($stated = trim((string) $inspection->building_category)) {
+          return $stated;
+      }
+
+      return \App\Support\BuildingCategory::requiredFor($inspection->type_code)
+          ? 'Category not stated'
+          : null;
+  };
+
+  /* What the inspection team deliberated.
+     ----------------------------------------------------------------
+     Read off Inspection::band(), which is the one place this is
+     decided - so this queue, the inspection's own page and the report
+     being signed can never disagree about the verdict the signature
+     is for.
+
+     The row says whose verdict it is printing. Where the team
+     recorded decisions, those are theirs and they stand. Where they
+     did not, the score's band stands in - and that difference
+     matters: "Temporary closure" as a team's finding and "Temporary
+     closure" as the arithmetic consequence of 41% are not the same
+     statement, and an officer about to sign is entitled to know which
+     one is on the row.
+
+     Where more than one decision was recorded the pill carries the
+     most severe, as everywhere else, and the line beneath names the
+     rest - a fine standing alongside a removal order is two things,
+     and the heavier of them must not swallow the other.
+
+     The pill carries each band's short form, which is what these are
+     for: "Improvement notice and fine" set in a queue column wraps
+     to three lines and pushes every row below it down the page. The
+     sentence itself is on the cell, for a reader who wants it.
+
+     Nothing is inferred on the types whose percentage means nothing.
+     A desk review reads a file against a checklist and a construction
+     visit checks works against a permit; the Score column already
+     declines to print a proportion for either, so a band derived from
+     that same proportion would put a verdict on the row that nobody
+     ever reached. */
+  $decision = function (?\App\Models\Inspection $inspection) {
+      $none = ['label' => '—', 'full' => 'No decision recorded', 'tone' => 'na', 'note' => null];
+
+      if (! $inspection) {
+          return $none;
+      }
+
+      $band   = $inspection->band();
+      $chosen = $band['decisions'] ?? [];
+      $short  = fn (string $d) => \App\Models\Inspection::DECISIONS[$d]['short'];
+
+      if ($chosen) {
+          /* The pill carries the most severe, as everywhere else. The
+             line under it names the rest, so a fine standing alongside
+             a removal order is not lost behind the heavier of the two. */
+          $rest = collect($chosen)->reject(fn ($d) => $d === ($band['key'] ?? null));
+
+          return [
+              'label' => $band['short'],
+              'full'  => $band['label'],
+              'tone'  => $band['tone'],
+              'note'  => $rest->isNotEmpty()
+                  ? 'with ' . $rest->map($short)->join(', ')
+                  : "the team's decision",
+          ];
+      }
+
+      /* Only ever reached explicitly - a score alone never produces a
+         permanent closure. See ComplianceBand. */
+      if (($band['key'] ?? null) === 'permanent') {
+          return [
+              'label' => $band['short'],
+              'full'  => $band['label'],
+              'tone'  => $band['tone'],
+              'note'  => 'sited where it may not be',
+          ];
+      }
+
+      if (! $inspection->scoreIsMeaningful()) {
+          return ['note' => 'not yet decided'] + $none;
+      }
+
+      return [
+          'label' => $band['short'],
+          'full'  => $band['label'],
+          'tone'  => $band['tone'],
+          'note'  => 'from the score, not yet decided',
+      ];
+  };
+
   /* How long a row has been waiting, as a figure and a severity.
      ----------------------------------------------------------------
      The queues are ordered by this, so it has to be on the row as well
@@ -363,8 +480,10 @@
         <tr>
           <th>Premises</th>
           <th>Location</th>
+          <th>Zoning &amp; category</th>
           <th>Inspected</th>
           <th class="num">Score</th>
+          <th>Decision</th>
           <th>Letter</th>
           <th>Waiting</th>
           <th></th>
@@ -377,7 +496,7 @@
                read against different checklists - and an officer going
                down a queue does it one kind at a time. --}}
           <tr class="grp" data-band="{{ $group['name'] }}">
-            <th colspan="7">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
+            <th colspan="9">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
           </tr>
 
           @foreach($group['rows'] as $row)
@@ -395,6 +514,10 @@
                 <span class="mini">{{ $mine ? 'Your signature' : 'As Director' }}</span>
               </td>
               <td class="sm">{{ $i?->locationLabel() ?? '—' }}</td>
+              <td class="sm zoning">
+                <strong>{{ $zoning($i) }}</strong>
+                @if($cat = $category($i))<span class="mini">{{ $cat }}</span>@endif
+              </td>
               <td class="sm nw">{{ $i?->inspection_date?->format('j M Y') ?? '—' }}</td>
               <td class="num">
                 @if($mark($i))
@@ -402,6 +525,11 @@
                 @else
                   <span class="nomark" title="A percentage is not a grade on this kind of inspection">&mdash;</span>
                 @endif
+              </td>
+              <td class="sm verdict">
+                @php $dec = $decision($i); @endphp
+                <span class="pill {{ $dec['tone'] }}" title="{{ $dec['full'] }}">{{ $dec['label'] }}</span>
+                @if($dec['note'])<span class="mini">{{ $dec['note'] }}</span>@endif
               </td>
               <td class="sm">
                 {{-- Three things can be true of the letter and each is
@@ -563,8 +691,10 @@
         <tr>
           <th>Premises</th>
           <th>Location</th>
+          <th>Zoning &amp; category</th>
           <th>Inspected</th>
           <th class="num">Score</th>
+          <th>Decision</th>
           <th>Letter</th>
           <th>Waiting</th>
           <th></th>
@@ -573,7 +703,7 @@
       <tbody>
         @foreach($lettersOwed as $group)
           <tr class="grp" data-band="{{ $group['name'] }}">
-            <th colspan="7">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
+            <th colspan="9">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
           </tr>
 
           @foreach($group['rows'] as $row)
@@ -592,6 +722,10 @@
                 <span class="mini">Your letter</span>
               </td>
               <td class="sm">{{ $i->locationLabel() }}</td>
+              <td class="sm zoning">
+                <strong>{{ $zoning($i) }}</strong>
+                @if($cat = $category($i))<span class="mini">{{ $cat }}</span>@endif
+              </td>
               <td class="sm nw">{{ $i->inspection_date?->format('j M Y') ?? '—' }}</td>
               <td class="num">
                 @if($mark($i))
@@ -599,6 +733,11 @@
                 @else
                   <span class="nomark" title="A percentage is not a grade on this kind of inspection">&mdash;</span>
                 @endif
+              </td>
+              <td class="sm verdict">
+                @php $dec = $decision($i); @endphp
+                <span class="pill {{ $dec['tone'] }}" title="{{ $dec['full'] }}">{{ $dec['label'] }}</span>
+                @if($dec['note'])<span class="mini">{{ $dec['note'] }}</span>@endif
               </td>
               <td class="sm">
                 @if($pending)
@@ -992,6 +1131,17 @@
   .qtbl .sm{font-size:12px}
   .qtbl .nw{white-space:nowrap}
   .qtbl .mini{margin-top:1px}
+
+  /* The two columns describing the place rather than the paperwork -
+     what the plot is zoned and what the inspection team decided. Both
+     carry a short value over a muted second line, so both are held to
+     a width that cannot push the premises name or the row's button off
+     the table. The zoning codes are set in the heading face because a
+     reader runs an eye down them rather than reading them. */
+  .qtbl .zoning{max-width:150px}
+  .qtbl .zoning strong{font-family:var(--f-head);font-size:11.5px;letter-spacing:.3px}
+  .qtbl .verdict{max-width:140px}
+  .qtbl .verdict .pill{white-space:nowrap}
 
   /* The band naming an inspection type, inside the table rather than
      above it, so one scroll carries the reader through every type in

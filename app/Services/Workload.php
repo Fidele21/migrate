@@ -159,6 +159,11 @@ class Workload
      * eager-loaded for the second of those: it asks each inspection for
      * the letter accompanying it, one query a row otherwise.
      *
+     * The premises' zonings come down with it because the queue prints
+     * them, and because the siting question behind the decision column
+     * reads them - Entity::zoningList() goes to the table otherwise,
+     * once a row.
+     *
      * @return Collection<int, array{report: Document, letter: ?Document, letterIsMine: bool, since: mixed}>
      */
     private function awaitingSignature(User $user, ?callable $onDocument, Collection $awaiting): Collection
@@ -169,7 +174,7 @@ class Workload
             ->where('signature_stage', 'pending_signatures')
             ->whereNull('sealed_at')
             ->when($onDocument, fn ($q) => $q->tap($onDocument))
-            ->with('inspection.entity', 'inspection.team', 'inspection.documents', 'signatures')
+            ->with('inspection.entity.zonings', 'inspection.team', 'inspection.documents', 'signatures')
             ->get()
             ->filter(fn (Document $d) => $d->awaitingSignatureFrom($user))
             ->values()
@@ -214,7 +219,7 @@ class Workload
      */
     private function awaitingTheirLetter(User $user, ?callable $onInspection): Collection
     {
-        return Inspection::with('entity', 'documents')
+        return Inspection::with('entity.zonings', 'documents')
             ->forOfficer($user)
             ->where('status', 'completed')
             ->whereHas('documents', fn ($q) => $q->where('type', 'report')->whereNull('sealed_at'))

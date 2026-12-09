@@ -160,6 +160,20 @@ class MyBoxController extends Controller
         $lettersOwed = $desk['lettersOwed'];
         $returned    = $desk['returned'];
 
+        /* The siting question, answered for the whole desk at once.
+           ------------------------------------------------------------
+           The queues print what the inspection team decided, and that
+           is Inspection::band(), which asks hasSitingViolation() of
+           every row it is given. Asked one row at a time that is a
+           query per petrol station, for a single column. */
+        $this->applySitingVerdicts(
+            collect([
+                $toSign->pluck('report.inspection'),
+                $awaiting->pluck('inspection'),
+                $lettersOwed->pluck('inspection'),
+            ])->flatten()->filter()->unique('id')->values()
+        );
+
         /* The review queue, banded and ordered like the other two.
            ------------------------------------------------------------
            It was a flat table in submission order under a row of
@@ -364,6 +378,42 @@ class MyBoxController extends Controller
     private function bandFor(?Inspection $inspection): string
     {
         return Inspection::categoryLabelFor($inspection?->type_code, $inspection?->stage);
+    }
+
+    /**
+     * Whether each of these premises is sited where it may not be.
+     *
+     * Inspection::hasSitingViolation() answers this for one record with
+     * two lookups - the premises' zonings and the siting answers - and
+     * band() asks it of every row. Answered here for the whole desk in
+     * one query instead, and handed to each inspection through
+     * Inspection::$sitingVerdict, which exists for callers holding a
+     * set. The zonings came down with the queues themselves; see
+     * App\Services\Workload. The register's lists do the same thing in
+     * InspectionStats::applySitingVerdicts(), over rows of its own
+     * shape rather than models.
+     *
+     * @param  \Illuminate\Support\Collection<int, Inspection>  $inspections
+     */
+    private function applySitingVerdicts(\Illuminate\Support\Collection $inspections): void
+    {
+        $petrol = $inspections->where('type_code', 'petrol');
+
+        $violated = $petrol->isNotEmpty()
+            ? \Illuminate\Support\Facades\DB::table('inspection_answers')
+                ->whereIn('inspection_id', $petrol->pluck('id'))
+                ->whereIn('item_id', Inspection::PETROL_SITING_ITEMS)
+                ->where('status', 'no')
+                ->distinct()
+                ->pluck('inspection_id')
+                ->flip()
+            : collect();
+
+        foreach ($inspections as $inspection) {
+            $inspection->sitingVerdict = $inspection->type_code === 'petrol'
+                && ($violated->has($inspection->id)
+                    || (bool) $inspection->entity?->hasWetlandZoning());
+        }
     }
 
     /** Every recordable inspection type, for the filter's own dropdown. */
