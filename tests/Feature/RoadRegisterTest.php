@@ -78,6 +78,32 @@ class RoadRegisterTest extends TestCase
         }
     }
 
+    /**
+     * Not the Administrator.
+     *
+     * That office configures the platform and reads the inspection
+     * record city-wide, which is not the same as holding one of the
+     * City's operational registers. It holds inspection.view.all but
+     * not inspection.view.own, so the Inspection group in the sidebar
+     * is not offered to it either - the register is not reachable from
+     * that account by menu or by URL, and that is deliberate.
+     */
+    public function test_the_administrator_does_not_hold_the_register(): void
+    {
+        $admin = $this->officer('Administrator');
+
+        $this->assertFalse($admin->can('road.manage'));
+
+        $this->actingAs($admin)
+            ->get(route('road.index'))
+            ->assertForbidden();
+
+        $this->actingAs($admin)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('Road Register');
+    }
+
     public function test_an_officer_without_the_permission_is_refused(): void
     {
         $this->actingAs($this->officer('Hygiene and Sanitation Officer'))

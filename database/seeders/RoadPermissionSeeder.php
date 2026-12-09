@@ -17,6 +17,12 @@ use Spatie\Permission\Models\Role;
  * Giving it its own name also means it can be taken away from inspectors
  * later without taking away their ability to inspect — which reusing
  * inspection.create would not allow.
+ *
+ * Not the Administrator. That office configures the platform - accounts,
+ * districts, checklists - and reads the inspection record city-wide; it
+ * does not hold the City's operational registers, and the road register
+ * is one of those. It was granted here briefly and taken back out: the
+ * reach the Administrator already has is not a reason to add more.
  */
 class RoadPermissionSeeder extends Seeder
 {
