@@ -722,10 +722,11 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
 
         $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
 
-        /* Collapsed, because the heading is laid out over three lines of
-           template and the assertion is about the words, not the
-           whitespace between them. */
-        $flat = preg_replace('/\s+/', ' ', $body);
+        /* Stripped and collapsed, because the heading is laid out over
+           several lines of template and its count and noun are wrapped
+           so the picker can recount them live. The assertion is about
+           the words a reader sees, not the markup carrying them. */
+        $flat = preg_replace('/\s+/', ' ', strip_tags($body));
 
         $this->assertStringContainsString('3 reports waiting on their letters', $flat);
         $this->assertSame(2, substr_count($body, 'tr class="grp"'),
@@ -849,6 +850,127 @@ class AReportWaitingOnItsLetterStaysWithTheTeamTest extends TestCase
         $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
 
         $this->assertStringContainsString('62.5%', $body);
+    }
+
+    /* ==============================================================
+       Picking a kind of work at the top of the page
+       ============================================================== */
+
+    /**
+     * Every kind on one row, with its count, before the first queue.
+     *
+     * A Director with two dozen reports to sign meets a page several
+     * screens deep, and the handful they came in to deal with is
+     * somewhere in the middle of it. The picker is how they get to
+     * their own pile without reading the rest.
+     */
+    public function test_the_picker_offers_every_kind_of_work(): void
+    {
+        $one = $this->officer();
+
+        foreach (['building', 'building', 'petrol'] as $code) {
+            $i = $this->inspection([$one]);
+            $i->forceFill(['type_code' => $code])->save();
+            $this->signedBy($this->report($i), $one);
+        }
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringContainsString('id="band-pick"', $body);
+        $this->assertStringContainsString('data-band="Occupied Building"', $body);
+        $this->assertStringContainsString('data-band="Petrol Station"', $body);
+
+        /* And an "All" pill carrying the total across every queue. */
+        $this->assertStringContainsString('data-band=""', $body);
+    }
+
+    /** It sits above the first queue, which is the point of it. */
+    public function test_the_picker_comes_before_the_queues(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $this->signedBy($this->report($inspection), $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertLessThan(
+            strpos($body, 'id="letters-owed"'),
+            strpos($body, 'id="band-pick"'),
+            'the picker is reached before the work it narrows'
+        );
+    }
+
+    /**
+     * Every queue it governs is marked for it, and every row carries
+     * the band it belongs to.
+     *
+     * The narrowing happens in the browser - the rows are already on
+     * the page - so what is asserted here is that the markup the
+     * script needs is present on all three queues.
+     */
+    public function test_every_queue_is_marked_for_the_picker(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        /* One report waiting on its letter, for the team's queue. */
+        $waiting = $this->inspection([$one]);
+        $this->signedBy($this->report($waiting), $one);
+
+        /* And one with its letter in, for the Director's two. */
+        $ready = $this->inspection([$one]);
+        $this->signedBy($this->report($ready), $one);
+        $this->letter($ready, $one, Document::PENDING_DIRECTOR);
+
+        $forTeam = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+        $this->assertStringContainsString('id="letters-owed" data-queue', $forTeam);
+        $this->assertStringContainsString('data-band="Occupied Building"', $forTeam);
+        $this->assertStringContainsString('data-live-count', $forTeam);
+
+        $forDirector = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+        $this->assertStringContainsString('id="to-sign" data-queue', $forDirector);
+        $this->assertStringContainsString('data-live-count', $forDirector);
+    }
+
+    /** With only one kind of work on the desk there is nothing to pick between. */
+    public function test_the_picker_is_withheld_when_there_is_only_one_kind(): void
+    {
+        $one = $this->officer();
+
+        $inspection = $this->inspection([$one]);
+        $this->signedBy($this->report($inspection), $one);
+
+        $body = $this->actingAs($one)->get(route('mybox'))->assertOk()->getContent();
+
+        $this->assertStringNotContainsString('id="band-pick"', $body);
+    }
+
+    /** Its counts span every queue, not just the one below it. */
+    public function test_the_pickers_count_spans_every_queue(): void
+    {
+        $one      = $this->officer();
+        $director = $this->officer('Director of Inspection');
+
+        /* Two building cases in front of the Director: one report to
+           sign with its letter attached, and one letter to verify on
+           its own. Both band as Occupied Building. */
+        $first = $this->inspection([$one]);
+        $this->signedBy($this->report($first), $one);
+        $this->letter($first, $one, Document::PENDING_DIRECTOR);
+
+        $second = $this->inspection([$one]);
+        $second->forceFill(['type_code' => 'petrol'])->save();
+        $this->signedBy($this->report($second), $one);
+        $this->letter($second, $one, Document::PENDING_DIRECTOR);
+
+        $body = $this->actingAs($director)->get(route('mybox'))->assertOk()->getContent();
+
+        $flat = preg_replace('/\s+/', ' ', strip_tags($body));
+
+        $this->assertStringContainsString('Occupied Building 1', $flat);
+        $this->assertStringContainsString('Petrol Station 1', $flat);
+        $this->assertStringContainsString('All 2', $flat);
     }
 
     /* ==============================================================

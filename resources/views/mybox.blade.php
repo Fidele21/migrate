@@ -298,19 +298,56 @@
   </section>
 @endif
 
+{{-- ---------- Pick a kind of work ----------
+
+     A Director with twenty-four reports to sign and a dozen letters to
+     verify meets a page several screens deep, and the three petrol
+     stations they came in to deal with are somewhere in the middle of
+     it. Every kind is on one row here with its count, and choosing one
+     narrows both queues below where the reader stands.
+
+     It acts on what is already on the page rather than reloading it.
+     The filter bar above does the other thing - it goes back to the
+     server and narrows the whole desk, history included - and it
+     cannot make this distinction anyway: a foundation visit and an
+     ongoing one share the type code "construction" and differ only by
+     stage, which is exactly the split this offers. See
+     Inspection::categoryLabelFor().
+
+     It governs every queue of work waiting on this person - a report
+     to sign, a document to verify, a letter still to write - which is
+     why it sits above the first of them rather than inside one. The
+     counts span all three for the same reason: the question is "how
+     much petrol station work is on my desk", not "how much of it is a
+     report rather than a letter". The tables still say which is
+     which, and each heading recounts itself as the choice changes. --}}
+@if($actionBands->count() > 1)
+<div class="band-pick" id="band-pick" role="group" aria-label="Narrow to one kind of work">
+  <button type="button" class="bp on" data-band="">
+    All <i>{{ $actionBands->sum('count') }}</i>
+  </button>
+  @foreach($actionBands as $band)
+    <button type="button" class="bp" data-band="{{ $band['name'] }}">
+      {{ $band['name'] }} <i>{{ $band['count'] }}</i>
+    </button>
+  @endforeach
+</div>
+@endif
+
 {{-- ══════════ Group 1: nothing moves until you act ══════════
 
      Everything here is blocked on this person and on nobody else. It
      comes first because it is the only part of the page where somebody
      else is waiting. --}}
 @if($toSignCount || ($canReview && $awaiting->count()) || ($appealsToRespond ?? collect())->count())
-<div class="box-kicker">Act now &mdash; nothing moves until you do</div>
+<div class="box-kicker" data-kicker-for="to-sign awaiting appeals">Act now &mdash; nothing moves until you do</div>
 @endif
 
+
 @if($toSignCount)
-<section class="sign-due" id="to-sign">
+<section class="sign-due" id="to-sign" data-queue>
   <div class="sd-head">
-    <h3>{{ $toSignCount }} {{ Str::plural('report', $toSignCount) }} awaiting your signature</h3>
+    <h3><span data-live-count>{{ $toSignCount }}</span> <span data-live-noun data-one="report" data-many="reports">{{ Str::plural('report', $toSignCount) }}</span> awaiting your signature</h3>
     <div class="sd-desc">
       Each shown with the letter it is sealed with, so the two are read together.
       Longest waiting first, by inspection type.
@@ -336,7 +373,7 @@
                interchangeable - a petrol station and a desk review are
                read against different checklists - and an officer going
                down a queue does it one kind at a time. --}}
-          <tr class="grp">
+          <tr class="grp" data-band="{{ $group['name'] }}">
             <th colspan="7">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
           </tr>
 
@@ -349,7 +386,7 @@
               $mine     = $i?->conductedBy(auth()->user());
               $w        = $waited($row['since']);
             @endphp
-            <tr>
+            <tr data-band="{{ $group['name'] }}">
               <td>
                 <strong>{{ $i->entity->name ?? $d->title }}</strong>
                 <span class="mini">{{ $mine ? 'Your signature' : 'As Director' }}</span>
@@ -397,9 +434,9 @@
 @endif
 
 @if($canReview && $awaiting->count())
-<section class="urgent" id="awaiting">
+<section class="urgent" id="awaiting" data-queue>
   <div class="sd-head">
-    <h3>{{ $awaiting->count() }} {{ Str::plural('document', $awaiting->count()) }} awaiting your action</h3>
+    <h3><span data-live-count>{{ $awaiting->count() }}</span> <span data-live-noun data-one="document" data-many="documents">{{ Str::plural('document', $awaiting->count()) }}</span> awaiting your action</h3>
     <div class="sd-desc">
       These cannot move forward until you act on them. Longest waiting first, by inspection type.
     </div>
@@ -425,7 +462,7 @@
       </thead>
       <tbody>
         @foreach($awaitingByType as $group)
-          <tr class="grp">
+          <tr class="grp" data-band="{{ $group['name'] }}">
             <th colspan="6">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
           </tr>
 
@@ -434,7 +471,7 @@
               $d = $row['document'];
               $w = $waited($row['since']);
             @endphp
-            <tr>
+            <tr data-band="{{ $group['name'] }}">
               <td class="sm">
                 <strong>{{ $d->type === 'letter'
                     ? \App\Services\LetterTemplates::typeName((string) $d->letter_type)
@@ -499,14 +536,15 @@
      held up by it yet: a letter still to write, a document sent back,
      an inspection part-filled. --}}
 @if($lettersOwedCount || $returned->count() || $documentDrafts->count() || $myDrafts->count())
-<div class="box-kicker">Yours to finish</div>
+<div class="box-kicker" data-kicker-for="letters-owed returned document-drafts drafts">Yours to finish</div>
 @endif
 
 @if($lettersOwedCount)
-<section class="sign-due" id="letters-owed">
+<section class="sign-due" id="letters-owed" data-queue>
   <div class="sd-head">
     <h3>
-      {{ $lettersOwedCount }} {{ Str::plural('report', $lettersOwedCount) }}
+      <span data-live-count>{{ $lettersOwedCount }}</span>
+      <span data-live-noun data-one="report" data-many="reports">{{ Str::plural('report', $lettersOwedCount) }}</span>
       waiting on {{ $lettersOwedCount === 1 ? 'its letter' : 'their letters' }}
     </h3>
     <div class="sd-desc">
@@ -531,7 +569,7 @@
       </thead>
       <tbody>
         @foreach($lettersOwed as $group)
-          <tr class="grp">
+          <tr class="grp" data-band="{{ $group['name'] }}">
             <th colspan="7">{{ $group['name'] }}<i>{{ $group['rows']->count() }}</i></th>
           </tr>
 
@@ -545,7 +583,7 @@
               $pending = $row['letter'];
               $w       = $waited($row['since']);
             @endphp
-            <tr>
+            <tr data-band="{{ $group['name'] }}">
               <td>
                 <strong>{{ $i->entity->name ?? 'Premises' }}</strong>
                 <span class="mini">Your letter</span>
@@ -757,6 +795,78 @@
 </section>
 @endif
 
+<script>
+/* The kind-of-work picker.
+   ------------------------------------------------------------------
+   Narrows every queue on the page to one band and recounts their
+   headings, without going back to the server: the rows are already
+   here, and a reader deciding which pile to start on should not wait
+   for a page load to find out.
+
+   The filter bar above is the other thing and stays the other thing -
+   it narrows the whole desk, history included, and comes back from the
+   server. This only hides rows that are already on the screen, so
+   nothing it does can be mistaken for the record changing.
+
+   A band is named by its label rather than by a type code, because one
+   code is two bands: a foundation visit and an ongoing one are both
+   "construction" and differ only by stage. See
+   Inspection::categoryLabelFor(). */
+(function () {
+  var pick = document.getElementById('band-pick');
+  if (!pick) return;
+
+  var buttons = Array.prototype.slice.call(pick.querySelectorAll('.bp'));
+  var queues  = Array.prototype.slice.call(document.querySelectorAll('section[data-queue]'));
+
+  function apply(band) {
+    buttons.forEach(function (b) {
+      var on = b.dataset.band === band;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+
+    queues.forEach(function (section) {
+      var shown = 0;
+
+      section.querySelectorAll('tr[data-band]').forEach(function (tr) {
+        var keep = band === '' || tr.dataset.band === band;
+        tr.hidden = !keep;
+
+        /* The band's own heading row is not a row of work, so it must
+           not be counted as one - otherwise a heading recounts itself
+           into its own total. */
+        if (keep && !tr.classList.contains('grp')) shown++;
+      });
+
+      /* A queue with nothing left in it is put away whole. An empty
+         table under a live heading reads as a fault in the page. */
+      section.hidden = shown === 0;
+
+      var count = section.querySelector('[data-live-count]');
+      if (count) count.textContent = shown;
+
+      var noun = section.querySelector('[data-live-noun]');
+      if (noun) noun.textContent = shown === 1 ? noun.dataset.one : noun.dataset.many;
+    });
+
+    /* The group rules above the queues would otherwise be left
+       labelling nothing. */
+    document.querySelectorAll('.box-kicker[data-kicker-for]').forEach(function (rule) {
+      var live = rule.dataset.kickerFor.split(' ').some(function (id) {
+        var s = document.getElementById(id);
+        return s && !s.hidden;
+      });
+      rule.hidden = !live;
+    });
+  }
+
+  buttons.forEach(function (b) {
+    b.addEventListener('click', function () { apply(b.dataset.band); });
+  });
+})();
+</script>
+
 @endsection
 
 @push('styles')
@@ -871,6 +981,27 @@
      banded by inspection type now, which says the same thing in the
      same glance and costs no row of its own. Their styles went with
      them. */
+
+  /* The kind-of-work picker: one row of pills above the queues, each
+     a band and its count across every queue on the page. Sits where a
+     reader lands rather than inside a section, because it governs them
+     all - see the script at the foot of this page. */
+  .band-pick{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
+  .bp{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;cursor:pointer;
+      background:var(--white);border:1px solid var(--border);color:var(--body-text);
+      font-family:var(--f-head);font-size:11px;font-weight:600;letter-spacing:.3px;
+      transition:all .12s}
+  .bp:hover{border-color:var(--primary);color:var(--ink)}
+  .bp i{display:inline-flex;align-items:center;justify-content:center;min-width:18px;
+        height:16px;padding:0 5px;background:var(--canvas);border-radius:8px;
+        font-style:normal;font-size:10.5px;font-weight:700;color:var(--ink)}
+  .bp.on{background:var(--primary);border-color:var(--primary);color:#fff}
+  .bp.on i{background:rgba(255,255,255,.22);color:#fff}
+
+  /* A row the picker has put away. Spelled out because a table row's
+     own display value is not none, so [hidden] alone loses to it in
+     some browsers. */
+  tr[hidden]{display:none !important}
 
   /* A mark the platform declines to print. A desk review and a
      construction visit of either stage record a percentage that is not

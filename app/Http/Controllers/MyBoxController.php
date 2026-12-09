@@ -338,6 +338,41 @@ class MyBoxController extends Controller
         $toSignCount      = $toSign->sum(fn ($g) => $g['rows']->count());
         $lettersOwedCount = $lettersOwed->sum(fn ($g) => $g['rows']->count());
 
+        /* The kinds of work waiting on a signature or an approval, for
+           the picker at the top of the page.
+           ------------------------------------------------------------
+           A Director with twenty-four reports to sign and a dozen
+           letters to verify meets a page several screens deep, and the
+           three petrol stations they came in to deal with are somewhere
+           in the middle of it. The picker puts every kind on one row at
+           the top with its count, and choosing one narrows both queues
+           to it where the reader stands - no reload, no scrolling to
+           find out whether the pile they want is even there.
+
+           Counted across all three queues together - a report to sign,
+           a document to verify, a letter still to write - because the
+           question behind it is "how much petrol station work is on my
+           desk", not "how much of it is a report rather than a letter".
+           The tables themselves still say which is which.
+
+           Ordered by size, which is the one place on this page that is
+           not ordered by how long something has waited. The tables are
+           a work queue and are ordered for triage; this is a way of
+           finding your own pile, and the biggest pile is the one most
+           likely to be looked for. */
+        $bandCounts = fn ($queue) => $queue->map(
+            fn ($g) => ['name' => $g['name'], 'count' => $g['rows']->count()]
+        );
+
+        $actionBands = collect()
+            ->concat($bandCounts($toSign))
+            ->concat($bandCounts($awaitingByType))
+            ->concat($bandCounts($lettersOwed))
+            ->groupBy('name')
+            ->map(fn ($rows, $name) => ['name' => $name, 'count' => $rows->sum('count')])
+            ->sortByDesc('count')
+            ->values();
+
         /* Appeals waiting on this person to draft a response - the
            district's own Director of Inspection, and nobody else.
            Filtered in PHP rather than SQL for the same reason $toSign
@@ -384,6 +419,7 @@ class MyBoxController extends Controller
                closure notice while canReview hid the section it sat in. */
             'canReview'       => $statuses !== [] || $closureOnly,
             'awaitingByType'  => $awaitingByType,
+            'actionBands'     => $actionBands,
             'filters'         => $filters,
             'active'          => $active,
             'types'           => $this->liveTypes(),
