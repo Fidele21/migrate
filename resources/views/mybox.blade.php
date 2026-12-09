@@ -62,165 +62,13 @@
       return $inspection;
   };
 
-  /* What the Master Plan zones the plot as, and which category the
-     building falls in.
-     ----------------------------------------------------------------
-     Both are facts about the place inspected rather than about the
-     paperwork, and both decide what the finding is worth: thirty-nine
-     of the fifty-two sanctions in the fault schedule are priced by
-     building category, and a wetland zoning is a siting violation
-     whatever a petrol station scores elsewhere.
+  /* Zoning, building category, the team's decision and how long a
+     row has waited now live in App\Services\MyBoxTable, which the
+     export reads too. A column worked out here and worked out again
+     there is how a file comes to disagree with the table it was
+     downloaded from. */
+  $tbl = \App\Services\MyBoxTable::class;
 
-     They share a column because they answer the same question - what
-     is this place - and because a queue bears only so many columns.
-     Every zoning the premises spans is printed, primary first: a plot
-     can straddle a boundary, and the second code is as true as the
-     first. See Entity::zoningLabel().
-
-     The category is the inspection's own, not the premises': a
-     building is categorised when it is inspected. A hygiene
-     inspection is never asked for one, so its rows say nothing rather
-     than reporting a gap that is not a gap - App\Support\BuildingCategory
-     is where that is decided. */
-  $zoning = fn (?\App\Models\Inspection $inspection) => $inspection?->entity?->zoningLabel() ?: '—';
-
-  $category = function (?\App\Models\Inspection $inspection) {
-      if (! $inspection) {
-          return null;
-      }
-
-      if ($stated = trim((string) $inspection->building_category)) {
-          return $stated;
-      }
-
-      return \App\Support\BuildingCategory::requiredFor($inspection->type_code)
-          ? 'Category not stated'
-          : null;
-  };
-
-  /* What the inspection team deliberated.
-     ----------------------------------------------------------------
-     Read off Inspection::band(), which is the one place this is
-     decided - so this queue, the inspection's own page and the report
-     being signed can never disagree about the verdict the signature
-     is for.
-
-     The row says whose verdict it is printing. Where the team
-     recorded decisions, those are theirs and they stand. Where they
-     did not, the score's band stands in - and that difference
-     matters: "Temporary closure" as a team's finding and "Temporary
-     closure" as the arithmetic consequence of 41% are not the same
-     statement, and an officer about to sign is entitled to know which
-     one is on the row.
-
-     Where more than one decision was recorded the pill carries the
-     most severe, as everywhere else, and the line beneath names the
-     rest - a fine standing alongside a removal order is two things,
-     and the heavier of them must not swallow the other.
-
-     The pill carries each band's short form, which is what these are
-     for: "Improvement notice and fine" set in a queue column wraps
-     to three lines and pushes every row below it down the page. The
-     sentence itself is on the cell, for a reader who wants it.
-
-     Nothing is inferred on the types whose percentage means nothing.
-     A desk review reads a file against a checklist and a construction
-     visit checks works against a permit; the Score column already
-     declines to print a proportion for either, so a band derived from
-     that same proportion would put a verdict on the row that nobody
-     ever reached. */
-  $decision = function (?\App\Models\Inspection $inspection) {
-      $none = ['label' => '—', 'full' => 'No decision recorded', 'tone' => 'na', 'note' => null];
-
-      if (! $inspection) {
-          return $none;
-      }
-
-      $band   = $inspection->band();
-      $chosen = $band['decisions'] ?? [];
-      $short  = fn (string $d) => \App\Models\Inspection::DECISIONS[$d]['short'];
-
-      if ($chosen) {
-          /* The pill carries the most severe, as everywhere else. The
-             line under it names the rest, so a fine standing alongside
-             a removal order is not lost behind the heavier of the two. */
-          $rest = collect($chosen)->reject(fn ($d) => $d === ($band['key'] ?? null));
-
-          return [
-              'label' => $band['short'],
-              'full'  => $band['label'],
-              'tone'  => $band['tone'],
-              'note'  => $rest->isNotEmpty()
-                  ? 'with ' . $rest->map($short)->join(', ')
-                  : "the team's decision",
-          ];
-      }
-
-      /* Only ever reached explicitly - a score alone never produces a
-         permanent closure. See ComplianceBand. */
-      if (($band['key'] ?? null) === 'permanent') {
-          return [
-              'label' => $band['short'],
-              'full'  => $band['label'],
-              'tone'  => $band['tone'],
-              'note'  => 'sited where it may not be',
-          ];
-      }
-
-      if (! $inspection->scoreIsMeaningful()) {
-          return ['note' => 'not yet decided'] + $none;
-      }
-
-      return [
-          'label' => $band['short'],
-          'full'  => $band['label'],
-          'tone'  => $band['tone'],
-          'note'  => 'from the score, not yet decided',
-      ];
-  };
-
-  /* How long a row has been waiting, as a figure and a severity.
-     ----------------------------------------------------------------
-     The queues are ordered by this, so it has to be on the row as well
-     or the order looks arbitrary: a reader who cannot see why one case
-     is above another reads the list as unsorted.
-
-     Whole days once there is a day to report, hours before that -
-     "3 days" is what somebody would say out loud, "3 days 4 hours" is
-     a stopwatch nobody asked for. The severity is what turns the
-     figure into a judgement: a fortnight on one desk is not the same
-     fact as an afternoon, and the colour says so without the reader
-     doing the arithmetic.
-
-     The tooltip's absolute time converts to Kigali, like every other
-     time this platform puts on a screen: the application itself runs in
-     UTC and is two hours behind, which is enough to print the wrong
-     evening. App\Support\Kigali::ZONE is the one statement of it. */
-  $waited = function (?\Illuminate\Support\Carbon $since) {
-      if (! $since) {
-          return ['label' => '—', 'tone' => 'none', 'title' => 'No start date recorded'];
-      }
-
-      /* Floored to whole units on purpose. Carbon 3 returns these as
-         floats - twenty days ago is 20.00000003888889 - and printing
-         one straight gives "20.000000055532 days", which is how a
-         readable figure turns into noise. */
-      $days  = (int) floor($since->diffInDays(now()));
-      $hours = (int) floor($since->diffInHours(now()));
-
-      return [
-          'label' => $days >= 1
-              ? $days . ' ' . Str::plural('day', $days)
-              : max(1, $hours) . ' ' . Str::plural('hour', max(1, $hours)),
-          'tone'  => match (true) {
-              $days >= 14 => 'late',
-              $days >= 7  => 'slow',
-              default     => 'fresh',
-          },
-          'title' => 'Waiting since '
-              . $since->timezone(\App\Support\Kigali::ZONE)->format('j M Y, H:i'),
-      ];
-  };
 @endphp
 
 {{-- ══════════════════════════════════════════════════════════════
@@ -319,6 +167,54 @@
              title="Parcel number" placeholder="UPI">
     </div>
 
+    {{-- What was found, rather than where it was found.
+         ----------------------------------------------------------
+         A Director clearing a backlog works through one kind of
+         finding at a time: every permanent closure, every Category 1
+         building, every plot in a wetland. Until these existed the
+         only way to do that was to read the whole queue.
+
+         "Not yet decided" is its own choice rather than a blank,
+         because it is a real state of the work - the team has not
+         answered - and it is the pile a Director most often wants.
+         It is not the same as a low score: the queue prints the
+         score's band where the team decided nothing, but a band is
+         arithmetic and not a finding to narrow a desk by. --}}
+    <div class="fb-group">
+      <label for="decision" class="sr-only">Decision</label>
+      <select name="decision" id="decision" title="What the inspection team decided">
+        <option value="">Any decision</option>
+        <option value="none" @selected($filters['decision'] === 'none')>Not yet decided</option>
+        @foreach(\App\Models\Inspection::DECISIONS as $code => $d)
+          <option value="{{ $code }}" @selected($filters['decision'] === $code)>{{ $d['label'] }}</option>
+        @endforeach
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="zoning" class="sr-only">Zoning</label>
+      <select name="zoning" id="zoning" title="Master Plan zoning">
+        <option value="">Any zoning</option>
+        @foreach(config('zoning', []) as $groupName => $codes)
+          <optgroup label="{{ $groupName }}">
+            @foreach($codes as $code => $name)
+              <option value="{{ $code }}" @selected($filters['zoning'] === $code)>{{ $code }} &mdash; {{ $name }}</option>
+            @endforeach
+          </optgroup>
+        @endforeach
+      </select>
+    </div>
+
+    <div class="fb-group">
+      <label for="category" class="sr-only">Building category</label>
+      <select name="category" id="category" title="Building category">
+        <option value="">Any category</option>
+        @foreach(\App\Support\BuildingCategory::all() as $c)
+          <option value="{{ $c }}" @selected($filters['category'] === $c)>{{ $c }}</option>
+        @endforeach
+      </select>
+    </div>
+
     <div class="fb-group fb-inline">
       <label for="from">From</label>
       <input type="date" name="from" id="from" max="{{ date('Y-m-d') }}" value="{{ $filters['from'] }}">
@@ -335,6 +231,28 @@
       </a>
     </div>
   </div>
+
+  {{-- The desk as a file, narrowed exactly as the screen is.
+       ----------------------------------------------------------------
+       A Director is asked for the list - by the Mayor's office, at a
+       Monday meeting, by a colleague taking the desk over - and the
+       only answer used to be a screenshot. The links carry the query
+       string the page was read with, so the spreadsheet is the queue as
+       it stood and not the whole desk again. Both inspection-backed
+       queues go into one file, each under its own heading, because that
+       is how the desk was read.
+
+       Outside the fields rather than among them: that row scrolls
+       sideways on a narrow window, and a download a reader has to go
+       looking for is a download they do not know is there. --}}
+  @if($toSignCount || $lettersOwedCount)
+    <div class="fb-dl" role="group" aria-label="Download this desk">
+      <span class="fb-dl-say">Download</span>
+      @foreach(['excel' => 'Excel', 'pdf' => 'PDF', 'word' => 'Word'] as $format => $label)
+        <a href="{{ route('mybox.export', ['format' => $format] + request()->query()) }}">{{ $label }}</a>
+      @endforeach
+    </div>
+  @endif
 </form>
 
 {{-- ---------- Summary ----------
@@ -480,9 +398,9 @@
         <tr>
           <th>Premises</th>
           <th>Location</th>
-          <th>Zoning &amp; category</th>
+          <th>Zoning</th>
+          <th>Category</th>
           <th>Inspected</th>
-          <th class="num">Score</th>
           <th>Decision</th>
           <th>Letter</th>
           <th>Waiting</th>
@@ -500,60 +418,29 @@
           </tr>
 
           @foreach($group['rows'] as $row)
-            @php
-              $d        = $row['report'];
-              $letter   = $row['letter'];
-              $together = $row['letterIsMine'];
-              $i        = $d->inspection;
-              $mine     = $i?->conductedBy(auth()->user());
-              $w        = $waited($row['since']);
-            @endphp
+            {{-- The row itself is App\Services\MyBoxTable's, so the
+                 file a reader downloads carries the same cells this
+                 table shows. --}}
+            @php $r = $tbl::signature($row, auth()->user()); @endphp
             <tr data-band="{{ $group['name'] }}">
-              <td>
-                <strong>{{ $i->entity->name ?? $d->title }}</strong>
-                <span class="mini">{{ $mine ? 'Your signature' : 'As Director' }}</span>
+              <td class="premises">
+                <strong>{{ $r['premises'] }}</strong>
+                <span class="mini">{{ $r['upi'] ? $r['upi'] . ' · ' : '' }}{{ $r['who'] }}</span>
               </td>
-              <td class="sm">{{ $i?->locationLabel() ?? '—' }}</td>
-              <td class="sm zoning">
-                <strong>{{ $zoning($i) }}</strong>
-                @if($cat = $category($i))<span class="mini">{{ $cat }}</span>@endif
-              </td>
-              <td class="sm nw">{{ $i?->inspection_date?->format('j M Y') ?? '—' }}</td>
-              <td class="num">
-                @if($mark($i))
-                  <span class="pill {{ \App\Services\InspectionStats::band((float) $i->compliance) }}">{{ round((float) $i->compliance, 1) }}%</span>
-                @else
-                  <span class="nomark" title="A percentage is not a grade on this kind of inspection">&mdash;</span>
-                @endif
-              </td>
+              <td class="sm">{{ $r['location'] }}</td>
+              <td class="sm code">{{ $r['zoning'] }}</td>
+              <td class="sm code">{{ $r['category'] }}</td>
+              <td class="sm nw">{{ $r['inspected'] }}</td>
               <td class="sm verdict">
-                @php $dec = $decision($i); @endphp
-                <span class="pill {{ $dec['tone'] }}" title="{{ $dec['full'] }}">{{ $dec['label'] }}</span>
-                @if($dec['note'])<span class="mini">{{ $dec['note'] }}</span>@endif
+                <span class="pill {{ $r['decision']['tone'] }} {{ $r['decision']['decided'] ? '' : 'inferred' }}"
+                      title="{{ $r['decision']['full'] }}">{{ $r['decision']['label'] }}</span>
               </td>
-              <td class="sm">
-                {{-- Three things can be true of the letter and each is
-                     said plainly: it is here with the report, it is
-                     elsewhere in the chain, or none is owed. A blank
-                     would read as a letter the screen failed to find. --}}
-                @if($together)
-                  <b class="pair-live">Attached</b>
-                  <span class="mini">{{ \App\Services\LetterTemplates::typeName((string) $letter->letter_type) }}</span>
-                @elseif($letter)
-                  {{ Str::headline($letter->status) }}
-                  <span class="mini">{{ \App\Services\LetterTemplates::typeName((string) $letter->letter_type) }}</span>
-                @elseif($i?->letterWaived())
-                  None
-                  <span class="mini">team decided none is needed</span>
-                @else
-                  None
-                  <span class="mini">none owed on this inspection</span>
-                @endif
-              </td>
-              <td class="nw"><span class="wait {{ $w['tone'] }}" title="{{ $w['title'] }}">{{ $w['label'] }}</span></td>
+              <td class="sm nw {{ $r['letter']['tone'] === 'live' ? 'pair-live' : '' }}"
+                  @if($r['letter']['detail']) title="{{ $r['letter']['detail'] }}" @endif>{{ $r['letter']['label'] }}</td>
+              <td class="nw"><span class="wait {{ $r['waited']['tone'] }}"
+                    title="{{ $r['waited']['title'] }}">{{ $r['waited']['label'] }}</span></td>
               <td class="num">
-                <a href="{{ $together ? route('letter.review', $letter) : route('inspection.show', $i->id) }}"
-                   class="btn btn-primary btn-sm">{{ $together ? 'Review both' : 'Sign' }}</a>
+                <a href="{{ $r['link'] }}" class="btn btn-primary btn-sm">{{ $r['action'] }}</a>
               </td>
             </tr>
           @endforeach
@@ -600,7 +487,7 @@
           @foreach($group['rows'] as $row)
             @php
               $d = $row['document'];
-              $w = $waited($row['since']);
+              $w = $tbl::waited($row['since']);
             @endphp
             <tr data-band="{{ $group['name'] }}">
               <td class="sm">
@@ -691,9 +578,9 @@
         <tr>
           <th>Premises</th>
           <th>Location</th>
-          <th>Zoning &amp; category</th>
+          <th>Zoning</th>
+          <th>Category</th>
           <th>Inspected</th>
-          <th class="num">Score</th>
           <th>Decision</th>
           <th>Letter</th>
           <th>Waiting</th>
@@ -707,50 +594,26 @@
           </tr>
 
           @foreach($group['rows'] as $row)
-            @php
-              $i = $row['inspection'];
-              /* At most one letter stands against an inspection at a
-                 time - Inspection::activeLetter(). Where one is already
-                 written the row leads to it, because what is left is to
-                 finish and submit it rather than start another. */
-              $pending = $row['letter'];
-              $w       = $waited($row['since']);
-            @endphp
+            @php $r = $tbl::letter($row); @endphp
             <tr data-band="{{ $group['name'] }}">
-              <td>
-                <strong>{{ $i->entity->name ?? 'Premises' }}</strong>
-                <span class="mini">Your letter</span>
+              <td class="premises">
+                <strong>{{ $r['premises'] }}</strong>
+                <span class="mini">{{ $r['upi'] ? $r['upi'] . ' · ' : '' }}{{ $r['who'] }}</span>
               </td>
-              <td class="sm">{{ $i->locationLabel() }}</td>
-              <td class="sm zoning">
-                <strong>{{ $zoning($i) }}</strong>
-                @if($cat = $category($i))<span class="mini">{{ $cat }}</span>@endif
-              </td>
-              <td class="sm nw">{{ $i->inspection_date?->format('j M Y') ?? '—' }}</td>
-              <td class="num">
-                @if($mark($i))
-                  <span class="pill {{ \App\Services\InspectionStats::band((float) $i->compliance) }}">{{ round((float) $i->compliance, 1) }}%</span>
-                @else
-                  <span class="nomark" title="A percentage is not a grade on this kind of inspection">&mdash;</span>
-                @endif
-              </td>
+              <td class="sm">{{ $r['location'] }}</td>
+              <td class="sm code">{{ $r['zoning'] }}</td>
+              <td class="sm code">{{ $r['category'] }}</td>
+              <td class="sm nw">{{ $r['inspected'] }}</td>
               <td class="sm verdict">
-                @php $dec = $decision($i); @endphp
-                <span class="pill {{ $dec['tone'] }}" title="{{ $dec['full'] }}">{{ $dec['label'] }}</span>
-                @if($dec['note'])<span class="mini">{{ $dec['note'] }}</span>@endif
+                <span class="pill {{ $r['decision']['tone'] }} {{ $r['decision']['decided'] ? '' : 'inferred' }}"
+                      title="{{ $r['decision']['full'] }}">{{ $r['decision']['label'] }}</span>
               </td>
-              <td class="sm">
-                @if($pending)
-                  {{ $pending->status === \App\Models\Document::RETURNED
-                      ? 'Returned for revision' : 'Drafted, not submitted' }}
-                @else
-                  <b class="pair-live">Not yet drafted</b>
-                @endif
-              </td>
-              <td class="nw"><span class="wait {{ $w['tone'] }}" title="{{ $w['title'] }}">{{ $w['label'] }}</span></td>
+              <td class="sm nw {{ $r['letter']['tone'] === 'live' ? 'pair-live' : '' }}"
+                  @if($r['letter']['detail']) title="{{ $r['letter']['detail'] }}" @endif>{{ $r['letter']['label'] }}</td>
+              <td class="nw"><span class="wait {{ $r['waited']['tone'] }}"
+                    title="{{ $r['waited']['title'] }}">{{ $r['waited']['label'] }}</span></td>
               <td class="num">
-                <a href="{{ $pending ? route('letter.show', $pending) : route('inspection.show', $i->id) }}"
-                   class="btn btn-primary btn-sm">{{ $pending ? 'Open' : 'Draft' }}</a>
+                <a href="{{ $r['link'] }}" class="btn btn-primary btn-sm">{{ $r['action'] }}</a>
               </td>
             </tr>
           @endforeach
@@ -1051,6 +914,12 @@
   .fbar-slim .fb-fields{flex-wrap:nowrap;align-items:center;gap:7px;overflow-x:auto;
                         padding-bottom:1px}
   .fbar-slim .fb-group{flex:1 1 0;min-width:104px}
+  /* What was found, rather than where. Their options are sentences -
+     "Improvement notice and fine", "R1 - Low Density Residential" -
+     and at a district's width they read as truncation. */
+  .fbar-slim .fb-group:has(> #decision),
+  .fbar-slim .fb-group:has(> #zoning),
+  .fbar-slim .fb-group:has(> #category){min-width:126px}
   .fbar-slim .fb-group select,
   .fbar-slim .fb-group input[type=text],
   .fbar-slim .fb-group input[type=date]{height:31px;padding:5px 8px;font-size:12.5px}
@@ -1132,16 +1001,39 @@
   .qtbl .nw{white-space:nowrap}
   .qtbl .mini{margin-top:1px}
 
-  /* The two columns describing the place rather than the paperwork -
-     what the plot is zoned and what the inspection team decided. Both
-     carry a short value over a muted second line, so both are held to
-     a width that cannot push the premises name or the row's button off
-     the table. The zoning codes are set in the heading face because a
-     reader runs an eye down them rather than reading them. */
-  .qtbl .zoning{max-width:150px}
-  .qtbl .zoning strong{font-family:var(--f-head);font-size:11.5px;letter-spacing:.3px}
-  .qtbl .verdict{max-width:140px}
+  /* ── One line a cell ────────────────────────────────────────────
+     Every column but the premises carries a single value now. They
+     carried a muted sentence underneath as well - which letter it was,
+     whose verdict it was - and at thirty rows that is thirty
+     repetitions of the same sentence standing between the reader and
+     the column they came for. The sentence is on the cell instead, as
+     the title a reader asks for by hovering, and spelled out in full
+     in the file they download. The premises keeps its second line
+     because the UPI and whose signature it is are what identify the
+     row.
+
+     The width given to each is what its content actually needs: the
+     place and the premises take what is left, and the five short
+     columns between them are held narrow so the eye runs straight
+     down each one. */
+  .qtbl .premises{min-width:190px}
+  .qtbl .code{white-space:nowrap;font-family:var(--f-head);font-size:11.5px;
+              letter-spacing:.3px;color:var(--body-text)}
   .qtbl .verdict .pill{white-space:nowrap}
+
+  /* A verdict nobody reached is drawn as an outline rather than a
+     filled pill. The team's own decision is a finding and is stated
+     as one; a band worked out from a score is the platform's
+     arithmetic standing in until somebody decides, and the two should
+     not look identical on a row an officer is about to sign. */
+  .qtbl .pill.inferred{background:transparent;box-shadow:inset 0 0 0 1px currentColor;opacity:.75}
+
+  /* The date, the verdict, the letter and the wait are all short and
+     all read by running an eye down them, so none of them wraps and
+     none of them takes more width than it needs. What is left goes to
+     the premises and the place, which are the two columns that
+     actually vary in length. */
+  .qtbl .code, .qtbl .verdict, .qtbl td.nw{width:1%}
 
   /* The band naming an inspection type, inside the table rather than
      above it, so one scroll carries the reader through every type in
@@ -1161,6 +1053,18 @@
      the quiet columns around it - and coloured, because a fortnight and
      an afternoon are not the same fact and the reader should not have
      to do that arithmetic. */
+  /* The three formats, as one quiet group beside Reset rather than
+     three buttons competing with the work. They sit in the filter bar
+     because that is what they obey: the file is the desk as the
+     reader narrowed it. */
+  .fb-dl{display:flex;align-items:center;gap:8px;flex:0 0 auto;
+         padding-left:12px;border-left:1px solid var(--border)}
+  .fb-dl-say{font-family:var(--f-head);font-size:10px;font-weight:700;
+             letter-spacing:1.1px;text-transform:uppercase;color:var(--tertiary)}
+  .fb-dl a{font-size:11.5px;color:var(--primary);text-decoration:none;
+           border-bottom:1px solid transparent}
+  .fb-dl a:hover{border-bottom-color:currentColor}
+
   .wait{display:inline-block;padding:1px 7px;font-family:var(--f-head);font-size:11px;
         font-weight:700;border:1px solid transparent;white-space:nowrap}
   .wait.fresh{color:var(--body-text);border-color:var(--border)}

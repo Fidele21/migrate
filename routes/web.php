@@ -103,6 +103,13 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
 
     /* ---- Overview ---- */
     Route::get('/my-box', [MyBoxController::class, 'index'])->name('mybox');
+    /* The same desk as a file - the spreadsheet a unit totals, the PDF
+       tabled at a Monday meeting, the Word document pasted into a
+       report. The filters come from the same query string the screen
+       reads, so what leaves is what was being read. */
+    Route::get('/my-box/export/{format}', [MyBoxController::class, 'export'])
+        ->whereIn('format', ['excel', 'pdf', 'word'])
+        ->name('mybox.export');
     /* Every figure on an officer's own dashboard opens what it counted. */
     Route::get('/my-work/{set}', [MyWorkController::class, 'show'])->name('mywork');
     Route::get('/',       [DashboardController::class, 'index'])->name('dashboard');
