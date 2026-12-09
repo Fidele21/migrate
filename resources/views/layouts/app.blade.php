@@ -976,22 +976,35 @@
 
        Roads & Utilities had been skipped here entirely - "not offered
        for now" - but folding it in under its own still-collapsed
-       sub-group costs nothing: every one of its types is marked
-       live => false in config, so they render exactly like the other
-       planned types elsewhere in this menu rather than opening
-       anything that isn't ready. --}}
+       sub-group costs nothing: its planned types render exactly like
+       the other planned types elsewhere in this menu rather than
+       opening anything that isn't ready. The Road Register among them
+       is built and open - it carries 'screen' in config, so its link
+       goes to the register itself. --}}
   @can('inspection.view.own')
     @php
       $inspectionKeys = ['fire', 'building', 'environment', 'road'];
+
+      /* Whether a type standing on a screen of its own is the screen in
+         view. The road register is recorded rather than scored, so it
+         is not a live type and no ?type= names it - the route decides
+         which link is lit and which group opens. */
+      $onScreen = fn (array $t) => isset($t['screen'])
+          && Str::startsWith((string) $routeName, Str::before($t['screen'], '.') . '.');
+
       $inspectionOpen = collect($inspectionKeys)->contains(
           fn ($key) => array_key_exists($activeType ?? '', config("inspection_types.groups.$key.types", []))
+              || collect(config("inspection_types.groups.$key.types", []))->contains($onScreen)
       );
     @endphp
     <details class="nav-group" {{ $inspectionOpen ? 'open' : '' }}>
       <summary>Inspection</summary>
       <div class="nav-body">
         @foreach($inspectionKeys as $key)
-          @include('partials.nav-type-group', ['group' => config("inspection_types.groups.$key")])
+          @include('partials.nav-type-group', [
+              'group'    => config("inspection_types.groups.$key"),
+              'onScreen' => $onScreen,
+          ])
         @endforeach
       </div>
     </details>

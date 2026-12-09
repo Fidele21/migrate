@@ -200,12 +200,22 @@ return [
             'label' => 'Roads & Utilities',
             'types' => [
                 
+                /* The register is recorded, not scored: a road has a length
+                   and a surface, and there is no compliance figure to roll
+                   up. So it stays live => false - it never belongs in
+                   liveTypes(), on a type dashboard or in a type breakdown -
+                   and carries the screen it actually opens instead. 'permission'
+                   keeps the link out of the menu for anyone who would only
+                   be refused at it. See RoadController, which is the screen,
+                   and partials/nav-type-group. */
                 'road_register' => [
-                    'name'      => 'Road Register',
-                    'short'     => 'Corridor',
-                    'legacy_id' => null,
-                    'live'      => false,
-                    'blurb'     => 'Roads condition, encroachment and drainage.',
+                    'name'       => 'Road Register',
+                    'short'      => 'Corridor',
+                    'legacy_id'  => null,
+                    'live'       => false,
+                    'screen'     => 'road.index',
+                    'permission' => 'road.manage',
+                    'blurb'      => 'The City of Kigali road inventory - category, length, surface and location of every road on record.',
                 ],
 
                 'road_inspection' => [
