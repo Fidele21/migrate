@@ -38,6 +38,77 @@
 
 @endphp
 
+@php
+  /* ═══════ Desk Review ═══════
+     The tiles and the chart links for the One Stop Center's dashboard,
+     which this page draws in place of its own panels when it has been
+     narrowed to desk reviews - see the note above the grid. Built up
+     here rather than beside the panel because both this page's halves
+     need them: the grid draws the tiles, and the script block at the
+     bottom hands the same links to the charts. */
+  $dr        = $deskReviewPanels;
+  $deskKpis  = [];
+  $deskDrill = [];
+
+  if ($dr) {
+    $mayOsc = auth()->user()->can('osc.portal');
+
+    /* The narrowing in force, in the words the Center's own screens
+       narrow by - which for this page's four are the same words. */
+    $carry = array_filter($dr['filters'], fn ($v) => $v !== null && $v !== '');
+
+    /* Where a tile goes, for a reader who can get there. The Mayors,
+       the DEA and the Director of Inspection read these figures from
+       this page and hold no osc.portal, so their tiles carry the
+       figure and no link rather than a link into a 403. */
+    $review = fn (array $extra = []) => $mayOsc ? route('osc.reviews', $carry + $extra) : null;
+
+    $deskKpis = [
+        ['n' => $dr['figures']['reviewed'], 'label' => 'Total reviewed projects',
+         'tone' => '', 'url' => null],
+
+        ['n' => $dr['outcomes']['compliant'], 'label' => 'Compliant',
+         'tone' => $dr['outcomes']['compliant'] ? 'good' : '', 'url' => null],
+
+        /* The whole of incompliant, which is the Center's register's own
+           default tab - so the tile and the list it opens are one set. */
+        ['n' => $dr['figures']['incompliant'], 'label' => 'Incompliant Desk Review',
+         'tone' => $dr['figures']['incompliant'] ? 'warn' : 'good',
+         'url' => $review()],
+
+        ['n' => $dr['figures']['owed'], 'label' => 'Pending',
+         'tone' => $dr['figures']['owed'] ? 'bad' : 'good',
+         'url' => $review(['standing' => 'owed'])],
+
+        ['n' => $dr['figures']['revoked'], 'label' => 'Canceled Permit', 'tone' => '',
+         'url' => $review(['standing' => 'revoked'])],
+
+        ['n' => $dr['figures']['modified'], 'label' => 'Modification Permit', 'tone' => '',
+         'url' => $review(['standing' => 'modified'])],
+    ];
+
+    /* Where a click on a chart goes. The rings' two slices, and the
+       trend's twelve months against the Center's permit register -
+       built here for the same reason the tiles' links are, and empty
+       for a reader who cannot open them, which leaves the chart
+       unclickable rather than misleading. */
+    $deskDrill = $mayOsc ? [
+        'trend' => collect($dr['trend']['labels'])->map(function ($label) use ($carry) {
+            $month = \Illuminate\Support\Carbon::createFromFormat('M y', $label)->startOfMonth();
+
+            return route('osc.permits', $carry + [
+                'from' => $month->toDateString(),
+                'to'   => $month->copy()->endOfMonth()->toDateString(),
+            ]);
+        })->all(),
+        'outcome' => [route('osc.reviews', $carry),
+                      route('osc.reviews', $carry + ['standing' => 'owed'])],
+        'answer'  => [route('osc.reviews', $carry),
+                      route('osc.reviews', $carry + ['standing' => 'owed'])],
+    ] : [];
+  }
+@endphp
+
 {{-- One screen, laid out as the Esri reference lays its own out, and
      skinned the same way (see the style block). The green bar above is
      that dashboard's header: title and subtitle on one line, white on
@@ -295,6 +366,44 @@
   @endif
 </div>
 
+{{-- ═══════ Desk Review ═══════
+     Narrowed to desk reviews, this page draws the One Stop Center's
+     own dashboard rather than its own panels. A desk review is a file
+     read at a desk: there is no premises to score, no mean to take, no
+     fine to chase and nothing to put on a compliance band - so the map
+     of lowest scorers, the money band and the distribution chart below
+     all answer questions a desk review does not raise. What the office
+     asks instead is how many files were read, how many held up, and
+     what became of the rest, which is exactly what the Center's screen
+     answers. The same partial, the same service, the same figures:
+     see DashboardController::deskReviewPanels().
+
+     Two tiles this screen carries that the portal does not - how many
+     projects were reviewed at all, and how many of them complied -
+     because an executive reads the desk as a whole before reading what
+     is wrong with it. Neither opens a list: the Center's register holds
+     the refused files and not the compliant ones, so a tile for either
+     of these would open rows that do not add up to the figure above
+     them, which is the one thing a figure on this page may never do.
+
+     And one the portal carries that this screen does not: parcels with
+     an issue, with the bars that break them down by district. What is
+     outstanding on a plot - an unsettled fine, a fault not yet served -
+     is the Center's own work on its own register, and not what an
+     executive is reading the city's desk reviews to find out. --}}
+@if($deskReviewPanels)
+  @include('osc.partials.dashboard', [
+      'gridId'     => 'osc-grid',
+      'issues'     => false,
+      'kpis'       => $deskKpis,
+      'figures'    => $dr['figures'],
+      'outcomes'   => $dr['outcomes'],
+      'byDistrict' => $dr['byDistrict'],
+      'map'        => $dr['map'],
+      'standings'  => $dr['standings'],
+      'oldest'     => $dr['oldest'],
+  ])
+@else
 <div class="ops-grid">
   <div class="ops-left">
     <div class="ops-indicators" id="ops-stats">
@@ -1243,6 +1352,7 @@
     </div>
   @endif
 </div>
+@endif
 
 
 {{-- One shared frame. A chart's own canvas is moved into it rather than
@@ -1377,6 +1487,34 @@
   }
 })();
 
+@if($deskReviewPanels)
+/* ═══════ Desk Review ═══════
+   The One Stop Center's own charts and map, in place of this page's.
+   Which panels are drawn is decided above, in the markup; this is the
+   script for those, and the page's own charts below are not built at
+   all - every one of them would be looking for a canvas that is not on
+   the page. See the note above the grid.
+
+   The filter above runs either way: it is the only chrome this screen
+   keeps, and it is how a reader gets back out of Desk Review again. */
+(function () {
+  if (! window.Chart) return;
+
+  @include('osc.partials.dashboard-script', [
+      'gridId'     => 'osc-grid',
+      'drill'      => $deskDrill,
+      /* One UPI's whole file, for a reader who can open it. */
+      'parcel'     => $mayOsc ? route('osc.upi', ['upi' => '__UPI__']) : null,
+      'figures'    => $dr['figures'],
+      'outcomes'   => $dr['outcomes'],
+      'trend'      => $dr['trend'],
+      'byDistrict' => $dr['byDistrict'],
+      'map'        => $dr['map'],
+      'standings'  => $dr['standings'],
+      'oldest'     => $dr['oldest'],
+  ])
+})();
+@else
 /* ═══════ Counters and bars ═══════ */
 (function () {
   function countUp(el) {
@@ -2903,6 +3041,7 @@
     });
   }
 })();
+@endif
 </script>
 @endsection
 
@@ -3698,5 +3837,17 @@
   /* The figure's own hover keeps it black - the cell tints, the number
      does not change colour under the cursor. */
   .sum-num:hover{color:var(--esri-figure)}
+
+  {{-- ═══════ Desk Review ═══════
+       What the One Stop Center's panel adds to the shared skin: its
+       tiles, the two rings and their keys, the trend's series chips and
+       the map's legend. Loaded only on the screen that draws that panel
+       and last in the sheet, so where its tiles and this page's own
+       disagree - the tone rule along the top of a tile, the figure's
+       size - the panel's own rules win on the one page they apply to
+       and this page's stand everywhere else. --}}
+  @if($deskReviewPanels)
+    @include('osc.partials.dashboard-skin')
+  @endif
 </style>
 @endpush

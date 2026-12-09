@@ -1625,11 +1625,16 @@ class OscPortalTest extends TestCase
      */
     public function test_every_chart_box_states_a_height_outside_the_one_screen_layout(): void
     {
-        $portal = file_get_contents(resource_path('views/osc/portal.blade.php'));
+        /* The panel's own stylesheet rather than the page's. Both live
+           in osc/partials/dashboard-skin.blade.php now, which the portal
+           and the executive dashboard's Desk Review screen both include
+           - so the rule that stops the growth loop is read from the one
+           place it is written. */
+        $portal = file_get_contents(resource_path('views/osc/partials/dashboard-skin.blade.php'));
 
-        /* The page's own stylesheet, with every min-width:900px block
-           taken out of it - what is left is what a narrow window gets,
-           and a narrow window is where the growth loop starts. */
+        /* The panel's stylesheet with every min-width:900px block taken
+           out of it - what is left is what a narrow window gets, and a
+           narrow window is where the growth loop starts. */
         $css = $portal;
         $css = preg_replace('~@media\(min-width:900px\)\{.*?\n  \}~s', '', $css);
 
@@ -1715,8 +1720,22 @@ class OscPortalTest extends TestCase
             'dashboard.partials.full-view',
         ];
 
-        $portal = file_get_contents(resource_path('views/osc/portal.blade.php'));
-        $exec   = file_get_contents(resource_path('views/dashboard/executive.blade.php'));
+        /* The portal and the partials it draws its own dashboard from,
+           read as one body of source. The figures, the charts and the
+           map moved into osc/partials/dashboard*.blade.php when the
+           executive dashboard started drawing the same panel, and the
+           chart palette is included from there rather than from the page
+           - which is one level of indirection and not a copy, so the
+           test follows the include rather than failing on it. */
+        $portal = collect([
+            'views/osc/portal.blade.php',
+            'views/osc/partials/dashboard.blade.php',
+            'views/osc/partials/dashboard-skin.blade.php',
+            'views/osc/partials/dashboard-script.blade.php',
+        ])->map(fn ($path) => file_get_contents(resource_path($path)))->implode("
+");
+
+        $exec = file_get_contents(resource_path('views/dashboard/executive.blade.php'));
 
         foreach ($shared as $partial) {
             $this->assertStringContainsString($partial, $portal,

@@ -15,6 +15,7 @@ use App\Services\FineQuery;
 use App\Services\InspectionStats;
 use App\Services\InspectorMarks;
 use App\Services\MyWork;
+use App\Services\OscRegister;
 use App\Services\RecoveryDashboard;
 use App\Services\TableExport;
 use App\Services\TypeSummary;
@@ -56,6 +57,12 @@ class DashboardController extends Controller
         private TypeSummary $summary,
         private FineQuery $fineQuery,
         private RecoveryDashboard $recoveryDashboard,
+        /* What the One Stop Center's portal reads. The executive
+           dashboard draws that same screen when it is narrowed to Desk
+           Review, from this same service, so a desk review counted on
+           one page and counted on the other is the same desk review -
+           see deskReviewPanels(). */
+        private OscRegister $osc,
     ) {}
 
     public function index()
@@ -819,6 +826,22 @@ class DashboardController extends Controller
                                   ? $this->followUpPanels($filters, $periodLabel)
                                   : null,
 
+            /* Desk reviews, which are not an inspection of a place at
+               all. Narrowed to them, the panels above answer the wrong
+               questions - there is no premises to score, no mean to
+               take and no fine to chase; what the office asks of a desk
+               review is how many files were read, how many held up and
+               what became of the rest. The One Stop Center's own
+               dashboard already answers exactly that, so this screen
+               draws that one rather than a second version of it. See
+               deskReviewPanels() and osc/partials/dashboard.blade.php.
+
+               Null for every other activity and for the unnarrowed
+               page, which is what the view keys the whole screen off. */
+            'deskReviewPanels' => $type === 'desk_review'
+                                  ? $this->deskReviewPanels($filters)
+                                  : null,
+
             'danger' => [
                 'count' => $danger->count(),
                 'list'  => $danger->take(8)->values(),
@@ -899,6 +922,60 @@ class DashboardController extends Controller
      * latestPerPremises() is not a query worth running twice to save
      * two arguments.
      */
+    /**
+     * The One Stop Center's dashboard, for the executive screen.
+     *
+     * Every figure, chart and pin on it is asked of App\Services     * OscRegister - the same service the Center's own portal reads - so
+     * the two screens cannot come to disagree about what a desk review
+     * is or how many of them there are. Nothing is recounted here.
+     *
+     * The narrowing is carried across rather than re-read: this page's
+     * district, sector, cell and date window are four of the words the
+     * register already narrows by, under those same four names. What it
+     * does not carry - a permit kind, a building category, a zoning, an
+     * issue - the executive filter does not offer, so those go null
+     * rather than being invented for a screen with no control for them.
+     *
+     * The register's own date window means the day a review was carried
+     * out, which is what this page's period means too.
+     */
+    private function deskReviewPanels(array $filters): array
+    {
+        $f = [
+            'q'        => null,
+            'district' => $filters['district'] ?? null,
+            'sector'   => $filters['sector'] ?? null,
+            'cell'     => $filters['cell'] ?? null,
+            'from'     => $filters['from'] ?? null,
+            'to'       => $filters['to'] ?? null,
+            'category' => null,
+            'zoning'   => null,
+            'kind'     => null,
+            'validity' => null,
+            'issue'    => null,
+        ];
+
+        return [
+            'filters'    => $f,
+            'figures'    => $this->osc->figures($f),
+            'outcomes'   => $this->osc->outcomeMix($f),
+            'trend'      => $this->osc->monthlyTrend($f),
+            'map'        => $this->osc->mapPoints($f),
+            'oldest'     => $this->osc->oldestOwed($f),
+            'standings'  => OscRegister::STANDINGS,
+
+            /* The issue strand is not drawn on this screen - neither the
+               parcels tile nor the bars that break it down by district.
+               What is outstanding on a plot is the Center's own work and
+               the Center's own register answers it; an executive reading
+               the city's desk reviews is asking what the Unit decided,
+               not which parcels carry an unsettled fine. Handed over
+               empty rather than left undefined, because the shared panel
+               reads it to decide whether the map takes the whole width. */
+            'byDistrict' => collect(),
+        ];
+    }
+
     private function petrolPanels(array $filters, Collection $petrol, Collection $dangerPetrol): array
     {
         return [
