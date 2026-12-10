@@ -6,7 +6,7 @@
 {{--
   The parcels carrying something.
 
-  Two things count as an issue here and nothing else.
+  Three things count as an issue here and nothing else.
 
   A fine that has been confirmed and is not yet settled. That is a debt
   the city is owed, it was served on the owner by letter, and the letter
@@ -22,9 +22,29 @@
   rather than being read a finding the Unit has not put to them in
   writing.
 
-  "A removal ordered" used to be a third. A removal is ordered on a fine,
-  so a parcel carrying one answers the first of the two already; it is
-  drawn on the row it belongs to rather than being a way in of its own.
+  And a removal or a closure the Unit has ordered. That is the third, it
+  is the one of the three with no money in it, and it is read off the
+  decision on an inspection of any kind - a hygiene visit that shut a
+  restaurant counts here exactly as a construction visit that had works
+  taken out. What it answers at the counter is whether this place may
+  still open and whether what stands on it is coming down, which no
+  other column on this register answers at all.
+
+  An order appears here at whatever stage the inspection's own record
+  stands at, and the stage is printed beside it. That is the one place
+  this portal looks at a finding the Unit has not sealed, and it is
+  deliberate: a desk review is a judgement on a file nobody has been
+  told about yet, while a closure is a thing happening to a building
+  whose owner is already at the counter asking about it. The parcel page
+  carries the observation and the recommendation behind each one in
+  full.
+
+  "A removal ordered" used to be a kind of its own and was taken out.
+  That one was the flag on a fine - fines.removal_ordered - so a parcel
+  carrying it already answered the first of the three; it is drawn on
+  the row it belongs to rather than being a way in. The third kind above
+  is not that flag: it is the Unit's decision, and it outlives the fine
+  being paid.
 
   A fine still only proposed is on no part of this list. Nobody has
   confirmed it, so the city is not yet owed it, and a register that
@@ -42,7 +62,8 @@
 
 @include('osc.partials.chrome', [
     'heading' => 'UPIs with Issues',
-    'lead'    => 'A confirmed fine not yet settled, or a fault on the record with no letter served yet.',
+    'lead'    => 'A confirmed fine not yet settled, a fault on the record with no letter served yet, '
+               . 'or a removal or closure the Unit has ordered.',
 ])
 
 @include('osc.partials.filters', [
@@ -120,7 +141,15 @@
                     <small class="osc-sub">No signed copy on file</small>
                   @endif
                 @empty
-                  @if($row->isOngoing)
+                  {{-- Whether a letter is owed at all turns on the money
+                       and on nothing else: a parcel with no unsettled
+                       fine has had nothing to serve. Deliberately not
+                       $row->isOngoing, which now also means nothing has
+                       been ordered - a parcel under a closure order with
+                       no fine against it still has no letter to expect,
+                       and reading the stage word here said it had one on
+                       file and unreferenced. --}}
+                  @if($row->owed_count === 0)
                     <span class="osc-sub">Not served yet</span>
                   @else
                     <span class="osc-sub">No referenced letter on record</span>
@@ -133,17 +162,41 @@
               <td class="num">{{ $row->owedBalance > 0 ? 'FRW ' . number_format($row->owedBalance) : '—' }}</td>
               <td class="num">{{ $row->faultCount ? number_format($row->faultCount) : '—' }}</td>
 
+              {{-- Why this parcel is on the register, in its own words.
+                   Three states and they are not exclusive: a parcel can
+                   owe money and be under a closure order at once, and
+                   reading only the first would send an owner away with
+                   half the answer. "Ongoing" is the one that is
+                   exclusive, because it means nothing owed and nothing
+                   ordered - see OscRegister::issues(). --}}
               <td>
                 @if($row->isOngoing)
                   <span class="pill weak">Ongoing</span>
                   <small class="osc-sub">No letter served yet</small>
-                @else
+                @elseif($row->owed_count)
                   <span class="pill poor">{{ number_format($row->owed_count) }}
                     {{ Str::plural('fine', $row->owed_count) }} owed</span>
                   @if($row->removal_count)
                     <small class="osc-sub">Removal ordered</small>
                   @endif
                 @endif
+
+                {{-- The order itself and the stage it stands at, every
+                     time. A counter repeating "permanent closure" to an
+                     owner has to be able to say in the same breath
+                     whether the Unit has signed it off - see
+                     Inspection::findingStage(). The text behind it is on
+                     the parcel page, one click away. --}}
+                @foreach($row->orders as $order)
+                  @foreach($order->orders() as $code)
+                    <span class="pill poor">{{ \App\Models\Inspection::DECISIONS[$code]['label'] }}</span>
+                  @endforeach
+                  <small class="osc-sub">{{ $order->findingStageLabel() }}
+                    @if($order->inspection_date)
+                      &middot; {{ $order->inspection_date->format('j M Y') }}
+                    @endif
+                  </small>
+                @endforeach
               </td>
 
               <td class="num">
@@ -162,9 +215,11 @@
     <div class="empty">
       <b>Nothing outstanding</b>
       @if($active)
-        No parcel in this narrowing carries a confirmed fine or a fault awaiting a letter.
+        No parcel in this narrowing carries a confirmed fine, a fault awaiting a letter,
+        or an order to close or remove.
       @else
-        No parcel on the platform carries a confirmed fine or a fault awaiting a letter.
+        No parcel on the platform carries a confirmed fine, a fault awaiting a letter,
+        or an order to close or remove.
       @endif
     </div>
   @endif

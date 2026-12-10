@@ -35,8 +35,10 @@ use Tests\TestCase;
  * deciding nothing, so the outcome ring draws all three of its
  * segments; one incompliant review answered and two not, so the
  * worklist and the "Pending" tab are both populated; one review left
- * unsealed, which must appear on none of these pages at all; and fines,
- * a removal order and a fault so the issue register is not empty.
+ * unsealed, which must appear on none of these pages at all; fines, a
+ * removal order and a fault so the issue register is not empty; and two
+ * orders to close or remove, one signed off and one still in draft, so
+ * the parcel page's own panel for them draws both stages side by side.
  *
  * Grouped as 'render' so it stays out of the ordinary run - it exists to
  * produce a file, and a build server has no browser to open it with.
@@ -270,8 +272,8 @@ class RenderOscPortalTest extends TestCase
 
         Fine::where('entity_id', $served->id)->update(['document_id' => $letter->id]);
 
-        /* A fault on the record, so the third kind of issue is drawn too.
-           Seeded from the schedule where it is available; recorded
+        /* A fault on the record, so the second kind of issue is drawn
+           too. Seeded from the schedule where it is available; recorded
            straight onto the visit where it is not, since this fixture is
            about the portal and not about the schedule. */
         $this->seed(FaultScheduleSeeder::class);
@@ -299,6 +301,66 @@ class RenderOscPortalTest extends TestCase
             'action'        => 'Stop work and regularise',
             'note'          => 'Work proceeding beyond the approved drawings.',
             'recorded_by'   => $inspector->id,
+        ]);
+
+        /* And the third kind of issue: an order to close or to remove.
+           Two of them, because the stage each stands at is the half of
+           that panel worth looking at and a sealed order must not draw
+           as a draft one does.
+
+           The sealed one is put on 1/01/02/03/1201, which is the parcel
+           page written out below, so the panel on it is not empty. Both
+           carry an observation and a recommendation - printing those is
+           what the panel is for, and a card with neither tells a reader
+           nothing a pill on the register had not already told them. */
+        $closure = Inspection::create([
+            'entity_id'             => $served->id,
+            'type_code'             => 'hyg_food_plant',
+            'inspection_date'       => now()->subWeeks(3)->toDateString(),
+            'inspector_id'          => $inspector->id,
+            'inspector_name'        => $inspector->name,
+            'district_id'           => District::where('name', $served->district)->value('id'),
+            'status'                => Inspection::COMPLETED,
+            'decided_at'            => now()->subWeeks(3),
+            'decision'              => [
+                Inspection::DECISION_INCOMPLIANT,
+                Inspection::DECISION_TEMPORARY_CLOSURE,
+            ],
+            'observations'          => 'The kitchen drains into the open yard behind the plot, '
+                                     . 'and the hand-washing point at the service counter was dry '
+                                     . 'at the time of the visit.',
+            'recommendations'       => 'Connect the kitchen waste to the sewer line and restore '
+                                     . 'running water at the service counter before reopening. '
+                                     . 'A re-inspection is required before trading resumes.',
+            'owner_recommendations' => 'The owner asks for thirty days to lay the pipe to the '
+                                     . 'sewer at the road.',
+        ]);
+
+        $closure->documents()->create([
+            'type'        => 'report',
+            'status'      => 'approved',
+            'district_id' => $closure->district_id,
+            'title'       => 'Hygiene inspection report',
+            'created_by'  => $inspector->id,
+            'sealed_at'   => now()->subWeeks(2),
+        ]);
+
+        /* Still in draft, on another parcel, so the register shows the
+           two stages one under the other. No report at all, which is
+           the state a draft order is actually in. */
+        Inspection::create([
+            'entity_id'       => $visitPremises->id,
+            'type_code'       => 'construction',
+            'stage'           => 'superstructure',
+            'inspection_date' => now()->subDays(9)->toDateString(),
+            'inspector_id'    => $inspector->id,
+            'inspector_name'  => $inspector->name,
+            'district_id'     => District::where('name', $visitPremises->district)->value('id'),
+            'status'          => Inspection::DRAFT,
+            'decision'        => [Inspection::DECISION_REMOVAL],
+            'observations'    => 'Two rooms of the rear block stand inside the road reserve.',
+            'recommendations' => 'The works inside the reserve are to be taken down at the '
+                               . "owner's cost.",
         ]);
 
         $path = storage_path('app/smoke');

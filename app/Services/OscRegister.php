@@ -73,31 +73,43 @@ class OscRegister
     public const OWED = [Fine::CONFIRMED, Fine::PART_PAID];
 
     /**
-     * The two things that put a parcel on the issue register, as the
+     * The three things that put a parcel on the issue register, as the
      * filter offers them.
      *
-     * The same two issueQuery() looks for, named once so the filter and
-     * the query cannot come to mean different things.
+     * The same three issueQuery() looks for, named once so the filter
+     * and the query cannot come to mean different things.
      *
-     * Two, where there were three. "A removal ordered" was one of them
-     * and is no longer a category of its own, because a removal is
-     * ordered on a fine - fines.removal_ordered - so every parcel
-     * carrying one already answers the first of these. It is still drawn
-     * on the row it belongs to; what it stopped being is a separate way
-     * in. The practical effect: a parcel whose fine is settled but whose
-     * removal was never executed has left this register, which is the
-     * Center's own narrowing of it and worth knowing about.
+     * A fine not yet settled is a debt. It was confirmed, it was served
+     * on the owner by letter, and the letter is what the owner brings to
+     * the counter.
      *
-     * The second is new, and it is a stage rather than a debt. A fault
-     * stands on the record and the letter stating what is required of
-     * the owner has not gone out yet - so there is nothing to chase and
-     * nothing to quote at the counter, and an owner asking about their
-     * plot is told the matter is in hand rather than being read a
-     * finding the Unit has not served on them.
+     * A fault with no letter served is the stage before a debt. The
+     * finding stands on the record and the letter stating what is
+     * required of the owner has not gone out yet - so there is nothing
+     * to chase and nothing to quote at the counter, and an owner asking
+     * about their plot is told the matter is in hand rather than being
+     * read a finding the Unit has not served on them.
+     *
+     * An order is neither, and it is the one of the three with no money
+     * in it. A removal, a temporary closure or a permanent closure is
+     * the Unit's decision on an inspection of any kind - see
+     * Inspection::ORDER_DECISIONS - and what it answers at the counter
+     * is whether this place may still open and whether what stands here
+     * is coming down. Read off the decision on the inspection itself,
+     * which is what distinguishes it from the "removal ordered" that
+     * used to be a third kind here and was taken out: that one was
+     * fines.removal_ordered, a flag on a debt, so every parcel carrying
+     * it already answered the first of these. It is still drawn on the
+     * row it belongs to, and a parcel whose fine is settled but whose
+     * removal was never executed is still off the register on that
+     * count. What brings such a parcel back is the Unit having decided
+     * the removal on an inspection, which is a finding rather than a
+     * flag and survives the fine being paid.
      */
     public const ISSUE_KINDS = [
         'fines'   => 'A fine not yet settled',
         'ongoing' => 'A fault recorded, no letter served yet',
+        'orders'  => 'A removal or closure ordered',
     ];
 
     /* ==============================================================
@@ -844,12 +856,25 @@ class OscRegister
 
     /**
      * Premises carrying an issue: a confirmed fine not yet settled, a
-     * removal ordered, or a fault on the record.
+     * fault on the record with no letter served, or a removal or closure
+     * the Unit has ordered.
      *
-     * Those three and nothing else. A severe decision on a report is
-     * deliberately not a fourth - every one of them results in a fine, a
-     * removal or a recorded fault, so counting it as well would list the
-     * same parcel twice for one event and overstate the register.
+     * Those three and nothing else.
+     *
+     * The third is new, and the note that stood here said the opposite -
+     * that a severe decision was deliberately not counted, because every
+     * one of them ends in a fine, a removal or a recorded fault, and
+     * counting it as well would list the same parcel twice for one
+     * event. Neither half of that held up. A closure is ordered on the
+     * inspection and need not be accompanied by a fine at all, so a
+     * premises the Unit had ordered shut could stand on no part of this
+     * register while the Center was being asked at its counter whether
+     * that premises might open. And the double-listing does not follow
+     * either: this register lists parcels rather than events, and the
+     * three conditions are an OR over premises, so a parcel carrying a
+     * fine and a closure order is one row on it either way. A third
+     * condition changes which parcels are here, never how many times one
+     * appears.
      */
     public function issueQuery(array $f): Builder
     {
@@ -879,11 +904,13 @@ class OscRegister
             ->when($f['issue'] ?? null, fn ($q, $v) => match ($v) {
                 'fines'   => $q->whereHas('fines', fn ($x) => $x->whereIn('status', self::OWED)),
                 'ongoing' => $this->withAFaultAndNoLetter($q),
+                'orders'  => $this->withAnOrder($q),
                 default   => $q,
             }, fn ($q) => $q
                 ->where(fn (Builder $w) => $w
                     ->whereHas('fines', fn ($x) => $x->whereIn('status', self::OWED))
-                    ->orWhere(fn (Builder $o) => $this->withAFaultAndNoLetter($o))));
+                    ->orWhere(fn (Builder $o) => $this->withAFaultAndNoLetter($o))
+                    ->orWhere(fn (Builder $o) => $this->withAnOrder($o))));
     }
 
     /**
@@ -909,6 +936,42 @@ class OscRegister
                 ->where(fn ($w) => $w
                     ->where('status', Document::ISSUED)
                     ->orWhereNotNull('dispatched_at'))));
+    }
+
+    /**
+     * Premises where an inspection has ordered a removal or a closure.
+     *
+     * Any kind of inspection, at any stage of its own record. Both
+     * halves of that are deliberate.
+     *
+     * Any kind, because an order is not a construction matter. A hygiene
+     * visit shuts a restaurant, a petrol inspection has a pump taken
+     * out, a construction visit has works removed, and all of it is
+     * asked about at the same counter by the same owner. So nothing here
+     * reads type_code, and the Center's third kind of issue is the one
+     * screen in this portal that is not about a desk review.
+     *
+     * At any stage, because what the Center is answering is whether
+     * anything has been ordered on this plot, and a decision recorded on
+     * a report still being signed is still something the office needs to
+     * know is coming. The stage is said on the row instead of being used
+     * to hide it - see Inspection::findingStage(), which every screen
+     * drawing these prints beside the order. That is the one place this
+     * portal departs from the seal it reads desk reviews through, and it
+     * departs on purpose: a review is a judgement on a file nobody has
+     * been told about yet, while a closure is a thing happening to a
+     * building whose owner is already standing at the counter.
+     *
+     * An inspection since withdrawn takes its orders with it, which the
+     * relation's own soft-delete scope does for free.
+     *
+     * The three codes are matched by Inspection::scopeOrdering(), which
+     * carries the note on why LIKE is safe for these and not for
+     * 'compliant'.
+     */
+    private function withAnOrder(Builder $q): Builder
+    {
+        return $q->whereHas('inspections', fn ($i) => $i->ordering());
     }
 
     public function issues(array $f, int $perPage = 25)
@@ -941,11 +1004,20 @@ class OscRegister
             ->paginate($perPage)
             ->withQueryString();
 
-        $faults = $this->faultCounts($rows->getCollection()->pluck('id'));
+        $ids    = $rows->getCollection()->pluck('id');
+        $faults = $this->faultCounts($ids);
+        $orders = $this->ordersFor($ids);
 
         foreach ($rows as $row) {
             $row->faultCount  = (int) ($faults[$row->id] ?? 0);
             $row->owedBalance = max(0, (float) $row->owed_amount - (float) $row->paid_amount);
+
+            /* What the Unit has ordered done to this premises, with the
+               stage each order stands at. Drawn on the row rather than
+               counted on it: "permanent closure" and "removal" are not
+               interchangeable, so a figure saying two orders stand would
+               tell a counter nothing it could repeat to an owner. */
+            $row->orders = $orders[$row->id] ?? collect();
 
             /* The letters actually served, one per unsettled fine,
                deduplicated: several fines on one parcel are often served
@@ -957,9 +1029,14 @@ class OscRegister
                 ->unique('id')
                 ->values();
 
-            /* Nothing owed on this parcel, so it is here for the other
-               reason: a fault recorded with no letter out yet. */
-            $row->isOngoing = $row->owed_count === 0;
+            /* Nothing owed and nothing ordered, so this parcel is here
+               for the remaining reason: a fault recorded with no letter
+               out yet. The orders have to be read before this and not
+               after - a premises ordered shut with no fine against it is
+               not "a matter in hand with no letter served", and saying
+               so at a counter is the first thing this register would get
+               wrong now that an order can stand on its own. */
+            $row->isOngoing = $row->owed_count === 0 && $row->orders->isEmpty();
         }
 
         return $rows;
@@ -993,6 +1070,43 @@ class OscRegister
             ->selectRaw('inspections.entity_id AS entity_id, COUNT(*) AS n')
             ->groupBy('inspections.entity_id')
             ->pluck('n', 'entity_id');
+    }
+
+    /**
+     * The removal and closure orders standing on each of the given
+     * premises, in one query.
+     *
+     * The same shape faultCounts() has and for the same reason: an order
+     * hangs off an inspection rather than off the premises, so reaching
+     * it per row is twenty-five round trips to draw one page of the
+     * register.
+     *
+     * The inspections themselves rather than a count of them, because
+     * what the register prints is which order stands and how far it has
+     * got - and the documents come along because the stage is read off
+     * the report; see Inspection::findingStage(), which takes its answer
+     * from the loaded relation where there is one.
+     *
+     * @param  Collection<int, int>  $entityIds
+     * @return Collection<int, Collection<int, Inspection>>
+     */
+    private function ordersFor(Collection $entityIds): Collection
+    {
+        if ($entityIds->isEmpty()) {
+            return collect();
+        }
+
+        return Inspection::query()
+            ->whereIn('entity_id', $entityIds)
+            ->ordering()
+            ->with('documents')
+            /* Newest first, and the id to settle a day carrying two:
+               the order an officer is asked about is the one most
+               recently made. */
+            ->orderByDesc('inspection_date')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('entity_id');
     }
 
     /* ==============================================================
@@ -1040,8 +1154,17 @@ class OscRegister
             /* No inspector. No screen in this portal names the officer
                who did the work - see the note at the head of
                osc/reviews.blade.php - so loading the user behind every
-               row would be a join for a column nothing draws. */
-            ->with(['entity', 'faults.fault'])
+               row would be a join for a column nothing draws.
+
+               The documents are loaded because this page prints the
+               stage every finding stands at - Inspection::findingStage()
+               reads the report off the loaded relation where there is
+               one, and a page of them would otherwise be a query a row.
+               They are never offered for opening: the report is the
+               Unit's account of a visit and this office reads the letter
+               instead, which is the whole of the note at the head of
+               osc/issues.blade.php. */
+            ->with(['entity', 'faults.fault', 'documents'])
             ->withCount('oscActions')
             ->orderByDesc('inspection_date')
             ->get();
@@ -1077,6 +1200,17 @@ class OscRegister
             'permits'     => $permits,
             'reviews'     => $reviews,
             'inspections' => $inspections->where('type_code', '!=', 'desk_review')->values(),
+            /* What the Unit has ordered done to this plot: a removal, a
+               temporary closure, a permanent closure. Filtered out of
+               the set already fetched rather than asked for separately,
+               so the page cannot show an order whose inspection it is
+               not also showing.
+               Of any kind of inspection, which is why it is not drawn
+               from $reviews: a desk review judges a file and may only
+               ever find it compliant or not - see
+               Inspection::DESK_REVIEW_DECISIONS - so an order can only
+               ever come off a visit to the place itself. */
+            'orders'      => $inspections->filter->ordersSomething()->values(),
             'fines'       => $fines,
             'faults'      => $inspections->flatMap->faults,
             'actions'     => $actions,

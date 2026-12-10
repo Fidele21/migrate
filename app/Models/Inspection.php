@@ -153,6 +153,34 @@ class Inspection extends Model
     ];
 
     /**
+     * The decisions that order something done to the premises itself.
+     *
+     * A removal, a temporary closure, a permanent closure. Every other
+     * finding describes what was met and what was not, or what is owed
+     * for it; these three say the works come down or the doors shut, and
+     * they are the only ones whose consequence is visible from the
+     * street.
+     *
+     * Grouped and named because the One Stop Center is asked about
+     * exactly these three at its counter, and about nothing else that
+     * has no money in it. "What is owed on this plot" the fine register
+     * answers. "May this place still open, and is what stands here
+     * coming down" was answered by a telephone call to the Unit until
+     * the Center could read these for itself - see
+     * App\Services\OscRegister::ISSUE_KINDS, which offers them as a
+     * kind of issue of their own.
+     *
+     * A set, not a ranking. DECISION_SEVERITY is the ranking and holds
+     * these three at its top end; this is the three, in the order the
+     * platform states them.
+     */
+    public const ORDER_DECISIONS = [
+        self::DECISION_REMOVAL,
+        self::DECISION_TEMPORARY_CLOSURE,
+        self::DECISION_PERMANENT_CLOSURE,
+    ];
+
+    /**
      * The decisions a category - and, for construction, a stage - may
      * choose from, in the same shape and order as DECISIONS itself - so
      * the form offering the choice and the validator accepting it read
@@ -515,6 +543,38 @@ class Inspection extends Model
     public function hasDecision(string $code): bool
     {
         return in_array($code, $this->decisions(), true);
+    }
+
+    /**
+     * Whichever removal or closure this inspection ordered.
+     *
+     * More than one may stand at once - the decision is a set, and a
+     * removal alongside a temporary closure is one finding stated in two
+     * parts - so this answers with all of them rather than with the
+     * severest. A caller that needs one word has band() and
+     * deliberation() for that.
+     *
+     * In ORDER_DECISIONS' own order rather than the order they happen to
+     * sit in the column: a screen listing them must not reorder itself
+     * because two inspectors ticked the same two boxes in a different
+     * sequence.
+     *
+     * @return array<int, string>
+     */
+    public function orders(): array
+    {
+        $recorded = $this->decisions();
+
+        return array_values(array_filter(
+            self::ORDER_DECISIONS,
+            fn (string $code) => in_array($code, $recorded, true)
+        ));
+    }
+
+    /** Did this inspection order a removal or a closure at all? */
+    public function ordersSomething(): bool
+    {
+        return $this->orders() !== [];
     }
 
     /**
@@ -1492,6 +1552,66 @@ class Inspection extends Model
         return (bool) $this->report()?->sealed_at;
     }
 
+    /* --------------------------------------------------------------
+       How far the finding itself has got
+       -------------------------------------------------------------- */
+
+    /**
+     * The stages a finding passes through, in order.
+     *
+     * Not the `stage` column. That one is a fact about what was looked
+     * at - the phase of the works on a construction visit, the kind of
+     * file on a desk review. This is a fact about the record of it: is
+     * it still being written, is it decided, has it been signed off.
+     *
+     * The One Stop Center is the office that needs both. An order to
+     * close a premises reads very differently depending on whether the
+     * Unit has sealed it or is still drafting it, and a counter told
+     * only "permanent closure" would quote a draft at an owner as though
+     * the matter were settled. So every screen that shows a finding
+     * outside the Unit shows the stage beside it rather than using the
+     * stage to decide whether to show the finding at all.
+     *
+     * Four, not three. 'reported' sits between decided and sealed
+     * because a report standing with a reviewer is further along than
+     * one not yet written and short of one signed: what it means at the
+     * counter is "decided, and being checked".
+     */
+    public const FINDING_STAGES = [
+        'draft'     => 'Still in draft',
+        'completed' => 'Decided, not signed off',
+        'reported'  => 'Report with a reviewer',
+        'sealed'    => 'Signed off',
+    ];
+
+    /** Which of FINDING_STAGES this inspection stands at. */
+    public function findingStage(): string
+    {
+        if ($this->status !== self::COMPLETED) {
+            return 'draft';
+        }
+
+        $report = $this->report();
+
+        return match (true) {
+            ! $report                 => 'completed',
+            (bool) $report->sealed_at => 'sealed',
+            /* Written but not submitted, sent back to be rewritten, or
+               cancelled outright: in none of the three is anybody
+               checking it, so the finding has not left the Unit's own
+               desk and 'reported' would overstate where it stands. */
+            in_array($report->status, [Document::DRAFT, Document::RETURNED, Document::CANCELLED], true)
+                                      => 'completed',
+            default                   => 'reported',
+        };
+    }
+
+    /** That stage in words a counter can read out. */
+    public function findingStageLabel(): string
+    {
+        return self::FINDING_STAGES[$this->findingStage()];
+    }
+
     public function letters(): HasMany
     {
         return $this->documents()->where('type', 'letter');
@@ -1563,6 +1683,34 @@ class Inspection extends Model
     public function scopeCompleted($query)
     {
         return $query->where('status', self::COMPLETED);
+    }
+
+    /**
+     * Inspections that ordered a removal or a closure.
+     *
+     * The one place the three codes of ORDER_DECISIONS are matched,
+     * because the decision is a JSON set stored in a varchar - see the
+     * inspection_decision_is_a_set migration - so LIKE is the only way
+     * to ask the database for one code, and this platform has been
+     * caught by that before. What makes it safe here is that none of
+     * the three is a substring of another or of any other decision:
+     * 'temporary_closure' and 'permanent_closure' differ at the front,
+     * and 'removal' appears nowhere else. 'compliant' is the code that
+     * may never be matched this way on its own; the head of
+     * App\Services\OscRegister has that story.
+     *
+     * Any kind of inspection, and any stage of its own record. A caller
+     * that wants a narrower set says so - the One Stop Center
+     * deliberately does not, because an order being drafted is still an
+     * order the Center needs to know is coming.
+     */
+    public function scopeOrdering($query)
+    {
+        return $query->where(function ($w) {
+            foreach (self::ORDER_DECISIONS as $code) {
+                $w->orWhere('decision', 'like', '%' . $code . '%');
+            }
+        });
     }
 
     public function scopeOfType($query, string $code)

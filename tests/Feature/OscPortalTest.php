@@ -198,6 +198,60 @@ class OscPortalTest extends TestCase
         return $visit;
     }
 
+    /**
+     * A visit whose decision orders something done to the premises.
+     *
+     * A removal, a temporary closure, a permanent closure - see
+     * Inspection::ORDER_DECISIONS. Any kind of inspection may carry
+     * one, which is the whole of what the Center asked for, so the
+     * category is a parameter and the default is deliberately not
+     * construction.
+     *
+     * Unsealed by default, which is the opposite of review()'s own
+     * default and is the point: a review that is not sealed is invisible
+     * to this portal, while an order reaches it at whatever stage its
+     * record stands at. Pass ['sealed' => true] for the one that has
+     * been signed off.
+     */
+    private function orderOn(Entity $premises, array $overrides = []): Inspection
+    {
+        $sealed = $overrides['sealed'] ?? false;
+        unset($overrides['sealed']);
+
+        $inspector = $this->inspector();
+
+        $visit = Inspection::create(array_merge([
+            'entity_id'       => $premises->id,
+            'type_code'       => 'hyg_food_plant',
+            'inspection_date' => now()->subDays(6)->toDateString(),
+            'inspector_id'    => $inspector->id,
+            'inspector_name'  => $inspector->name,
+            'district_id'     => $inspector->district_id,
+            'status'          => Inspection::COMPLETED,
+            /* Two codes, as the unit writes it: the requirements are
+               unmet, and this is what follows. */
+            'decision'        => [
+                Inspection::DECISION_INCOMPLIANT,
+                Inspection::DECISION_TEMPORARY_CLOSURE,
+            ],
+            'observations'    => 'The kitchen drains into the open yard behind the plot.',
+            'recommendations' => 'Connect the kitchen to the sewer line before reopening.',
+        ], $overrides));
+
+        if ($sealed) {
+            $visit->documents()->create([
+                'type'        => 'report',
+                'status'      => 'approved',
+                'district_id' => $inspector->district_id,
+                'title'       => 'Inspection report',
+                'created_by'  => $inspector->id,
+                'sealed_at'   => now(),
+            ]);
+        }
+
+        return $visit;
+    }
+
     private function permit(string $upi, array $overrides = []): OscPermit
     {
         return OscPermit::create(array_merge([
@@ -1080,6 +1134,208 @@ class OscPortalTest extends TestCase
             ->get(route('osc.upi', ['upi' => '1/02/05/03/4761']))
             ->assertOk()
             ->assertSee('Removals ordered');
+    }
+
+    /* --------------------------------------------------------------
+       An order on the premises itself
+
+       The third kind of issue. A removal, a temporary closure or a
+       permanent closure is the Unit's decision on an inspection - not a
+       flag on a fine, which is what the old "removal ordered" kind was -
+       so it stands on its own with no money behind it, it comes off any
+       kind of inspection, and it reaches this portal at whatever stage
+       its record has got to. Each of those three is a test below,
+       because each of them was something the Center could not see
+       before.
+       -------------------------------------------------------------- */
+
+    public function test_a_closure_order_puts_a_parcel_on_the_issue_register(): void
+    {
+        $premises = $this->premises('1/02/05/03/4771', ['name' => 'CLOSED PLANT']);
+
+        /* No fine and no fault awaiting a letter: this parcel is on the
+           register for the order and for nothing else. */
+        $this->orderOn($premises, [
+            'decision' => [
+                Inspection::DECISION_INCOMPLIANT,
+                Inspection::DECISION_PERMANENT_CLOSURE,
+            ],
+        ]);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/issues')
+            ->assertOk()
+            ->assertSee('1/02/05/03/4771')
+            ->assertSee('Permanent closure')
+            /* And not as "a matter in hand, no letter served", which is
+               what a parcel carrying no fine used to read as here. */
+            ->assertDontSee('Ongoing');
+    }
+
+    /**
+     * Any kind of inspection, which is the part the Center asked for.
+     *
+     * A hygiene visit shuts a food plant and a construction visit has
+     * works taken out. Nothing in the register reads type_code, so both
+     * are here under the same kind of issue.
+     */
+    public function test_an_order_comes_off_any_kind_of_inspection(): void
+    {
+        $hygiene = $this->premises('1/02/05/03/4772', ['name' => 'FOOD PLANT']);
+        $this->orderOn($hygiene);
+
+        $site = $this->premises('1/02/05/03/4773', ['name' => 'SITE WORKS']);
+        $this->orderOn($site, [
+            'type_code' => 'construction',
+            'stage'     => 'superstructure',
+            'decision'  => [Inspection::DECISION_REMOVAL],
+        ]);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/issues?issue=orders')
+            ->assertOk()
+            ->assertSee('FOOD PLANT')
+            ->assertSee('Temporary closure')
+            ->assertSee('SITE WORKS')
+            ->assertSee('Removal');
+    }
+
+    public function test_the_issue_register_narrows_to_the_orders(): void
+    {
+        $fined = $this->premises('1/02/05/03/4774', ['name' => 'FINED ONLY']);
+        $this->fine($fined, ['reference' => 'F/9', 'amount' => 100000]);
+
+        $ordered = $this->premises('1/02/05/03/4775', ['name' => 'ORDERED ONLY']);
+        $this->orderOn($ordered);
+
+        $this->actingAs($this->osc())->get('/osc/issues?issue=orders')
+            ->assertOk()->assertSee('ORDERED ONLY')->assertDontSee('FINED ONLY');
+
+        $this->actingAs($this->osc())->get('/osc/issues?issue=fines')
+            ->assertOk()->assertSee('FINED ONLY')->assertDontSee('ORDERED ONLY');
+
+        /* Both, with no kind asked for. */
+        $this->actingAs($this->osc())->get('/osc/issues')
+            ->assertOk()->assertSee('ORDERED ONLY')->assertSee('FINED ONLY');
+    }
+
+    /**
+     * An order still in draft is shown, and said to be in draft.
+     *
+     * This is the one place the portal reads a finding the Unit has not
+     * sealed, and the stage beside it is what makes that safe: the
+     * counter can tell an owner a closure is being drafted without
+     * quoting it as settled. A desk review in the same state is still
+     * invisible - see test_an_unsealed_review_is_nowhere_in_the_portal().
+     */
+    public function test_an_order_in_draft_reaches_the_portal_with_its_stage_said(): void
+    {
+        $premises = $this->premises('1/02/05/03/4776', ['name' => 'DRAFT ORDER']);
+
+        $this->orderOn($premises, [
+            'status'   => Inspection::DRAFT,
+            'decision' => [Inspection::DECISION_REMOVAL],
+        ]);
+
+        $this->actingAs($this->osc())
+            ->get('/osc/issues?issue=orders')
+            ->assertOk()
+            ->assertSee('DRAFT ORDER')
+            ->assertSee('Removal')
+            ->assertSee('Still in draft');
+
+        $this->actingAs($this->osc())
+            ->get(route('osc.upi', ['upi' => '1/02/05/03/4776']))
+            ->assertOk()
+            ->assertSee('Ordered closed or removed')
+            ->assertSee('Removal')
+            ->assertSee('Still in draft');
+    }
+
+    public function test_an_order_whose_report_is_sealed_says_so(): void
+    {
+        $premises = $this->premises('1/02/05/03/4777');
+
+        $this->orderOn($premises, ['sealed' => true]);
+
+        $this->actingAs($this->osc())
+            ->get(route('osc.upi', ['upi' => '1/02/05/03/4777']))
+            ->assertOk()
+            ->assertSee('Temporary closure')
+            ->assertSee('Signed off')
+            ->assertDontSee('Still in draft');
+    }
+
+    /**
+     * What was seen and what is asked for, on the parcel's own page.
+     *
+     * The register says which order stands; this is where the text
+     * behind it is read, and it is the half of the request a pill on a
+     * list cannot answer. An owner told "temporary closure" and nothing
+     * more cannot act on it.
+     */
+    public function test_the_parcel_page_prints_the_observation_and_the_recommendation(): void
+    {
+        $premises = $this->premises('1/02/05/03/4778');
+
+        $this->orderOn($premises, [
+            'sealed'                => true,
+            'owner_recommendations' => 'The owner asks for thirty days to lay the pipe.',
+        ]);
+
+        $this->actingAs($this->osc())
+            ->get(route('osc.upi', ['upi' => '1/02/05/03/4778']))
+            ->assertOk()
+            ->assertSee('The kitchen drains into the open yard behind the plot.')
+            ->assertSee('Connect the kitchen to the sewer line before reopening.')
+            ->assertSee('The owner asks for thirty days to lay the pipe.');
+    }
+
+    /** And the Unit's own record is not touched by any of it. */
+    public function test_an_order_is_never_written_to_from_this_portal(): void
+    {
+        $premises = $this->premises('1/02/05/03/4779');
+        $order    = $this->orderOn($premises);
+
+        $this->actingAs($this->osc())
+            ->get(route('osc.upi', ['upi' => '1/02/05/03/4779']))
+            ->assertOk();
+
+        /* A site inspection is answered from no screen in this portal:
+           the Center's report form is for a desk review alone. */
+        $this->actingAs($this->osc())
+            ->get(route('osc.report', $order))
+            ->assertNotFound();
+
+        $this->assertSame(
+            [Inspection::DECISION_INCOMPLIANT, Inspection::DECISION_TEMPORARY_CLOSURE],
+            $order->fresh()->decisions()
+        );
+    }
+
+    /**
+     * A withdrawn inspection takes its order with it.
+     *
+     * Its findings belong to a visit that is no longer on the record, so
+     * the Center must not be telling an owner their premises stands
+     * closed on the strength of one.
+     */
+    public function test_a_withdrawn_inspection_takes_its_order_with_it(): void
+    {
+        $premises = $this->premises('1/02/05/03/4780', ['name' => 'WITHDRAWN ORDER']);
+        $order    = $this->orderOn($premises);
+
+        $order->delete();
+
+        $this->actingAs($this->osc())
+            ->get('/osc/issues')
+            ->assertOk()
+            ->assertDontSee('WITHDRAWN ORDER');
+
+        $this->actingAs($this->osc())
+            ->get(route('osc.upi', ['upi' => '1/02/05/03/4780']))
+            ->assertOk()
+            ->assertSee('Nothing ordered closed or removed');
     }
 
     /* ==============================================================

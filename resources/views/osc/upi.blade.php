@@ -17,6 +17,15 @@
   needs to know about a parcel is whether it is carrying a fine, a
   removal order or a fault, and that is now the first thing on the page.
 
+  What the Unit has ordered comes second, ahead of the desk reviews, and
+  it is the only part of this page that shows a finding the Unit has not
+  sealed. A removal or a closure is a thing happening to a building
+  rather than a judgement on a file, the owner is usually at the counter
+  because of it, and "may I open" is not a question this office can
+  answer by waiting for a signature. So the order is shown at whatever
+  stage it stands at, with the stage said beside it in so many words -
+  see Inspection::findingStage() - and never without it.
+
   A UPI is a parcel and not a building. One parcel can carry several
   buildings in separate occupancy, each inspected and fined on its own,
   so the page is headed by the parcel and lists the premises standing on
@@ -35,7 +44,8 @@
   $loose = $actions->whereNotIn('inspection_id', $reviews->pluck('id'))->values();
 
   $owedMoney = $owed > 0;
-  $anything  = $owedMoney || $removals || $faults->count() || $owedReports->count();
+  $anything  = $owedMoney || $removals || $faults->count()
+            || $owedReports->count() || $orders->count();
 @endphp
 
 <div class="page-head ph-tight">
@@ -72,6 +82,15 @@
   </div>
   <div class="stat {{ $removals ? 'r' : '' }}">
     <b>{{ number_format($removals) }}</b><span>Removals ordered</span>
+  </div>
+  {{-- Not the same figure as the one beside it, and the labels say
+       which is which. "Removals ordered" counts fines carrying a
+       removal order - a flag on a debt. This counts inspections whose
+       decision was a removal or a closure, which is a finding and
+       outlives the fine being paid. A parcel can carry one, the other,
+       both or neither. --}}
+  <div class="stat {{ $orders->count() ? 'r' : '' }}">
+    <b>{{ number_format($orders->count()) }}</b><span>Closures or removals decided</span>
   </div>
   <div class="stat {{ $faults->count() ? 'r' : '' }}">
     <b>{{ number_format($faults->count()) }}</b><span>Faults recorded</span>
@@ -114,8 +133,8 @@
   @unless($anything)
     <div class="clear-note">
       <b>Nothing outstanding</b>
-      No fine is owed on this parcel, nothing has been ordered removed, no fault
-      stands on the record, and this office owes no report.
+      No fine is owed on this parcel, nothing has been ordered closed or removed,
+      no fault stands on the record, and this office owes no report.
     </div>
   @endunless
 
@@ -201,7 +220,156 @@
 </section>
 
 {{-- ---------------------------------------------------------------
-     2. What the Unit found, and what this office did about it.
+     2. What the Unit has ordered done to this plot.
+
+     A removal, a temporary closure, a permanent closure - off an
+     inspection of any kind, which is what separates this panel from
+     everything below it. The desk reviews are judgements on files and
+     the Center reads them sealed; an order is a thing happening to a
+     building, and the owner it happens to is at the counter now.
+
+     So every order is here whatever stage it stands at, the stage is
+     printed beside it, and the observation and the recommendation the
+     inspection recorded are printed in full. That last part is the
+     point of the panel: an owner told "temporary closure" and nothing
+     more cannot act, and the officer at the counter should not have to
+     telephone the Unit to find out what was seen and what is being
+     asked for.
+
+     The letter, where one has gone out, and never the report. The same
+     rule the rest of the portal follows - see the note at the head of
+     osc/issues.blade.php: the report is the Unit's account of a visit,
+     the letter is what was required of the owner, and the second is
+     what is asked about here.
+     --------------------------------------------------------------- --}}
+<section class="dense">
+  <div class="sec-head">
+    <h3>Ordered closed or removed</h3>
+    <span class="sec-note">The Inspection Unit's decision on a visit to this plot,
+      at whatever stage it stands. Never editable from this portal.</span>
+  </div>
+
+  @if($orders->count())
+    @foreach($orders as $order)
+      @php
+        $stage = $order->findingStage();
+
+        /* The letter that actually went out on this order, read off the
+           documents already loaded - see OscRegister::upiFile() - so
+           this costs no query per card. Served is the same test the
+           Unit's own servedLetter() applies: recorded as issued, or
+           actually dispatched. A letter still in draft or standing with
+           a reviewer has not been served and is none of this office's
+           business until it has. */
+        $served = $order->documents->first(fn ($d) => $d->type === 'letter'
+            && ($d->status === \App\Models\Document::ISSUED || filled($d->dispatched_at)));
+
+        $said = filled($order->observations)
+             || filled($order->recommendations)
+             || filled($order->owner_recommendations);
+      @endphp
+
+      <article class="ord-card ord-{{ $stage }}">
+        <header class="rc-head">
+          <div>
+            <b>{{ collect($order->orders())
+                    ->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['label'])
+                    ->join(' and ') }}</b>
+            <small>
+              {{ $order->typeName() }}
+              @if($order->stage) &middot; {{ Str::headline($order->stage) }} @endif
+              &middot; {{ $order->entity?->fullName() ?: 'Premises not recorded' }}
+              &middot; inspected {{ $order->inspection_date?->format('j M Y') ?: 'date not recorded' }}
+              @if($order->case_reference) &middot; {{ $order->case_reference }} @endif
+            </small>
+          </div>
+          <div class="rc-marks">
+            {{-- The stage, always, and drawn as a warning until it is
+                 signed off. An order still in draft may be quoted at an
+                 owner as a draft and as nothing more. --}}
+            <span class="pill {{ $stage === 'sealed' ? 'poor' : 'draft' }}">
+              {{ $order->findingStageLabel() }}</span>
+          </div>
+        </header>
+
+        <dl class="rc-facts">
+          <div><dt>Decided</dt>
+            <dd>{{ $order->decided_at?->timezone(\App\Support\Kigali::ZONE)->format('j M Y') ?: '—' }}</dd></div>
+          <div><dt>Faults recorded</dt>
+            <dd>{{ $order->faults->count() ?: '—' }}</dd></div>
+          <div><dt>Letter served</dt>
+            <dd>
+              @if($served?->reference_number)
+                @if($served->hasScan())
+                  <a class="ref" href="{{ route('osc.letter.scan', $served) }}" target="_blank"
+                     title="Open the signed copy">{{ $served->reference_number }}</a>
+                @else
+                  <span class="ref ref-flat">{{ $served->reference_number }}</span>
+                @endif
+              @elseif($served)
+                Served, not referenced
+              @else
+                Not served yet
+              @endif
+            </dd></div>
+        </dl>
+
+        @if($order->observations)
+          <div class="rc-text">
+            <b>Observation</b>
+            <p>{{ $order->observations }}</p>
+          </div>
+        @endif
+
+        @if($order->recommendations)
+          <div class="rc-text">
+            <b>Recommendation</b>
+            <p>{{ $order->recommendations }}</p>
+          </div>
+        @endif
+
+        @if($order->owner_recommendations)
+          <div class="rc-text">
+            <b>What the owner said</b>
+            <p>{{ $order->owner_recommendations }}</p>
+          </div>
+        @endif
+
+        @unless($said)
+          {{-- Said rather than left blank: an officer reading an empty
+               card cannot tell whether nothing was written or whether
+               this screen is not showing it. --}}
+          <div class="rc-text rc-silent">
+            <b>Nothing written beyond the decision</b>
+            <p>The inspection recorded no observation and no recommendation.
+               What is required of the owner is in the letter.</p>
+          </div>
+        @endunless
+
+        {{-- Where the order standing now is not the order the signed
+             report states - amended on appeal, or decided again by the
+             reviewer. The owner is holding the paper, so the counter has
+             to be able to say which of the two is in force and why. One
+             sentence from the Unit's own method, so this portal cannot
+             word it differently from the report that travels with it. --}}
+        @if($order->decisionAmendmentNote())
+          <div class="rc-text rc-amended">
+            <b>This decision was changed</b>
+            <p>{{ $order->decisionAmendmentNote() }}</p>
+          </div>
+        @endif
+      </article>
+    @endforeach
+  @else
+    <div class="empty tight">
+      <b>Nothing ordered closed or removed</b>
+      No inspection of this plot has decided on a removal or a closure.
+    </div>
+  @endif
+</section>
+
+{{-- ---------------------------------------------------------------
+     3. What the Unit found, and what this office did about it.
 
      One card per review, carrying the finding and the answer together.
      They were two separate lists once, which left a reader matching
@@ -337,7 +505,7 @@
 </section>
 
 {{-- ---------------------------------------------------------------
-     3. What the Center permitted.
+     4. What the Center permitted.
      --------------------------------------------------------------- --}}
 <section class="dense">
   <div class="sec-head">
@@ -411,7 +579,7 @@
 </section>
 
 {{-- ---------------------------------------------------------------
-     4. The plot itself.
+     5. The plot itself.
      --------------------------------------------------------------- --}}
 @if($premises->count() || $inspections->count())
   <section class="dense">
@@ -453,7 +621,7 @@
           {{-- No officer column. Which inspector was on the visit is the
                Unit's own record; what this office is asked at the
                counter is what was found on the plot and when. --}}
-          <thead><tr><th>Date</th><th>Activity</th><th>Premises</th><th>Decision</th></tr></thead>
+          <thead><tr><th>Date</th><th>Activity</th><th>Premises</th><th>Decision</th><th>Stage</th></tr></thead>
           <tbody>
             @foreach($inspections as $visit)
               <tr>
@@ -464,9 +632,17 @@
                   @if($visit->decisions())
                     {{ collect($visit->decisions())->map(fn ($d) => \App\Models\Inspection::DECISIONS[$d]['short'])->join(', ') }}
                   @else
-                    <span class="osc-sub">{{ Str::headline($visit->status) }}</span>
+                    <span class="osc-sub">Nothing decided yet</span>
                   @endif
                 </td>
+                {{-- How far the record has got, which the Decision column
+                     does not say: a removal decided on a visit still in
+                     draft and one the Director has sealed read the same
+                     without it. The status word stood in this cell until
+                     the decision had one, which left the two halves of
+                     the same sentence in one column. --}}
+                <td><span class="pill {{ $visit->findingStage() === 'sealed' ? 'answered' : 'draft' }}">
+                  {{ $visit->findingStageLabel() }}</span></td>
               </tr>
             @endforeach
           </tbody>
@@ -544,6 +720,29 @@
   .rc-text p{font-size:var(--fs-base);line-height:1.65;white-space:pre-line;
              color:var(--body-text)}
 
+  /* ---------- One order, with what was seen and what is asked ----------
+     The review card's shell, in the colours of an order: red while it
+     is not yet signed off and nothing is settled, and darker still once
+     it is. Deliberately not green at any stage - a sealed closure is
+     not good news on a parcel, and the desk review card's palette would
+     read as though the matter had been dealt with. */
+  .ord-card{border:1px solid var(--border);border-left:3px solid var(--red);
+            padding:var(--pad-tight) var(--pad);margin-bottom:var(--gap-tight);
+            background:#FFFBFA}
+  .ord-card.ord-sealed{border-left-color:#B71C1C}
+  .ord-card.ord-draft,.ord-card.ord-completed{border-left-color:var(--amber)}
+
+  /* The absence of a written observation, said rather than left blank. */
+  .rc-silent b{color:var(--tertiary)}
+  .rc-silent p{color:var(--tertiary)}
+
+  /* An order that is no longer the one the signed report states. Set
+     off from the observation above it, because a reader who misses this
+     line reads the wrong decision as being in force. */
+  .rc-amended{padding:var(--pad-tight);background:#FFF8E1;
+              border-left:3px solid var(--warning)}
+  .rc-amended b{color:#8A6D00}
+
   .rc-answer{margin-top:var(--gap-tight);padding-top:var(--gap-tight);
              border-top:1px dashed var(--border)}
   .rc-answer>b{display:block;font-family:var(--f-head);font-size:var(--fs-micro);
@@ -574,7 +773,7 @@
   .callout small a{color:var(--danger);font-weight:600}
 
   @media print{
-    .rev-card{break-inside:avoid}
+    .rev-card,.ord-card{break-inside:avoid}
     .rc-act{display:none!important}
   }
 </style>
