@@ -240,6 +240,23 @@ class MyBoxController extends Controller
                checking only those four left $awaiting carrying their
                closure notice while canReview hid the section it sat in. */
             'canReview'       => $statuses !== [] || $closureOnly,
+
+            /* Whether this person does the kind of work a section
+               holds at all, which is what decides if its tile is
+               printed - the rule the tile row already states and three
+               of its tiles already followed. A Secretary neither
+               inspects nor drafts, so "Inspections in progress",
+               "Completed by me", "Letters & reports in draft", "Sent
+               onward" and "Returned to me" can never hold anything for
+               them: they stood at nought above a page with no such
+               section on it, and each one linked to an anchor that was
+               not there. Asked of the permission rather than of the
+               count, exactly as canReview is, so a reviewer with an
+               empty queue still sees their queue and knows it is
+               empty - an officer who does the work keeps the tile,
+               an office that does not never had the section. */
+            'canInspect'      => $has('inspection.create'),
+            'canDraft'        => $has('document.draft') || $has('document.upload'),
             'awaitingByType'  => $awaitingByType,
             'actionBands'     => $actionBands,
             'filters'         => $filters,

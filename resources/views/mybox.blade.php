@@ -292,13 +292,21 @@
   @if($lettersOwedCount)
     <a href="#letters-owed" class="stat y"><b>{{ $lettersOwedCount }}</b><span>Letters to write</span></a>
   @endif
-  <a href="#returned" class="stat r"><b>{{ $returned->count() }}</b><span>Returned to me</span></a>
-  <a href="#document-drafts" class="stat y"><b>{{ $documentDrafts->count() }}</b><span>Letters &amp; reports in draft</span></a>
-  <a href="#drafts" class="stat y"><b>{{ $myDrafts->count() }}</b><span>Inspections in progress</span></a>
+  @if($canDraft)
+    <a href="#returned" class="stat r"><b>{{ $returned->count() }}</b><span>Returned to me</span></a>
+    <a href="#document-drafts" class="stat y"><b>{{ $documentDrafts->count() }}</b><span>Letters &amp; reports in draft</span></a>
+  @endif
+  @if($canInspect)
+    <a href="#drafts" class="stat y"><b>{{ $myDrafts->count() }}</b><span>Inspections in progress</span></a>
+  @endif
 
   {{-- Already moved on --}}
-  <a href="#sent-on" class="stat"><b>{{ $sentOn->count() }}</b><span>Sent onward</span></a>
-  <a href="#completed" class="stat g"><b>{{ $myCompleted->count() }}</b><span>Completed by me</span></a>
+  @if($canDraft)
+    <a href="#sent-on" class="stat"><b>{{ $sentOn->count() }}</b><span>Sent onward</span></a>
+  @endif
+  @if($canInspect)
+    <a href="#completed" class="stat g"><b>{{ $myCompleted->count() }}</b><span>Completed by me</span></a>
+  @endif
 </div>
 
 

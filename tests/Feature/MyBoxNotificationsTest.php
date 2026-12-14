@@ -144,4 +144,70 @@ class MyBoxNotificationsTest extends TestCase
         $this->assertStringNotContainsString('tb-count tb-count-sign', $html);
         $this->assertStringNotContainsString('tb-count tb-count-revise', $html);
     }
+
+    /* ==============================================================
+       The tiles across the top of My Box
+       ============================================================== */
+
+    /**
+     * A tile that opens nothing is worse than no tile.
+     *
+     * The rule My Box's own tile row states, and which five of its
+     * tiles did not follow: they printed for everybody. A secretary
+     * neither inspects nor drafts, so all five stood at nought above a
+     * page carrying no such section, each linking to an anchor that was
+     * not on it.
+     */
+    public function test_my_box_prints_a_secretary_no_tile_that_opens_nothing(): void
+    {
+        $secretary = User::factory()->create(['is_active' => true, 'district_id' => null]);
+        $secretary->assignRole('Secretary');
+
+        $html = $this->actingAs($secretary->fresh())->get(route('mybox'))->assertOk()->getContent();
+
+        foreach (['Inspections in progress', 'Completed by me', 'Sent onward',
+                  'Returned to me', 'Letters &amp; reports in draft'] as $tile) {
+            $this->assertStringNotContainsString($tile, $html,
+                "My Box should not offer a Secretary the \"{$tile}\" tile.");
+        }
+
+        /* What does concern them stays: the registry queue is reached
+           on letter.reference, which is a secretary's own. */
+        $this->assertStringContainsString('Awaiting my action', $html);
+    }
+
+    /** A district secretary is narrowed the same way the city's is. */
+    public function test_my_box_prints_a_district_secretary_no_tile_that_opens_nothing(): void
+    {
+        $secretary = User::factory()->create([
+            'is_active' => true, 'district_id' => District::where('code', 'KICUKIRO')->value('id'),
+        ]);
+        $secretary->assignRole('District Secretary');
+
+        $html = $this->actingAs($secretary->fresh())->get(route('mybox'))->assertOk()->getContent();
+
+        foreach (['Inspections in progress', 'Completed by me', 'Sent onward',
+                  'Returned to me', 'Letters &amp; reports in draft'] as $tile) {
+            $this->assertStringNotContainsString($tile, $html,
+                "My Box should not offer a District Secretary the \"{$tile}\" tile.");
+        }
+
+        $this->assertStringContainsString('Awaiting my action', $html);
+    }
+
+    /**
+     * And an officer who does that work keeps every one of them, empty
+     * or not - the tile is printed for whoever holds the section, not
+     * for whoever happens to have something in it today.
+     */
+    public function test_an_inspector_keeps_the_tiles_for_work_that_is_theirs(): void
+    {
+        $html = $this->actingAs($this->inspector())->get(route('mybox'))->assertOk()->getContent();
+
+        foreach (['Inspections in progress', 'Completed by me', 'Sent onward',
+                  'Returned to me', 'Letters &amp; reports in draft'] as $tile) {
+            $this->assertStringContainsString($tile, $html,
+                "My Box should still offer an Inspector the \"{$tile}\" tile.");
+        }
+    }
 }
