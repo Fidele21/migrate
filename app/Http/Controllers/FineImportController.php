@@ -32,14 +32,40 @@ class FineImportController extends Controller
     {
         $this->authorise();
 
+        $user = request()->user();
+
         return view('fine.import.index', [
+            /* Every count on this screen is the district's own, and a
+               batch with nothing of theirs in it is not listed at all.
+               A register arrives as one city-wide sheet, so a district
+               secretary's batch row says how many of those rows are
+               theirs - not how large the sheet was. */
             'batches' => FineImport::with('user')
                 ->withCount([
-                    'fines',
-                    'fines as proposed_count'  => fn ($q) => $q->where('status', Fine::PROPOSED),
-                    'fines as confirmed_count' => fn ($q) => $q->whereNot('status', Fine::PROPOSED),
+                    'fines'                    => fn ($q) => $this->scoped($q, $user),
+                    'fines as proposed_count'  => fn ($q) => $this->scoped($q, $user)
+                                                    ->where('status', Fine::PROPOSED),
+                    'fines as confirmed_count' => fn ($q) => $this->scoped($q, $user)
+                                                    ->whereNot('status', Fine::PROPOSED),
                 ])
+                ->when(! $this->readsEveryDistrict($user), fn ($q) => $q
+                    ->whereHas('fines', fn ($f) => $this->scoped($f, $user)))
                 ->latest()->get(),
+
+            /* Only the City of Kigali's own Secretary loads a register:
+               the sheet covers all three districts at once, and an
+               office that can see one of them cannot check what it
+               brought in. A district secretary types a fine in and
+               confirms the rows that are theirs. */
+            'mayLoadRegister' => $this->readsEveryDistrict($user),
+
+            /* The districts the typed-in form may name - their own, for
+               a secretary posted to one, so the form cannot record a
+               fine they would not then be able to see. */
+            'districts' => $this->readsEveryDistrict($user)
+                ? array_keys(config('kigali'))
+                : \App\Models\District::where('id', $user->district_id)->orderBy('name')
+                    ->pluck('name')->all(),
 
             /* For the fault select on the "type one in" form, so a fine
                typed by hand rests on the schedule's own wording rather
@@ -48,13 +74,21 @@ class FineImportController extends Controller
 
             /* How many decisions the register holds more than once, so the
                officer is told rather than having to go looking. */
-            'duplicateCount' => $this->duplicateKeys(request()->user())->count(),
+            'duplicateCount' => $this->duplicateCount($user),
         ]);
     }
 
     public function store(Request $request, FineImporter $importer)
     {
         $this->authorise();
+
+        /* See 'mayLoadRegister' in index(). The sheet is the whole
+           city's, and half of what loading it means is reading the
+           report it produces - rows skipped, premises invented, figures
+           refused - across every district it touched. */
+        abort_unless($this->readsEveryDistrict($request->user()), 403,
+            'A register covers all three districts, so it is loaded by the City of Kigali\'s '
+            . 'Secretary. Record a fine for your own district by typing it in below.');
 
         $request->validate([
             'file' => ['required', 'file', 'max:20480'],
@@ -158,6 +192,24 @@ class FineImportController extends Controller
             'evidence.mimes'         => 'Attach the letter as a PDF or a scanned image.',
         ]);
 
+        /* Their own district, whatever the form posted. The select
+           offers a district secretary only the one they keep - see
+           'districts' in index() - and this is the same answer given on
+           the server, because a fine typed into another district would
+           be recorded and then be invisible to the officer who typed
+           it, and to that district's own desk it would simply appear. */
+        if (! $this->readsEveryDistrict($request->user())) {
+            $own = \App\Models\District::find($request->user()->district_id)?->name;
+
+            if ($own === null || \App\Services\FineImporter::flatten($data['district'])
+                                 !== \App\Services\FineImporter::flatten($own)) {
+                return back()->withErrors([
+                    'district' => 'You keep ' . ($own ?: 'no') . ' district\'s register, so a fine '
+                                . 'can only be recorded for ' . ($own ?: 'it') . '.',
+                ], 'manual')->withInput();
+            }
+        }
+
         /* The faults are selected by id; FineImporter::recordOne() matches
            them by title, the same way a sheet's own text cell is matched -
            so the exact titles of what was picked are what it is given. */
@@ -207,9 +259,21 @@ class FineImportController extends Controller
     {
         $this->authorise();
 
+        /* The batch read through the district the officer keeps: one
+           call, used for the list, every total and the check below, so
+           a figure on this page can never count a row the list does not
+           show. For the City's own Secretary it narrows nothing. */
+        $mine = fn () => $this->scoped($import->fines(), $request->user());
+
+        /* A batch holding nothing of theirs is not this officer's batch
+           to open at all - 404 rather than an empty page, because an
+           empty page still says how many rows another district loaded
+           and when. */
+        abort_unless($mine()->exists(), 404);
+
         $status = $request->query('status', 'all');
 
-        $fines = $import->fines()
+        $fines = $mine()
             ->with('entity')
             ->when($status === Fine::PROPOSED, fn ($q) => $q->where('status', Fine::PROPOSED))
             ->when($status === 'confirmed', fn ($q) => $q->whereNot('status', Fine::PROPOSED))
@@ -234,22 +298,28 @@ class FineImportController extends Controller
             'fines'  => $fines,
             'status' => $status,
             'totals' => [
-                'all'       => $import->fines()->count(),
-                'proposed'  => $import->fines()->where('status', Fine::PROPOSED)->count(),
-                'confirmed' => $import->fines()->whereNot('status', Fine::PROPOSED)->count(),
-                'removals'  => $import->fines()->where('removal_ordered', true)->count(),
-                'nil'       => $import->fines()->where('amount', '<=', 0)->count(),
+                'all'       => $mine()->count(),
+                'proposed'  => $mine()->where('status', Fine::PROPOSED)->count(),
+                'confirmed' => $mine()->whereNot('status', Fine::PROPOSED)->count(),
+                'removals'  => $mine()->where('removal_ordered', true)->count(),
+                'nil'       => $mine()->where('amount', '<=', 0)->count(),
                 /* What stands between this batch and being collectable. */
-                'unevidenced' => $import->fines()->whereNull('evidence_path')->count(),
-                'ready'       => $import->fines()->where('status', Fine::PROPOSED)
+                'unevidenced' => $mine()->whereNull('evidence_path')->count(),
+                'ready'       => $mine()->where('status', Fine::PROPOSED)
                                     ->whereNotNull('evidence_path')->count(),
-                'owed'      => (float) $import->fines()->whereNot('status', Fine::PROPOSED)->sum('amount'),
-                'paid'      => (float) $import->fines()->sum('amount_paid'),
+                'owed'      => (float) $mine()->whereNot('status', Fine::PROPOSED)->sum('amount'),
+                'paid'      => (float) $mine()->sum('amount_paid'),
             ],
             /* Null where the whole batch may still be deleted. The screen
                says which it is rather than offering a button that refuses:
-               see FineImport::cannotBeDeletedBecause(). */
-            'deleteBlocked' => $import->cannotBeDeletedBecause(),
+               see FineImport::cannotBeDeletedBecause(). A district
+               secretary is told the same thing destroy() would tell
+               them: a register goes whole or not at all, and a sheet
+               spanning three districts is not one district's to drop. */
+            'deleteBlocked' => $this->readsEveryDistrict($request->user())
+                ? $import->cannotBeDeletedBecause()
+                : 'A register covers all three districts, so it is deleted by the City of '
+                  . 'Kigali\'s Secretary. Remove a row of your own one at a time.',
         ]);
     }
 
@@ -262,7 +332,7 @@ class FineImportController extends Controller
      */
     public function updateFine(Request $request, Fine $fine)
     {
-        $this->authorise();
+        $this->authoriseFine($fine);
 
         abort_unless($fine->import_id !== null, 404);
         abort_unless($fine->status === Fine::PROPOSED, 422,
@@ -334,7 +404,14 @@ class FineImportController extends Controller
         $done    = 0;
         $waiting = 0;
 
-        foreach ($import->fines()->where('status', Fine::PROPOSED)->get() as $fine) {
+        /* The district's own proposals, not the sheet's. Confirming a
+           batch is the same act repeated, so it reaches exactly the
+           rows the batch screen listed - a district secretary pressing
+           it confirms their district and leaves the rest standing. */
+        $proposals = $this->scoped($import->fines(), $request->user())
+            ->where('status', Fine::PROPOSED);
+
+        foreach ($proposals->get() as $fine) {
             /* Skipped rather than refused: a batch of a thousand should not be
                held up by the rows still waiting for a scan, and the ones that
                have their letter can be collected now. */
@@ -371,7 +448,7 @@ class FineImportController extends Controller
     /** Confirm one proposal. */
     public function confirmFine(Request $request, Fine $fine)
     {
-        $this->authorise();
+        $this->authoriseFine($fine);
 
         abort_unless($fine->import_id !== null, 404);
         abort_unless($fine->status === Fine::PROPOSED, 422, 'This fine has already been decided.');
@@ -412,7 +489,7 @@ class FineImportController extends Controller
      */
     public function attachLetter(Request $request, Fine $fine)
     {
-        $this->authorise();
+        $this->authoriseFine($fine);
 
         $request->validate([
             'evidence' => ['required', 'file', 'max:10240', 'mimes:pdf,jpg,jpeg,png,tif,tiff'],
@@ -432,7 +509,7 @@ class FineImportController extends Controller
     /** Remove a proposal that should not have been loaded. */
     public function destroyFine(Request $request, Fine $fine)
     {
-        $this->authorise();
+        $this->authoriseFine($fine);
 
         abort_unless($fine->import_id !== null, 404);
         abort_unless($fine->status === Fine::PROPOSED, 422,
@@ -474,6 +551,14 @@ class FineImportController extends Controller
     public function destroy(Request $request, FineImport $import)
     {
         $this->authorise();
+
+        /* A register goes whole, and a sheet covering three districts is
+           not one district's to drop - see 'deleteBlocked' in show(),
+           which tells a district secretary the same thing before they
+           reach for it. */
+        abort_unless($this->readsEveryDistrict($request->user()), 403,
+            'A register covers all three districts, so it is deleted by the City of Kigali\'s '
+            . 'Secretary. Remove a row of your own one at a time.');
 
         $data = $request->validate([
             'reason'  => ['required', 'string', 'max:300'],
@@ -640,10 +725,10 @@ class FineImportController extends Controller
         $keys = $this->duplicateKeys($request->user());
 
         /* Hydrated only for the rows that turned out to be duplicates: the
-           pass above reads the whole register, and reading it a second time
-           with every premises attached would be waste. */
+           passes above read the register five columns at a time, and
+           reading it again with every premises attached would be waste. */
         $groups = $this->scoped(Fine::with(['entity', 'import']), $request->user())
-            ->whereIn('id', $keys->flatten(1)->pluck('id'))
+            ->whereIn('id', $keys->flatten()->all())
             ->orderBy('id')
             ->get()
             ->groupBy(fn (Fine $fine) => $fine->duplicateKey())
@@ -662,7 +747,7 @@ class FineImportController extends Controller
         $this->authorise('fine.view');
 
         return view('fine.import.removals', [
-            'fines' => Fine::with('entity')
+            'fines' => $this->scoped(Fine::with('entity'), auth()->user())
                 ->where('removal_ordered', true)
                 ->orderByDesc('proposed_at')
                 ->paginate(50),
@@ -706,7 +791,7 @@ class FineImportController extends Controller
      */
     public function evidence(Fine $fine)
     {
-        $this->authorise('fine.view');
+        $this->authoriseFine($fine, 'fine.view');
 
         abort_unless($fine->hasEvidence(), 404);
         abort_unless(Storage::disk('local')->exists($fine->evidence_path), 404,
@@ -763,26 +848,129 @@ class FineImportController extends Controller
      */
     private function scoped($query, \App\Models\User $user)
     {
-        if (! $user->can('inspection.view.all')) {
-            $query->where('district_id', $user->district_id);
+        if (! $this->readsEveryDistrict($user)) {
+            $query->where('fines.district_id', $user->district_id);
         }
 
         return $query;
     }
 
     /**
-     * Fines grouped by the decision they record, keeping only the groups
-     * holding more than one. Read as cheaply as it can be: the key needs
-     * five columns and no relations.
+     * Does this officer read every district's register, or one?
      *
-     * @return \Illuminate\Support\Collection
+     * The City of Kigali's Secretary holds inspection.view.all and a
+     * District Secretary holds inspection.view.district in its place -
+     * that one line is the whole difference between the two offices,
+     * and it is asked here rather than at the dozen places that narrow
+     * by it. An area cannot be written as a permission, so the area
+     * itself is the account's own district_id; this only says whether
+     * to look at it.
+     *
+     * The permission rather than User::isCityWide(), for the same
+     * reason SecretaryController::keepsWholeRegistry() asks it this
+     * way: a district_id left on a city Secretary's account by the
+     * accounts form that bound neither secretary role would narrow the
+     * office that loads the register to one district of the sheet it
+     * had just loaded.
+     */
+    private function readsEveryDistrict(\App\Models\User $user): bool
+    {
+        return $user->can('inspection.view.all');
+    }
+
+    /**
+     * Is this fine in the register this officer keeps?
+     *
+     * The permission each of these actions already asked for, plus the
+     * question a permission cannot answer. The list narrows, and this
+     * narrows the act - a confirmation or an attached letter reached by
+     * URL from another district's row is the one way past a scoped
+     * list, and confirming a fine is what makes it owed.
+     *
+     * A fine whose district the register never recorded - a row loaded
+     * with that column blank - belongs to no district desk and stays
+     * with the City's own Secretary, who can see it.
+     */
+    private function authoriseFine(Fine $fine, string $permission = 'fine.confirm'): void
+    {
+        $this->authorise($permission);
+
+        $user = auth()->user();
+
+        abort_unless($this->readsEveryDistrict($user) || $user->coversDistrict($fine->district_id), 403,
+            'That fine is recorded in another district\'s register.');
+    }
+
+    /**
+     * How many rows record each decision, across the whole register.
+     *
+     * Read in chunks and reduced to a tally as it goes: a count, keyed by
+     * the decision, and never the rows themselves. The Secretary confirms
+     * fines in every district, so for that office this pass covers the
+     * whole register at once - and reading all of it into memory to print
+     * one badge on the loading page exhausted PHP's memory limit, which is
+     * how a page that mostly lists batches came to fail outright. Narrowed
+     * to a single district it had survived, which is why it failed for the
+     * Secretary alone. Five columns, no relations, one chunk held at a
+     * time. See Fine::duplicateKey() for what makes two fines the same.
+     *
+     * @return array<string, int>
+     */
+    private function duplicateTally(\App\Models\User $user): array
+    {
+        $tally = [];
+
+        $this->scoped(Fine::query(), $user)
+            ->select(['id', 'entity_id', 'case_reference', 'inspected_on', 'amount'])
+            ->chunkById(1000, function ($rows) use (&$tally) {
+                foreach ($rows as $fine) {
+                    $key = $fine->duplicateKey();
+
+                    $tally[$key] = ($tally[$key] ?? 0) + 1;
+                }
+            });
+
+        return $tally;
+    }
+
+    /** How many decisions the register holds more than once. */
+    private function duplicateCount(\App\Models\User $user): int
+    {
+        return count(array_filter($this->duplicateTally($user), fn (int $n) => $n > 1));
+    }
+
+    /**
+     * The ids of the fines making up each decision recorded more than once.
+     *
+     * A second pass over the register, keeping ids only for the decisions
+     * the first pass found more than once - so the duplicate list costs
+     * memory in proportion to the duplicates, not to the register.
+     *
+     * @return \Illuminate\Support\Collection<string, array<int, int>>
      */
     private function duplicateKeys(\App\Models\User $user): \Illuminate\Support\Collection
     {
-        return $this->scoped(Fine::query(), $user)
-            ->get(['id', 'entity_id', 'case_reference', 'inspected_on', 'amount'])
-            ->groupBy(fn (Fine $fine) => $fine->duplicateKey())
-            ->filter(fn ($rows) => $rows->count() > 1);
+        $repeated = array_filter($this->duplicateTally($user), fn (int $n) => $n > 1);
+
+        if ($repeated === []) {
+            return collect();
+        }
+
+        $groups = [];
+
+        $this->scoped(Fine::query(), $user)
+            ->select(['id', 'entity_id', 'case_reference', 'inspected_on', 'amount'])
+            ->chunkById(1000, function ($rows) use (&$groups, $repeated) {
+                foreach ($rows as $fine) {
+                    $key = $fine->duplicateKey();
+
+                    if (isset($repeated[$key])) {
+                        $groups[$key][] = $fine->id;
+                    }
+                }
+            });
+
+        return collect($groups);
     }
 
     /**

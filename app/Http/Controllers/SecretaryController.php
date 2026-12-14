@@ -41,10 +41,78 @@ class SecretaryController extends Controller
      */
     public const STAGES = Document::REGISTRY_STAGES;
 
+    /**
+     * Does this desk keep the whole city's registry, or one district's?
+     *
+     * Asked of the permission rather than of the account's district_id,
+     * which is the same rule the fine register already applies - see
+     * FineImportController::scoped() and FineController::index().
+     * inspection.view.all is exactly what the City of Kigali's Secretary
+     * holds and a District Secretary does not, so that one line is the
+     * whole difference between the two offices, here as everywhere else.
+     *
+     * Deliberately not isCityWide(): a district_id left on a city
+     * Secretary's account by the version of the accounts form that
+     * bound neither secretary role would empty the registry desk of the
+     * very office that keeps all of it, and an office losing its queue
+     * is a worse failure than an office seeing too much of one.
+     */
+    private function keepsWholeRegistry(): bool
+    {
+        return auth()->user()->can('inspection.view.all');
+    }
+
+    /**
+     * May this account work this desk, and this letter on it?
+     *
+     * The permission every one of these actions already asked for, plus
+     * the one question a permission cannot answer: whose district the
+     * letter is in. A district secretary confirming and dispatching
+     * their own district's letters must not reach another district's
+     * through a bookmarked URL - the desk narrows the list, and this
+     * narrows the act.
+     *
+     * Where a letter carries no district of its own - rows that predate
+     * documents.district_id being set from the inspection - the
+     * inspection it belongs to is asked instead, so such a letter stays
+     * on exactly one district's desk rather than falling off all three.
+     */
+    private function atThisDesk(string $permission, ?Document $letter = null): void
+    {
+        $user = auth()->user();
+
+        abort_unless($user->can($permission), 403);
+
+        if ($letter === null || $this->keepsWholeRegistry()) {
+            return;
+        }
+
+        $district = $letter->district_id ?? $letter->inspection?->district_id;
+
+        abort_unless($user->coversDistrict($district), 403,
+            'That letter is kept in another district\'s registry.');
+    }
+
+    /** Narrow a registry query to the district this desk keeps. */
+    private function ownRegistry($query)
+    {
+        if ($this->keepsWholeRegistry()) {
+            return $query;
+        }
+
+        $district = auth()->user()->district_id;
+
+        return $query->where(fn ($w) => $w
+            ->where('district_id', $district)
+            ->orWhere(fn ($legacy) => $legacy
+                ->whereNull('district_id')
+                ->whereHas('inspection', fn ($i) => $i->where('district_id', $district))));
+    }
+
     /** The registry desk: one stage of the queue at a time. */
     public function desk(Request $request)
     {
-        abort_unless(auth()->user()->can('letter.reference'), 403);
+        $this->atThisDesk('letter.reference');
 
         $filters = [
             'q'        => trim((string) $request->query('q', '')),
@@ -55,7 +123,7 @@ class SecretaryController extends Controller
            and the single list actually rendered all start from the same
            filtered set, and a builder reused across them would carry one
            stage's constraints into the next. */
-        $registry = fn () => Document::inTheRegistry()
+        $registry = fn () => $this->ownRegistry(Document::inTheRegistry())
             ->when($filters['district'], fn ($q, $v) => $q->whereHas(
                 'inspection.entity', fn ($e) => $e->where('district', $v)
             ))
@@ -123,7 +191,7 @@ class SecretaryController extends Controller
      */
     public function entities(Request $request)
     {
-        abort_unless(auth()->user()->can('letter.reference'), 403);
+        $this->atThisDesk('letter.reference');
 
         $filters = [
             'district' => $request->query('district'),
@@ -142,6 +210,12 @@ class SecretaryController extends Controller
         ];
 
         $entities = Entity::query()
+            /* One district's premises for a district secretary, on the
+               premises' own district_id - the register is a list of
+               premises rather than of letters, so it narrows where the
+               premises is and not where a letter was filed. */
+            ->when(! $this->keepsWholeRegistry(),
+                fn ($q) => $q->where('district_id', auth()->user()->district_id))
             ->whereHas('inspections.documents', fn ($q) => $q
                 ->where('type', 'letter')->whereNotNull('scan_path'))
             ->with(['inspections.documents' => fn ($q) => $q
@@ -211,7 +285,7 @@ class SecretaryController extends Controller
      */
     public function assignReference(Request $request, Document $letter)
     {
-        abort_unless(auth()->user()->can('letter.reference'), 403);
+        $this->atThisDesk('letter.reference', $letter);
 
         abort_unless(in_array($letter->status, [Document::APPROVED, Document::ISSUED], true), 422,
             'A reference is recorded only after the Chief Inspector has signed.');
@@ -302,7 +376,7 @@ class SecretaryController extends Controller
      */
     public function markPrinted(Document $letter)
     {
-        abort_unless(auth()->user()->can('letter.print'), 403);
+        $this->atThisDesk('letter.print', $letter);
         abort_if($letter->printed_at, 422, 'This letter is already recorded as printed.');
 
         $letter->forceFill(['printed_at' => now()])->save();
@@ -314,7 +388,7 @@ class SecretaryController extends Controller
     /** Upload the signed and stamped copy. */
     public function uploadScan(Request $request, Document $letter)
     {
-        abort_unless(auth()->user()->can('letter.upload_scan'), 403);
+        $this->atThisDesk('letter.upload_scan', $letter);
         abort_unless($letter->reference_number, 422, 'Record the reference before uploading the signed copy.');
 
         $request->validate([
@@ -342,7 +416,7 @@ class SecretaryController extends Controller
     /** Send to the owner and record the dispatch. */
     public function dispatch(Request $request, Document $letter)
     {
-        abort_unless(auth()->user()->can('letter.dispatch'), 403);
+        $this->atThisDesk('letter.dispatch', $letter);
         abort_unless($letter->reference_number, 422, 'Record the registry reference before dispatching.');
         abort_unless($letter->scan_path, 422, 'Upload the signed copy before dispatching.');
         abort_unless($letter->reference_number, 422,
@@ -426,7 +500,7 @@ class SecretaryController extends Controller
      */
     public function amendReference(Request $request, Document $letter)
     {
-        abort_unless(auth()->user()->can('letter.amend'), 403);
+        $this->atThisDesk('letter.amend', $letter);
         abort_unless(in_array($letter->type, ['letter', 'appeal_response'], true), 404);
 
         abort_unless(filled($letter->reference_number), 422,
@@ -523,7 +597,7 @@ class SecretaryController extends Controller
      */
     public function replaceScan(Request $request, Document $letter)
     {
-        abort_unless(auth()->user()->can('letter.amend'), 403);
+        $this->atThisDesk('letter.amend', $letter);
         abort_unless(in_array($letter->type, ['letter', 'appeal_response'], true), 404);
 
         abort_unless(filled($letter->scan_path), 422,

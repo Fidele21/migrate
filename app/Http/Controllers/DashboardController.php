@@ -71,7 +71,14 @@ class DashboardController extends Controller
         $role = $user->roles->pluck('name')->first() ?? 'Inspector';
 
         return match ($role) {
-            'Secretary'        => $this->secretary($user),
+            /* One registry desk read as figures, for both secretariats
+               - secretary() narrows every count to the district the
+               account keeps, exactly as the desk those figures open
+               does. Named here rather than left to fall through
+               default, which would hand a secretary an Inspector's work
+               plan. */
+            'Secretary',
+            'District Secretary' => $this->secretary($user),
             // The same desk, narrowed by what the account itself is
             // bound to - city-wide, one district, or one sector. See
             // recovery()'s own $district/$sector resolution.
@@ -1842,7 +1849,18 @@ class DashboardController extends Controller
      */
     private function secretary(User $user)
     {
-        $registry = fn () => Document::inTheRegistry();
+        /* One district's letters for a district secretary, the city's
+           for the City of Kigali's own - the same single question
+           SecretaryController::keepsWholeRegistry() asks of the same
+           permission, so a figure here and the queue it opens cannot
+           disagree about whose letters they are. */
+        $registry = $user->can('inspection.view.all')
+            ? fn () => Document::inTheRegistry()
+            : fn () => Document::inTheRegistry()->where(fn ($w) => $w
+                ->where('district_id', $user->district_id)
+                ->orWhere(fn ($legacy) => $legacy
+                    ->whereNull('district_id')
+                    ->whereHas('inspection', fn ($i) => $i->where('district_id', $user->district_id))));
 
         $counts = collect(Document::REGISTRY_STAGES)
             ->map(fn ($label, $stage) => $registry()->atRegistryStage($stage)->count());
@@ -1877,7 +1895,7 @@ class DashboardController extends Controller
         $wentOut = 'COALESCE(dispatched_at, issued_at)';
 
         return view('dashboard.secretary', [
-            'role'        => 'Secretary',
+            'role'        => $user->roles->pluck('name')->first() ?? 'Secretary',
             'stages'      => Document::REGISTRY_STAGES,
             'counts'      => $counts,
             'pending'     => $counts->except('issued')->sum(),

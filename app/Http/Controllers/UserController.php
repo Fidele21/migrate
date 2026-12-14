@@ -39,6 +39,14 @@ class UserController extends Controller
         'Inspector', 'Director of Inspection', 'DEA',
         'District Revenue Officer', 'Sector Revenue Officer', 'Hygiene and Sanitation Officer',
         'District Administrator',
+        /* The secretariat's district desk. Held here rather than left
+           out of both lists, which is the whole difference between it
+           and the city Secretary below: a district secretary with no
+           district would be narrowed to nothing at all - see
+           FineImportController::scoped(), which falls back to
+           district_id for anybody without inspection.view.all - so the
+           district is required at creation, not hoped for. */
+        'District Secretary',
     ];
 
     /**
@@ -61,12 +69,27 @@ class UserController extends Controller
         'Inspector', 'Director of Inspection', 'DEA',
         'District Revenue Officer', 'Sector Revenue Officer',
         'Hygiene and Sanitation Officer',
+        /* District Secretary belongs here and the city Secretary still
+           does not, which is exactly the distinction this list is for:
+           one is pinned to the district the administrator is pinned to,
+           the other keeps the whole city's registry. */
+        'District Secretary',
     ];
 
     /** Roles that operate across all districts. */
     private const CITY_WIDE = [
         'Senior Inspector', 'Chief Inspector', 'Administrator',
         'Lord Mayor', 'Vice Mayor',
+        /* The City of Kigali's secretariat - one registry and one fine
+           register for all three districts. Named here rather than left
+           out of both lists, which is what it used to be: a role in
+           neither keeps whatever district_id the form happened to post,
+           and a Secretary carrying one reads as district-bound to
+           everything that asks while holding inspection.view.all, which
+           sees every district regardless. A secretary who is meant to
+           keep one district's desk is given the District Secretary role
+           instead, which is bound properly. */
+        'Secretary',
         /* The One Stop Center is one office for the whole city - it
            grants permits across all three districts - so its four
            offices are city-wide and are never pinned to one. Named

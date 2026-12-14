@@ -63,37 +63,54 @@
   @endif
 </section>
 
+{{--
+  Loading the register is the City of Kigali Secretary's own act: the
+  sheet arrives covering all three districts at once, and half of what
+  reading it means is reading the report it produces - rows skipped,
+  premises invented, figures refused - across every district it touched.
+  A secretary posted to one district is shown what is theirs to do
+  instead, and the typed-in form below stays open to both.
+  See FineImportController::store().
+--}}
 <section>
-  <h3>Upload a register</h3>
-  <div class="desc">A CSV or an Excel file with the register's own column headings —
-    District, Sector, UPI, Name of Owner, Building Category, Faults, Fines, Action Taken,
-    Inspection date and Letter Ref. Number. The file is read, not trusted: figures are
-    checked against the sanction schedule and repeated letters are set aside.</div>
+  @if($mayLoadRegister)
+    <h3>Upload a register</h3>
+    <div class="desc">A CSV or an Excel file with the register's own column headings —
+      District, Sector, UPI, Name of Owner, Building Category, Faults, Fines, Action Taken,
+      Inspection date and Letter Ref. Number. The file is read, not trusted: figures are
+      checked against the sanction schedule and repeated letters are set aside.</div>
 
-  <form method="post" action="{{ route('fine.import.store') }}" enctype="multipart/form-data">
-    @csrf
+    <form method="post" action="{{ route('fine.import.store') }}" enctype="multipart/form-data">
+      @csrf
 
-    <div style="display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
-      <div>
-        <label class="fl">Register file <span style="color:var(--red)">*</span></label>
-        <input class="fi" type="file" name="file" accept=".csv,.xlsx,.xls" required>
-        <div class="hint">Up to 20 MB. Excel or CSV — whichever the sheet exports.</div>
+      <div style="display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+        <div>
+          <label class="fl">Register file <span style="color:var(--red)">*</span></label>
+          <input class="fi" type="file" name="file" accept=".csv,.xlsx,.xls" required>
+          <div class="hint">Up to 20 MB. Excel or CSV — whichever the sheet exports.</div>
+        </div>
+        <div>
+          <label class="fl">Note</label>
+          <input class="fi" type="text" name="note" maxlength="500"
+                 value="{{ old('note') }}" placeholder="Which register this is, and for what period">
+        </div>
       </div>
-      <div>
-        <label class="fl">Note</label>
-        <input class="fi" type="text" name="note" maxlength="500"
-               value="{{ old('note') }}" placeholder="Which register this is, and for what period">
+
+      <div style="margin-top:18px">
+        <button type="submit" class="btn btn-success">Read the file</button>
       </div>
-    </div>
+    </form>
+  @else
+    <h3>Record a fine</h3>
+    <div class="desc">A register covers all three districts, so it is loaded by the City of
+      Kigali's Secretary. Every batch below shows
+      {{ $districts[0] ?? 'your district' }}'s own rows — check them, attach each
+      scanned letter and confirm them. A fine that arrives on its own is typed in here.</div>
+  @endif
 
-    <div style="margin-top:18px">
-      <button type="submit" class="btn btn-success">Read the file</button>
-    </div>
-  </form>
-
-  <div style="margin-top:18px;padding-top:18px;border-top:1px solid var(--border)">
+  <div style="margin-top:18px;@if($mayLoadRegister)padding-top:18px;border-top:1px solid var(--border)@endif">
     <button type="button" class="btn btn-ghost" id="manual-btn">
-      Record one premises by typing, instead
+      Record one premises by typing{{ $mayLoadRegister ? ', instead' : '' }}
     </button>
   </div>
 </section>
@@ -141,7 +158,7 @@
         <label class="fl">District <span style="color:var(--red)">*</span></label>
         <select class="fi" name="district" id="manual-district" required>
           <option value="">Choose a district</option>
-          @foreach(array_keys(config('kigali')) as $d)
+          @foreach($districts as $d)
             <option value="{{ $d }}" @selected(old('district') === $d)>{{ $d }}</option>
           @endforeach
         </select>

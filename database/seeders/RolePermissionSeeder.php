@@ -31,7 +31,13 @@ use Spatie\Permission\PermissionRegistrar;
  *   Secretary                  letter reference, printing, stamping, scan
  *                                upload and dispatch to the premises owner,
  *                                and correction of a reference or a scan
- *                                already standing, on a stated reason
+ *                                already standing, on a stated reason -
+ *                                across all three districts, and the office
+ *                                that loads the paper fine register
+ *   District Secretary         the same desk and the same fine register,
+ *                                bound to one district: it confirms and
+ *                                attaches letters to that district's fines
+ *                                and keeps that district's registry alone
  *   Recovery Officer           records settlement of fines, city-wide,
  *                                and alone may confirm an Assistant
  *                                Recovery Officer's entries or correct
@@ -282,6 +288,35 @@ class RolePermissionSeeder extends Seeder
             'export.excel', 'export.pdf',
         ];
 
+        /* The secretariat's work: the registry desk - reference,
+           printing, the signed scan, dispatch and the correction of an
+           entry already standing - and the fine register it keeps
+           alongside it. The City of Kigali's Secretary and a district's
+           own hold this one list and differ by a single line, which is
+           how far they see: see the two entries below. Everything that
+           narrows a district secretary to its district follows from
+           that one difference - SecretaryController scopes the registry
+           desk by it, and FineImportController the register - because a
+           permission cannot name an area, and the area is held on the
+           account as district_id. */
+        $secretary = [
+            'entity.search', 'checklist.view',
+            'letter.reference', 'letter.print', 'letter.upload_scan', 'letter.dispatch',
+            /* The registry is this office's own record, so correcting
+               an entry in it belongs to the office that keeps it. */
+            'letter.amend',
+            'fine.suggest', 'fine.view',
+            /* The Secretary confirms a fine, and by the same permission
+               loads the paper register. Stated here rather than left to
+               FineSecretarySeeder, so a fresh installation has it too:
+               it was granted on the live platform by that separate
+               seeder alone, which meant the arrangement existed in the
+               database but nowhere in the definition of the role. */
+            'fine.confirm',
+            'export.excel', 'export.pdf',
+            'fine.appeal.record',
+        ];
+
         /* The One Stop Center's four offices, and the one thing to say
            about them: they hold the same rights.
 
@@ -398,24 +433,28 @@ class RolePermissionSeeder extends Seeder
 
             'Vice Mayor' => array_merge($oversight, ['document.approve.closure.temporary', 'osc.portal']),
 
-            'Secretary' => [
-                'inspection.view.all', 'entity.search', 'checklist.view',
-                'letter.reference', 'letter.print', 'letter.upload_scan', 'letter.dispatch',
-                /* The registry is this office's own record, so correcting
-                   an entry in it belongs to the office that keeps it. */
-                'letter.amend',
-                'fine.suggest', 'fine.view',
-                /* The Secretary confirms a fine in any district, and by the
-                   same permission loads the paper register. Stated here
-                   rather than left to FineSecretarySeeder, so a fresh
-                   installation has it too: it was granted on the live
-                   platform by that separate seeder alone, which meant the
-                   arrangement existed in the database but nowhere in the
-                   definition of the role. */
-                'fine.confirm',
-                'export.excel', 'export.pdf',
-                'fine.appeal.record',
-            ],
+            /* The City of Kigali's own secretariat: one registry and one
+               fine register, read across all three districts. The
+               account is never pinned to a district - UserController
+               names it city-wide - so that the office that loads the
+               paper register, which arrives as one city-wide sheet, can
+               see every row it brought in. */
+            'Secretary' => array_merge($secretary, ['inspection.view.all']),
+
+            /* The same desk, kept for one district.
+               The city's register grew past what one office could check
+               row by row, so the confirming and the letter-attaching are
+               done by a secretary in each district - and each of them
+               should see their own district's work and no one else's.
+               Bound to a district on the account (UserController names
+               it district-bound, so a district is required), and given
+               the district view permission in place of the city-wide
+               one. That single swap is what every narrowing reads:
+               FineImportController::scoped() and FineController both
+               already fall back to the account's district_id for
+               anybody without inspection.view.all, and the registry desk
+               narrows the same way through User::coversDistrict(). */
+            'District Secretary' => array_merge($secretary, ['inspection.view.district']),
 
             /* Collects what is owed, nothing more - the only difference
                between these is how much of the city they collect it
