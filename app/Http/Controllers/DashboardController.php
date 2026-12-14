@@ -1876,7 +1876,21 @@ class DashboardController extends Controller
                the same rule Document::registryStage() reads by. Without
                it the queue was headed by letters served months ago. */
             ->where('status', '!=', Document::ISSUED)
-            ->where(fn ($q) => $q->whereNull('dispatched_at')->orWhere('dispatched_at', ''))
+            /* whereNull alone, with no '' arm beside it: dispatched_at is
+               a TIMESTAMP column and the one thing it can never honestly
+               hold is a blank string. Document::scopeAtRegistryStage()
+               names this column in its own $temporal list for exactly
+               that reason - under MySQL's STRICT_TRANS_TABLES, comparing
+               a TIMESTAMP to '' is error 1525, "Incorrect TIMESTAMP
+               value". This hand-written copy of that rule had kept the
+               arm, and MySQL had been letting it pass by never reaching
+               it: `dispatched_at IS NULL OR dispatched_at = ''` only
+               evaluates the second half for a row where the first is
+               false, and on the plan this query used there was no such
+               row. Narrowing it to one district changed the plan, the
+               comparison was reached, and the Secretary's dashboard
+               stopped opening at all. */
+            ->whereNull('dispatched_at')
             ->with('inspection.entity')
             ->orderBy('approved_at')
             ->limit(6)
