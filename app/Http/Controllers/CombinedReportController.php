@@ -291,6 +291,90 @@ class CombinedReportController extends Controller
                   : ''));
     }
 
+    /**
+     * Send it back to be corrected.
+     *
+     * The same way back a single report has - see
+     * ReportSignatureController::returnForCorrection(), which carries
+     * the reasoning - and it matters more here, not less: a combined
+     * report covers thirty premises, and an error in one of them should
+     * not cost the whole document. The signatures given so far are set
+     * aside, the reason travels with it, and the inspectors it speaks
+     * for can correct it and open it for signature again.
+     *
+     * The status goes back to draft, because opening one for signature
+     * moved it to pending_director and the report is no longer with the
+     * Director. A single report never moves its status, which is why
+     * that line has no counterpart there.
+     */
+    public function returnForCorrection(Request $request, CombinedReport $combined)
+    {
+        abort_if($combined->sealed_at, 422,
+            'This report is sealed. It is part of the record and cannot be sent back.');
+
+        abort_unless($combined->signature_stage === 'pending_signatures', 422,
+            'This report is not open for signature, so there is nothing to send back.');
+
+        $user = $request->user();
+
+        abort_unless($combined->returnableBy($user), 403,
+            'Only an inspector whose work this report covers, or the Director who approves '
+            . 'it, may send it back for correction.');
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:10', 'max:500'],
+        ], [
+            'reason.required' => 'Say what has to be corrected before sending the report back.',
+            'reason.min'      => 'Please give the inspectors enough detail to act on.',
+        ]);
+
+        $hadSigned = $combined->signatures()->with('signer')->get()
+            ->pluck('signer')->filter()->unique('id')->values();
+
+        DB::transaction(function () use ($combined, $user, $validated, $hadSigned) {
+            DocumentSignature::where('document_id', $combined->id)
+                ->whereNull('voided_at')
+                ->update(['voided_at' => now(), 'voided_by' => $user->id]);
+
+            $combined->forceFill([
+                'signature_stage'      => null,
+                'signatures_opened_at' => null,
+                'status'               => Document::DRAFT,
+                'returned_at'          => now(),
+                'returned_by'          => $user->id,
+                'returned_reason'      => $validated['reason'],
+            ])->save();
+
+            $this->note($combined, 'returned_for_correction',
+                'Returned to the inspectors by ' . $user->name . '. Reason: ' . $validated['reason']
+                . ($hadSigned->isNotEmpty()
+                    ? ' Signatures set aside: ' . $hadSigned->pluck('name')->implode(', ') . '.'
+                    : ''));
+        });
+
+        /* Everybody whose work it covers, and anybody whose signature
+           was set aside - told after the transaction, so a mail server
+           cannot undo a return that was properly made. */
+        $told = app(\App\Services\ReportReturnedNotifier::class)->notify(
+            $combined->fresh(), $user, $validated['reason'],
+            $combined->inspectors()
+                ->merge($hadSigned)
+                ->unique('id')
+                ->reject(fn ($u) => $u->id === $user->id)
+                ->values()
+        );
+
+        return redirect()->route('combined.show', $combined)->with('status',
+            'The report has been sent back for correction. It can be edited again, and has to '
+            . 'be opened for signature afresh.'
+            . ($hadSigned->isNotEmpty()
+                ? ' ' . $hadSigned->count() . ' '
+                  . \Illuminate\Support\Str::plural('signature', $hadSigned->count())
+                  . ' already given ' . ($hadSigned->count() === 1 ? 'was' : 'were') . ' set aside.'
+                : '')
+            . ($told > 0 ? ' ' . $told . ' told.' : ''));
+    }
+
     /** The document itself: the sealed file once sealed, a preview before. */
     public function download(CombinedReport $combined, CombinedReportPdf $pdf, ReportSealer $sealer)
     {

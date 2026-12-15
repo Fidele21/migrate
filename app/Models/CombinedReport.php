@@ -132,6 +132,30 @@ class CombinedReport extends Document
         return $this->inspectors()->isNotEmpty() && $this->outstandingInspectors()->isEmpty();
     }
 
+    /**
+     * May this person send it back to be corrected?
+     *
+     * The same rule a single report answers - see
+     * Document::returnableBy() - asked of this report's own idea of who
+     * took part. The inherited version reads $this->inspection, and a
+     * combined report has none: it covers many, which is the point of
+     * it. Everything else about returning one is identical, and lives
+     * where it does for a single report.
+     */
+    public function returnableBy($user): bool
+    {
+        if (! $user || ! $user->is_active) {
+            return false;
+        }
+
+        if ($this->sealed_at || $this->signature_stage !== 'pending_signatures') {
+            return false;
+        }
+
+        return $this->wasInspectedBy($user)
+            || ($user->can('report.approve') && $user->coversDistrict($this->district_id));
+    }
+
     /** The premises covered, for a listing that need not load every visit. */
     public function entities(): Collection
     {

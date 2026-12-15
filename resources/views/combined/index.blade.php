@@ -48,6 +48,8 @@
                   <span class="pill good">Sealed</span>
                 @elseif($r->signature_stage === 'pending_signatures')
                   <span class="pill weak">Awaiting signature</span>
+                @elseif($r->isReturnedForCorrection())
+                  <span class="pill weak">Returned</span>
                 @else
                   <span class="pill na">Draft</span>
                 @endif

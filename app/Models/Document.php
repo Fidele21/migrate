@@ -74,6 +74,9 @@ class Document extends Model
            that records it, and LetterTemplateController::fields(). */
         'fine_amount_words',
         'content_html', 'letter_body', 'is_manual', 'imported_from', 'case_reference', 'signature_stage', 'signatures_opened_at', 'sealed_at', 'sealed_hash',
+        /* A report sent back off the signing chain to be corrected. See
+           ::returnableBy() and ReportSignatureController::returnForCorrection(). */
+        'returned_at', 'returned_by', 'returned_reason',
         /* The frozen artefact: the file that was signed, rather than the
            content a download would re-render. See ReportSealer. */
         'sealed_path', 'sealed_file_hash', 'sealed_bytes', 'sealed_format',
@@ -106,6 +109,7 @@ class Document extends Model
             'is_manual' => 'boolean',
             'edited_at' => 'datetime',
             'signatures_opened_at' => 'datetime',
+            'returned_at' => 'datetime',
             'sealed_at' => 'datetime',
             /* When the letter's own file was last written. Compared
                against updated_at to decide whether a derived file is a
@@ -439,12 +443,38 @@ class Document extends Model
     public function holder(): BelongsTo      { return $this->belongsTo(User::class, 'current_holder_id'); }
     public function supersedes(): BelongsTo  { return $this->belongsTo(Document::class, 'supersedes_id'); }
 
+    /** Who sent this report back to be corrected, where one did. */
+    public function returnedBy(): BelongsTo { return $this->belongsTo(User::class, 'returned_by'); }
+
     public function transitionLog(): HasMany
     {
         return $this->hasMany(DocumentTransition::class)->orderBy('created_at');
     }
 
+    /**
+     * The signatures that stand on this document.
+     *
+     * Only the live ones. A report sent back for correction has its
+     * signatures voided - they covered content that no longer exists,
+     * and a signature that does not fix the content is not a signature
+     * - so every question asked through here reads a returned report as
+     * unsigned: who still owes one, how far the chain has got, whether
+     * the team has finished. That is the whole of what returning a
+     * report does to the chain, stated once.
+     *
+     * ::allSignatures() is the record, including what was set aside.
+     * Use it wherever the question is "has anybody ever signed this",
+     * which is the question deletion asks.
+     */
     public function signatures(): HasMany
+    {
+        return $this->hasMany(DocumentSignature::class)
+            ->whereNull('voided_at')
+            ->orderBy('signed_at');
+    }
+
+    /** Every signature ever given here, voided ones included. */
+    public function allSignatures(): HasMany
     {
         return $this->hasMany(DocumentSignature::class)->orderBy('signed_at');
     }
@@ -1141,6 +1171,71 @@ class Document extends Model
         return $approves && $this->signatureProgress()['awaiting'] === 0
             ? self::STAGE_DIRECTOR
             : null;
+    }
+
+    /**
+     * May this person send this report back to be corrected?
+     *
+     * The question is asked of a report that is open for signature and
+     * not yet sealed. After the seal there is nothing to send back -
+     * the content is fixed and the report is part of the record - and
+     * before the chain opens there is nothing to send it back from: the
+     * team still has it and can simply edit it.
+     *
+     * Everybody the report passes through may do it, not only whoever
+     * it is waiting on at this moment. An officer on the visit who has
+     * already signed and then sees the wrong UPI should not have to
+     * wait for the Director to notice; a Director with half the team's
+     * signatures in front of them should not have to collect the rest
+     * before sending back a report they can already see is wrong. The
+     * cost of the wider rule is one more person who can set aside
+     * signatures; the cost of the narrow one is reports sealed with
+     * known faults, which is the thing this exists to prevent.
+     *
+     * The approving offices are asked here rather than through
+     * signatureOwedBy(), which answers null for a Director whose team
+     * has not finished - correctly, for the question it answers.
+     */
+    public function returnableBy($user): bool
+    {
+        if (! $user || ! $user->is_active || $this->type !== 'report') {
+            return false;
+        }
+
+        if ($this->sealed_at || $this->signature_stage !== 'pending_signatures') {
+            return false;
+        }
+
+        /* An officer who conducted the visit - whether they have signed
+           yet or not. The report is their account of it. */
+        if ($this->inspection?->conductedBy($user)) {
+            return true;
+        }
+
+        /* The district's Director of Inspection, and on a desk review's
+           report the Senior Inspector who seals it - both of them, at
+           any point in the chain, for the reason above. */
+        if ($user->can('report.approve') && $user->coversDistrict($this->district_id)) {
+            return true;
+        }
+
+        return $this->isDeskReviewReport() && $user->can('report.approve.senior');
+    }
+
+    /**
+     * Is this report sitting with its team after being sent back?
+     *
+     * returned_at alone is not the answer: it stays on the row after
+     * the report is corrected, opened for signature again and sealed,
+     * because it happened. What makes a report *currently* returned is
+     * that it was sent back and has not been resubmitted - which is
+     * exactly a report with no signing chain open on it.
+     */
+    public function isReturnedForCorrection(): bool
+    {
+        return $this->returned_at !== null
+            && $this->signature_stage === null
+            && $this->sealed_at === null;
     }
 
     /**

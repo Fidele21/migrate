@@ -1832,7 +1832,10 @@ class InspectionController extends Controller
 
         // A signature is the point of no return. Sealed or not, once
         // somebody has put their name to the report the visit is evidence.
-        if ($report && ($report->sealed_at || $report->signatures()->exists())) {
+        // allSignatures(), so a report sent back for correction - whose
+        // signatures are voided and which reads as unsigned everywhere
+        // else - does not reopen this door. See Document::signatures().
+        if ($report && ($report->sealed_at || $report->allSignatures()->exists())) {
             return back()->withErrors([
                 'reason' => 'The report for this inspection has been signed, so it can no longer be deleted.',
             ]);

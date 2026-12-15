@@ -21,15 +21,32 @@ class DocumentSignature extends Model
         'document_id', 'signer_id', 'certificate_id', 'signer_role', 'signer_name',
         'content_hash', 'signature_method', 'signature_path', 'ip_address', 'stage', 'position', 'remark',
         'signature_value', 'signature_algorithm', 'signed_at',
+        /* Set aside when the report went back to be corrected. See
+           Document::signatures(), which reads past these. */
+        'voided_at', 'voided_by',
     ];
 
     protected function casts(): array
     {
-        return ['signed_at' => 'datetime'];
+        return ['signed_at' => 'datetime', 'voided_at' => 'datetime'];
     }
 
     public function document(): BelongsTo { return $this->belongsTo(Document::class); }
     public function signer(): BelongsTo   { return $this->belongsTo(User::class, 'signer_id'); }
+    public function voidedBy(): BelongsTo { return $this->belongsTo(User::class, 'voided_by'); }
+
+    /**
+     * Was this signature set aside?
+     *
+     * It was given, and the record says so. What it no longer does is
+     * stand: the report it covered went back to be corrected, so the
+     * content it was a statement about is gone, and the officer is
+     * asked for the signature again on what replaced it.
+     */
+    public function isVoided(): bool
+    {
+        return $this->voided_at !== null;
+    }
 
     public function certificate(): BelongsTo
     {

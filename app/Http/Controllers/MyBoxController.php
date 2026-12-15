@@ -132,10 +132,19 @@ class MyBoxController extends Controller
 
             $closureOnly = ! $has('document.approve') && $closureTypes !== [];
 
-            /* And the drafts they have not yet submitted, said plainly. */
+            /* And the drafts they have not yet submitted, said plainly.
+               A report sent back for correction is not one of them: it
+               is in the returned queue, which names who sent it back
+               and why, and listing it here as well would show it a
+               second time as a draft nobody is waiting on - which is
+               the opposite of true. The condition is the negation of
+               Document::isReturnedForCorrection(). */
             $myDocumentDrafts = Document::with('inspection.entity')
                 ->where('created_by', $user->id)
                 ->where('status', Document::DRAFT)
+                ->where(fn ($q) => $q->whereNull('returned_at')
+                                     ->orWhereNotNull('signature_stage')
+                                     ->orWhereNotNull('sealed_at'))
                 ->tap($onDocument)
                 ->orderByDesc('updated_at')->get();
 

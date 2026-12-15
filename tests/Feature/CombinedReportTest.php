@@ -575,4 +575,102 @@ class CombinedReportTest extends TestCase
         $this->assertSame(0, Document::where('type', 'report')->count());
         $this->assertSame(1, CombinedReport::count());
     }
+
+    /* ==============================================================
+       Sent back to be corrected
+
+       Opening one for signature stops the editing, so without a way
+       back an error in one of thirty premises cost the whole document:
+       seal it wrong, or draw it up again. See
+       CombinedReportController::returnForCorrection() and
+       ReportReturnedForCorrectionTest, which covers the same way back
+       on a single report in full.
+       ============================================================== */
+
+    public function test_the_director_can_send_a_combined_report_back_to_be_corrected(): void
+    {
+        $one      = $this->officer('UWIKUNDA Idesbald');
+        $director = $this->officer('IYAMUREMYE Jean', 'Director of Inspection');
+        $this->enrol($one);
+
+        $this->draw($one, [$this->inspection($one, 'Gasabo Filling Station')]);
+
+        $report = CombinedReport::firstOrFail();
+        $this->actingAs($one)->post(route('combined.open', $report));
+        $this->actingAs($one)->post(route('combined.sign', $report), ['password' => 'Cert-Pass-1'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(1, $report->fresh()->signatures()->count());
+
+        $this->actingAs($director)
+            ->post(route('combined.return', $report), [
+                'reason' => 'The fourth premises is listed twice - remove the duplicate.',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $report = $report->fresh();
+
+        $this->assertNull($report->signature_stage);
+        $this->assertSame(Document::DRAFT, $report->status,
+            'It is no longer with the Director, so it does not say it is.');
+        $this->assertTrue($report->isReturnedForCorrection());
+        $this->assertSame($director->id, $report->returned_by);
+        $this->assertSame(0, $report->signatures()->count(),
+            'A signature covering content about to change cannot stand.');
+        $this->assertSame(1, $report->allSignatures()->count(),
+            'And the record still shows that it was given.');
+
+        /* The screen the inspectors come back to says who sent it back
+           and what has to be corrected. */
+        $this->actingAs($one)->get(route('combined.show', $report))
+            ->assertOk()
+            ->assertSee('Returned for correction')
+            ->assertSee('The fourth premises is listed twice')
+            ->assertSee($director->name);
+
+        /* And it goes round again from the start. */
+        $this->actingAs($one)->post(route('combined.open', $report))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('pending_signatures', $report->fresh()->signature_stage);
+        $this->assertTrue($report->fresh()->outstandingInspectors()->contains('id', $one->id),
+            'The inspector is asked for the signature that was set aside.');
+    }
+
+    public function test_an_unconnected_officer_cannot_send_a_combined_report_back(): void
+    {
+        $one      = $this->officer('UWIKUNDA Idesbald');
+        $stranger = $this->officer('HABIMANA Eric');
+
+        $this->draw($one, [$this->inspection($one, 'Gasabo Filling Station')]);
+
+        $report = CombinedReport::firstOrFail();
+        $this->actingAs($one)->post(route('combined.open', $report));
+
+        $this->actingAs($stranger)
+            ->post(route('combined.return', $report), [
+                'reason' => 'The fourth premises is listed twice - remove the duplicate.',
+            ])
+            ->assertForbidden();
+
+        $this->assertSame('pending_signatures', $report->fresh()->signature_stage);
+    }
+
+    public function test_a_combined_report_is_not_sent_back_without_a_reason(): void
+    {
+        $one      = $this->officer('UWIKUNDA Idesbald');
+        $director = $this->officer('IYAMUREMYE Jean', 'Director of Inspection');
+
+        $this->draw($one, [$this->inspection($one, 'Gasabo Filling Station')]);
+
+        $report = CombinedReport::firstOrFail();
+        $this->actingAs($one)->post(route('combined.open', $report));
+
+        $this->actingAs($director)
+            ->post(route('combined.return', $report), ['reason' => 'wrong'])
+            ->assertSessionHasErrors('reason');
+
+        $this->assertSame('pending_signatures', $report->fresh()->signature_stage);
+        $this->assertNull($report->fresh()->returned_at);
+    }
 }

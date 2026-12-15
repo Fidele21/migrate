@@ -210,8 +210,17 @@
     $progress = $report->signature_stage ? $report->signatureProgress() : null;
     $owedStage = $report->signatureOwedBy(auth()->user());
     $canSign   = $owedStage !== null;
-    $mayBin   = ! $sealed && ! $report->signatures()->exists()
+    /* allSignatures(), not signatures(): a report sent back for
+       correction reads as unsigned everywhere else, and must not read as
+       unsigned here. Somebody put their name to these findings. */
+    $mayBin   = ! $sealed && ! $report->allSignatures()->exists()
                 && ($mine || auth()->user()->can('document.approve'));
+
+    /* The way back off the signing chain - see
+       Document::returnableBy() - and whether this report has taken it
+       and is now sitting with the team. */
+    $mayReturn = $report->returnableBy(auth()->user());
+    $sentBack  = $report->isReturnedForCorrection();
 
     /* The letter the report has to travel with, and why it is not here
        yet. Asked of the inspection so this screen and the signature that
@@ -237,6 +246,8 @@
             Report signed and sealed
           @elseif($report->signature_stage === 'pending_signatures')
             Report awaiting signature
+          @elseif($sentBack)
+            Report returned for correction
           @else
             Report in draft
           @endif
@@ -321,6 +332,21 @@
               report is sealed on its own.
             @endif
             No letter can be transmitted until the report is sealed.
+          @elseif($sentBack)
+            {{-- The reason is the whole of this message, so it is said
+                 here rather than left in the history: this is the screen
+                 the team comes back to. --}}
+            Sent back by {{ $report->returnedBy?->name ?? 'a reviewer' }}
+            on {{ $report->returned_at->timezone(\App\Support\Kigali::ZONE)->format('j F Y, H:i') }}.
+            It can be edited again, and has to be submitted for signature afresh.
+            @if($report->allSignatures()->whereNotNull('voided_at')->exists())
+              The signatures given before it went back have been set aside: they covered the
+              report as it then stood, so each officer is asked for theirs again.
+            @endif
+            <div class="sp-verify" style="border-left:3px solid var(--warning)">
+              <strong>What has to be corrected</strong>
+              <span style="font-size:13px;color:var(--body-text)">{{ $report->returned_reason }}</span>
+            </div>
           @else
             Submit it for signature when the findings are settled. Editing stops at that point.
           @endif
@@ -334,6 +360,13 @@
             @csrf
             <button type="submit" class="btn btn-primary">Submit for signature</button>
           </form>
+        @endif
+
+        @if($mayReturn)
+          <button type="button" class="btn btn-ghost sp-ret"
+                  onclick="document.getElementById('ret-report').style.display='block';this.style.display='none'">
+            Return for correction
+          </button>
         @endif
 
         @if($mayBin)
@@ -471,6 +504,30 @@
           </div>
         @endunless
       </form>
+    @endif
+
+    @if($mayReturn)
+      <div id="ret-report" class="ret-box" style="display:none">
+        <form method="post" action="{{ route('report.return', $report) }}">
+          @csrf
+          <b>Send this report back to the inspection team</b>
+          <p>
+            It leaves the signing chain and becomes editable again, and must be submitted for
+            signature afresh. Any signature already given is set aside and asked for again,
+            because it covers the report as it stands now. The reason below goes to the
+            officers who conducted the inspection and stays on the record.
+          </p>
+          <div class="del-row">
+            <input type="text" name="reason" required minlength="10" maxlength="500"
+                   placeholder="What has to be corrected — e.g. the UPI is that of the neighbouring plot">
+            <button type="submit" class="btn btn-primary">Return for correction</button>
+            <button type="button" class="btn btn-ghost"
+                    onclick="document.getElementById('ret-report').style.display='none';document.querySelector('.sp-ret').style.display=''">
+              Cancel
+            </button>
+          </div>
+        </form>
+      </div>
     @endif
 
     <div id="del-report" class="del-box" style="display:none">
@@ -1004,7 +1061,7 @@
   // the visit, and only while nothing has been signed or issued.
   $mayDeleteInspection = $mine
       && ! $sealed
-      && ! ($report && $report->signatures()->exists())
+      && ! ($report && $report->allSignatures()->exists())
       && ! $inspection->documents()->where('status', \App\Models\Document::ISSUED)->exists();
 @endphp
 
@@ -1158,6 +1215,9 @@
                font-family:var(--f-head);font-size:11px;font-weight:600;letter-spacing:.7px;
                text-transform:uppercase}
   .link-danger:hover{text-decoration:underline}
+  .ret-box{margin-top:16px;padding:16px 18px;background:#FFF6E5;border-left:4px solid var(--warning)}
+  .ret-box b{font-family:var(--f-head);color:var(--body-text);display:block;margin-bottom:4px}
+  .ret-box p{font-size:12.5px;color:var(--muted);margin-bottom:12px;max-width:620px;line-height:1.55}
   .del-box{margin-top:16px;padding:16px 18px;background:#FDECEA;border-left:4px solid var(--danger)}
   .del-box b{font-family:var(--f-head);color:var(--danger);display:block;margin-bottom:4px}
   .del-box p{font-size:12.5px;color:var(--body-text);margin-bottom:12px;max-width:620px}
@@ -1168,7 +1228,7 @@
 
   @media print{
     .topbar,.sidebar,.backdrop,.head-actions,.note,
-    .sp-acts,.sign-form,.del-box,.danger-zone{display:none!important}
+    .sp-acts,.sign-form,.del-box,.ret-box,.danger-zone{display:none!important}
     .content{padding:0}
     section{break-inside:avoid;box-shadow:none;border:1px solid #ddd}
     .verdict,.sec-head,.pill{-webkit-print-color-adjust:exact;print-color-adjust:exact}

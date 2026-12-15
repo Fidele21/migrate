@@ -9,6 +9,11 @@
   $signed  = $report->signatures->pluck('signer_id');
   $mine    = $signed->contains(auth()->id());
   $waiting = $outstanding;
+
+  /* The way back off the signing chain, short of the seal - see
+     CombinedReport::returnableBy() - and whether it has been taken. */
+  $mayReturn = $report->returnableBy(auth()->user());
+  $sentBack  = $report->isReturnedForCorrection();
 @endphp
 
 <div class="page-head">
@@ -43,6 +48,7 @@
       <h3>
         @if($sealed) Report signed and sealed
         @elseif($open) Awaiting signature
+        @elseif($sentBack) Returned for correction
         @else Draft
         @endif
       </h3>
@@ -61,6 +67,16 @@
         @elseif($open)
           Every inspector whose work this report covers signs it, and the District Inspection
           Director signs last. The Director cannot sign until the others have.
+        @elseif($sentBack)
+          Sent back by {{ $report->returnedBy?->name ?? 'a reviewer' }} on
+          {{ $report->returned_at->timezone(\App\Support\Kigali::ZONE)->format('j F Y, H:i') }}.
+          It can be edited again, and has to be opened for signature afresh. Any signature
+          given before it went back has been set aside: it covered the report as it then
+          stood, so each inspector is asked for theirs again.
+          <div class="cr-verify" style="border-left:3px solid var(--warning)">
+            <strong>What has to be corrected</strong>
+            <span style="font-size:13px;color:var(--body-text)">{{ $report->returned_reason }}</span>
+          </div>
         @else
           Check it reads correctly, then open it for signature. Editing stops at that point.
         @endif
@@ -76,8 +92,39 @@
           <button type="submit" class="btn btn-primary">Open for signature</button>
         </form>
       @endif
+
+      @if($mayReturn)
+        <button type="button" class="btn btn-ghost cr-ret"
+                onclick="document.getElementById('ret-combined').style.display='block';this.style.display='none'">
+          Return for correction
+        </button>
+      @endif
     </div>
   </div>
+
+  @if($mayReturn)
+    <div id="ret-combined" class="ret-box" style="display:none">
+      <form method="post" action="{{ route('combined.return', $report) }}">
+        @csrf
+        <b>Send this report back to be corrected</b>
+        <p>
+          It leaves the signing chain and becomes editable again, and must be opened for
+          signature afresh. Any signature already given is set aside and asked for again,
+          because it covers the report as it stands now. The reason below goes to the
+          inspectors whose work it covers and stays on the record.
+        </p>
+        <div class="ret-row">
+          <input class="fi" type="text" name="reason" required minlength="10" maxlength="500"
+                 placeholder="What has to be corrected — e.g. the fourth premises is listed twice">
+          <button type="submit" class="btn btn-primary">Return for correction</button>
+          <button type="button" class="btn btn-ghost"
+                  onclick="document.getElementById('ret-combined').style.display='none';document.querySelector('.cr-ret').style.display=''">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
+  @endif
 </section>
 
 @if($open && $stage && ! $mine)
@@ -209,5 +256,10 @@
   .cr-verify code{display:block;font-family:Consolas,monospace;font-size:12px;word-break:break-all;
                   color:var(--primary);margin-bottom:6px}
   .cr-verify span{display:block;font-size:12px;color:var(--tertiary);line-height:1.55}
+  .ret-box{margin-top:16px;padding:16px 18px;background:#FFF6E5;border-left:4px solid var(--warning)}
+  .ret-box b{font-family:var(--f-head);color:var(--body-text);display:block;margin-bottom:4px}
+  .ret-box p{font-size:12.5px;color:var(--muted);margin-bottom:12px;max-width:620px;line-height:1.55}
+  .ret-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .ret-row input{flex:1;min-width:180px}
 </style>
 @endpush

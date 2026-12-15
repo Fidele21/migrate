@@ -10,6 +10,7 @@ use App\Services\CertificateSigner;
 use App\Services\LetterNeededNotifier;
 use App\Services\ProposedFine;
 use App\Services\ReportRenderer;
+use App\Services\ReportReturnedNotifier;
 use App\Services\ReportSealer;
 use App\Services\SignatureNotifier;
 use Illuminate\Http\Request;
@@ -54,6 +55,13 @@ use Illuminate\Validation\ValidationException;
  * Document::deskReviewSignatureOwedBy(), which is this chain's own
  * answer to "whose turn is it", kept apart from the two-stage rule
  * every other report answers to.
+ *
+ * And there is a way back off the chain, short of the seal: any report
+ * awaiting signature can be returned to the team to be corrected, with
+ * a reason, by an officer who conducted the inspection or by an office
+ * that signs its report. The signatures already given are set aside -
+ * they cover content about to change - and the report becomes editable
+ * again. See returnForCorrection() below, and Document::returnableBy().
  */
 class ReportSignatureController extends Controller
 {
@@ -278,6 +286,157 @@ class ReportSignatureController extends Controller
                 : ''));
     }
 
+    /* ==============================================================
+       Send it back to be corrected
+       ============================================================== */
+
+    /**
+     * Return a report that is waiting to be sealed.
+     *
+     * Opening a report for signature stops the editing, and has to:
+     * a signature that does not fix the content is not a signature. But
+     * that left no way out of the chain except the seal itself, so an
+     * officer who spotted a wrong UPI, a missing photograph or a figure
+     * typed twice could only seal findings known to be wrong - deleting
+     * the report being refused, correctly, the moment anybody has
+     * signed. This is the way back: the report returns to the team, the
+     * reason travels with it, and it can be corrected and submitted
+     * again.
+     *
+     * Two things make it a return rather than a reset.
+     *
+     * A reason is required. The team has to know what to correct, and a
+     * report pulled back without one is indistinguishable from a report
+     * pulled back by accident. It is kept on the report, so the screen
+     * they come back to says it, and in the transition log, which is
+     * the record of every return this report has had.
+     *
+     * And the signatures already given are voided rather than deleted.
+     * Each covers a hash of content that is about to change, so none of
+     * them can stand - but each was given, and the record should show
+     * that it was given and set aside rather than show nothing. Once
+     * voided they are read past everywhere: the report asks every
+     * officer for their signature again, which is the point. See
+     * Document::signatures() and ::allSignatures().
+     *
+     * The letter is left exactly where it stands. A report going back
+     * for a corrected photograph says nothing about the letter raised
+     * on its findings, and the letter has its own way back if it needs
+     * one - LetterWorkflowController::returnForRevision(). Where the
+     * correction does change what the owner must do, the letter can be
+     * returned on its own terms, by somebody who has read it.
+     */
+    public function returnForCorrection(Request $request, Document $report)
+    {
+        abort_unless($report->type === 'report', 404);
+
+        abort_if($report->sealed_at, 422,
+            'This report is sealed. It is part of the record and cannot be sent back.');
+
+        abort_unless($report->signature_stage === 'pending_signatures', 422,
+            'This report is not awaiting signature, so there is nothing to send back. '
+            . 'It is with the inspection team and can be edited.');
+
+        $user = auth()->user();
+
+        abort_unless($report->returnableBy($user), 403,
+            'Only an officer who conducted this inspection, or an office that signs its '
+            . 'report, may send it back for correction.');
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:10', 'max:500'],
+        ], [
+            'reason.required' => 'Say what has to be corrected before sending the report back.',
+            'reason.min'      => 'Please give the team enough detail to act on.',
+        ]);
+
+        /* Read before the signatures are voided, because that is what
+           makes them outstanding again - and these are the officers who
+           have to be told their signature was set aside. */
+        $hadSigned = $report->signatures()->with('signer')->get()
+            ->pluck('signer')->filter()->unique('id')->values();
+
+        DB::transaction(function () use ($report, $user, $validated, $hadSigned) {
+            /* Addressed through the table rather than the relation: that
+               one is ordered and filtered for reading, and an update
+               wants neither. A report with nothing signed updates
+               nothing, which is the correct no-op. */
+            DocumentSignature::where('document_id', $report->id)
+                ->whereNull('voided_at')
+                ->update(['voided_at' => now(), 'voided_by' => $user->id]);
+
+            $report->forceFill([
+                'signature_stage'      => null,
+                'signatures_opened_at' => null,
+                'returned_at'          => now(),
+                'returned_by'          => $user->id,
+                'returned_reason'      => $validated['reason'],
+            ])->save();
+
+            $this->note($report, 'returned_for_correction',
+                'Report returned to the inspection team by ' . $user->name
+                . ($user->actingOffice() ? ', standing in for the ' . $user->actingOffice() : '')
+                . '. Reason: ' . $validated['reason']
+                . ($hadSigned->isNotEmpty()
+                    ? ' Signatures set aside: ' . $hadSigned->pluck('name')->implode(', ') . '.'
+                    : ''));
+        });
+
+        /* Told after the transaction, for the same reason a signature's
+           notice is: a mail server that is down must not undo a return
+           that was properly made. */
+        $told = app(ReportReturnedNotifier::class)->notify(
+            $report->fresh(), $user, $validated['reason'],
+            $this->toCorrect($report, $hadSigned, $user)
+        );
+
+        return back()->with('status',
+            'The report has been sent back to the inspection team for correction. '
+            . 'It can be edited again, and has to be submitted for signature afresh.'
+            . ($hadSigned->isNotEmpty()
+                ? ' ' . $hadSigned->count() . ' '
+                  . Str::plural('signature', $hadSigned->count())
+                  . ' already given ' . ($hadSigned->count() === 1 ? 'was' : 'were')
+                  . ' set aside and must be given again.'
+                : '')
+            . ($told > 0
+                ? ' ' . $told . ' ' . Str::plural('officer', $told) . ' '
+                  . ($told === 1 ? 'has' : 'have') . ' been told.'
+                : ''));
+    }
+
+    /**
+     * Who has to hear that the report came back.
+     *
+     * The officers who conducted the visit, because correcting it is
+     * theirs to do, and anybody whose signature was just set aside,
+     * because they are being asked for it a second time and are owed
+     * the reason. Not whoever sent it back: they know.
+     *
+     * @param  \Illuminate\Support\Collection<int, User>  $hadSigned
+     * @return \Illuminate\Support\Collection<int, User>
+     */
+    private function toCorrect(Document $report, $hadSigned, User $excluding): \Illuminate\Support\Collection
+    {
+        $inspection = $report->inspection;
+
+        $ids = $inspection
+            ? $inspection->team()->whereNotNull('user_id')->pluck('user_id')
+            : collect();
+
+        /* A record made before the team became a list of accounts still
+           has an officer who recorded it - the same fallback the
+           outstanding-signature rule uses. */
+        if ($ids->isEmpty() && $inspection?->inspector_id) {
+            $ids = collect([$inspection->inspector_id]);
+        }
+
+        return User::whereIn('id', $ids->merge($hadSigned->pluck('id'))->unique())
+            ->where('id', '!=', $excluding->id)
+            ->orderBy('name')
+            ->get();
+    }
+
     /**
      * The signature parts for this signing act.
      *
@@ -301,7 +460,12 @@ class ReportSignatureController extends Controller
         abort_if($report->sealed_at, 422,
             'A sealed report cannot be deleted. It is part of the record.');
 
-        abort_if($report->signatures()->exists(), 422,
+        /* Every signature ever given, voided ones included. A report
+           sent back for correction is unsigned for the purpose of
+           asking who must sign it next, and will never again be
+           unsigned for the purpose of deleting it: somebody put their
+           name to these findings, and that is the point of no return. */
+        abort_if($report->allSignatures()->exists(), 422,
             'This report already carries a signature. Ask the Chief Inspector if it must be withdrawn.');
 
         $user       = auth()->user();

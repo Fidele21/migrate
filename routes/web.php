@@ -219,6 +219,7 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/combined/{combined}',      [CombinedReportController::class, 'show'])->name('combined.show');
     Route::post('/combined/{combined}/open',[CombinedReportController::class, 'open'])->name('combined.open');
     Route::post('/combined/{combined}/sign',[CombinedReportController::class, 'sign'])->name('combined.sign');
+    Route::post('/combined/{combined}/return',[CombinedReportController::class, 'returnForCorrection'])->name('combined.return');
     Route::get('/combined/{combined}/pdf',  [CombinedReportController::class, 'download'])->name('combined.download');
     Route::get('/combined/{combined}/word', [CombinedReportController::class, 'word'])->name('combined.word');
     Route::put('/inspections/{inspection}',      [InspectionController::class, 'update'])->name('inspection.update');
@@ -332,6 +333,10 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     /* ---- Reports ---- */
     Route::post('/reports/{report}/open', [ReportSignatureController::class, 'open'])->name('report.submit');
     Route::post('/reports/{report}/sign', [ReportSignatureController::class, 'sign'])->name('report.sign');
+    /* The way back off the signing chain, short of the seal: the report
+       returns to the team with a reason, and the signatures given so far
+       are set aside. See ReportSignatureController::returnForCorrection(). */
+    Route::post('/reports/{report}/return', [ReportSignatureController::class, 'returnForCorrection'])->name('report.return');
     Route::delete('/reports/{report}',    [ReportSignatureController::class, 'destroy'])->name('report.destroy');
     Route::get('/inspections/{inspection}/report/edit', [ReportDocumentController::class, 'open'])->name('report.edit');
 

@@ -246,12 +246,25 @@ class Workload
      * reporting it as one teaches an officer to close the panel
      * without reading it - with a letter the Director really did send
      * back sitting in the same list.
+     *
+     * Two shapes of the same thing. A letter carries it as a status,
+     * because a letter is reviewed in stages and RETURNED is one of
+     * them. A report cannot: it is signed rather than reviewed, so a
+     * report sent back leaves the signing chain instead - no stage
+     * open, and returned_at saying why it has none. See
+     * Document::isReturnedForCorrection(), which is that pair of
+     * conditions, and ReportSignatureController::returnForCorrection().
      */
     private function returnedToDrafter(User $user, ?callable $onDocument): Collection
     {
         return Document::with(['inspection.entity', 'transitionLog.actor'])
             ->where('created_by', $user->id)
-            ->where('status', Document::RETURNED)
+            ->where(fn ($q) => $q
+                ->where('status', Document::RETURNED)
+                ->orWhere(fn ($report) => $report
+                    ->whereNotNull('returned_at')
+                    ->whereNull('signature_stage')
+                    ->whereNull('sealed_at')))
             ->when($onDocument, fn ($q) => $q->tap($onDocument))
             ->orderByDesc('updated_at')
             ->get();
