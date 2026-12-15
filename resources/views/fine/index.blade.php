@@ -108,13 +108,32 @@
        read "0" on every visit. Dropped rather than shown permanently
        empty. --}}
   @unless($collectorOnly)
-  <a href="{{ $link(['status' => 'proposed']) }}" class="fig">
+  {{-- "Proposed" is what the Secretary can actually confirm today: a
+       proposal whose letter is attached. One with no letter cannot be
+       confirmed at all, and counting it here made a figure that never
+       moved however much work was done - it is the card beside this
+       one instead. --}}
+  <a href="{{ $link(['scope' => 'ready']) }}" class="fig">
     <span class="f-label">Proposed</span>
     <b class="f-value">{{ $money($figures['proposed']) }}</b>
     <span class="f-note">
-      {{ $counts['proposed'] }} {{ Str::plural('fine', $counts['proposed']) }} awaiting confirmation
+      {{ $counts['proposed'] }} {{ Str::plural('fine', $counts['proposed']) }} ready to confirm
     </span>
   </a>
+
+  {{-- Blocked, and named as blocked. A row loaded from the paper
+       register arrives with no scan, and nothing it says becomes owed
+       until the letter that served it is attached - so this is the
+       queue to work through, and the figure held up behind it. --}}
+  @if($counts['awaiting'] > 0)
+  <a href="{{ $link(['scope' => 'awaiting']) }}" class="fig bad">
+    <span class="f-label">Awaiting letter</span>
+    <b class="f-value">{{ $money($figures['awaiting']) }}</b>
+    <span class="f-note">
+      {{ $counts['awaiting'] }} {{ Str::plural('fine', $counts['awaiting']) }} cannot be confirmed yet
+    </span>
+  </a>
+  @endif
   @endunless
 
   {{-- "Approved" is everything confirmed against a letter and not
@@ -229,6 +248,25 @@
 {{-- ══════════ The register ══════════ --}}
 <section>
   <h3>Fines on record</h3>
+
+  {{-- Opened from the "Awaiting letter" card, which is a worklist as
+       much as a figure: say what unblocks these rows, and where a whole
+       register of them is worked through at once rather than one page
+       at a time. --}}
+  @if(($filters['scope'] ?? null) === 'awaiting')
+    <div class="note" style="border-left-color:var(--danger)">
+      <strong>These are waiting on the letter that served them</strong>
+      A typed or uploaded row is not proof that a business was told what it owes — the
+      signed letter is, and it is what would be produced if the debt were ever disputed.
+      Open a fine to attach its scan; it can be confirmed straight afterwards, and the
+      amount moves from <em>Awaiting letter</em> to <em>Proposed</em> as it does.
+      @if($canConfirm)
+        A register loaded from a spreadsheet is worked through in its own screen —
+        <a href="{{ route('fine.import.index') }}">the registers</a>, under
+        <em>Awaiting letter</em>.
+      @endif
+    </div>
+  @endif
   
   <div class="tbl-wrap">
     <table>

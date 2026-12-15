@@ -157,6 +157,12 @@ class Fine extends Model
      *
      * Null for a fine with neither - a paper import has no platform
      * letter at all, only the scanned one. See hasEvidence().
+     *
+     * Read off the loaded collection where the caller has eager-loaded
+     * it - the fine register asks this of every proposal it lists, and
+     * one query per row is a query per row however few rows carry an
+     * inspection today. The same document either way: both take the
+     * newest letter by id.
      */
     public function letter(): ?Document
     {
@@ -164,9 +170,18 @@ class Fine extends Model
             return $this->document;
         }
 
-        return $this->inspection
-            ? $this->inspection->documents()->where('type', 'letter')->latest('id')->first()
-            : null;
+        if (! $this->inspection) {
+            return null;
+        }
+
+        if ($this->inspection->relationLoaded('documents')) {
+            return $this->inspection->documents
+                ->where('type', 'letter')
+                ->sortByDesc('id')
+                ->first();
+        }
+
+        return $this->inspection->documents()->where('type', 'letter')->latest('id')->first();
     }
 
     /**

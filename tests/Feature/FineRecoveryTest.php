@@ -529,23 +529,122 @@ class FineRecoveryTest extends TestCase
      */
     public function test_the_proposed_card_is_hidden_from_the_recovery_officer(): void
     {
-        $this->fine($this->entity());
+        $this->fine($this->entity(), ['evidence_path' => 'fine-evidence/letter.pdf']);
 
         $this->actingAs($this->recoveryOfficer())
             ->get(route('fine.index'))
             ->assertOk()
-            ->assertDontSee('awaiting confirmation');
+            ->assertDontSee('ready to confirm');
     }
 
     /** Whoever actually confirms fines still sees what is waiting on them. */
     public function test_the_proposed_card_is_shown_to_whoever_confirms_fines(): void
     {
-        $this->fine($this->entity());
+        $this->fine($this->entity(), ['evidence_path' => 'fine-evidence/letter.pdf']);
 
         $this->actingAs($this->secretary())
             ->get(route('fine.index'))
             ->assertOk()
-            ->assertSee('awaiting confirmation');
+            ->assertSee('ready to confirm');
+    }
+
+    /* ==============================================================
+       Proposals split by whether their letter is attached
+       ============================================================== */
+
+    /**
+     * A proposal with no letter cannot be confirmed by anybody, so it is
+     * not counted among the ones that can be. Counted together, the
+     * "Proposed" figure never moved: a register of seventeen hundred
+     * rows with no scan between them sat under a heading that promised
+     * work which could not in fact be done.
+     */
+    public function test_a_proposal_with_no_letter_is_counted_apart_from_one_ready_to_confirm(): void
+    {
+        $entity = $this->entity();
+
+        $this->fine($entity, [
+            'amount'        => 1000000,
+            'evidence_path' => 'fine-evidence/letter.pdf',
+        ]);
+        $this->fine($entity, ['amount' => 4000000]);
+
+        $view = $this->actingAs($this->secretary())
+            ->get(route('fine.index'))
+            ->assertOk();
+
+        $figures = $view->viewData('figures');
+        $counts  = $view->viewData('counts');
+
+        $this->assertSame(1000000.0, $figures['proposed'],
+            'only the proposal whose letter is attached can be confirmed');
+        $this->assertSame(1, $counts['proposed']);
+
+        $this->assertSame(4000000.0, $figures['awaiting'],
+            'the one with no letter is held up, and named as held up');
+        $this->assertSame(1, $counts['awaiting']);
+    }
+
+    /**
+     * Confirming one moves the money out of "Proposed", which is the
+     * whole point of separating the two.
+     */
+    public function test_confirming_a_proposal_drops_it_out_of_the_proposed_figure(): void
+    {
+        $fine = $this->fine($this->entity(), [
+            'amount'        => 1000000,
+            'evidence_path' => 'fine-evidence/letter.pdf',
+        ]);
+
+        $secretary = $this->secretary();
+
+        $this->actingAs($secretary)
+            ->post(route('fine.confirm', $fine), ['note' => 'Matches the letter served.'])
+            ->assertRedirect();
+
+        $figures = $this->actingAs($secretary)
+            ->get(route('fine.index'))
+            ->assertOk()
+            ->viewData('figures');
+
+        $this->assertSame(0.0, $figures['proposed'], 'it is no longer a proposal');
+        $this->assertSame(1000000.0, $figures['approved'], 'it is now levied against the letter');
+    }
+
+    /** The card opens the rows it counted, and only those. */
+    public function test_the_awaiting_letter_scope_lists_only_proposals_with_no_letter(): void
+    {
+        $entity = $this->entity();
+
+        $withLetter = $this->fine($entity, [
+            'case_reference' => '111/07.01.14/26',
+            'evidence_path'  => 'fine-evidence/letter.pdf',
+        ]);
+        $without = $this->fine($entity, ['case_reference' => '222/07.01.14/26']);
+
+        $this->actingAs($this->secretary())
+            ->get(route('fine.index', ['scope' => 'awaiting']))
+            ->assertOk()
+            ->assertSee('222/07.01.14/26')
+            ->assertDontSee('111/07.01.14/26');
+    }
+
+    /** And the other half of the split opens the other half of the rows. */
+    public function test_the_ready_scope_lists_only_proposals_whose_letter_is_attached(): void
+    {
+        $entity = $this->entity();
+
+        $this->fine($entity, [
+            'case_reference' => '111/07.01.14/26',
+            'evidence_path'  => 'fine-evidence/letter.pdf',
+        ]);
+        $this->fine($entity, ['case_reference' => '222/07.01.14/26']);
+
+        $this->actingAs($this->secretary())
+            ->get(route('fine.index', ['scope' => 'ready']))
+            ->assertOk()
+            ->assertSee('111/07.01.14/26')
+            ->assertDontSee('222/07.01.14/26');
     }
 
     /**

@@ -58,15 +58,29 @@ class FineController extends Controller
                paid from that; "pending"/"overdue" split "unpaid" by
                whether the due date has passed. None of these are a
                single Fine::STATUS value, so "status" alone cannot
-               express them. */
+               express them.
+
+               "awaiting" and "ready" split the proposals by whether the
+               letter that served them is attached - the only question
+               that decides whether a proposal can be confirmed at all,
+               and not a status either, since both sides of it are
+               Fine::PROPOSED. */
             'scope'    => in_array($request->query('scope'),
-                            ['recoverable', 'unpaid', 'pending', 'overdue'], true)
+                            ['recoverable', 'unpaid', 'pending', 'overdue',
+                             'awaiting', 'ready'], true)
                             ? $request->query('scope') : null,
         ];
 
         $query = Fine::with([
                 'entity', 'proposer', 'confirmer', 'adjuster',
                 'inspection.faults.fault', 'document',
+
+                /* Every proposal is asked whether its letter exists -
+                   see hasLetter() and the figures below - and for a
+                   fine raised from an inspection the letter lives on
+                   that inspection. Loaded here so the whole register
+                   answers that in one query rather than one per row. */
+                'inspection.documents',
             ])
             /* CASE rather than MySQL's FIELD(): the two order rows
                identically, but CASE also runs on the SQLite connection
@@ -131,7 +145,13 @@ class FineController extends Controller
             $query->where('status', $filters['status']);
         }
 
-        if ($filters['scope']) {
+        $letterScope = in_array($filters['scope'], ['awaiting', 'ready'], true);
+
+        if ($letterScope) {
+            /* Both sides are proposals; which side a row falls on is
+               settled below, on the rows themselves. */
+            $query->where('status', Fine::PROPOSED);
+        } elseif ($filters['scope']) {
             /* "unpaid" is Fine::isPayable()'s own set, "recoverable"
                adds paid to it (the dashboard's own total); "pending"
                and "overdue" split "unpaid" exactly as Fine::isOverdue()
@@ -151,7 +171,31 @@ class FineController extends Controller
             }
         }
 
-        $fines     = $query->get();
+        $fines = $query->get();
+
+        /* A letter is a Document on one route and a scanned file on the
+           other - hasLetter() is the only thing that knows both, and it
+           runs in PHP, so this one filter lands on the rows rather than
+           on the query. */
+        if ($letterScope) {
+            $fines = $filters['scope'] === 'ready'
+                ? $fines->filter->hasLetter()
+                : $fines->reject->hasLetter();
+        }
+
+        /* A proposal with no letter is not waiting on the Secretary; it
+           is waiting on a scan, and it cannot be confirmed until one
+           arrives (see FineImportController::confirmFine() and
+           confirm() below, which both refuse it). Counting the two
+           together made one figure that never moved: a register of
+           seventeen hundred rows with no scans between them sat under
+           "awaiting confirmation" where nothing could in fact be
+           confirmed. Split, so "Proposed" is the work that can be done
+           now and falls as it is done, and what is blocked is named as
+           blocked. */
+        $proposed = $all->where('status', Fine::PROPOSED);
+        $ready    = $proposed->filter->hasLetter();
+        $awaiting = $proposed->reject->hasLetter();
 
         /* Two different questions, two different sets.
 
@@ -175,7 +219,8 @@ class FineController extends Controller
             'active'  => collect($filters)->filter()->count(),
 
             'figures' => [
-                'proposed' => (float) $all->where('status', Fine::PROPOSED)->sum('amount'),
+                'proposed' => (float) $ready->sum('amount'),
+                'awaiting' => (float) $awaiting->sum('amount'),
                 'approved' => (float) $approved->sum('amount'),
                 'paid'     => (float) $all->sum('amount_paid'),
                 'pending'  => (float) $confirmed->reject->isOverdue()->sum(fn ($f) => $f->outstanding()),
@@ -189,7 +234,8 @@ class FineController extends Controller
             ],
 
             'counts' => [
-                'proposed' => $all->where('status', Fine::PROPOSED)->count(),
+                'proposed' => $ready->count(),
+                'awaiting' => $awaiting->count(),
                 'approved' => $approved->count(),
                 'paid'     => $all->whereIn('status', [Fine::PAID, Fine::PART_PAID])->count(),
 
