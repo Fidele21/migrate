@@ -548,6 +548,43 @@ class FineRecoveryTest extends TestCase
             ->assertSee('awaiting confirmation');
     }
 
+    /**
+     * Paying a fine off does not unapprove it.
+     *
+     * "Approved" answers how much the City has levied against a letter.
+     * A settled fine was still levied, so it stays in that figure -
+     * dropping it on the day the money arrived made the total fall
+     * every time a debt was collected, which is the one event that
+     * should never reduce it. What is left to collect is the
+     * outstanding card, which is where a paid fine does drop out.
+     */
+    public function test_a_paid_fine_still_counts_as_approved(): void
+    {
+        $entity = $this->entity();
+
+        $this->fine($entity, [
+            'status'       => Fine::PAID,
+            'amount'       => 4000000,
+            'amount_paid'  => 4000000,
+            'confirmed_at' => now(),
+        ]);
+        $this->fine($entity, [
+            'status'       => Fine::CONFIRMED,
+            'amount'       => 1000000,
+            'confirmed_at' => now(),
+        ]);
+
+        $figures = $this->actingAs($this->secretary())
+            ->get(route('fine.index'))
+            ->assertOk()
+            ->viewData('figures');
+
+        $this->assertSame(5000000.0, $figures['approved'],
+            'both fines were confirmed against a letter, and settling one did not undo that');
+        $this->assertSame(1000000.0, $figures['pending'] + $figures['overdue'],
+            'only the unsettled one is still owed');
+    }
+
     /** The fine page no longer offers a button to the inspection behind it. */
     public function test_the_fine_page_has_no_inspection_button(): void
     {

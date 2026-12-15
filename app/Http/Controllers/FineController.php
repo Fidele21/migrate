@@ -152,7 +152,22 @@ class FineController extends Controller
         }
 
         $fines     = $query->get();
+
+        /* Two different questions, two different sets.
+
+           "Outstanding" is what is still owed, so a fine paid off in
+           full has left it - $confirmed below, which pending, overdue
+           and the outstanding total are all summed from.
+
+           "Approved" is how much the City has levied against a letter,
+           which a payment does not undo: a fine that was confirmed and
+           then settled was still approved, and dropping it on the day
+           it was paid made the figure fall every time money came in -
+           the one event that should never reduce it. So $approved
+           keeps the paid rows. Waived and cancelled stay out of both:
+           those are confirmations withdrawn, not collected. */
         $confirmed = $all->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID]);
+        $approved  = $all->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID, Fine::PAID]);
 
         return view('fine.index', [
             'fines'   => $fines,
@@ -161,7 +176,7 @@ class FineController extends Controller
 
             'figures' => [
                 'proposed' => (float) $all->where('status', Fine::PROPOSED)->sum('amount'),
-                'approved' => (float) $confirmed->sum('amount'),
+                'approved' => (float) $approved->sum('amount'),
                 'paid'     => (float) $all->sum('amount_paid'),
                 'pending'  => (float) $confirmed->reject->isOverdue()->sum(fn ($f) => $f->outstanding()),
                 'overdue'  => (float) $confirmed->filter->isOverdue()->sum(fn ($f) => $f->outstanding()),
@@ -175,10 +190,15 @@ class FineController extends Controller
 
             'counts' => [
                 'proposed' => $all->where('status', Fine::PROPOSED)->count(),
-                'approved' => $confirmed->count(),
+                'approved' => $approved->count(),
                 'paid'     => $all->whereIn('status', [Fine::PAID, Fine::PART_PAID])->count(),
-                'pending'  => $confirmed->reject->isOverdue()->count(),
-                'overdue'  => $confirmed->filter->isOverdue()->count(),
+
+                /* Still owed, which is the smaller set - kept apart from
+                   'approved' above so the outstanding card counts the
+                   rows its own figure is summed from. */
+                'outstanding' => $confirmed->count(),
+                'pending'     => $confirmed->reject->isOverdue()->count(),
+                'overdue'     => $confirmed->filter->isOverdue()->count(),
             ],
 
             'canConfirm' => $user->can('fine.confirm'),

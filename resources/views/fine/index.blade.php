@@ -117,12 +117,15 @@
   </a>
   @endunless
 
-  {{-- "Approved" is confirmed-or-part-paid - a part-paid fine is still
-       confirmed against the letter, just not yet settled - so its link
-       uses the same "unpaid" scope the figure above it is summed from,
-       not the bare confirmed status alone, which would silently drop
-       every part-paid row from the list the figure claims to total. --}}
-  <a href="{{ $link(['scope' => 'unpaid']) }}" class="fig ok">
+  {{-- "Approved" is everything confirmed against a letter and not
+       withdrawn since - confirmed, part paid and paid alike. Paying a
+       fine does not unapprove it, so the paid rows stay in: this is
+       how much the City has levied, not how much is left to collect,
+       which is the outstanding card further along. Its link therefore
+       uses the "recoverable" scope, the one that carries paid with it
+       - "unpaid" would open a list missing every settled row the
+       figure above it counts. --}}
+  <a href="{{ $link(['scope' => 'recoverable']) }}" class="fig ok">
     <span class="f-label">Approved</span>
     <b class="f-value">{{ $money($figures['approved']) }}</b>
     <span class="f-note">
@@ -143,7 +146,7 @@
     <span class="f-label">Total outstanding</span>
     <b class="f-value">{{ $money($figures['pending'] + $figures['overdue']) }}</b>
     <span class="f-note">
-      {{ $counts['approved'] }} {{ Str::plural('fine', $counts['approved']) }} still owed, in full or in part
+      {{ $counts['outstanding'] }} {{ Str::plural('fine', $counts['outstanding']) }} still owed, in full or in part
     </span>
   </a>
 
