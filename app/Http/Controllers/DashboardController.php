@@ -109,11 +109,10 @@ class DashboardController extends Controller
             // still applies underneath it, so a Director and the DEA
             // see their district and the rest see the city.
             //
-            // A reviewer's own pile is not on this screen, so the
-            // dashboard carries an Inbox button to it - see $inbox in
-            // executive(). The topbar's own My Box button is hidden
-            // here (see the page's own style block), and these three
-            // roles live in that box.
+            // A reviewer's own pile is not on this screen; the way to
+            // it is the topbar's own My Box button, which every page
+            // carries - this one used to hide it and draw a second one
+            // of its own in the filter row.
             'Chief Inspector',
             'Senior Inspector',
             'Director of Inspection',
@@ -775,12 +774,6 @@ class DashboardController extends Controller
             /* The slice of the mix the page is standing on, named for
                the chip that drops it again. */
             'bandName'      => $band ? InspectionStats::BAND_LABELS[$band] : null,
-
-            /* Everything waiting on this person, and why - see
-               inboxFor(). A Chief Inspector, Senior Inspector or
-               Director reads this screen and works out of My Box, and
-               the topbar's own way into it is hidden on this page. */
-            'inbox'         => $this->inboxFor($user),
 
             /* The filter's own two lists. Offered whether or not a
                district has been chosen - see locationOptions(). */
@@ -2034,31 +2027,6 @@ class DashboardController extends Controller
     /* ==============================================================
        Helpers
        ============================================================== */
-
-    /**
-     * What is waiting on this person, and why.
-     *
-     * The topbar's own My Box button carries a badge per reason (see
-     * AppServiceProvider), but this page hides that button to keep the
-     * header clear - so the Inbox button here has to answer for all of
-     * them, or it reports nothing while the box holds work. Counting
-     * only the review pile was exactly that: an executive with two
-     * assignments outstanding saw an empty Inbox.
-     *
-     * Every reason is cheap on its own: each runs over a list that is
-     * short by its nature - what is at a review stage, what is owed a
-     * signature, what came back, what was assigned and not done.
-     */
-    private function inboxFor(User $user): array
-    {
-        /* One definition, read by three screens. This counted
-           documents, so a report and the letter it is sealed with
-           counted twice - two rows in a table, one piece of work - and
-           the topbar counted only signatures, so everything at a review
-           stage was missing from it. The three disagreed on the same
-           desk. See App\Services\Workload. */
-        return app(\App\Services\Workload::class)->summaryFor($user);
-    }
 
     /**
      * The sectors and cells a filter may offer, given what is already

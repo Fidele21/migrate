@@ -132,7 +132,22 @@
     --shadow-sm:0 2px 8px rgb(0 0 0 / 6%);
 
     --sidebar-w:262px;
-    --topbar-h:64px;
+    /* 48, not the 64 this header used to stand at. Three screens had
+       already taken it down to 48 for themselves - sixteen pixels is a
+       sixteenth of a map's height on a laptop, which is what bought it -
+       and a bar that is 64 on one page and 48 on the next is not one
+       bar. It drives the sidebar's offset and the backdrop's too, so
+       all three move together. */
+    --topbar-h:48px;
+
+    /* The header's own green - white type on it, every page.
+       ----------------------------------------------------------
+       Its own name rather than one of the greens above because the
+       skins each define their own (--esri-green on the portal pages,
+       --head-green on the inspector's dashboard) and a header reading
+       either would be a different green per skin, which is the drift
+       this token exists to end. Nothing redefines this one. */
+    --topbar-bg:#2E7D32;
   }
 
   /* Every screen in this system is built on the tokens above rather
@@ -167,29 +182,48 @@
   a{color:inherit}
   h1,h2,h3,h4,h5{font-family:var(--f-head);color:var(--ink)}
 
-  /* ---------- Topbar ---------- */
-  .topbar{background:var(--white);height:var(--topbar-h);padding:0 22px;display:flex;
+  /* ---------- Topbar ----------
+     One header, on every page.
+     ----------------------------------------------------------------
+     White on green, the title and the subtitle on one line. It had been
+     four headers: this one in white with the brand in blue, and three
+     copies of the green one - ops-skin for the executive dashboard and
+     the One Stop Center portal, unit-skin for the two dozen screens
+     that include it, and the inspector's dashboard with its own green
+     and its own sizes. Byte-for-byte copies drift, and these had: the
+     same bar was 12px, 14px and 22px of padding, its title 14px, 16px
+     and 17px, and its green two different greens.
+
+     So it lives here, once, and the skins override nothing about it.
+     A page that wants a different header now has to change the header
+     every page wears, which is the point.
+
+     The menu toggle stays on it, so the sidebar - and every other
+     screen - is one click away. --topbar-h drives the sidebar's own
+     offset, so the two stay in step. */
+  .topbar{background:var(--topbar-bg);height:var(--topbar-h);padding:0 14px;display:flex;
           align-items:center;justify-content:space-between;gap:14px;position:sticky;top:0;
-          z-index:200;box-shadow:var(--shadow-sm)}
+          z-index:200;box-shadow:none;border-bottom:0}
   .tb-left{display:flex;align-items:center;gap:16px}
   .brand{display:flex;align-items:center;gap:12px;text-decoration:none}
-  .mark{width:40px;height:40px;background:var(--primary);display:flex;align-items:center;
-        justify-content:center;font-family:var(--f-head);font-weight:800;font-size:14px;
-        color:var(--white);flex-shrink:0}
-  .mark-img{width:42px;height:42px;object-fit:contain;flex-shrink:0;display:block}
-  .brand h1{font-family:var(--f-head);font-size:17px;font-weight:800;color:var(--primary);
-            letter-spacing:-.5px;line-height:1.2}
-  .brand p{font-family:var(--f-head);font-size:10px;color:var(--tertiary);
-           text-transform:uppercase;letter-spacing:1px;font-weight:600}
+  .brand>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  .mark{width:26px;height:26px;background:rgb(255 255 255 / 20%);display:flex;
+        align-items:center;justify-content:center;font-family:var(--f-head);font-weight:800;
+        font-size:10px;color:var(--white);flex-shrink:0}
+  .mark-img{width:28px;height:28px;object-fit:contain;flex-shrink:0;display:block}
+  .brand h1{font-family:var(--f-head);font-size:16px;font-weight:700;color:#fff;
+            letter-spacing:0;line-height:1.2}
+  .brand p{font-family:var(--f-head);font-size:11.5px;color:rgb(255 255 255 / 88%);
+           text-transform:uppercase;letter-spacing:.6px;font-weight:600}
 
   .menu-toggle{display:inline-flex;align-items:center;gap:10px;background:transparent;
-    border:1px solid var(--primary);color:var(--primary);padding:9px 14px;cursor:pointer;
+    border:1px solid rgb(255 255 255 / 55%);color:#fff;padding:6px 10px;cursor:pointer;
     font-family:var(--f-head);font-size:12px;font-weight:600;letter-spacing:1px;
     text-transform:uppercase;transition:all .2s}
-  .menu-toggle:hover{background:var(--primary);color:var(--white)}
-  .menu-toggle:hover .bars i{background:var(--white)}
+  .menu-toggle:hover{background:rgb(255 255 255 / 18%);color:#fff}
+  .menu-toggle .lbl{display:none}
   .bars{display:flex;flex-direction:column;gap:3.5px;width:15px}
-  .bars i{height:2px;background:var(--primary);transition:transform .22s,opacity .16s,background .2s}
+  .bars i{height:2px;background:#fff;transition:transform .22s,opacity .16s,background .2s}
   body.nav-open .bars i:nth-child(1){transform:translateY(5.5px) rotate(45deg)}
   body.nav-open .bars i:nth-child(2){opacity:0}
   body.nav-open .bars i:nth-child(3){transform:translateY(-5.5px) rotate(-45deg)}
@@ -198,14 +232,16 @@
   .profile-menu{position:relative}
   .who-link{display:flex;align-items:center;gap:10px;background:none;border:none;padding:0;
     font:inherit;text-align:inherit;cursor:pointer}
-  .avatar{width:36px;height:36px;border-radius:50%;background:var(--canvas);flex-shrink:0;
-    display:flex;align-items:center;justify-content:center;font-family:var(--f-head);
-    font-size:13px;font-weight:700;color:var(--primary);transition:background .2s}
-  .who-link:hover .avatar{background:var(--primary);color:var(--white)}
-  .who{display:flex;flex-direction:column;align-items:flex-end;text-align:right;line-height:1.3}
-  .who b{display:block;font-family:var(--f-head);font-size:13px;font-weight:600;color:var(--ink)}
-  .who span{font-family:var(--f-head);font-size:10px;color:var(--tertiary);
-            text-transform:uppercase;letter-spacing:.8px;font-weight:600}
+  /* On the green bar, so the avatar is white-on-translucent rather
+     than the platform's blue on a white disc, which on green read as
+     neither readable nor the same platform. The pop-up it opens is a
+     white panel, and .avatar-lg inside it is restyled back below. */
+  .avatar{width:32px;height:32px;border-radius:50%;background:rgb(255 255 255 / 20%);
+    flex-shrink:0;display:flex;align-items:center;justify-content:center;
+    font-family:var(--f-head);font-size:12px;font-weight:700;color:#fff;
+    border:1px solid rgb(255 255 255 / 45%);transition:background .2s}
+  .who-link:hover .avatar{background:rgb(255 255 255 / 34%);color:#fff}
+  .who-link:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 
   /* ---------- Profile pop-up ----------
      Name, post and email to identify the account, and the one action
@@ -219,9 +255,19 @@
   .profile-menu.open .profile-pop{display:block}
   .pp-id{display:flex;align-items:center;gap:12px;padding-bottom:14px;margin-bottom:14px;
     border-bottom:1px solid var(--border)}
-  .avatar-lg{width:42px;height:42px;font-size:15px}
+  /* Inside the pop-up, which is a white panel: the brand colours
+     again, not the header's white-on-translucent. */
+  .avatar-lg{width:42px;height:42px;font-size:15px;background:var(--canvas);
+    color:var(--primary);border-color:var(--border)}
   .pp-id-text{display:flex;flex-direction:column;gap:3px;min-width:0}
-  .pp-id-text b{font-family:var(--f-head);font-size:14px;font-weight:700;color:var(--ink)}
+  /* The name, which is the link to the account page. Styled as the
+     heading it replaced rather than as a link, with the underline kept
+     for the hover - a pop-up of four lines does not need a blue one
+     shouting among them. */
+  .pp-id-text .pp-name{font-family:var(--f-head);font-size:14px;font-weight:700;
+    color:var(--ink);text-decoration:none}
+  .pp-id-text .pp-name:hover{color:var(--primary);text-decoration:underline}
+  .pp-id-text .pp-name:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
   .pp-id-text span{font-family:var(--f-head);font-size:10.5px;color:var(--tertiary);
     text-transform:uppercase;letter-spacing:.6px;font-weight:600}
   .pp-id-text .pp-email{text-transform:none;letter-spacing:0;color:var(--body-text);
@@ -233,10 +279,11 @@
   .pp-logout:hover{background:var(--danger);color:var(--white)}
 
   .tb-btn{display:inline-flex;align-items:center;font-family:var(--f-head);font-size:11.5px;
-          font-weight:600;letter-spacing:1px;text-transform:uppercase;border:1px solid var(--border);
-          background:transparent;color:var(--ink);padding:9px 14px;cursor:pointer;
+          font-weight:600;letter-spacing:1px;text-transform:uppercase;
+          border:1px solid rgb(255 255 255 / 55%);
+          background:transparent;color:#fff;padding:7px 12px;cursor:pointer;
           text-decoration:none;white-space:nowrap;transition:all .2s}
-  .tb-btn:hover{border-color:var(--primary);color:var(--primary)}
+  .tb-btn:hover{background:rgb(255 255 255 / 18%);border-color:#fff;color:#fff}
 
   /* Sun shows while dark is in force - tapping it is "go back to
      light" - and the two never both show at once. */
@@ -246,8 +293,12 @@
   :root[data-theme="dark"] .theme-icon-sun{display:block}
   :root[data-theme="dark"] .theme-icon-moon{display:none}
 
-  .tb-btn.tb-box{border-color:var(--primary);color:var(--primary);font-weight:700}
-  .tb-btn.tb-box:hover,.tb-btn.tb-box.on{background:var(--primary);color:#fff}
+  /* My Box is the one button on the bar that is somebody's own work
+     waiting, so it stands a shade brighter than Accounts beside it -
+     on green that is a solid white edge rather than the platform's
+     blue, which this bar no longer carries. */
+  .tb-btn.tb-box{border-color:#fff;font-weight:700}
+  .tb-btn.tb-box:hover,.tb-btn.tb-box.on{background:#fff;color:var(--topbar-bg)}
 
   /* ---------- Sidebar ----------
      A flex column rather than one scrolling block: the nav list grows
@@ -613,7 +664,7 @@
   @media(max-width:860px){
     .sidebar{width:min(85vw,300px)}
     .content{padding:18px 15px 40px}
-    .who{display:none} .menu-toggle .lbl{display:none} .brand p{display:none}
+    .brand p{display:none}
     .page-head h2{font-size:22px}
     section{padding:20px 16px}
     .tbl-wrap{margin:0 -16px;padding:0 16px}
@@ -665,34 +716,39 @@
   </div>
   <div class="tb-right">
     @auth
-      {{-- The avatar is the profile icon: on its own it is the only
-           way back to this account's own page on a narrow screen,
-           where .who's name and role are hidden for space - see the
-           @media rule below. Clicking it opens the pop-up below
-           rather than navigating straight to profile.edit - signing
-           out moved into that pop-up too, so the only thing still a
-           direct button here is what is reached often. --}}
+      {{-- My profile: the avatar, and nothing beside it.
+           ----------------------------------------------------------
+           The name and post used to stand in the bar as well, and then
+           again at the top of the pop-up the bar opens - the same two
+           lines twice, two centimetres apart, and on the ops screens a
+           third variant of them in white. The pop-up is where an
+           account identifies itself; the bar only needs the way in.
+
+           Clicking the avatar opens that pop-up rather than going
+           straight to the account page, because signing out lives
+           there too. The name inside it is the link to the page. --}}
       <div class="profile-menu" id="profile-menu">
         <button type="button" class="who-link" id="profile-toggle"
-                aria-haspopup="true" aria-expanded="false" title="My profile">
+                aria-haspopup="true" aria-expanded="false"
+                title="My profile" aria-label="My profile">
           <span class="avatar">{{ $initials }}</span>
-          <span class="who">
-            <b>{{ auth()->user()->name }}</b>
-            {{-- The job post an officer actually holds, not the system role
-                 that governs what they may do - the two often differ (an
-                 Inspector's own post might read "Environmental Officer"),
-                 and a name is introduced by who someone is at work, not by
-                 the permission tier the platform happens to file them
-                 under. Falls back to the role only where no position has
-                 been set yet, so the line is never left blank. --}}
-            <span>{{ auth()->user()->position ?: (auth()->user()->roles->pluck('name')->first() ?? 'User') }}</span>
-          </span>
         </button>
         <div class="profile-pop" id="profile-pop">
           <div class="pp-id">
             <span class="avatar avatar-lg">{{ $initials }}</span>
             <div class="pp-id-text">
-              <b>{{ auth()->user()->name }}</b>
+              {{-- The name is the way to the account's own page. It had
+                   been plain text, and this pop-up offered no way there
+                   at all: the only route to /account was to already know
+                   the address. --}}
+              <a class="pp-name" href="{{ route('profile.edit') }}">{{ auth()->user()->name }}</a>
+              {{-- The job post an officer actually holds, not the system role
+                   that governs what they may do - the two often differ (an
+                   Inspector's own post might read "Environmental Officer"),
+                   and a name is introduced by who someone is at work, not by
+                   the permission tier the platform happens to file them
+                   under. Falls back to the role only where no position has
+                   been set yet, so the line is never left blank. --}}
               <span>{{ auth()->user()->position ?: (auth()->user()->roles->pluck('name')->first() ?? 'User') }}</span>
               <span class="pp-email">{{ auth()->user()->email }}</span>
             </div>

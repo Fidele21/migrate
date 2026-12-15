@@ -426,30 +426,12 @@
   @include('dashboard.partials.ops-filter-skin')
 
   /* ═══════ What the skin assumes that this page does not ═══════
-     ops-skin hides the topbar's own name badge and link buttons,
-     because the dashboard draws its own My Box button down in the
-     filter row. This page draws none, and a register with no way to
-     My Box and no way to tell who is signed in is a dead end. So they
-     come back - on the green header, where the skin has already put
-     white type and a translucent border for them. (The theme toggle
-     is a button, not a link, so the skin never hid it; only the
-     dashboard does, and only because it redraws it.)
+     The topbar was undone and redone here, because ops-skin hid its
+     name badge and its link buttons for the dashboard's benefit. It
+     hides nothing now - there is one header, in layouts/app.blade.php,
+     and no skin touches it - so that block is gone.
 
-     a.tb-btn, not .tb-btn: the skin hides these with an element-plus-
-     class selector, which a bare class cannot outweigh however late it
-     is declared, and My Box would have gone on being invisible. */
-  .tb-right .who{display:flex}
-  .tb-right .tb-box,
-  .tb-right a.tb-btn{display:inline-flex;
-                     border-color:rgba(255,255,255,.55);color:#fff}
-  .tb-right a.tb-btn:hover{background:rgba(255,255,255,.18);color:#fff}
-  .tb-right a.tb-btn.tb-box.on{background:rgba(255,255,255,.22);color:#fff}
-  .tb-right .who b,.tb-right .who span{color:#fff}
-  /* The badges on My Box keep their own colours - they are the one
-     thing on this header that is not decoration. */
-  .tb-right .tb-count{color:#fff}
-
-  /* The skin's one-screen box is for a dashboard that fits one screen.
+     The skin's one-screen box is for a dashboard that fits one screen.
      A register is a table with a pager under it and is read by
      scrolling, so it keeps the page's own height and the window's own
      scrollbar - an inner scroller here would put a second bar beside

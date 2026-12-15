@@ -71,8 +71,10 @@
     /* --scope-h is the filter's own height: one 28px line, its 4px
        padding top and bottom, and its 1px border. The grid below
        subtracts it from the viewport, so the two are changed
-       together or not at all. */
-    --topbar-h:48px; --scope-h:32px;
+       together or not at all. (--topbar-h was set here too, at the
+       48px this skin wanted; the layout's own header stands at 48
+       now, on every page, so there is nothing left to override.) */
+    --scope-h:32px;
 
     font-size:14px; background:var(--esri-page);
 
@@ -104,25 +106,13 @@
   }
 
   /* ═══════ Header ═══════
-     The reference's header, which the app's own topbar becomes here
-     rather than a second bar being stacked under it: white on green,
-     title and subtitle on one line (the reference calls that
-     subtitlePlacement "sameLine"). The menu toggle stays, so the real
-     sidebar - and every other screen - is still one click away.
-     --topbar-h drives the sidebar's own offset too, so setting it
-     here keeps both in step. */
-  .topbar{background:var(--esri-green);padding:0 14px;box-shadow:none;border-bottom:0}
-  .topbar .brand>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-  .topbar .brand h1{font-size:16px;font-weight:700;letter-spacing:0;color:#fff}
-  .topbar .brand p{font-size:11.5px;font-weight:600;letter-spacing:.6px;
-                   color:rgba(255,255,255,.88)}
-  .topbar .mark{width:26px;height:26px;background:rgba(255,255,255,.2);font-size:10px}
-  .topbar .mark-img{width:28px;height:28px}
-  .menu-toggle{border-color:rgba(255,255,255,.55);color:#fff;padding:6px 10px}
-  .menu-toggle:hover{background:rgba(255,255,255,.18);color:#fff}
-  .menu-toggle .bars i{background:#fff}
-  .menu-toggle .lbl{display:none}
-  .tb-right .who,.tb-right .tb-box,.tb-right a.tb-btn{display:none}
+     Nothing here any more. This partial carried a copy of the white-on-
+     green header, and so did partials/unit-skin, and so did the
+     inspector's dashboard with its own green and its own sizes - four
+     headers for one bar. It is in layouts/app.blade.php now, worn by
+     every page, and no skin overrides it. --topbar-h, which the
+     sidebar's offset reads, is still set below with the rest of this
+     skin's tokens. */
 
   /* overflow-y:auto rather than hidden - the sizing below is tuned to
      need no scrollbar on a normal desktop screen, but a scrollbar

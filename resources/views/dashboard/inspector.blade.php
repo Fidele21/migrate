@@ -1444,7 +1444,6 @@ window.__charts = window.__charts || {};
      about a returned letter or an owed signature, so the button stays
      and is restyled to read on green rather than removed. */
   body{
-    --topbar-h:48px;
 
     /* ─── The page's own palette ───
        Full white where white is meant: the app's --canvas is #F7F9FB,
@@ -1511,36 +1510,11 @@ window.__charts = window.__charts || {};
     --label:#9AA5B1;
   }
 
-  .topbar{background:var(--head-green);padding:0 12px;box-shadow:none;border-bottom:0}
-  .topbar .brand>div{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
-  .topbar .brand h1{font-size:14px;font-weight:700;letter-spacing:0;color:#fff}
-  .topbar .brand p{font-size:10.5px;font-weight:600;letter-spacing:.6px;
-                   color:rgb(255 255 255 / 88%)}
-  /* The City's mark, with nothing behind it. The artwork carries its
-     own transparency; the panel the app puts behind it was there to
-     separate it from a white bar and is only in the way on a coloured
-     one. The lettered fallback keeps a faint panel, because three
-     white letters on green need an edge to sit on - but the real logo
-     gets none. */
-  .topbar .mark-img{width:28px;height:28px;background:none;object-fit:contain}
-  .topbar .mark{width:24px;height:24px;background:rgb(255 255 255 / 22%);font-size:10.5px}
-  .menu-toggle{border-color:rgb(255 255 255 / 55%);color:#fff;padding:5px 9px}
-  .menu-toggle:hover{background:rgb(255 255 255 / 18%);color:#fff}
-  .menu-toggle .bars i{background:#fff}
-  .menu-toggle .lbl{display:none}
-
-  /* Who is reading - the only place the page says so now that the
-     greeting has gone, so it stays rather than being hidden. */
-  .tb-right{gap:9px}
-  .tb-right .who b{font-size:11.5px;color:#fff}
-  .tb-right .who span{font-size:10.5px;color:rgb(255 255 255 / 85%)}
-  .tb-btn{font-size:10.5px;padding:6px 11px;border-color:rgb(255 255 255 / 55%);color:#fff}
-  .tb-btn:hover{background:rgb(255 255 255 / 18%);border-color:#fff;color:#fff}
-  /* My Box is the one button on the bar that is a destination rather
-     than a utility, so it is solid where the others are outlined. */
-  .tb-btn.tb-box{background:var(--paper);border-color:var(--paper);
-                 color:#2F5A2B;font-weight:700}
-  .tb-btn.tb-box:hover,.tb-btn.tb-box.on{background:#EAF2E8;color:#22401F}
+  /* The header is not this page's to draw. It had its own - a third
+     green at a fourth set of sizes - and it is the platform's one
+     header now, white on green, in layouts/app.blade.php. The mark
+     keeping no panel behind it was this page's own good idea and went
+     into that one with the rest. */
 
   /* The window's height, handed down rather than measured. The content
      box takes the viewport minus the app's own topbar, lays its

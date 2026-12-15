@@ -74,19 +74,10 @@
        where these three are first defined. */
     --esri-green:#2E7D32; --esri-greenDark:#1B5E20; --esri-tint:#e7f1e8;
 
-    /* And the bar's own height, which the base layout puts at 64px and
-       the dashboards at 48. The colour alone was not enough to make it
-       one topbar: the contents below are sized the dashboard's way -
-       16px title, 26px mark - so at 64px the same bar carried sixteen
-       pixels of air the dashboard's does not, and the bar visibly
-       changed height as an officer moved between the two.
-       --topbar-h drives the sidebar's own offset and the backdrop's
-       too, so setting it here keeps all three in step. What is NOT
-       taken from ops-skin is its .content height and overflow: those
-       size a one-screen chart grid, and a register with a long table,
-       or a form with a Submit at the foot of it, must scroll the page
-       rather than a box inside it. */
-    --topbar-h:48px;
+    /* The bar's own height was set here too, at 48px, because the base
+       layout stood at 64 and the same bar visibly changed height as an
+       officer moved between the two. The layout's own header is 48 on
+       every page now, so there is nothing left to override. */
 
     /* Inter's text figures are proportional; a register is read down its
        columns, and without the tabular set a column of parcel numbers
@@ -113,43 +104,16 @@
   }
 
   /* ---------- The topbar ----------
-     White on green, as on the portal - see dashboard/partials/ops-skin,
-     the Header section, which this copies rather than includes (that
-     partial's own .content height/overflow is tuned for its one-screen
-     chart grid and must not reach an ordinary scrolling register). The
-     menu toggle stays, so the real sidebar is still one click away; the
-     signed-in name is hidden, the same choice the portal already makes. */
-  .topbar{background:var(--esri-green);padding:0 14px;box-shadow:none;border-bottom:0}
-  .topbar .brand>div{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-  .topbar .brand h1{font-size:16px;font-weight:700;letter-spacing:0;color:#fff}
-  .topbar .brand p{font-size:11.5px;font-weight:600;letter-spacing:.6px;
-                   color:rgba(255,255,255,.88)}
-  .topbar .mark{width:26px;height:26px;background:rgba(255,255,255,.2);font-size:10px}
-  .topbar .mark-img{width:28px;height:28px}
-  .menu-toggle{border-color:rgba(255,255,255,.55);color:#fff;padding:6px 10px}
-  .menu-toggle:hover{background:rgba(255,255,255,.18);color:#fff}
-  .menu-toggle .bars i{background:#fff}
-  .menu-toggle .lbl{display:none}
-  /* The name goes; what is navigation stays.
-
-     ops-skin hides My Box and Accounts along with the name, which is
-     right on a dashboard - it carries its own Inbox button in the page
-     and counts every reason something is waiting. A screen that is
-     worked in carries no such button, and an officer halfway through a
-     letter needs the way back to their own desk. So only the name is
-     hidden here, for the clear header; the avatar beside it still opens
-     the profile, and the badge on My Box still says what is waiting.
-
-     Recoloured rather than left as they were: these are drawn in the
-     platform's blue, which on the green bar is neither readable nor
-     the same platform. White on green, with the badge keeping its own
-     red so a count still reads as a count. */
-  .tb-right .who{display:none}
-  .tb-right .tb-btn{border-color:rgb(255 255 255 / 55%);color:#fff}
-  .tb-right .tb-btn:hover{background:rgb(255 255 255 / 18%);
-      border-color:#fff;color:#fff}
-  .tb-right .tb-btn.tb-box{border-color:rgb(255 255 255 / 70%);color:#fff;font-weight:700}
-  .tb-right .tb-btn.tb-box:hover,.tb-right .tb-btn.tb-box.on{background:#fff;color:var(--esri-greenDark)}
+     Not here any more. This was a copy of ops-skin's copy of the
+     white-on-green header, and the two had already drifted apart in
+     what they hid. The header is in layouts/app.blade.php now, one of
+     it, worn by every page - including this skin's two dozen - and the
+     name that both copies went to the trouble of hiding is no longer
+     in the bar at all. My Box's own brighter edge went into that one
+     too, so these two last rules are gone with the rest - left here
+     they would make this skin's My Box a shade different from every
+     other page's, which is the whole thing being undone. See the
+     Topbar section there. */
 
   /* ---------- The panel ----------
      White, outlined, and no shadow: the ground is a clear step darker,

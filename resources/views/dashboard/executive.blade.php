@@ -339,55 +339,12 @@
            title="Drop every filter">Clear <i>{{ $activeCount }}</i></a>
       @endif
 
-      {{-- The way into My Box, which is where a Chief Inspector, a
-           Senior Inspector or a Director does their actual work:
-           this page says how the city stands, that box holds what is
-           waiting on them. The topbar's own My Box button is hidden
-           on this page (see the style block), so without this the
-           three roles that now read this screen would have no way to
-           their pile from it. The count is the box's own - see
-           Document::scopeAwaitingAction(). --}}
-      @php
-        /* Each reason spelled out, so the number says what it is
-           made of rather than only that something is there. */
-        $inboxWhy = collect($inbox['reasons'])
-            ->map(fn ($n, $why) => $n . ' ' . $why)
-            ->implode(' · ');
-      @endphp
-
-      <a href="{{ route('mybox') }}" class="of-inbox {{ $inbox['total'] ? 'live' : '' }}"
-         title="{{ $inbox['total'] ? 'My Box — ' . $inboxWhy : 'My Box — nothing is waiting on you' }}">
-        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-          <path d="M1.4 2.2h13.2v7.1h-3.6a2.6 2.6 0 0 1-5.2 0H1.4zM1.4 10.7h3.1a4 4 0 0 0 7 0h3.1v3.1H1.4z"/>
-        </svg>
-        <span>Inbox</span>
-        @if($inbox['total'])<i>{{ $inbox['total'] }}</i>@endif
-      </a>
-
-      {{-- Where the headline-figures collapse used to sit - the
-           theme toggle takes its place instead, in the same square
-           icon-button style. The global topbar's own copy is hidden
-           on this page (see the style block below), so this is the
-           only one a reader sees. The headline tiles below no longer
-           fold away; they always show. --}}
-      <button type="button" class="sc-btn js-theme-toggle" title="Switch theme" aria-label="Switch theme">
-        <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="5"></circle>
-          <line x1="12" y1="1" x2="12" y2="3"></line>
-          <line x1="12" y1="21" x2="12" y2="23"></line>
-          <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-          <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-          <line x1="1" y1="12" x2="3" y2="12"></line>
-          <line x1="21" y1="12" x2="23" y2="12"></line>
-          <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-          <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-        </svg>
-        <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-        </svg>
-      </button>
+      {{-- My Box and the theme toggle used to be drawn here, both of
+           them because the topbar's own were hidden on this page. The
+           topbar hides nothing now - one header, every page, see
+           layouts/app.blade.php - so drawing them again would be the
+           same button twice on one screen, which is what the bar
+           above is for. --}}
 
       <noscript><button type="submit" class="btn btn-secondary btn-sm">Apply</button></noscript>
     </div>
@@ -3094,13 +3051,6 @@
   {{-- The skin, the panels and the map's chrome, shared with the One
        Stop Center portal so the two screens are one look. --}}
   @include('dashboard.partials.ops-skin')
-  {{-- The global topbar's own theme button, hidden here and only
-       here - not in ops-skin.blade.php, which the One Stop Center
-       portal also includes and where it is still the only way to
-       reach the toggle. This page draws its own, in the row above,
-       where Inbox used to sit - so the topbar on this one screen is
-       left with just the profile avatar on its right. --}}
-  .tb-theme{display:none}
   {{-- The filter line itself, shared with the fine register - the
        select, the hairline, the date button and the cluster that
        closes the line. What this page narrows by is below: the
@@ -3153,21 +3103,6 @@
                   border-color:var(--esri-green)}
   .of-sub a.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
 
-  /* The way to My Box. Quiet while the box is empty and lit the
-     moment anything is waiting, so a reviewer can tell at a glance
-     without reading the number. */
-  .of-inbox{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
-            font-family:var(--f-head);font-size:11px;font-weight:700;letter-spacing:.5px;
-            text-transform:uppercase;text-decoration:none;color:var(--tertiary);
-            background:var(--esri-page);border:1px solid var(--esri-line);
-            height:22px;padding:0 7px;transition:all .15s}
-  .of-inbox svg{width:11px;height:11px;fill:currentColor;display:block}
-  .of-inbox:hover{border-color:var(--esri-green);color:var(--esri-greenDark);background:var(--esri-tint)}
-  .of-inbox.live{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
-  .of-inbox.live:hover{background:var(--esri-greenDark);border-color:var(--esri-greenDark);color:#fff}
-  .of-inbox i{display:inline-flex;align-items:center;justify-content:center;
-              min-width:15px;height:15px;padding:0 3px;font-style:normal;font-size:9.5px;
-              background:#fff;color:var(--esri-greenDark)}
   /* The band a slice of the mix put the page on, and the way off it. */
   .of-band{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
            font-family:var(--f-head);font-size:11px;font-weight:700;color:#fff;
@@ -3175,23 +3110,6 @@
            padding:2px 7px;text-decoration:none}
   .of-band:hover{background:var(--esri-greenDark);border-color:var(--esri-greenDark)}
   .of-band i{font-style:normal;font-size:13px;line-height:1;opacity:.85}
-  .sc-btn{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;
-          padding:0;cursor:pointer;background:var(--esri-page);color:var(--tertiary);
-          border:1px solid var(--esri-line);transition:all .15s}
-  .sc-btn svg{width:11px;height:11px;fill:currentColor;display:block}
-  .sc-btn:hover{border-color:var(--esri-green);background:var(--esri-tint);color:var(--esri-greenDark)}
-  .sc-btn.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
-  {{-- The theme toggle now reuses this square icon-button for its
-       own two stroked-outline icons, which .sc-btn svg above was
-       never written for: it forces display:block and a flat fill at
-       a specificity the base layout's plain .theme-icon-sun{display:
-       none} cannot beat, so without a selector scoped the same way
-       the sun would never hide here. See .of-inbox's own version of
-       this, above, for the Inbox icon it was written for. --}}
-  .sc-btn .theme-icon{width:13px;height:13px;fill:none}
-  .sc-btn .theme-icon-sun{display:none}
-  :root[data-theme="dark"] .sc-btn .theme-icon-sun{display:block}
-  :root[data-theme="dark"] .sc-btn .theme-icon-moon{display:none}
 
   /* ═══════ Fines ═══════
      Three figures across the band under the map, built like the
