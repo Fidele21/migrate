@@ -278,12 +278,20 @@ class RoleDelegation extends Model
     /**
      * Who is standing in for an office today, if anybody.
      *
-     * Asked when deciding whose desk a document lands on. A letter
-     * reaching the Director's stage while that Director is away has to
-     * land on the stand-in, because current_holder_id is what tells a
-     * desk something is waiting for it - left pointing at the absent
-     * officer, the letter would be invisible to the person who is
-     * supposed to deal with it, even though they hold the authority.
+     * Not how a stand-in finds their work. Nothing on this platform
+     * reads a document's current_holder_id to decide whose queue it is
+     * in: Document::scopeAwaitingAction() asks the status and the
+     * reader's permissions, and signatureOwedBy() asks the report and
+     * the team, so the authority Gate::after lends is already enough to
+     * put the work in front of them. Work not yet verified, approved or
+     * signed stays recorded against the officer whose office it is -
+     * see LetterWorkflowController::holderFor(), which names the
+     * substantive holder even while they are away, because a handover
+     * that gave the work itself away would still have given it away the
+     * morning after the handover lapsed.
+     *
+     * So this answers the narrow question it is asked: who holds this
+     * office today, for the cases with nobody else to name.
      *
      * A city-wide handover (district_id null) answers for any district,
      * which is how the Senior and Chief Inspector's offices reach.

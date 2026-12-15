@@ -454,14 +454,25 @@ class LetterWorkflowController extends Controller
 
         $holder = $query->value('id');
 
-        /* That office may be handed over right now, in which case the
-           letter lands on the stand-in's desk instead. current_holder_id
-           is what puts a letter in front of somebody, so leaving it
-           pointing at an absent officer would hide the letter from the
-           person who actually holds the authority to deal with it - the
-           chain would be unblocked in permission and still stuck in
-           practice. */
-        return \App\Models\RoleDelegation::standInFor($role, $letter->district_id)
-            ?? $holder;
+        /* The officer who holds the office, even while they are away.
+           ------------------------------------------------------------
+           Work not yet verified or approved stays theirs. A handover
+           lends the authority to act on it - that is Gate::after, and
+           the queue it fills is Document::scopeAwaitingAction(), which
+           reads the status and the reader's permissions and never this
+           column. So a stand-in finds the letter whatever is written
+           here, and writing their name here would not help them find it.
+
+           What it would do is give away a piece of work for good. The
+           handover lapses on its own at midnight on its last day, and a
+           letter still unsigned would be left recorded against an
+           Inspector who no longer holds the authority, while the
+           returning Director's own unfinished work no longer says it is
+           theirs. The office keeps its work; only the acting is lent.
+
+           The stand-in stands here in one case only: an office with no
+           active holder at all, where there is nobody else to name. */
+        return $holder
+            ?? \App\Models\RoleDelegation::standInFor($role, $letter->district_id);
     }
 }

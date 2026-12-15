@@ -571,17 +571,130 @@ class RoleDelegationTest extends TestCase
             . 'nothing but a permission nobody can find the work for.');
     }
 
-    public function test_a_letter_lands_on_the_stand_in_s_desk(): void
+    /* ==============================================================
+       The work stays the absent officer's
+       ============================================================== */
+
+    /**
+     * Unfinished work keeps the name of the office it belongs to.
+     *
+     * A handover lends the authority to act, not the work itself. The
+     * stand-in finds the letter through the queue - the test below holds
+     * that - so writing their name on it buys nothing, and costs
+     * something: the handover lapses on its own at midnight on its last
+     * day, and a letter still unverified would be left recorded against
+     * an Inspector who no longer holds the authority to touch it, while
+     * the returning Director's own unfinished work no longer said it was
+     * theirs. See LetterWorkflowController::holderFor().
+     */
+    public function test_a_letter_still_to_be_verified_stays_the_absent_director_s(): void
     {
         $director = $this->officer('DIRECTOR GASABO', 'Director of Inspection');
         $standIn  = $this->officer('EUGENE', 'Inspector');
+        $drafter  = $this->officer('INSPECTOR', 'Inspector');
 
         $this->handover($director, $standIn, 'Director of Inspection',
             Kigali::today()->subDay(), Kigali::today()->addDays(7));
 
-        $this->assertSame($standIn->id,
-            RoleDelegation::standInFor('Director of Inspection', $director->district_id),
-            'current_holder_id is what puts a letter in front of somebody. Left pointing '
-            . 'at the absent officer, the chain is unblocked in permission and still stuck.');
+        $letter = $this->letterAwaitingSenior($drafter);
+        $letter->forceFill(['status' => Document::DRAFT])->save();
+
+        $this->actingAs($drafter)->post(route('letter.submit', $letter))->assertRedirect();
+
+        $letter = $letter->fresh();
+
+        $this->assertSame(Document::PENDING_DIRECTOR, $letter->status,
+            'The letter is at the Director of Inspection, who is away.');
+
+        $this->assertSame($director->id, $letter->current_holder_id,
+            'And it is still the Director of Inspection whose work it is.');
+
+        $this->assertNotSame($standIn->id, $letter->current_holder_id,
+            'Standing in for an office does not take its unfinished work over.');
+    }
+
+    /**
+     * And the stand-in reaches it anyway, which is what makes the rule
+     * above cost nothing.
+     */
+    public function test_the_stand_in_still_finds_work_recorded_against_the_absent_officer(): void
+    {
+        $director = $this->officer('DIRECTOR GASABO', 'Director of Inspection');
+        $standIn  = $this->officer('EUGENE', 'Inspector');
+        $drafter  = $this->officer('INSPECTOR', 'Inspector');
+
+        $this->handover($director, $standIn, 'Director of Inspection',
+            Kigali::today()->subDay(), Kigali::today()->addDays(7));
+
+        $letter = $this->letterAwaitingSenior($drafter);
+        $letter->forceFill([
+            'status'            => Document::PENDING_DIRECTOR,
+            'current_holder_id' => $director->id,
+        ])->save();
+
+        $this->assertSame(1, Document::query()->awaitingAction($standIn->fresh())->count(),
+            'The queue is the status and the permissions, never current_holder_id - '
+            . 'which is exactly why that column is free to keep saying whose work it is.');
+
+        $this->assertTrue(
+            $standIn->fresh()->can('transition', [$letter, Document::PENDING_SENIOR]),
+            'And they may move it on, which is the whole of what was lent to them.');
+    }
+
+    /**
+     * A handover that has run its course leaves nothing behind it.
+     *
+     * The case the old rule got wrong. Written to the stand-in, this
+     * letter would now name an Inspector with no authority over it, and
+     * the Director whose stage it is sitting at would have no record
+     * that it was ever theirs.
+     */
+    public function test_a_lapsed_handover_leaves_the_work_with_the_returning_officer(): void
+    {
+        $director = $this->officer('DIRECTOR GASABO', 'Director of Inspection');
+        $standIn  = $this->officer('EUGENE', 'Inspector');
+        $drafter  = $this->officer('INSPECTOR', 'Inspector');
+
+        $this->handover($director, $standIn, 'Director of Inspection',
+            Kigali::today()->subDays(9), Kigali::today()->subDay());
+
+        $letter = $this->letterAwaitingSenior($drafter);
+        $letter->forceFill(['status' => Document::DRAFT])->save();
+
+        $this->actingAs($drafter)->post(route('letter.submit', $letter))->assertRedirect();
+
+        $this->assertSame($director->id, $letter->fresh()->current_holder_id);
+
+        $this->assertSame(0, Document::query()->awaitingAction($standIn->fresh())->count(),
+            'The authority went back with the office.');
+
+        $this->assertSame(1, Document::query()->awaitingAction($director->fresh())->count(),
+            'And the work was waiting where it had always been recorded.');
+    }
+
+    /**
+     * The one case a stand-in is named: an office with no active holder
+     * at all, where there is nobody else to record it against.
+     */
+    public function test_the_stand_in_is_named_only_where_the_office_has_no_holder(): void
+    {
+        $director = $this->officer('DIRECTOR GASABO', 'Director of Inspection');
+        $standIn  = $this->officer('EUGENE', 'Inspector');
+        $drafter  = $this->officer('INSPECTOR', 'Inspector');
+
+        $this->handover($director, $standIn, 'Director of Inspection',
+            Kigali::today()->subDay(), Kigali::today()->addDays(7));
+
+        /* The post stands empty - the account deactivated rather than the
+           officer merely away. */
+        $director->forceFill(['is_active' => false])->save();
+
+        $letter = $this->letterAwaitingSenior($drafter);
+        $letter->forceFill(['status' => Document::DRAFT])->save();
+
+        $this->actingAs($drafter)->post(route('letter.submit', $letter))->assertRedirect();
+
+        $this->assertSame($standIn->id, $letter->fresh()->current_holder_id,
+            'With no holder to name, the officer actually covering the office is named.');
     }
 }
