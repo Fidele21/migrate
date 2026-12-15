@@ -22,6 +22,17 @@
      a page reload selected rather than silently falling back to "All". --}}
 <form method="get" class="fbar" id="fpanel"
       data-sector="{{ $filters['sector'] }}" data-cell="{{ $filters['cell'] }}">
+  {{-- The same identity block the Recovery dashboard's own filter bar
+       opens with - section, screen, and the ground it covers. This
+       screen had none: it began at the District select, the only one
+       in the platform that never said what it was. --}}
+  <div class="fb-id">
+    <span class="fb-crumb">Fines</span>
+    <span class="fb-name">Fine register</span>
+    <span class="fb-scope">
+      {{ $filters['district'] ?: 'All districts' }}@if($filters['sector']) &middot; {{ $filters['sector'] }}@endif
+    </span>
+  </div>
   {{-- Carries a Recovery-dashboard drill-through (see FineController::index())
        forward across any later filter change - there is no visible control
        for it here, so without this hidden field the next auto-submit would
@@ -100,8 +111,14 @@
   </div>
 </form>
 
-{{-- ══════════ What is owed, at each stage ══════════ --}}
-<div class="fig-row">
+{{-- ══════════ What is owed, at each stage ══════════
+     The platform's own tiles - .stat, as the dashboards and the
+     registers use them, in the .money variant for figures that are
+     amounts rather than counts. This screen had grown a second set of
+     its own (.fig, with its own type sizes and its own gold), so the
+     same figure was a different thing to read here than on the
+     Recovery dashboard it is opened from. --}}
+<div class="stats money">
   {{-- A proposal is not a debt, and the Recovery Officer only ever
        collects what is owed - a proposed fine never reaches them at
        all, see FineController::collectorOnly(), so this card would
@@ -113,12 +130,12 @@
        confirmed at all, and counting it here made a figure that never
        moved however much work was done - it is the card beside this
        one instead. --}}
-  <a href="{{ $link(['scope' => 'ready']) }}" class="fig">
-    <span class="f-label">Proposed</span>
-    <b class="f-value">{{ $money($figures['proposed']) }}</b>
-    <span class="f-note">
-      {{ $counts['proposed'] }} {{ Str::plural('fine', $counts['proposed']) }} ready to confirm
-    </span>
+  <a href="{{ $link(['scope' => 'ready']) }}" class="stat">
+    <b>{{ $money($figures['proposed']) }}</b>
+    <span>Proposed</span>
+    <small>
+      {{ number_format($counts['proposed']) }} {{ Str::plural('fine', $counts['proposed']) }} ready to confirm
+    </small>
   </a>
 
   {{-- Blocked, and named as blocked. A row loaded from the paper
@@ -126,12 +143,12 @@
        until the letter that served it is attached - so this is the
        queue to work through, and the figure held up behind it. --}}
   @if($counts['awaiting'] > 0)
-  <a href="{{ $link(['scope' => 'awaiting']) }}" class="fig bad">
-    <span class="f-label">Awaiting letter</span>
-    <b class="f-value">{{ $money($figures['awaiting']) }}</b>
-    <span class="f-note">
-      {{ $counts['awaiting'] }} {{ Str::plural('fine', $counts['awaiting']) }} cannot be confirmed yet
-    </span>
+  <a href="{{ $link(['scope' => 'awaiting']) }}" class="stat r">
+    <b>{{ $money($figures['awaiting']) }}</b>
+    <span>Awaiting letter</span>
+    <small>
+      {{ number_format($counts['awaiting']) }} {{ Str::plural('fine', $counts['awaiting']) }} cannot be confirmed yet
+    </small>
   </a>
   @endif
   @endunless
@@ -144,50 +161,48 @@
        uses the "recoverable" scope, the one that carries paid with it
        - "unpaid" would open a list missing every settled row the
        figure above it counts. --}}
-  <a href="{{ $link(['scope' => 'recoverable']) }}" class="fig ok">
-    <span class="f-label">Approved</span>
-    <b class="f-value">{{ $money($figures['approved']) }}</b>
-    <span class="f-note">
-      {{ $counts['approved'] }} confirmed against the letter
-    </span>
+  <a href="{{ $link(['scope' => 'recoverable']) }}" class="stat">
+    <b>{{ $money($figures['approved']) }}</b>
+    <span>Approved</span>
+    <small>{{ number_format($counts['approved']) }} confirmed against the letter</small>
   </a>
 
-  <a href="{{ $link(['status' => 'paid']) }}" class="fig paid">
-    <span class="f-label">Paid</span>
-    <b class="f-value">{{ $money($figures['paid']) }}</b>
-    <span class="f-note">{{ $counts['paid'] }} with a payment recorded</span>
+  <a href="{{ $link(['status' => 'paid']) }}" class="stat g">
+    <b>{{ $money($figures['paid']) }}</b>
+    <span>Paid</span>
+    <small>{{ number_format($counts['paid']) }} with a payment recorded</small>
   </a>
 
   {{-- Pending and overdue are this same figure split by whether the due
        date has passed - shown here as one headline total, with the two
        slices of it right after. --}}
-  <a href="{{ $link(['scope' => 'unpaid']) }}" class="fig ok">
-    <span class="f-label">Total outstanding</span>
-    <b class="f-value">{{ $money($figures['pending'] + $figures['overdue']) }}</b>
-    <span class="f-note">
-      {{ $counts['outstanding'] }} {{ Str::plural('fine', $counts['outstanding']) }} still owed, in full or in part
-    </span>
+  <a href="{{ $link(['scope' => 'unpaid']) }}" class="stat">
+    <b>{{ $money($figures['pending'] + $figures['overdue']) }}</b>
+    <span>Total outstanding</span>
+    <small>
+      {{ number_format($counts['outstanding']) }} {{ Str::plural('fine', $counts['outstanding']) }} still owed, in full or in part
+    </small>
   </a>
 
-  <a href="{{ $link(['scope' => 'pending']) }}" class="fig warn">
-    <span class="f-label">Pending</span>
-    <b class="f-value">{{ $money($figures['pending']) }}</b>
-    <span class="f-note">{{ $counts['pending'] }} owed, not yet due</span>
+  <a href="{{ $link(['scope' => 'pending']) }}" class="stat y">
+    <b>{{ $money($figures['pending']) }}</b>
+    <span>Pending</span>
+    <small>{{ number_format($counts['pending']) }} owed, not yet due</small>
   </a>
 
-  <a href="{{ $link(['scope' => 'overdue']) }}" class="fig bad">
-    <span class="f-label">Overdue</span>
-    <b class="f-value">{{ $money($figures['overdue']) }}</b>
-    <span class="f-note">{{ $counts['overdue'] }} past the due date</span>
+  <a href="{{ $link(['scope' => 'overdue']) }}" class="stat r">
+    <b>{{ $money($figures['overdue']) }}</b>
+    <span>Overdue</span>
+    <small>{{ number_format($counts['overdue']) }} past the due date</small>
   </a>
 
   @if($canConfirmPayment && $pendingPayments->isNotEmpty())
-  <a href="#awaiting-confirmation" class="fig warn">
-    <span class="f-label">Awaiting confirmation</span>
-    <b class="f-value">{{ $pendingPayments->count() }}</b>
-    <span class="f-note">
+  <a href="#awaiting-confirmation" class="stat y">
+    <b>{{ number_format($pendingPayments->count()) }}</b>
+    <span>Awaiting confirmation</span>
+    <small>
       {{ $money($pendingPayments->sum('amount')) }} RWF recorded by an Assistant Recovery Officer
-    </span>
+    </small>
   </a>
   @endif
 </div>
@@ -249,7 +264,7 @@
 <section>
   <h3>
     Fines on record
-    <span class="mini" style="font-weight:400">
+    <span class="mini">
       {{ number_format($fines->total()) }} {{ Str::plural('fine', $fines->total()) }}@if($fines->hasPages()),
         showing {{ number_format($fines->firstItem()) }}&ndash;{{ number_format($fines->lastItem()) }}@endif
     </span>
@@ -260,7 +275,7 @@
        register of them is worked through at once rather than one page
        at a time. --}}
   @if(($filters['scope'] ?? null) === 'awaiting')
-    <div class="note" style="border-left-color:var(--danger)">
+    <div class="note bad">
       <strong>These are waiting on the letter that served them</strong>
       A typed or uploaded row is not proof that a business was told what it owes — the
       signed letter is, and it is what would be produced if the debt were ever disputed.
@@ -380,54 +395,27 @@
 
 @push('styles')
 <style>
-  /* ---- What is owed at each stage ----
-     auto-fit rather than a fixed column count: how many cards show up
-     varies by role and by what is currently pending, so a fixed
-     repeat() either leaves a ragged gap or squeezes an extra card
-     into a row sized for fewer. */
-  .fig-row{display:grid;gap:10px;grid-template-columns:repeat(2,1fr);margin-bottom:16px}
-  @media(min-width:700px){.fig-row{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}}
-
-  .fig{background:var(--white);box-shadow:var(--shadow-sm);padding:12px 15px;
-       border-top:3px solid var(--tertiary);text-decoration:none;display:block;
-       transition:all .18s}
-  .fig:hover{box-shadow:var(--shadow);transform:translateY(-1px)}
-  .fig.ok{border-top-color:var(--primary)}
-  .fig.paid{border-top-color:var(--success)}
-  .fig.warn{border-top-color:var(--warning)}
-  .fig.bad{border-top-color:var(--danger)}
-  .fig.quiet{border-top-color:var(--border);opacity:.9;cursor:default}
-  .fig.quiet:hover{box-shadow:var(--shadow-sm);transform:none}
-
-  .f-label{display:block;font-family:var(--f-head);font-size:8.5px;font-weight:600;
-           letter-spacing:.9px;text-transform:uppercase;color:var(--tertiary);line-height:1.3}
-  .f-value{display:block;font-family:var(--f-head);font-size:20px;font-weight:800;
-           color:var(--ink);line-height:1.15;margin-top:3px;font-variant-numeric:tabular-nums}
-  .fig.ok .f-value{color:var(--primary)}
-  .fig.paid .f-value{color:var(--success)}
-  .fig.warn .f-value{color:#B8860B}
-  .fig.bad .f-value{color:var(--danger)}
-  .f-note{display:block;font-size:10px;color:var(--body-text);margin-top:2px;line-height:1.4}
-
+  /* What is left here is this screen's own - the figures are .stat and
+     the callout is .note, both the platform's, and the two blocks that
+     restyled them from scratch are gone with their own type sizes and
+     their own gold. Sizes below are the shared scale; a literal px on
+     this page was a size that existed nowhere else. */
   tr.overdue td{background:#FFF8F7}
-  .late{font-size:10.5px;color:var(--danger);font-family:var(--f-head);font-weight:600}
-  .mini{font-size:11px;color:var(--tertiary)}
+  .late{font-family:var(--f-head);font-size:var(--fs-micro);font-weight:600;color:var(--danger)}
+  /* font-weight because .mini is used inside an h3 here, which is
+     var(--f-head) at 700 - a caption has no business inheriting it. */
+  .mini{font-size:var(--fs-cap);font-weight:400;color:var(--tertiary)}
 
   .fb-export{display:inline-flex;align-items:center;height:35px;padding:0 15px;
              background:var(--success);color:#fff;text-decoration:none;
-             font-family:var(--f-head);font-size:10.5px;font-weight:600;letter-spacing:.8px;
-             text-transform:uppercase;transition:background .2s;white-space:nowrap}
+             font-family:var(--f-head);font-size:var(--fs-micro);font-weight:600;
+             letter-spacing:.8px;text-transform:uppercase;transition:background .2s;
+             white-space:nowrap}
   .fb-export:hover{background:var(--success-hover)}
   .fb-group input[type=text],.fb-group input[type=date]{width:100%;padding:8px 11px;
-             border:1px solid var(--border);font-family:var(--f-body);font-size:13px;height:35px}
+             border:1px solid var(--border);font-family:var(--f-body);
+             font-size:var(--fs-base);height:35px}
   .fb-group input:focus{outline:none;border-color:var(--primary)}
-
-  .note{padding:14px 18px;margin-bottom:18px;font-size:14px;line-height:1.65;
-        border-left:4px solid var(--primary);background:#E8F4FA;max-width:900px}
-  .note strong{display:block;font-family:var(--f-head);font-size:11px;font-weight:600;
-               letter-spacing:.9px;text-transform:uppercase;margin-bottom:5px;color:var(--primary)}
-  .note.warn{border-left-color:var(--warning);background:#FFF8E5;color:#6B4A00}
-  .note.warn strong{color:#8A6D00}
 
   /* ---- The panel of payments not yet confirmed: closed until the card above
      is clicked, open once its #awaiting-confirmation anchor is the

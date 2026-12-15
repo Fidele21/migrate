@@ -454,6 +454,23 @@
   .stat.y b{color:#B8940F}       .stat.t b{color:#A08B68}
   .stat span{display:block;font-family:var(--f-head);font-size:11px;font-weight:600;
              letter-spacing:.8px;text-transform:uppercase;color:var(--tertiary);margin-top:5px}
+  /* An optional third line: the count behind a money figure, the detail
+     behind a count. Caption type rather than the uppercase label above
+     it, so a tile can carry a short sentence without shouting it. */
+  .stat small{display:block;font-family:var(--f-body);font-size:var(--fs-cap);
+              font-weight:400;letter-spacing:0;text-transform:none;
+              color:var(--body-text);margin-top:6px;line-height:1.45}
+
+  /* A row of money tiles.
+     What a dashboard counts is two or three digits; what a register is
+     owed is francs, ten digits of them, which at the tile's headline
+     size wraps or spills out of a 165px column. The same tile - same
+     card, same label, same tones - one step down the type scale, in a
+     wider column, with lining figures so a row of amounts lines up.
+     The fine register was a second set of tiles of its own making
+     because of this; it is this variant now. */
+  .stats.money{grid-template-columns:repeat(auto-fit,minmax(196px,1fr))}
+  .stats.money .stat b{font-size:var(--fs-fig);font-variant-numeric:tabular-nums}
 
   /* ---------- The registry pipeline ----------
      Five stages as one strip, shared by the Secretary's dashboard and
@@ -566,6 +583,15 @@
   .note{background:#E8F4FA;border-left:4px solid var(--primary);padding:18px 22px;
         margin-bottom:22px;font-size:14px;line-height:1.65}
   .note strong{display:block;font-family:var(--f-head);color:var(--primary);margin-bottom:5px;font-weight:600}
+  /* The same three tones .flash carries, so a note that is a warning
+     looks like one on every screen rather than on whichever screen
+     restyled .note for itself. */
+  .note.warn{border-left-color:var(--warning);background:#FFF8E5;color:#6B4A00}
+  .note.warn strong{color:var(--amber)}
+  .note.bad{border-left-color:var(--danger);background:#FDECEA;color:#8B2A20}
+  .note.bad strong{color:var(--red)}
+  .note.ok{border-left-color:var(--success);background:#E9F5EE;color:#1F5C23}
+  .note.ok strong{color:var(--green)}
 
   .split{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-bottom:22px}
   .pcard{background:var(--white);padding:24px;text-align:center;box-shadow:var(--shadow-sm)}
