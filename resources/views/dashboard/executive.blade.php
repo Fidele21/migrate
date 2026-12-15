@@ -3101,23 +3101,17 @@
        where Inbox used to sit - so the topbar on this one screen is
        left with just the profile avatar on its right. --}}
   .tb-theme{display:none}
-  /* ═══════ The filter ═══════
-     One outlined line: activity, a hairline, then where and when.
-     --scope-h is what the grid below subtracts from the viewport (see
-     .ops-grid), so the two must be kept in step - the panel is one
-     28px line plus its own padding and border, and the 7px below it
-     is the margin the grid's own calc already allows for.
+  {{-- The filter line itself, shared with the fine register - the
+       select, the hairline, the date button and the cluster that
+       closes the line. What this page narrows by is below: the
+       activity segment, the band chip and the Inbox button are this
+       screen's own, not what a filter line is.
 
-     --primary is retuned to the page's own green here so the date
-     popover and its Apply button - styled globally in
-     layouts/app.blade.php, where --primary is the app's blue - read
-     as part of this page rather than as a borrowed component. */
-  .ops-filters{--primary:var(--esri-greenDark);
-               background:var(--esri-el);border:1px solid var(--esri-line);
-               margin:0 0 6px;padding:2px 7px}
-  .of-bar{display:flex;align-items:center;gap:6px;min-height:26px;flex-wrap:nowrap}
-  .of-fixed{font-family:var(--f-head);font-size:11.5px;font-weight:700;color:var(--esri-text);
-            white-space:nowrap;flex-shrink:0;padding:0 2px}
+       --scope-h, set in ops-skin, is what the grid subtracts from the
+       viewport (see .ops-grid), so it and the line's own height are
+       changed together - one 28px line plus its padding and border,
+       with the 7px below it the margin the grid's calc allows for. --}}
+  @include('dashboard.partials.ops-filter-skin')
 
   /* Activity, as one segmented control rather than seven loose
      buttons: shared borders, so the group reads as a single choice
@@ -3137,11 +3131,6 @@
                   border-color:var(--esri-green);z-index:1}
   .of-seg a.on{background:var(--esri-green);border-color:var(--esri-green);
                color:#fff;z-index:2}
-
-  /* A hairline between what is being looked at and where it is being
-     looked for - the two halves of the line answer different
-     questions. */
-  .of-div{width:1px;height:16px;background:var(--esri-line);flex-shrink:0}
 
   /* The chapters of a grouped activity, on a second line under the
      first and only while that group is the one in use. Lighter than
@@ -3163,33 +3152,6 @@
   .of-sub a:hover{background:var(--esri-tint);color:var(--esri-greenDark);
                   border-color:var(--esri-green)}
   .of-sub a.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
-
-  .of-sel{font-family:var(--f-head);font-size:11.5px;font-weight:600;color:var(--esri-text);
-          background:var(--esri-page);border:1px solid var(--esri-line);
-          height:22px;padding:0 3px;max-width:128px;flex-shrink:0;cursor:pointer}
-  .of-sel:hover{border-color:var(--esri-green)}
-  .of-sel:focus{outline:none;border-color:var(--esri-green)}
-  .of-sel.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
-
-  /* The popover keeps the app's own styling; only the button that
-     opens it is brought down to this line's height. */
-  .of-date{flex-shrink:0}
-  .of-datebtn{height:22px;min-width:0;width:auto;padding:0 7px;gap:6px;
-              font-family:var(--f-head);font-size:11.5px;font-weight:600;
-              background:var(--esri-page);border-color:var(--esri-line);color:var(--esri-text)}
-  .of-datebtn:hover{border-color:var(--esri-green)}
-  .of-datebtn.on{background:var(--esri-green);border-color:var(--esri-green);color:#fff}
-  .of-datebtn.on i{color:#fff}
-
-  /* The popover holds one thing now - two dates - so it needs none
-     of the height the preset list wanted. */
-  .ops-filters .date-pop{width:208px;max-height:none;overflow:visible}
-  .dp-clear{display:block;width:100%;margin-top:6px;padding:5px 0;border:0;background:none;
-            font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.7px;
-            text-transform:uppercase;color:var(--tertiary);cursor:pointer}
-  .dp-clear:hover{color:var(--esri-greenDark)}
-
-  .of-right{display:flex;align-items:center;gap:8px;flex-shrink:0;margin-left:auto}
 
   /* The way to My Box. Quiet while the box is empty and lit the
      moment anything is waiting, so a reviewer can tell at a glance
@@ -3213,15 +3175,6 @@
            padding:2px 7px;text-decoration:none}
   .of-band:hover{background:var(--esri-greenDark);border-color:var(--esri-greenDark)}
   .of-band i{font-style:normal;font-size:13px;line-height:1;opacity:.85}
-  .of-clear{display:inline-flex;align-items:center;gap:5px;
-            font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.7px;
-            text-transform:uppercase;color:var(--esri-greenDark);text-decoration:none;
-            white-space:nowrap}
-  .of-clear:hover{text-decoration:underline}
-  .of-clear i{display:inline-flex;align-items:center;justify-content:center;
-              min-width:15px;height:15px;padding:0 3px;font-style:normal;font-size:9.5px;
-              background:var(--esri-green);color:#fff}
-
   .sc-btn{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;
           padding:0;cursor:pointer;background:var(--esri-page);color:var(--tertiary);
           border:1px solid var(--esri-line);transition:all .15s}
