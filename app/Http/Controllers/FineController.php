@@ -71,17 +71,15 @@ class FineController extends Controller
                             ? $request->query('scope') : null,
         ];
 
-        $query = Fine::with([
-                'entity', 'proposer', 'confirmer', 'adjuster',
-                'inspection.faults.fault', 'document',
-
-                /* Every proposal is asked whether its letter exists -
-                   see hasLetter() and the figures below - and for a
-                   fine raised from an inspection the letter lives on
-                   that inspection. Loaded here so the whole register
-                   answers that in one query rather than one per row. */
-                'inspection.documents',
-            ])
+        /* No eager loads here, and nothing read into PHP that a page of
+           the register does not print. This query is measured by the
+           figures and then paginated for the list; reading the register
+           whole to add up six numbers is what exhausted 128 MB in
+           production on a register of some thousands of rows - twice
+           over, once for the figures and once for the list, with four
+           relations hanging off every row that the list never printed.
+           See the aggregates below, and the with() on the page itself. */
+        $query = Fine::query()
             /* CASE rather than MySQL's FIELD(): the two order rows
                identically, but CASE also runs on the SQLite connection
                the test suite uses - FIELD() does not exist there at all,
@@ -138,8 +136,45 @@ class FineController extends Controller
 
         /* Everything in scope before the status filter: the figures above
            the list describe the whole register, and a filtered total
-           sitting under an unfiltered heading would mislead. */
-        $all = (clone $query)->get();
+           sitting under an unfiltered heading would mislead.
+
+           Added up by the database, one row of numbers per slice.
+           reorder() drops the display ordering, which an aggregate has
+           no use for and which MySQL will not group by. */
+        $measure = fn (?\Closure $narrow = null) => tap(clone $query,
+                fn ($q) => $narrow ? $narrow($q) : null)
+            ->reorder()
+            ->toBase()
+            ->selectRaw('count(*) as rows_count')
+            ->selectRaw('coalesce(sum(amount), 0) as amount')
+            ->selectRaw('coalesce(sum(amount_paid), 0) as paid')
+            /* GREATEST() is MySQL's; CASE is everyone's, the SQLite
+               connection the tests run on included. The figure is
+               Fine::outstanding(), which floors at zero so that an
+               overpayment cannot show as a negative debt. */
+            ->selectRaw('coalesce(sum(case when amount > amount_paid
+                                      then amount - amount_paid else 0 end), 0) as owed')
+            ->first();
+
+        $payable = [Fine::CONFIRMED, Fine::PART_PAID];
+
+        $ready      = $measure(fn ($q) => $q->where('status', Fine::PROPOSED)->withLetter());
+        $awaiting   = $measure(fn ($q) => $q->where('status', Fine::PROPOSED)->withoutLetter());
+        $approved   = $measure(fn ($q) => $q->whereIn('status', array_merge($payable, [Fine::PAID])));
+        $settled    = $measure(fn ($q) => $q->whereIn('status', [Fine::PAID, Fine::PART_PAID]));
+        $everything = $measure();
+
+        $pending = $measure(fn ($q) => $q->whereIn('status', $payable)
+            ->where(fn ($w) => $w->whereNull('due_date')->orWhere('due_date', '>=', now())));
+
+        $overdue = $measure(fn ($q) => $q->whereIn('status', $payable)
+            ->whereNotNull('due_date')->where('due_date', '<', now()));
+
+        /* How many premises carry a fine, rather than how much. Two
+           fines of six million and one of fifty thousand are a
+           different enforcement picture from thirty of two hundred
+           thousand, and the totals do not show it. */
+        $premises = (clone $query)->reorder()->toBase()->distinct()->count('entity_id');
 
         if ($filters['status']) {
             $query->where('status', $filters['status']);
@@ -148,9 +183,13 @@ class FineController extends Controller
         $letterScope = in_array($filters['scope'], ['awaiting', 'ready'], true);
 
         if ($letterScope) {
-            /* Both sides are proposals; which side a row falls on is
-               settled below, on the rows themselves. */
+            /* The same two scopes the cards above are counted with, so
+               the list opens exactly the rows the figure claimed. */
             $query->where('status', Fine::PROPOSED);
+
+            $filters['scope'] === 'ready'
+                ? $query->withLetter()
+                : $query->withoutLetter();
         } elseif ($filters['scope']) {
             /* "unpaid" is Fine::isPayable()'s own set, "recoverable"
                adds paid to it (the dashboard's own total); "pending"
@@ -171,80 +210,58 @@ class FineController extends Controller
             }
         }
 
-        $fines = $query->get();
-
-        /* A letter is a Document on one route and a scanned file on the
-           other - hasLetter() is the only thing that knows both, and it
-           runs in PHP, so this one filter lands on the rows rather than
-           on the query. */
-        if ($letterScope) {
-            $fines = $filters['scope'] === 'ready'
-                ? $fines->filter->hasLetter()
-                : $fines->reject->hasLetter();
-        }
-
-        /* A proposal with no letter is not waiting on the Secretary; it
-           is waiting on a scan, and it cannot be confirmed until one
-           arrives (see FineImportController::confirmFine() and
-           confirm() below, which both refuse it). Counting the two
-           together made one figure that never moved: a register of
-           seventeen hundred rows with no scans between them sat under
-           "awaiting confirmation" where nothing could in fact be
-           confirmed. Split, so "Proposed" is the work that can be done
-           now and falls as it is done, and what is blocked is named as
-           blocked. */
-        $proposed = $all->where('status', Fine::PROPOSED);
-        $ready    = $proposed->filter->hasLetter();
-        $awaiting = $proposed->reject->hasLetter();
-
-        /* Two different questions, two different sets.
-
-           "Outstanding" is what is still owed, so a fine paid off in
-           full has left it - $confirmed below, which pending, overdue
-           and the outstanding total are all summed from.
-
-           "Approved" is how much the City has levied against a letter,
-           which a payment does not undo: a fine that was confirmed and
-           then settled was still approved, and dropping it on the day
-           it was paid made the figure fall every time money came in -
-           the one event that should never reduce it. So $approved
-           keeps the paid rows. Waived and cancelled stay out of both:
-           those are confirmations withdrawn, not collected. */
-        $confirmed = $all->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID]);
-        $approved  = $all->whereIn('status', [Fine::CONFIRMED, Fine::PART_PAID, Fine::PAID]);
+        /* One page of it, and only the relations that page prints: the
+           premises the fine is against, and the letter behind its
+           reference - see Fine::letterLink(), which reads the fine's
+           own document or the inspection's. */
+        $fines = $query
+            ->with(['entity', 'document', 'inspection.documents'])
+            ->paginate(50)
+            ->withQueryString();
 
         return view('fine.index', [
             'fines'   => $fines,
             'filters' => $filters,
             'active'  => collect($filters)->filter()->count(),
 
-            'figures' => [
-                'proposed' => (float) $ready->sum('amount'),
-                'awaiting' => (float) $awaiting->sum('amount'),
-                'approved' => (float) $approved->sum('amount'),
-                'paid'     => (float) $all->sum('amount_paid'),
-                'pending'  => (float) $confirmed->reject->isOverdue()->sum(fn ($f) => $f->outstanding()),
-                'overdue'  => (float) $confirmed->filter->isOverdue()->sum(fn ($f) => $f->outstanding()),
+            /* A proposal with no letter is not waiting on the Secretary;
+               it is waiting on a scan, and cannot be confirmed until one
+               arrives (FineImportController::confirmFine() and confirm()
+               below both refuse it). Counted together, the figure never
+               moved: a register of seventeen hundred rows with no scan
+               between them sat under "awaiting confirmation" where
+               nothing could in fact be confirmed. Split, "Proposed" is
+               the work that can be done today and falls as it is done.
 
-                /* How many premises carry a fine, rather than how much.
-                   Two fines of six million and one of fifty thousand are a
-                   different enforcement picture from thirty of two hundred
-                   thousand, and the totals do not show it. */
-                'entities' => $all->pluck('entity_id')->filter()->unique()->count(),
+               "Approved" and "outstanding" are two questions as well.
+               Outstanding is what is still owed, so a fine paid off has
+               left it. Approved is how much the City has levied against
+               a letter, which a payment does not undo - so the paid rows
+               stay in, and the figure no longer falls every time money
+               comes in. Waived and cancelled are in neither: those are
+               confirmations withdrawn, not collected. */
+            'figures' => [
+                'proposed' => (float) $ready->amount,
+                'awaiting' => (float) $awaiting->amount,
+                'approved' => (float) $approved->amount,
+                'paid'     => (float) $everything->paid,
+                'pending'  => (float) $pending->owed,
+                'overdue'  => (float) $overdue->owed,
+                'entities' => $premises,
             ],
 
             'counts' => [
-                'proposed' => $ready->count(),
-                'awaiting' => $awaiting->count(),
-                'approved' => $approved->count(),
-                'paid'     => $all->whereIn('status', [Fine::PAID, Fine::PART_PAID])->count(),
+                'proposed' => (int) $ready->rows_count,
+                'awaiting' => (int) $awaiting->rows_count,
+                'approved' => (int) $approved->rows_count,
+                'paid'     => (int) $settled->rows_count,
 
                 /* Still owed, which is the smaller set - kept apart from
                    'approved' above so the outstanding card counts the
                    rows its own figure is summed from. */
-                'outstanding' => $confirmed->count(),
-                'pending'     => $confirmed->reject->isOverdue()->count(),
-                'overdue'     => $confirmed->filter->isOverdue()->count(),
+                'outstanding' => (int) $pending->rows_count + (int) $overdue->rows_count,
+                'pending'     => (int) $pending->rows_count,
+                'overdue'     => (int) $overdue->rows_count,
             ],
 
             'canConfirm' => $user->can('fine.confirm'),

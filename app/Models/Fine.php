@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -264,6 +265,40 @@ class Fine extends Model
     public function hasLetter(): bool
     {
         return $this->hasEvidence() || $this->letter() !== null;
+    }
+
+    /**
+     * The same question as hasLetter(), asked of the register rather
+     * than of one fine.
+     *
+     * hasLetter() reads three places, two of them relations, and a
+     * register of ten thousand rows cannot be loaded into PHP to be
+     * asked row by row - that is what put the fine index out of memory.
+     * These two put the identical question to the database, so the
+     * figures and the list that opens from them agree with the single
+     * fine's own answer on its own page.
+     *
+     * Kept beside hasLetter() deliberately: a letter that becomes
+     * findable somewhere new has to be added in both, and they are
+     * three lines apart.
+     */
+    public function scopeWithLetter(Builder $query): void
+    {
+        $query->where(fn (Builder $w) => $w
+            ->where(fn (Builder $e) => $e
+                ->whereNotNull('evidence_path')->where('evidence_path', '<>', ''))
+            ->orWhereHas('document', fn ($d) => $d->where('type', 'letter'))
+            ->orWhereHas('inspection.documents', fn ($d) => $d->where('type', 'letter')));
+    }
+
+    /** The other half of the register: no letter anywhere. */
+    public function scopeWithoutLetter(Builder $query): void
+    {
+        $query
+            ->where(fn (Builder $e) => $e
+                ->whereNull('evidence_path')->orWhere('evidence_path', ''))
+            ->whereDoesntHave('document', fn ($d) => $d->where('type', 'letter'))
+            ->whereDoesntHave('inspection.documents', fn ($d) => $d->where('type', 'letter'));
     }
 
     /**

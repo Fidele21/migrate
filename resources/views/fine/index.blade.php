@@ -247,7 +247,13 @@
 
 {{-- ══════════ The register ══════════ --}}
 <section>
-  <h3>Fines on record</h3>
+  <h3>
+    Fines on record
+    <span class="mini" style="font-weight:400">
+      {{ number_format($fines->total()) }} {{ Str::plural('fine', $fines->total()) }}@if($fines->hasPages()),
+        showing {{ number_format($fines->firstItem()) }}&ndash;{{ number_format($fines->lastItem()) }}@endif
+    </span>
+  </h3>
 
   {{-- Opened from the "Awaiting letter" card, which is a worklist as
        much as a figure: say what unblocks these rows, and where a whole
@@ -359,6 +365,15 @@
       </tbody>
     </table>
   </div>
+
+  {{-- The register is read a page at a time. It had been printed whole,
+       which on some thousands of rows is a page nobody can read and,
+       with every row's relations loaded to print it, more memory than
+       PHP is given. The figures above still describe all of it - they
+       are counted by the database, not by what is on this page. --}}
+  @if($fines->hasPages())
+    <div style="margin-top:18px">{{ $fines->links() }}</div>
+  @endif
 </section>
 
 @endsection

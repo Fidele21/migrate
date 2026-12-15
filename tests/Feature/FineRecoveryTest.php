@@ -684,6 +684,78 @@ class FineRecoveryTest extends TestCase
             'only the unsettled one is still owed');
     }
 
+    /**
+     * A letter drafted from the inspection counts, not only a scan.
+     *
+     * The figures ask the database this question now, because a
+     * register of thousands cannot be loaded into PHP to be asked row
+     * by row. Fine::scopeWithLetter() therefore has to reach the same
+     * three places hasLetter() reads, this one - a Document hanging off
+     * the inspection, with no document_id on the fine yet - being the
+     * one a plain column test would miss.
+     */
+    public function test_a_letter_drafted_from_the_inspection_counts_as_ready(): void
+    {
+        $entity     = $this->entity();
+        $inspection = $this->inspection($entity);
+        $this->letterDocument($entity, $inspection);
+
+        $fine = $this->fine($entity, [
+            'inspection_id' => $inspection->id,
+            'amount'        => 2000000,
+        ]);
+
+        $this->assertTrue($fine->fresh()->hasLetter(), 'the fine itself says it has a letter');
+
+        $figures = $this->actingAs($this->secretary())
+            ->get(route('fine.index'))
+            ->assertOk()
+            ->viewData('figures');
+
+        $this->assertSame(2000000.0, $figures['proposed'],
+            'the register agrees with the fine about where its letter is');
+        $this->assertSame(0.0, $figures['awaiting']);
+    }
+
+    /**
+     * The register is read a page at a time, and the figures still
+     * describe all of it.
+     *
+     * Printed whole it was a page nobody could read, and - with every
+     * row's relations loaded to print it, twice over because the
+     * figures were added up in PHP from a second copy - more memory
+     * than PHP is given: production answered /fines with a 500 at 128
+     * MB. The figures are counted by the database now, so they must
+     * not shrink to what one page happens to show.
+     */
+    public function test_the_register_is_read_a_page_at_a_time(): void
+    {
+        $entity = $this->entity();
+
+        foreach (range(1, 55) as $n) {
+            $this->fine($entity, [
+                'status'        => Fine::CONFIRMED,
+                'amount'        => 1000000,
+                'confirmed_at'  => now(),
+                'due_date'      => now()->addDays(30),
+                'evidence_path' => 'fine-evidence/letter.pdf',
+            ]);
+        }
+
+        $view = $this->actingAs($this->secretary())
+            ->get(route('fine.index'))
+            ->assertOk();
+
+        $fines = $view->viewData('fines');
+
+        $this->assertSame(50, $fines->count(), 'one page of the register, not all of it');
+        $this->assertSame(55, $fines->total());
+
+        $this->assertSame(55000000.0, $view->viewData('figures')['approved'],
+            'the figures describe the whole register, not the page being shown');
+        $this->assertSame(55, $view->viewData('counts')['approved']);
+    }
+
     /** The fine page no longer offers a button to the inspection behind it. */
     public function test_the_fine_page_has_no_inspection_button(): void
     {

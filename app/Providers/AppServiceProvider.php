@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Providers;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -20,6 +21,17 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        /* Every ->links() on this platform renders the City's own pager.
+           ----------------------------------------------------------------
+           resources/views/vendor/pagination/cok.blade.php was written to
+           be that pager, and says so, but a file in that directory only
+           overrides a bundled view of the same name - "cok" is not one -
+           so nothing had ever rendered it. Seven screens were printing
+           Laravel's Tailwind markup instead, on a platform that loads no
+           Tailwind: a column of unstyled links. Named here, once,
+           because the alternative is naming it at every call. */
+        Paginator::defaultView('pagination::cok');
+
         /* An officer standing in for an absent colleague holds that
            colleague's office for the stated period.
            ----------------------------------------------------------------
