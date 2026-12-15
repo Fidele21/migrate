@@ -427,8 +427,8 @@
      window.CoK, whose tertiary is still the pale tan the stylesheet
      deepened years ago for contrast - readable as a border tint, not
      as type. Chart text is type. */
-  var INK   = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#333333';
-  var MUTED = getComputedStyle(document.documentElement).getPropertyValue('--tertiary').trim() || '#7A5C2E';
+  var INK   = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim() || '#141916';
+  var MUTED = getComputedStyle(document.documentElement).getPropertyValue('--tertiary').trim() || '#5b645f';
 
   /* ---- Collection by location: one canvas, the active segment swapped in ---- */
   var locEl  = document.getElementById('cLocation');
@@ -697,7 +697,13 @@
         var data = chart.data.datasets[0].data;
 
         ctx.save();
-        ctx.font = '700 11.5px Montserrat, sans-serif';
+        /* The page's own head face, read off the body rather than
+           named here - a canvas does not inherit, so a literal would
+           have gone on saying Montserrat after the platform moved to
+           Inter and this one chart would have been drawn in a face
+           nothing else on the screen uses. */
+        ctx.font = '700 11.5px ' + (getComputedStyle(document.body)
+                     .getPropertyValue('--f-head').trim() || 'sans-serif');
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
 

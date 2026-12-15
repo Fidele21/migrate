@@ -12,13 +12,12 @@
   Three things in it:
 
     THE SKIN     the ArcGIS light theme retuned to be read rather than
-                 admired, the green header, and the one-screen content box
+                 admired, and the one-screen content box
     THE PANELS   outlined cards, indicator tiles, chart boxes, full view
     THE MAP      its chrome, its docked panels, and Leaflet squared off
 
   Expects, from the page that includes it:
 
-    the Inter stylesheet link, outside the style block
     an element with id "cok-map" for the map - the id is in these
       selectors, so a page naming its map something else gets none of
       the map chrome
@@ -49,8 +48,28 @@
      All of it scoped to this page by living in its own pushed block -
      no other screen moves with it. */
   body{
-    --esri-page:#e8ebe9; --esri-el:#ffffff; --esri-line:#ccd3cf;
-    --esri-text:#141916; --esri-green:#2E7D32; --esri-greenDark:#1B5E20;
+    /* The --esri-* names this skin's components are written against,
+       pointed at the platform's own tokens rather than declaring a
+       palette of their own.
+       ------------------------------------------------------------
+       They used to be literal: #e8ebe9 for the ground where the layout
+       said #F7F9FB, #ccd3cf for a rule where it said #E0E0E0, Inter
+       where it said Merriweather. That is how the platform came to be
+       read in two typefaces on three grounds - and because a value a
+       descendant declares for itself always beats one inherited from
+       :root, it is also why the layout's own dark mode never reached
+       these screens and had to be written out a second time below.
+
+       Pointed at the shared tokens, every one of those answers follows
+       the layout: one face, one ground, one ink, and dark mode once.
+       The names stay because some hundreds of declarations in this
+       file and the portal's are written against them. */
+    --esri-page:var(--canvas); --esri-el:var(--white); --esri-line:var(--border);
+    --esri-text:var(--ink);
+
+    /* The green, which is the header's and this skin's own, and not a
+       grey the layout has an opinion about. */
+    --esri-green:var(--topbar-bg); --esri-greenDark:#1B5E20;
 
     /* The figures. Solid black, and only ever on a number - a label in
        black too would leave nothing for the number to stand out
@@ -62,12 +81,6 @@
        belonged to the lighter green above. */
     --esri-tint:#e7f1e8; --esri-tintOn:#d6e8d8; --esri-tintDeep:#dceadd;
 
-    --f-head:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
-    --f-body:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
-
-    --ink:var(--esri-text); --body-text:#3a423e; --tertiary:#5b645f;
-    --canvas:#eef0ee; --white:var(--esri-el); --border:var(--esri-line);
-
     /* --scope-h is the filter's own height: one 28px line, its 4px
        padding top and bottom, and its 1px border. The grid below
        subtracts it from the viewport, so the two are changed
@@ -75,34 +88,17 @@
        48px this skin wanted; the layout's own header stands at 48
        now, on every page, so there is nothing left to override.) */
     --scope-h:32px;
-
-    font-size:14px; background:var(--esri-page);
-
-    /* Inter's own text figures are proportional; a dashboard needs the
-       tabular set, or a column of numbers steps left and right by a
-       pixel a row and stops reading as a column. Set once here rather
-       than remembered at each of the dozen places a figure is drawn. */
-    font-variant-numeric:tabular-nums;
-    -webkit-font-smoothing:antialiased;
   }
-  .content{background:var(--esri-page)}
 
-  /* This skin pins its own --ink/--canvas/--white etc. on body above,
-     which is why the layout's own [data-theme="dark"] override on
-     :root never reached this page or the One Stop Center's - a value
-     a descendant declares for itself always wins over one inherited
-     from an ancestor, whatever either rule's specificity. Carried
-     here as the same tokens, retuned the same way, rather than
-     leaving these two screens as the ones dark mode skips. The green
-     header and the figures' black are left as they are, for the same
-     reason the base layout leaves --primary and the status hues alone. */
+  /* Dark mode reaches this page through the layout's own
+     :root[data-theme="dark"] now, because nothing here pins a colour
+     of its own for it to lose to. Only the three the layout has no
+     opinion about are retuned: the green's tints, which have to darken
+     with the ground they sit on, and the figures' black, which has to
+     stop being black. */
   :root[data-theme="dark"] body{
-    --esri-page:#14181D; --esri-el:#1E242B; --esri-line:#333B44;
-    --esri-text:#E8E8E8; --esri-figure:#F2F2F2;
+    --esri-figure:#F2F2F2;
     --esri-tint:#1C2B20; --esri-tintOn:#24352A; --esri-tintDeep:#1F3024;
-
-    --ink:var(--esri-text); --body-text:#C7C7C7; --tertiary:#D9B36C;
-    --canvas:#14181D; --white:var(--esri-el); --border:var(--esri-line);
   }
 
   /* ═══════ Header ═══════
@@ -110,9 +106,9 @@
      green header, and so did partials/unit-skin, and so did the
      inspector's dashboard with its own green and its own sizes - four
      headers for one bar. It is in layouts/app.blade.php now, worn by
-     every page, and no skin overrides it. --topbar-h, which the
-     sidebar's offset reads, is still set below with the rest of this
-     skin's tokens. */
+     every page, and no skin overrides it - --topbar-h included, which
+     the sidebar's offset and the one-screen grid below both read from
+     the layout now. */
 
   /* overflow-y:auto rather than hidden - the sizing below is tuned to
      need no scrollbar on a normal desktop screen, but a scrollbar

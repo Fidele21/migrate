@@ -7,17 +7,17 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%2334A8DB'/><text x='50' y='68' font-size='40' font-family='sans-serif' font-weight='800' fill='%23FFFFFF' text-anchor='middle'>CoK</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,300;0,400;0,700;1,300&family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
   :root{
     --primary:#34A8DB; --primary-dark:#2980B9; --primary-hover:#248FC2;
     --secondary:#FFEB3B; --success:#4CAF50; --warning:#F39C12; --danger:#E74C3C;
-    --tertiary:#7A5C2E; --ink:#333333; --body-text:#555555; --canvas:#F7F9FB;
-    --white:#FFFFFF; --border:#E0E0E0; --f-head:'Montserrat',sans-serif;
-    --f-body:'Merriweather',serif; --shadow:0.5084rem 1.1419rem 2.5rem 0 rgb(0 0 0 / 8%);
+    --tertiary:#5b645f; --ink:#141916; --body-text:#3a423e; --canvas:#eef0ee;
+    --white:#FFFFFF; --border:#d7ddd9; --f-head:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
+    --f-body:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif; --shadow:0.5084rem 1.1419rem 2.5rem 0 rgb(0 0 0 / 8%);
   }
   *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:var(--f-body);font-size:15px;line-height:1.6;color:var(--body-text);
+  body{font-family:var(--f-body);font-size:14px;line-height:1.55;color:var(--body-text);
        background:var(--canvas);min-height:100vh;display:flex;flex-direction:column;
        -webkit-font-smoothing:antialiased}
   h1,h2,h3{font-family:var(--f-head);color:var(--ink)}

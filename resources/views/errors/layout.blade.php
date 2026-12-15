@@ -37,15 +37,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ $title }} — City of Kigali</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
+    /* The platform's own ink, ground and hairline. This page stands
+       outside layouts/app - an error is served when the application
+       itself may be what failed - so it carries its own copy of them
+       rather than a var() reaching for a file that is not there. The
+       values are the layout's. */
     :root {
-      --ink:#14181F; --muted:#606874; --line:#E2E6EC; --canvas:#F4F6F8;
+      --ink:#141916; --muted:#5b645f; --line:#d7ddd9; --canvas:#eef0ee;
       --blue:#00539F; --cyan:#34A8DB; --white:#FFFFFF;
     }
     * { box-sizing: border-box; }
     body {
       margin:0; min-height:100vh; background:var(--canvas); color:var(--ink);
-      font-family:'Segoe UI',Roboto,-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif;
+      font-family:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
       display:flex; align-items:center; justify-content:center; padding:24px;
     }
     .card {

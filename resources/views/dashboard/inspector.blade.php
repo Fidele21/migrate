@@ -1354,24 +1354,16 @@ window.__charts = window.__charts || {};
 @endpush
 
 @push('styles')
-{{-- The executive overview's own type stack, taken whole.
+{{-- No type stack of its own any more.
 
-     Inter was here before, and on the narrow question of legibility at
-     11px it is the better face - a taller x-height, and 1, l and I
-     drawn as three different shapes. But the two dashboards are opened
-     by the same people on the same machines, and a product that
-     changes its lettering between two screens reads as two products.
-     Consistency is worth more than the margin, so this page now sets
-     the same four faces the executive page sets, in the same order.
-
-     Avenir Next is Esri's own and is installed on Macs; Nunito Sans is
-     the closest free stand-in and is what actually renders on Windows,
-     where Avenir Next never is. Segoe UI backs both up if the web font
-     does not arrive.
-
-     To go back to Inter it is this link and the two --f- lines below,
-     and nothing else. --}}
-<link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+     This page had argued itself out of Inter and into Avenir Next with
+     Nunito Sans behind it, on the grounds that the executive overview
+     set those and "a product that changes its lettering between two
+     screens reads as two products". The argument was right and the
+     conclusion has outlived the premise: the platform is Inter now, on
+     every page, so matching the overview means asking for nothing here
+     at all. The face, its size and the ground it sits on are all in
+     layouts/app.blade.php. --}}
 <style>
   /* ═══════════════════════════════════════════════════════════════
      An officer's desk, arranged the way the executive overview is
@@ -1401,14 +1393,14 @@ window.__charts = window.__charts || {};
      below that an uppercase label is decoration rather than
      information.
 
-     --f-head and --f-body are the same face here. The app sets the
-     second to a serif, which is right for the pages that hold prose
-     and wrong for a grid of figures: a serif's strokes thin out at
-     11px and its figures are drawn for running text, not columns. */
+     The face is not this page's to choose. It had asked for Avenir
+     Next - a fifth face, on top of the platform's Montserrat and
+     Merriweather and the two skins' Inter - on the reasoning that a
+     serif's figures are drawn for running text rather than columns.
+     That reasoning won: the platform is Inter now, head and body
+     alike, and is installed on every machine the unit uses, which
+     Avenir Next is on none of. */
   body{
-    --f-head:'Avenir Next','Avenir Next LT Pro','Nunito Sans','Segoe UI',Helvetica,Arial,sans-serif;
-    --f-body:'Avenir Next','Avenir Next LT Pro','Nunito Sans','Segoe UI',Helvetica,Arial,sans-serif;
-
     /* The steps, for reference - the rules below state their own
        sizes so each can be read where it is used, but nothing on this
        page sits between them:
@@ -1445,34 +1437,26 @@ window.__charts = window.__charts || {};
      and is restyled to read on green rather than removed. */
   body{
 
-    /* ─── The page's own palette ───
-       Full white where white is meant: the app's --canvas is #F7F9FB,
-       an off-white that reads as grubby next to a map. Cards, tiles
-       and figures all sit on #FFFFFF here, and the only greys left
-       are the ones doing a job - a card's head band and a table's
-       header row, where grey is the separation.
+    /* ─── The names this page's cards are written against ───
+       --paper, --band, --line and --label were a palette of their own:
+       pure white panels on a pure white ground, black ink, a grey band,
+       and a fourth green for the header. It read well on its own and
+       read as a different product next to the register an officer
+       opens from it - which is the whole of what three palettes cost.
 
-       Every value is measured against the surface it carries text on:
-         ink on white        #000000  21.0:1
-         body on white       #333333  12.6:1
-         label on white      #5A6470   5.6:1
-         white on head green #4A7A45   5.1:1   (AA at any size)
-       The green the executive page uses for its header, #7bb974, is
-       2.3:1 under white text - it fails, so this page uses the darker
-       step of the same hue rather than copying the failure. */
-    --paper:#FFFFFF;
-    --band:#EDF1F4;
-    --line:#D7DEE4;
-    --ink:#000000;
-    --body-text:#333333;
-    --label:#5A6470;
-    --head-green:#4A7A45;
+       Pointed at the platform's tokens now, so the ground, the panel,
+       the hairline and the label are the same here as everywhere, and
+       dark mode arrives through the layout's own override rather than
+       being written out again below. The status hues keep their own
+       values: the map draws its markers in them, and a card that
+       disagreed with its own map about what "poor" looks like would be
+       worse than a dull one. */
+    --paper:var(--white);
+    --band:var(--canvas);
+    --line:var(--border);
+    --label:var(--tertiary);
+    --head-green:var(--topbar-bg);
 
-    /* Status, at full strength. These four are the app's own
-       compliance bands and are not retuned here - the map draws
-       markers in them, and a dashboard whose card disagreed with its
-       own map about what "poor" looks like would be worse than a
-       dull one. */
     --ok:#2E7D32;
     /* One step darker than it looks like it needs: --warn is used as
        a bar, where nothing sits on it, and has carried white 10.5px
@@ -1484,31 +1468,13 @@ window.__charts = window.__charts || {};
     --accent:#1565C0;
   }
 
-  /* Full white, and a firmer hairline than the app's #E0E0E0 - at
-     this density the border is what separates one card from the next,
-     so it has to be seen. */
-  body{--white:var(--paper); --canvas:var(--paper); --border:var(--line)}
-
-  {{-- This page gives itself its own palette above - --paper,
-       --band, --line, --ink, --body-text, --label - the same way
-       dashboard/partials/ops-skin.blade.php does, and for the same
-       reason the layout's own :root[data-theme="dark"] never reached
-       it: a value body declares for itself always wins over one
-       inherited from :root. --white, --canvas and --border need no
-       entry of their own here - each is only ever var(--paper) or
-       var(--line) above, so once those two move, every name built on
-       them follows without being restated. Status colours
-       (--ok/--warn/--bad/--accent/--head-green) are left exactly as
-       they stand, same as --primary and the hues beside it in the
-       base layout. --}}
-  :root[data-theme="dark"] body{
-    --paper:#1E242B;
-    --band:#262C33;
-    --line:#333B44;
-    --ink:#E8E8E8;
-    --body-text:#C7C7C7;
-    --label:#9AA5B1;
-  }
+  {{-- The page used to turn --white, --canvas and --border back into
+       its own --paper and --line here, and then write dark mode out a
+       second time because a value body declares for itself always wins
+       over one inherited from :root. It declares no colour of its own
+       now - the four names above read the platform's tokens - so both
+       of those go, and dark mode reaches this screen through the
+       layout's single override like every other page. --}}
 
   /* The header is not this page's to draw. It had its own - a third
      green at a fourth set of sizes - and it is the platform's one

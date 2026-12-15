@@ -24,12 +24,22 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%2334A8DB'/><text x='50' y='68' font-size='40' font-family='sans-serif' font-weight='800' fill='%23FFFFFF' text-anchor='middle'>CoK</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,300;0,400;0,700;1,300&family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet">
+{{-- Inter, for every page.
+     Montserrat and Merriweather were loaded here and three skins then
+     replaced both with Inter for their own screens, so the platform
+     read in a serif on fifteen pages and in Inter on thirty - the same
+     table, the same figure, two typefaces depending which way in you
+     came. Inter is the one that stayed: it was drawn for screen
+     interfaces, its figures are tabular by design (a column of francs
+     or parcel numbers lines up), and it carries every machine the unit
+     uses. Loaded here rather than pushed per page, which asked for it
+     three times on some screens and not at all on others. --}}
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
   /* ==========================================================
      City of Kigali design system
-     Sky blue primary, yellow and green accents, tan labels.
-     Montserrat headings, Merriweather body. Square corners.
+     Sky blue primary, yellow and green accents, a green header.
+     Inter throughout. Square corners.
      ========================================================== */
   :root{
     --primary:#34A8DB;
@@ -47,13 +57,27 @@
        floor for normal text, so every label/caption that used it as
        colour (not just a border or a tint) was close to unreadable.
        This shade clears 6:1 against both white and canvas. */
-    --tertiary:#7A5C2E;
+    /* Near-black for what is read, a step up for the body of it, and a
+       readable grey for what supports it - the set the operations
+       screens were already written in, now the platform's.
 
-    --ink:#333333;
-    --body-text:#555555;
-    --canvas:#F7F9FB;
+       It had been three sets: this one (#333 ink, #555 body, the
+       brand's tan #7A5C2E for labels, on a pale blue #F7F9FB ground),
+       the operations greys below on a neutral #eef0ee, and the
+       inspector's dashboard on pure white with black ink. The same
+       table was a different colour on each, and a reader moving
+       between them read it as three systems.
+
+       The tan goes with the rest. It was the brand's label colour and
+       is still --muted below for the screens that name it, but a label
+       cannot be warm on one page and grey on the next. */
+    --tertiary:#5b645f;
+
+    --ink:#141916;
+    --body-text:#3a423e;
+    --canvas:#eef0ee;
     --white:#FFFFFF;
-    --border:#E0E0E0;
+    --border:#d7ddd9;
     --disabled:#9E9E9E;
 
     /* ----------------------------------------------------------
@@ -84,7 +108,7 @@
     --gold:#FFEB3B;          /* --blue on it 5.87:1 */
     --red:#C0362C;           /* on white 5.52:1 */
     --green:#00843D;         /* on white 4.81:1 */
-    --muted:#7A5C2E;         /* = --tertiary, on white 6.18:1 */
+    --muted:#5b645f;         /* = --tertiary, on white 6.04:1 */
     /* The same reasoning applied to the warning amber. --warning
        #F39C12 is 2.19:1 on white: fine as a border or a band, and
        unreadable as text - the registry's own stage counts were drawn
@@ -92,11 +116,17 @@
        waiting was the hardest thing on it to read. This is that hue
        taken dark enough: 4.92:1 on white, 4.66:1 on the canvas. */
     --amber:#8A6D00;         /* on white 4.92:1 */
-    --line:#E0E0E0;          /* = --border; a rule, never text */
+    --line:#d7ddd9;          /* = --border; a rule, never text */
     --sh:0 2px 8px rgb(0 0 0 / 6%);
 
-    --f-head:'Montserrat',sans-serif;
-    --f-body:'Merriweather',serif;
+    /* One face, two names, because every screen is written against the
+       pair: --f-head for a heading, a label, a figure; --f-body for
+       what is read in sentences. They were Montserrat and Merriweather
+       and the skins each swapped both for Inter, which is what is left
+       standing. Keeping the two names means a screen that wants the
+       distinction back has somewhere to put it. */
+    --f-head:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
+    --f-body:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
 
     /* ----------------------------------------------------------
        One type scale and one set of spacings.
@@ -177,8 +207,16 @@
   }
 
   *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:var(--f-body);font-size:15px;font-weight:400;line-height:1.6;
-       color:var(--body-text);background:var(--canvas);-webkit-font-smoothing:antialiased}
+  /* 14px, not 15: Merriweather is a serif and sits lower in its line,
+     so the size that suited it reads large in Inter - which is why
+     every skin that switched the face also took the size down. And
+     tabular figures once, here, rather than remembered at each of the
+     dozen places a figure is drawn: without them a column of numbers
+     steps left and right by a pixel a row and stops reading as a
+     column. */
+  body{font-family:var(--f-body);font-size:14px;font-weight:400;line-height:1.55;
+       color:var(--body-text);background:var(--canvas);
+       font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
   a{color:inherit}
   h1,h2,h3,h4,h5{font-family:var(--f-head);color:var(--ink)}
 

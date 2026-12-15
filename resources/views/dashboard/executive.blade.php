@@ -3046,7 +3046,6 @@
      (tabular by design, which is why columns of them line up below),
      and it carries every machine the unit uses - Avenir Next, the face
      this layout was modelled on, is installed on none of them. --}}
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
   {{-- The skin, the panels and the map's chrome, shared with the One
        Stop Center portal so the two screens are one look. --}}

@@ -2010,8 +2010,15 @@ class OscPortalTest extends TestCase
         $html = $this->actingAs($this->osc())->get('/osc')->assertOk()->getContent();
 
         foreach ([
-            '--esri-page:#e8ebe9',
-            '.topbar{background:var(--esri-green)',
+            /* The skin's own names, pointed at the platform's tokens -
+               it used to declare a palette of its own (--esri-page was
+               the literal #e8ebe9) and now maps onto the layout's, so
+               that one ground and one face serve every page. The
+               header is not in this list any more for the same
+               reason: it is the layout's, on every page, and finding
+               it here would say nothing about this partial. */
+            '--esri-page:var(--canvas)',
+            '--esri-figure:#000000',
             'height:calc(100vh - var(--topbar-h))',
             'class="ops-grid"',
             'id="cok-map"',

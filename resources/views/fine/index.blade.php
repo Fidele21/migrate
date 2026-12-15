@@ -413,7 +413,6 @@
 {{-- Inter, for the same reason the executive dashboard loads it: this
      screen is almost entirely figures, and Inter's are tabular by
      design, so a column of francs reads as a column. --}}
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
   {{-- The operations skin, as the executive dashboard and the One Stop
        Center portal wear it: the green header, Inter, the ArcGIS light

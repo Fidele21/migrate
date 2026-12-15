@@ -13,14 +13,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Verify report — City of Kigali</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
+    /* The platform's own, carried rather than referenced: this page is
+       opened by whoever was served the letter, from the QR code on it,
+       and stands outside layouts/app. */
     :root{
-      --ink:#14181F; --muted:#606A78; --line:#E2E6EC; --canvas:#F6F7F9;
+      --ink:#141916; --muted:#5b645f; --line:#d7ddd9; --canvas:#eef0ee;
       --blue:#0033A0; --green:#00843D; --red:#C8102E; --amber:#B8860B;
     }
     *{box-sizing:border-box}
     body{margin:0;background:var(--canvas);color:var(--ink);
-         font:15px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+         font:14px/1.55 'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif}
     .wrap{max-width:820px;margin:0 auto;padding:28px 20px 60px}
     header{background:var(--blue);color:#fff;padding:26px 20px}
     header .inner{max-width:820px;margin:0 auto}

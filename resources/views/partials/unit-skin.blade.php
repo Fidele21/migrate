@@ -36,71 +36,29 @@
   dashboard is, and the heading row is a step down from the panel rather
   than the same colour as the page.
 
-  THE TOPBAR. Green, and the signed-in name hidden - the same rules
-  dashboard/partials/ops-skin carries, copied rather than shared by
-  include: that partial also sets the page's own height and overflow for
-  its one-screen chart grid, which a register with an ordinary scrolling
-  table, or a form with a Submit at the foot of it, must not inherit. The
-  dashboards' own chrome still comes from ops-skin directly - this is
-  only the part every other screen needs, so the topbar reads as one
-  platform wherever an officer is. The avatar stays: it is the way back
-  to this account's own page, and only the name beside it goes.
+  NOT THE TOPBAR, and no longer the typeface or the palette. This file
+  used to carry a copy of ops-skin's green header and a copy of its
+  Inter-and-greys palette, because the base layout had neither. The
+  layout has both now - one header, one face, one ground, on every page
+  - so what is left here is this skin's own panels and tab strip, and
+  the few names those are written against.
 
-  Included by every screen that wants it except the dashboards, which
-  have all of this from ops-skin already - and a second include would
-  ask for the Inter stylesheet twice.
+  Included by every screen that wants that chrome except the dashboards,
+  which have it from ops-skin already.
 --}}
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <style>
   body{
-    --f-head:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
-    --f-body:'Inter','Segoe UI Variable','Segoe UI',Helvetica,Arial,sans-serif;
+    /* The green this skin's own tab strip and chips are drawn in, and
+       the tint a chosen one wears. The rest of what stood here - Inter,
+       the inks, the ground, the hairline, the body size, the tabular
+       figures - is the platform's own now and is set once in
+       layouts/app.blade.php. It was declared here because the layout
+       said Merriweather on a pale blue ground; it no longer does. */
+    --esri-green:var(--topbar-bg); --esri-greenDark:#1B5E20; --esri-tint:#e7f1e8;
 
-    /* Near-black for what is read, a step up for the body of it, and a
-       readable grey for what supports it. The brand's tan stays on the
-       screens it was drawn for. */
-    --ink:#141916;
-    --body-text:#3a423e;
-    --tertiary:#5b645f;
-
-    /* The ground, and the tint a heading row and a hovered row wear.
-       Neutral rather than the platform's pale blue, so a white panel on
-       it reads as white rather than as slightly warm. */
-    --canvas:#eef0ee;
-    --border:#d7ddd9;
-
-    /* The portal's own green, carried here too so the topbar and the
-       tab strip read as one office - see dashboard/partials/ops-skin,
-       where these three are first defined. */
-    --esri-green:#2E7D32; --esri-greenDark:#1B5E20; --esri-tint:#e7f1e8;
-
-    /* The bar's own height was set here too, at 48px, because the base
-       layout stood at 64 and the same bar visibly changed height as an
-       officer moved between the two. The layout's own header is 48 on
-       every page now, so there is nothing left to override. */
-
-    /* Inter's text figures are proportional; a register is read down its
-       columns, and without the tabular set a column of parcel numbers
-       steps left and right by a pixel a row and stops being a column. */
-    font-variant-numeric:tabular-nums;
-  }
-
-  /* Merriweather is a serif and sits lower in its line than Inter, so
-     the body size that suited it reads large here. */
-  body{font-size:14px;line-height:1.55;background:var(--canvas)}
-
-  /* Same reason as dashboard/partials/ops-skin.blade.php: a value
-     body declares for itself always beats one inherited from :root,
-     so dark mode needs its own line here too rather than reaching
-     this page through the base layout's override. --white is left
-     alone - this skin never reassigns it, so a dark panel still
-     comes from the layout's own :root[data-theme="dark"]. */
-  :root[data-theme="dark"] body{
-    --ink:#E8E8E8;
-    --body-text:#C7C7C7;
-    --tertiary:#D9B36C;
-    --canvas:#14181D;
-    --border:#333B44;
+    /* The two the skin's panels are written against, pointed at the
+       platform's tokens so one ground and one hairline serve both. */
+    --esri-el:var(--white); --esri-line:var(--border); --esri-text:var(--ink);
   }
 
   /* ---------- The topbar ----------
