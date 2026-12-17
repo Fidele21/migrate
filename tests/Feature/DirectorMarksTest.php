@@ -165,19 +165,40 @@ class DirectorMarksTest extends TestCase
         $this->assertSame(80.0, $mark['pct']);
     }
 
-    public function test_a_review_another_officer_closed_is_not_marked_against_this_director(): void
+    public function test_a_review_closed_by_an_officer_covering_the_desk_counts_for_the_desk(): void
+    {
+        /* The marking is the desk's, not one login's. An office is
+           covered when its holder is away rather than suspended, and
+           this is the case that was getting a Director no mean mark at
+           all over a full queue: every seal on the district had been
+           given by the officer covering for them. */
+        $director = $this->director();
+        $covering = $this->inspector('MUKAMANA Alphonsine');
+
+        $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-13 07:30:00',
+            signedBy: $covering);
+
+        $mark = DirectorMarks::forDirector($director);
+
+        $this->assertSame(1, $mark['reviewed']);
+        $this->assertSame(85.0, $mark['pct']);
+        $this->assertSame($covering->name, $mark['reviews']->first()['reviewer'],
+            'Who gave the review is named on the row rather than deciding the whole figure.');
+    }
+
+    public function test_another_districts_desk_is_not_this_one(): void
     {
         $director = $this->director();
-        $another  = $this->director('MUKAMANA Alphonsine');
 
-        $this->reviewedReport($another,
+        $this->reviewedReport($this->director('Director Gasabo', 'GASABO'),
             handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-20 09:00:00');
 
         $mark = DirectorMarks::forDirector($director);
 
         $this->assertSame(0, $mark['reviewed']);
         $this->assertNull($mark['pct'],
-            'A Director with no review of their own has no average, not a nought.');
+            'A desk with no review of its own has no average, not a nought.');
     }
 
     /* ==============================================================
@@ -289,10 +310,9 @@ class DirectorMarksTest extends TestCase
             ->assertOk()
             ->assertSee($inspection->entity->name)
             ->assertSee('55%')
-            /* The rule is stated on this screen rather than on the card,
-               which carries the figure alone. Matched short of the line
-               the strapline wraps on. */
-            ->assertSee('owed a review by 13:00');
+            /* And who gave the review, which the desk reading makes
+               worth naming on every row. */
+            ->assertSee($director->name);
     }
 
     public function test_an_inspector_may_not_open_the_marking_screen(): void
@@ -631,16 +651,21 @@ class DirectorMarksTest extends TestCase
      * The whole of one review: handed up, and closed by this Director's
      * own approval signature, which on an ordinary report is the seal.
      */
-    private function reviewedReport(User $director, string $handedUpAt, string $sealedAt): Inspection
-    {
+    private function reviewedReport(
+        User $director, string $handedUpAt, string $sealedAt, ?User $signedBy = null
+    ): Inspection {
         $inspection = $this->handedUpReport($director, $handedUpAt);
         $report     = $inspection->documents()->where('type', 'report')->first();
 
+        /* Whoever actually held the pen. The desk is the district's
+           either way; the signature says who was covering it. */
+        $signer = $signedBy ?: $director;
+
         DocumentSignature::create([
             'document_id'  => $report->id,
-            'signer_id'    => $director->id,
+            'signer_id'    => $signer->id,
             'signer_role'  => 'Director of Inspection',
-            'signer_name'  => $director->name,
+            'signer_name'  => $signer->name,
             'stage'        => Document::STAGE_DIRECTOR,
             'content_hash' => $report->computeHash(),
             'signed_at'    => $sealedAt,

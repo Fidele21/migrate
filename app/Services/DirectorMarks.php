@@ -39,12 +39,20 @@ use Illuminate\Support\Collection;
  * it is already past one o'clock - because that is the part the
  * Director can still do something about.
  *
- * Marks are attributed by signature rather than by district: the
- * officer who gave the approval is the one who did the review, so an
- * officer standing in for an absent Director is marked on the reviews
- * they themselves closed and the Director is not marked on theirs. What
- * is still waiting is the desk's rather than any one person's, so that
- * is read by district.
+ * This is a mark on the desk, not on a login. Both halves of it - the
+ * reviews closed and the reports still waiting - are read by district,
+ * because an office is covered when its holder is away rather than
+ * suspended, and a district's review timeliness is the district's
+ * however it was staffed that week.
+ *
+ * It was attributed by signature at first, and that was wrong in a way
+ * only real data showed: on an installation where every seal had been
+ * given by an officer covering the desk, the Director's own screen
+ * printed no mean mark at all over twenty-three reports waiting on that
+ * same desk - one half of it counting the person, the other counting
+ * the office. Who gave each review is named on its row instead, which
+ * is where that fact belongs: visible, rather than the hidden thing a
+ * whole figure turns on.
  *
  * This is timeliness, not judgement. Whether a report should have been
  * sealed or sent back is a different question, and not one a percentage
@@ -114,7 +122,7 @@ final class DirectorMarks
      */
     public static function forDirector(User $director): array
     {
-        $reviews = self::reviewsBy($director);
+        $reviews = self::reviewsOn($director);
         $pending = self::waitingOn($director);
 
         $onTime = $reviews->where('periodsLate', 0)->count();
@@ -139,37 +147,52 @@ final class DirectorMarks
     }
 
     /**
-     * Every review that counts toward the figure, newest first - the
-     * detail behind the card, so a Director can see which reports they
-     * were late on rather than taking the percentage on faith.
+     * Every review closed on this desk, newest first - the detail
+     * behind the figure, so nobody has to take the percentage on
+     * faith.
+     *
+     * Read by district, exactly as waitingOn() below reads what is
+     * still owed. The two have to answer the same question or the
+     * screen contradicts itself, and it did: the reviews were counted
+     * by whose signature closed them while the waiting queue was
+     * counted by whose desk they sat on, so a Director whose seals had
+     * been given by an officer covering for them met "no mean mark"
+     * printed over twenty-three reports waiting on that same desk.
+     *
+     * The desk is the right reading of the two. A district's review
+     * timeliness is the district's however the office was staffed that
+     * week - an absent Director's work is covered, not suspended - and
+     * who actually gave each review is named on the row rather than
+     * being the thing the whole figure silently turns on. See
+     * 'reviewer' below, which the screen prints.
      *
      * @return Collection<int, array{
      *   report: Document, arrivedAt: Carbon, decidedAt: Carbon,
-     *   dueBy: Carbon, periodsLate: int, mark: int,
+     *   dueBy: Carbon, periodsLate: int, mark: int, reviewer: ?string,
      * }>
      */
-    public static function reviewsBy(User $director): Collection
+    public static function reviewsOn(User $director): Collection
     {
-        return self::withWhatTheClocksRead(Document::where('type', 'report'))
+        return self::onThisDesk($director)
             ->whereHas('signatures', fn ($q) => $q
-                ->where('signer_id', $director->id)
                 ->whereIn('stage', Document::APPROVAL_STAGES))
             ->orderByDesc('sealed_at')
             ->limit(self::WINDOW)
             ->get()
-            ->map(function (Document $report) use ($director) {
+            ->map(function (Document $report) {
                 $arrivedAt = $report->handedToDirectorAt();
-                $decidedAt = self::decidedAt($report, $director);
+                $approval  = self::approval($report);
 
                 /* Neither can be read: a report whose team signatures
                    were rewritten by a migration, or whose approval was
                    set aside after the fact. Left out rather than
                    guessed at - a mark nobody can account for is worse
                    than no mark. */
-                if (! $arrivedAt || ! $decidedAt) {
+                if (! $arrivedAt || ! $approval) {
                     return null;
                 }
 
+                $decidedAt   = Carbon::parse($approval->signed_at);
                 $periodsLate = self::periodsLate($arrivedAt, $decidedAt);
 
                 return [
@@ -179,6 +202,7 @@ final class DirectorMarks
                     'dueBy'       => self::deadlineFor($arrivedAt),
                     'periodsLate' => $periodsLate,
                     'mark'        => self::mark($periodsLate),
+                    'reviewer'    => $approval->signer_name,
                 ];
             })
             ->filter()
@@ -287,30 +311,29 @@ final class DirectorMarks
     }
 
     /**
-     * When this Director closed their review of this report.
+     * The signature that closed the review of this report.
      *
-     * Their approval signature - given as the approval alone, or as the
-     * one signature of an officer who was also on the visit
+     * The approval - given as the approval alone, or as the one
+     * signature of an officer who was also on the visit
      * (Document::STAGE_BOTH). On an ordinary report that signature is
      * the seal; on a desk review's report the seal is the Senior
      * Inspector's and this is the Director's verification before it,
-     * which is still the whole of what the Director was asked for. See
+     * which is still the whole of what the desk was asked for. See
      * Document::sealingStages().
      *
-     * The earliest, where there is somehow more than one: the review
-     * was finished the first time it was finished.
+     * The earliest, where there is more than one: the review was
+     * finished the first time it was finished. The signature itself
+     * rather than its hour, because the row names who gave it.
      *
      * Read off the signatures the window already loaded, so a hundred
      * reports cost one query here rather than a hundred.
      */
-    private static function decidedAt(Document $report, User $director): ?Carbon
+    private static function approval(Document $report): ?\App\Models\DocumentSignature
     {
-        $signedAt = $report->signatures
-            ->where('signer_id', $director->id)
+        return $report->signatures
             ->whereIn('stage', Document::APPROVAL_STAGES)
-            ->min('signed_at');
-
-        return $signedAt ? Carbon::parse($signedAt) : null;
+            ->sortBy('signed_at')
+            ->first();
     }
 
     /**

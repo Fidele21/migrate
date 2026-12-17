@@ -69,11 +69,6 @@
       @if(! $mine && $director->district)&middot; {{ $director->district->name }}@endif
     </div>
     <h2>{{ $mine ? 'My review marking' : $director->name }}</h2>
-    <p>Every report the inspection teams sent up for sealing, and how long it waited for
-       {{ $mine ? 'your' : 'this' }} review. A report is owed a review by 13:00 on the day
-       after it arrives &mdash; in by then scores 85, and every twenty-four hours after that
-       costs 10. A report sent back to the team for correction is not marked here: it is the
-       team's again, and both clocks restart when they hand it up afresh.</p>
   </div>
   <div class="head-actions">
     @if($mine)
@@ -207,9 +202,9 @@
         @elseif($set === 'ontime')
           No review closed on this desk was given inside its hour.
         @else
-          Nothing has been sealed on this desk, so there is no mark to average. A report counts
-          here once the review has been given, with its arrival, the hour it was owed by and the
-          hour it was closed.
+          No report on this desk has been sealed yet, so there is no mark to average. One
+          counts here as soon as a review is given, with its arrival, the hour it was owed by
+          and the hour it was closed.
         @endif
         @if($set !== 'all')<a href="{{ $to('all') }}">Show the whole marking</a>.@endif
       </span>
@@ -229,6 +224,7 @@
             <th>Handed up</th>
             <th>Review owed by</th>
             <th>Reviewed</th>
+            <th>By</th>
             <th class="num">Days late</th>
             <th class="num">Mark</th>
             <th></th>
@@ -248,6 +244,11 @@
               <td class="sm">{{ $kigali($r['arrivedAt']) }}</td>
               <td class="sm">{{ $kigali($r['dueBy']) }}</td>
               <td class="sm">{{ $kigali($r['decidedAt']) }}</td>
+              {{-- The marking is the desk's, so the officer who gave
+                   each review is named rather than assumed: a seal given
+                   by somebody covering the office counts for the office,
+                   and the row says who gave it. --}}
+              <td class="sm">{{ $r['reviewer'] ?: '—' }}</td>
               <td class="num">
                 @if($r['periodsLate'] > 0)
                   <span class="pill poor">{{ $r['periodsLate'] }}</span>
