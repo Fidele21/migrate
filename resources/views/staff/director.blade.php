@@ -1,20 +1,21 @@
 @extends('layouts.app')
-@section('title', 'My review marking')
+@section('title', $mine ? 'My review marking' : $director->name . ' — review marking')
 
 {{-- ══════════════════════════════════════════════════════════════
-     What the card on My Box opens.
+     A Director's review marking, in full.
 
-     The card states the figure; this states what it is made of. Two
-     tables, in the order they are useful: what is still owed, which can
-     still be acted on this morning, and then every review already
-     closed with the hour it was owed by beside the hour it was given -
-     so a Director checks their own mark rather than being handed a
-     percentage to take on faith.
+     The figure's detail. Two tables, in the order they are useful:
+     what is still owed, which can still be acted on this morning, and
+     then every review already closed with the hour it was owed by
+     beside the hour it was given - so neither the Director checking
+     their own figure nor the office reading theirs has to take it on
+     faith.
 
-     Their own only. StaffPerformanceController is where an office reads
-     somebody else's marks, and it is scoped to whoever supervises the
-     person marked; this screen is scoped to the reader, so there is no
-     district or scope line on it.
+     Two readers, one screen. $mine is true where the card on My Box
+     opened it and the reader is the person marked, false where the
+     Monitor screen's Directors panel did and the reader is an office
+     above them. Only the voice differs - the rows are the same rows,
+     because they are the same question. See DirectorMarkController.
      ══════════════════════════════════════════════════════════════ --}}
 
 @section('content')
@@ -30,17 +31,24 @@
 
 <div class="page-head">
   <div>
-    <div class="crumb">{{ $director->position ?: $director->roles->pluck('name')->first() }}</div>
-    <h2>My review marking</h2>
-    <p>Every report the inspection teams sent up for sealing, and how long it waited for your
-       review. A report is owed a review by 13:00 on the day after it arrives &mdash; in by then
-       scores 85, and every twenty-four hours after that costs 10. A report sent back to the
-       team for correction is not marked here: it is theirs again, and both clocks restart
-       when they hand it up afresh.</p>
+    <div class="crumb">
+      {{ $director->position ?: $director->roles->pluck('name')->first() }}
+      @if(! $mine && $director->district)&middot; {{ $director->district->name }}@endif
+    </div>
+    <h2>{{ $mine ? 'My review marking' : $director->name }}</h2>
+    <p>Every report the inspection teams sent up for sealing, and how long it waited for
+       {{ $mine ? 'your' : 'this' }} review. A report is owed a review by 13:00 on the day
+       after it arrives &mdash; in by then scores 85, and every twenty-four hours after that
+       costs 10. A report sent back to the team for correction is not marked here: it is the
+       team's again, and both clocks restart when they hand it up afresh.</p>
   </div>
   <div class="head-actions">
-    <a href="{{ route('mybox') }}" class="btn btn-ghost">My Box</a>
-    <a href="{{ route('dashboard') }}" class="btn btn-ghost">Dashboard</a>
+    @if($mine)
+      <a href="{{ route('mybox') }}" class="btn btn-ghost">My Box</a>
+      <a href="{{ route('dashboard') }}" class="btn btn-ghost">Dashboard</a>
+    @else
+      <a href="{{ route('staff.index') }}" class="btn btn-ghost">Back to Monitor</a>
+    @endif
   </div>
 </div>
 
@@ -50,7 +58,9 @@
   </div>
   <div class="stat g"><b>{{ $mark['onTime'] }}</b><span>Reviewed on time</span></div>
   <div class="stat r"><b>{{ $mark['late'] }}</b><span>Reviewed late</span></div>
-  <div class="stat y"><b>{{ $mark['waiting'] }}</b><span>Waiting on you</span></div>
+  <div class="stat y">
+    <b>{{ $mark['waiting'] }}</b><span>{{ $mine ? 'Waiting on you' : 'Still waiting' }}</span>
+  </div>
   <div class="stat {{ $mark['overdue'] ? 'r' : '' }}">
     <b>{{ $mark['overdue'] }}</b><span>Past one o'clock</span>
   </div>
@@ -62,7 +72,8 @@
      review is late is one click from the screen that gives it. --}}
 @if($waiting->isNotEmpty())
 <section>
-  <h3>{{ $waiting->count() }} {{ Str::plural('report', $waiting->count()) }} waiting on your review</h3>
+  <h3>{{ $waiting->count() }} {{ Str::plural('report', $waiting->count()) }}
+      waiting on {{ $mine ? 'your' : 'this' }} review</h3>
   <p class="lead">The team has handed these up and signed them. Soonest owed first; nothing here
      is scored yet, either way.</p>
 
@@ -98,10 +109,15 @@
             <td class="num">
               {{-- The report is reviewed and signed on the inspection it
                    rests on, which is where My Box's own signature queue
-                   sends a Director too - see App\Services\MyBoxTable::report(). --}}
+                   sends a Director too - see App\Services\MyBoxTable::report().
+                   An office reading somebody else's marking is shown the
+                   report rather than offered the signature on it: the
+                   review is the Director's to give. --}}
               @if($row['report']->inspection)
                 <a href="{{ route('inspection.show', $row['report']->inspection->id) }}"
-                   class="btn btn-primary btn-sm">Review</a>
+                   class="btn {{ $mine ? 'btn-primary' : 'btn-ghost' }} btn-sm">
+                  {{ $mine ? 'Review' : 'Open' }}
+                </a>
               @endif
             </td>
           </tr>
@@ -117,8 +133,8 @@
   <div class="empty">
     <b>No review closed yet</b>
     <span>Nothing has been sealed on this desk, so there is no mark to average. A report
-          counts here once you have signed it: its arrival, the hour it was owed by, and the
-          hour you gave it.</span>
+          counts here once the review has been given, with its arrival, the hour it was owed
+          by and the hour it was closed.</span>
   </div>
 @else
 <section>

@@ -13,8 +13,9 @@
      One strip rather than a panel. The page it sits on is deliberately
      shallow - the header, the filter and the summary already cost a
      laptop screen before the first row of work - so the card states
-     the figure, the counts and the rule in three lines and opens the
-     detail rather than printing it.
+     the figure and the counts, and opens the detail rather than
+     printing it. The rule itself is on the screen it opens, where
+     somebody reading their own marking in full has room for it.
 
      $marking is App\Services\DirectorMarks::forDirector(). Printed
      only where that is not null, which is exactly where the account
@@ -69,21 +70,11 @@
       @endif
     @endif
   </div>
-
-  <div class="dm-rule">
-    A report the inspection team sends up is reviewed and sealed by 13:00 the following day:
-    in by then scores 85, and every twenty-four hours after that costs 10.
-    {{-- Said because it is the part a reader most often doubts: a
-         report they sent back is not scored against them, and neither
-         is one they have not reached yet. --}}
-    A report sent back for correction is not marked here &mdash; it is the team's again, and
-    both clocks restart when they hand it up afresh.
-  </div>
 </section>
 
 @push('styles')
 <style>
-  /* A strip, not a panel: three lines deep at a district's width and
+  /* A strip, not a panel: two lines deep at a district's width and
      the same white as everything else on this page. The accent is the
      left edge rather than the top, so it does not read as a sixth
      summary tile in the row directly above it. */
@@ -104,9 +95,6 @@
              font-size:12.5px;color:var(--tertiary)}
   .dm-counts b{color:var(--ink);font-weight:700}
   .dm-counts .bad b{color:var(--danger)}
-
-  .dm-rule{margin-top:6px;font-size:11.5px;line-height:1.45;color:var(--tertiary);
-           max-width:95ch}
 
   /* On a phone the figure and the link stop competing for one line. */
   @media (max-width:560px){

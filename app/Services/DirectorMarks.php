@@ -79,6 +79,24 @@ final class DirectorMarks
     private const WINDOW = 200;
 
     /**
+     * Every Director's standing, for the table on the Monitor screen -
+     * one row each, in the order they are given.
+     *
+     * The counterpart of InspectorMarks::forInspectors(), and read by
+     * the same screen: a Senior or Chief Inspector sees how each
+     * district's teams are handing work up, and now how promptly the
+     * desk above those teams is clearing it. Who may read it is
+     * User::supervisesDirectors().
+     *
+     * @param  Collection<int, User>  $directors
+     * @return array<int, array<string, mixed>>
+     */
+    public static function forDirectors(Collection $directors): array
+    {
+        return $directors->map(fn (User $d) => self::forDirector($d))->all();
+    }
+
+    /**
      * One Director's standing: the figure the card prints, and the two
      * lists it was made from.
      *

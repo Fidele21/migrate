@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\DirectorMarks;
 use App\Services\InspectorMarks;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -53,11 +54,55 @@ class StaffPerformanceController extends Controller
         return view('staff.index', [
             'scopeName' => $user->isCityWide() ? 'All districts' : ($user->district?->name ?? 'Your district'),
             'rows'      => InspectorMarks::forInspectors($inspectors),
+            /* And the desk those reports go up to. A Senior or Chief
+               Inspector reading how the teams handed work up should see
+               how promptly it was then cleared, or they are reading half
+               a chain - the half that blames the team for a delay
+               above them. Empty for anybody who does not oversee a
+               Director, and the panel is not printed. */
+            'directors' => $this->directorRows($user, $filters),
             'types'     => $this->liveTypes(),
             'filters'   => $filters,
             'active'    => collect($filters)->filter()->count(),
             'districts' => \App\Models\District::orderBy('name')->get(['id', 'name']),
         ]);
+    }
+
+    /**
+     * Each Director's review marking, for the panel above the table.
+     *
+     * Who may read it is User::supervisesDirectors() - the two ranks
+     * that task a Director, and the three offices that already read the
+     * whole unit here. A Director is not one of them: they read their
+     * own marking on their own desk, and another district's Director is
+     * a peer rather than a supervisor.
+     *
+     * The district filter narrows this panel exactly as it narrows the
+     * inspectors below it, so choosing Gasabo gives Gasabo's Director
+     * over Gasabo's inspectors. The sector and inspector boxes are
+     * about fieldwork and a Director does none, so they are left to
+     * narrow the table alone rather than emptying this panel on a
+     * filter that was never about it.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<int, array<string, mixed>>
+     */
+    private function directorRows(User $user, array $filters): array
+    {
+        if (! $user->supervisesDirectors()) {
+            return [];
+        }
+
+        $directors = User::role('Director of Inspection')
+            ->where('is_active', true)
+            ->when(! $user->isCityWide(), fn ($q) => $q->where('district_id', $user->district_id))
+            ->when($filters['district'], fn ($q, $v) => $q->whereHas('district',
+                fn ($d) => $d->where('name', $v)))
+            ->with('district')
+            ->orderBy('name')
+            ->get();
+
+        return DirectorMarks::forDirectors($directors);
     }
 
     /** Every recordable inspection type, so the table names a column

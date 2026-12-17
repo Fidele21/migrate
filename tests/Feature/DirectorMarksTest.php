@@ -289,12 +289,93 @@ class DirectorMarksTest extends TestCase
             ->assertOk()
             ->assertSee($inspection->entity->name)
             ->assertSee('55%')
-            ->assertSee('13:00 on the day after it arrives');
+            /* The rule is stated on this screen rather than on the card,
+               which carries the figure alone. Matched short of the line
+               the strapline wraps on. */
+            ->assertSee('owed a review by 13:00');
     }
 
     public function test_an_inspector_may_not_open_the_marking_screen(): void
     {
         $this->actingAs($this->inspector())->get(route('marking.mine'))->assertForbidden();
+    }
+
+    /* ==============================================================
+       Monitored from above
+       ============================================================== */
+
+    public function test_the_monitor_screen_shows_a_senior_inspector_each_directors_marking(): void
+    {
+        $director = $this->director();
+
+        $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-16 09:00:00');
+
+        $this->actingAs($this->officer('Senior Inspector'))->get(route('staff.index'))
+            ->assertOk()
+            ->assertSee('Directors of Inspection')
+            ->assertSee($director->name)
+            ->assertSee('55%')
+            ->assertSee(route('marking.show', $director));
+    }
+
+    public function test_a_chief_inspector_sees_the_same_panel(): void
+    {
+        $director = $this->director();
+
+        $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-13 07:30:00');
+
+        $this->actingAs($this->officer('Chief Inspector'))->get(route('staff.index'))
+            ->assertOk()
+            ->assertSee('Directors of Inspection')
+            ->assertSee('85%');
+    }
+
+    public function test_a_director_reads_no_other_directors_marking_on_the_monitor_screen(): void
+    {
+        /* They are the ones marked. Their own is on their own desk, and
+           another district's Director is a peer rather than a
+           supervisor. The screen itself stays open to them, because the
+           inspectors they supervise are on it. */
+        $this->director('MUKAMANA Alphonsine');
+
+        $this->actingAs($this->director())->get(route('staff.index'))
+            ->assertOk()
+            ->assertDontSee('Directors of Inspection');
+    }
+
+    public function test_a_senior_inspector_opens_one_directors_reviews_in_full(): void
+    {
+        $director = $this->director();
+
+        $inspection = $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-16 09:00:00');
+
+        $this->actingAs($this->officer('Senior Inspector'))
+            ->get(route('marking.show', $director))
+            ->assertOk()
+            ->assertSee($director->name)
+            ->assertSee($inspection->entity->name)
+            ->assertSee('55%')
+            /* Somebody else's marking, so the page is not in the first
+               person and does not offer the signature. */
+            ->assertDontSee('My review marking');
+    }
+
+    public function test_a_director_may_not_open_another_directors_marking(): void
+    {
+        $other = $this->director('MUKAMANA Alphonsine');
+
+        $this->actingAs($this->director())->get(route('marking.show', $other))
+            ->assertForbidden();
+    }
+
+    public function test_an_inspector_may_not_open_a_directors_marking(): void
+    {
+        $this->actingAs($this->inspector())
+            ->get(route('marking.show', $this->director()))
+            ->assertForbidden();
     }
 
     /* ==============================================================
@@ -309,6 +390,23 @@ class DirectorMarksTest extends TestCase
             'district_id' => District::where('code', $district)->value('id'),
         ]);
         $user->assignRole('Director of Inspection');
+
+        return $user->fresh();
+    }
+
+    /**
+     * An officer of one of the city-wide oversight ranks.
+     *
+     * City-wide, which is what those offices are: district_id null, so
+     * they read every district's Director rather than one.
+     */
+    private function officer(string $role): User
+    {
+        $user = User::factory()->create([
+            'name' => $role . ' ' . fake()->unique()->numberBetween(10, 9999),
+            'is_active' => true, 'district_id' => null,
+        ]);
+        $user->assignRole($role);
 
         return $user->fresh();
     }

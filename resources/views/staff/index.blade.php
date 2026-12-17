@@ -7,10 +7,11 @@
   <div>
     <div class="crumb">{{ $scopeName }}</div>
     <h2>Monitor</h2>
-    <p>How each inspector has kept to what they were assigned &mdash; marked once the report
-       leaves the inspection team for the Director, signed and with the letter it travels with:
-       in by 18:00 on the due date scores 85, late loses 10 for every day past it. Work the team
-       has not yet handed over is not scored either way.</p>
+    {{-- One strapline for the screen; the rule each marking is read on
+         sits on the section it belongs to, because there are now two and
+         they are not the same clock. --}}
+    <p>How this unit is keeping to its own clock &mdash; the inspectors on handing their
+       work up, and the desk it goes up to on clearing it.</p>
   </div>
   <div class="head-actions">
     <a href="{{ route('assignment.index') }}" class="btn btn-ghost">Assignments / Work Plan</a>
@@ -51,9 +52,85 @@
   </div>
 </form>
 
+{{-- ══════════ The desk the reports go up to ══════════
+     Printed above the inspectors rather than below them, and only for
+     an office that oversees a Director - User::supervisesDirectors().
+
+     A supervisor reading how the teams handed their work up was
+     reading half a chain: a report can be handed up on the morning of
+     the due date and sit a week on the desk above, and the only figure
+     on this screen said the team was on time. This is the other half,
+     on the same clock and in the same four bands, so the two can be
+     read against each other in one glance. --}}
+@if(! empty($directors))
+<section class="mark-sec dirs">
+  <h3>Directors of Inspection</h3>
+  <p class="lead">How promptly each district's Director has cleared the reports its teams sent
+     up for sealing &mdash; owed by 13:00 on the day after each arrives: in by then scores 85,
+     and every twenty-four hours after that costs 10. A report not yet reviewed is counted as
+     waiting rather than scored.</p>
+
+  <div class="tbl-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Director</th>
+          <th class="num">Mark</th>
+          <th class="num">On time</th>
+          <th class="num">Late</th>
+          <th class="num">Waiting</th>
+          <th class="num">Past one o'clock</th>
+        </tr>
+      </thead>
+      <tbody>
+        @foreach($directors as $d)
+          <tr>
+            <td>
+              <strong>{{ $d['director']->name }}</strong>
+              @if($d['director']->district)
+                <br><span class="mini">{{ $d['director']->district->name }}</span>
+              @endif
+            </td>
+            <td class="num">
+              @if($d['pct'] === null)
+                {{-- No review closed is not a nought: there is no average
+                     of no reviews, and a 0% would read as a bad one. --}}
+                <span class="mini">&mdash;</span>
+              @else
+                <a href="{{ route('marking.show', $d['director']) }}" class="mark-link"
+                   title="{{ $d['onTime'] }} of {{ $d['reviewed'] }} reviewed on time">
+                  <span class="pill {{ \App\Services\InspectionStats::band($d['pct']) }}">{{ $d['pct'] }}%</span>
+                </a>
+              @endif
+            </td>
+            <td class="num">{{ $d['onTime'] }}</td>
+            <td class="num">{{ $d['late'] ?: '—' }}</td>
+            <td class="num">{{ $d['waiting'] ?: '—' }}</td>
+            <td class="num">
+              @if($d['overdue'])
+                <span class="pill poor">{{ $d['overdue'] }}</span>
+              @else
+                <span class="mini">&mdash;</span>
+              @endif
+            </td>
+          </tr>
+        @endforeach
+      </tbody>
+    </table>
+  </div>
+</section>
+@endif
+
 @if(empty($rows))
   <div class="empty"><b>No inspectors here yet</b><span>There is nobody in this scope to show.</span></div>
 @else
+<section class="mark-sec">
+  <h3>Inspectors</h3>
+  <p class="lead">How each inspector has kept to what they were assigned &mdash; marked once the
+     report leaves the inspection team for the Director, signed and with the letter it travels
+     with: in by 18:00 on the due date scores 85, late loses 10 for every day past it. Work the
+     team has not yet handed over is not scored either way.</p>
+
 <div class="tbl-wrap">
   <table>
     <thead>
@@ -91,6 +168,7 @@
     </tbody>
   </table>
 </div>
+</section>
 @endif
 
 @endsection
@@ -102,6 +180,18 @@
   .fb-group input:focus{outline:none;border-color:var(--primary)}
 
   .mini{display:block;font-size:11px;color:var(--tertiary);margin-top:3px}
+
+  /* The one line under each marking's own heading, set apart from the
+     page's strapline above it. Both sections wear it: the screen now
+     carries two markings on two different clocks, and each says which
+     it is read on. */
+  .mark-sec .lead{margin:-4px 0 16px;font-size:12.5px;color:var(--tertiary);max-width:95ch}
+  /* The Directors panel is a table rather than a row of tiles, because
+     it is one row per district and its columns are the same question
+     asked five ways - the shape the inspectors below it already use.
+     Its counts are plain figures, so they are set to read as figures
+     rather than as the headline a stat tile prints. */
+  .dirs td.num{font-size:13px}
 
   .mark-link{display:inline-block;text-decoration:none;border-radius:12px;
              transition:transform .1s,box-shadow .1s}

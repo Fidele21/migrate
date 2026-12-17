@@ -128,10 +128,14 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::get('/recovery-desk', [DashboardController::class, 'recoveryDesk'])->name('recovery.desk');
     /* The Director's own marking, which the card on My Box opens: how
        promptly they have cleared what the inspection teams sent up for
-       sealing - owed by 13:00 on the day after it arrived. Their own
-       only, so there is no scope to choose; /staff below is the screen
-       an office reads other people's marks from. */
+       sealing - owed by 13:00 on the day after it arrived. The reader's
+       own, so there is no scope to choose. */
     Route::get('/my-marking', [DirectorMarkController::class, 'mine'])->name('marking.mine');
+    /* The same screen read by an office above them, which the Monitor
+       screen's Directors panel opens. Its own path rather than
+       /staff/{director}, which would be caught by the inspector route
+       below it. */
+    Route::get('/marking/{director}', [DirectorMarkController::class, 'show'])->name('marking.show');
     Route::get('/staff',  [StaffPerformanceController::class, 'index'])->name('staff.index');
     Route::get('/staff/{inspector}/{type}', [StaffPerformanceController::class, 'show'])->name('staff.show');
     /* The Work Plan: the same assignments, read by period instead of by

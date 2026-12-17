@@ -467,6 +467,34 @@ class User extends Authenticatable
     }
 
     /**
+     * Oversees the Directors of Inspection, rather than being one of
+     * them.
+     *
+     * Who may read a Director's review marking on the Monitor screen -
+     * how promptly each district's Director has cleared the reports its
+     * teams sent up for sealing. The two ranks that task a Director at
+     * all (AssignmentController::MAY_ASSIGN_TO), and the three offices
+     * that already read the whole unit's performance on that same
+     * screen: a Lord Mayor who can see every inspector's timeliness and
+     * not the desk those reports go to would be reading half a chain.
+     *
+     * Not a Director. They are the ones marked, they read their own
+     * marking on their own desk - see
+     * App\Http\Controllers\DirectorMarkController - and another
+     * district's Director is a peer rather than a supervisor.
+     *
+     * Offices rather than roles, for the reason supervisesInspectors()
+     * gives: an officer standing in for a Senior Inspector holds that
+     * office's oversight for the days of the handover.
+     */
+    public function supervisesDirectors(): bool
+    {
+        return $this->holdsAnyOffice([
+            'Senior Inspector', 'Chief Inspector', 'Lord Mayor', 'Vice Mayor', 'DEA',
+        ]);
+    }
+
+    /**
      * Whether this officer ever hands work down the chain - the three
      * ranks AssignmentController::MAY_ASSIGN_TO actually lets assign,
      * held outright or stood in for.
