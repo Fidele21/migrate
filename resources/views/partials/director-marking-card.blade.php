@@ -48,23 +48,33 @@
     <a href="{{ route('marking.mine') }}" class="btn btn-ghost btn-sm">Every review</a>
   </div>
 
+  {{-- Every count opens what it counted, the same five sets the
+       Monitor screen's figures open for an office reading somebody
+       else's marking - DirectorMarkController::SETS. A Director who
+       reads "3 closed late" on their own desk should reach those three
+       the way their Senior Inspector reaches them, by clicking the
+       three. --}}
   <div class="dm-counts">
     @if($marking['reviewed'])
-      <span><b>{{ $marking['onTime'] }}</b> of {{ $marking['reviewed'] }} reviewed on time</span>
+      <a href="{{ route('marking.mine', ['set' => 'ontime']) }}">
+        <b>{{ $marking['onTime'] }}</b> of {{ $marking['reviewed'] }} reviewed on time</a>
       @if($marking['late'])
-        <span class="bad"><b>{{ $marking['late'] }}</b>
-          {{ Str::plural('review', $marking['late']) }} closed late</span>
+        <a href="{{ route('marking.mine', ['set' => 'late']) }}" class="bad"><b>{{ $marking['late'] }}</b>
+          {{ Str::plural('review', $marking['late']) }} closed late</a>
       @endif
     @else
       {{-- Nothing closed yet is not a nought: there is no average of no
-           reviews, and printing 0% would read as a bad one. --}}
+           reviews, and printing 0% would read as a bad one. It opens
+           nothing either, because there is nothing to open. --}}
       <span>No review closed yet</span>
     @endif
 
     @if($marking['waiting'])
-      <span><b>{{ $marking['waiting'] }}</b> waiting on you</span>
+      <a href="{{ route('marking.mine', ['set' => 'waiting']) }}">
+        <b>{{ $marking['waiting'] }}</b> waiting on you</a>
       @if($marking['overdue'])
-        <span class="bad"><b>{{ $marking['overdue'] }}</b> already past one o'clock</span>
+        <a href="{{ route('marking.mine', ['set' => 'overdue']) }}" class="bad">
+          <b>{{ $marking['overdue'] }}</b> already past one o'clock</a>
       @elseif($marking['dueNext'])
         <span>next due {{ $hour($marking['dueNext']) }}</span>
       @endif
@@ -95,6 +105,13 @@
              font-size:12.5px;color:var(--tertiary)}
   .dm-counts b{color:var(--ink);font-weight:700}
   .dm-counts .bad b{color:var(--danger)}
+  /* Each count opens its own set. Underlined on hover rather than
+     always: the line is a sentence about this desk, and four underlined
+     phrases in it would read as a navigation bar. */
+  .dm-counts a{color:inherit;text-decoration:none;
+               border-bottom:1px dotted transparent;padding-bottom:1px}
+  .dm-counts a:hover{border-bottom-color:var(--primary)}
+  .dm-counts a:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 
   /* On a phone the figure and the link stop competing for one line. */
   @media (max-width:560px){

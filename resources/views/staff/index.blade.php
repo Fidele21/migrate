@@ -68,7 +68,7 @@
   <p class="lead">How promptly each district's Director has cleared the reports its teams sent
      up for sealing &mdash; owed by 13:00 on the day after each arrives: in by then scores 85,
      and every twenty-four hours after that costs 10. A report not yet reviewed is counted as
-     waiting rather than scored.</p>
+     waiting rather than scored. Every figure here opens the reports behind it.</p>
 
   <div class="tbl-wrap">
     <table>
@@ -84,6 +84,15 @@
       </thead>
       <tbody>
         @foreach($directors as $d)
+          @php
+            /* This Director's marking, narrowed to one figure. Every
+               number in the row is a link to exactly what it counted -
+               a reader who sees "4 late" wants those four reports, not
+               a table of ninety with four of them in it, and the figure
+               saying four is the obvious thing to click. The sets are
+               DirectorMarkController::SETS. */
+            $open = fn (string $set) => route('marking.show', [$d['director'], 'set' => $set]);
+          @endphp
           <tr>
             <td>
               <strong>{{ $d['director']->name }}</strong>
@@ -94,21 +103,49 @@
             <td class="num">
               @if($d['pct'] === null)
                 {{-- No review closed is not a nought: there is no average
-                     of no reviews, and a 0% would read as a bad one. --}}
+                     of no reviews, and a 0% would read as a bad one. And
+                     it opens nothing, because there is nothing to open. --}}
                 <span class="mini">&mdash;</span>
               @else
                 <a href="{{ route('marking.show', $d['director']) }}" class="mark-link"
-                   title="{{ $d['onTime'] }} of {{ $d['reviewed'] }} reviewed on time">
+                   title="{{ $d['onTime'] }} of {{ $d['reviewed'] }} reviewed on time &mdash; open every review">
                   <span class="pill {{ \App\Services\InspectionStats::band($d['pct']) }}">{{ $d['pct'] }}%</span>
                 </a>
               @endif
             </td>
-            <td class="num">{{ $d['onTime'] }}</td>
-            <td class="num">{{ $d['late'] ?: '—' }}</td>
-            <td class="num">{{ $d['waiting'] ?: '—' }}</td>
+            {{-- A nought opens an empty table, so it is printed as a dash
+                 and left as text: a link that leads to nothing is worse
+                 than a figure that does not offer one. --}}
+            <td class="num">
+              @if($d['onTime'])
+                <a href="{{ $open('ontime') }}" class="fig"
+                   title="Every review given inside its hour">{{ $d['onTime'] }}</a>
+              @else
+                <span class="mini">&mdash;</span>
+              @endif
+            </td>
+            <td class="num">
+              @if($d['late'])
+                <a href="{{ $open('late') }}" class="fig bad"
+                   title="Every review given after one o'clock on the day after the report arrived">{{ $d['late'] }}</a>
+              @else
+                <span class="mini">&mdash;</span>
+              @endif
+            </td>
+            <td class="num">
+              @if($d['waiting'])
+                <a href="{{ $open('waiting') }}" class="fig"
+                   title="Reports handed up and not yet answered">{{ $d['waiting'] }}</a>
+              @else
+                <span class="mini">&mdash;</span>
+              @endif
+            </td>
             <td class="num">
               @if($d['overdue'])
-                <span class="pill poor">{{ $d['overdue'] }}</span>
+                <a href="{{ $open('overdue') }}" class="mark-link"
+                   title="Waiting, and already past one o'clock">
+                  <span class="pill poor">{{ $d['overdue'] }}</span>
+                </a>
               @else
                 <span class="mini">&mdash;</span>
               @endif
@@ -192,6 +229,15 @@
      Its counts are plain figures, so they are set to read as figures
      rather than as the headline a stat tile prints. */
   .dirs td.num{font-size:13px}
+
+  /* A plain figure that opens what it counted. Underlined on hover
+     rather than always, so the column still reads as a column of
+     numbers and not as a paragraph of links. */
+  .fig{color:var(--ink);text-decoration:none;font-weight:700;
+       border-bottom:1px dotted var(--border);padding-bottom:1px}
+  .fig:hover{border-bottom-style:solid;border-bottom-color:var(--primary)}
+  .fig:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  .fig.bad{color:var(--danger)}
 
   .mark-link{display:inline-block;text-decoration:none;border-radius:12px;
              transition:transform .1s,box-shadow .1s}

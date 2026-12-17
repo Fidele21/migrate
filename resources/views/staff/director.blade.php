@@ -16,6 +16,14 @@
      Monitor screen's Directors panel did and the reader is an office
      above them. Only the voice differs - the rows are the same rows,
      because they are the same question. See DirectorMarkController.
+
+     Every tile in the row opens this same screen narrowed to what that
+     tile counted, and the tile for the set being shown is marked as
+     such - so the row is both the summary and the way around it. The
+     Monitor panel's figures land here the same way, on the same five
+     sets, which is why the tiles and that panel's columns read alike:
+     a Senior Inspector who clicked "4 late" there arrives at the four,
+     with the tile saying which four they are looking at.
      ══════════════════════════════════════════════════════════════ --}}
 
 @section('content')
@@ -27,6 +35,31 @@
   $kigali = fn (?\Illuminate\Support\Carbon $t) => $t
       ? $t->copy()->setTimezone(\App\Services\TableExport::ZONE)->format('j M Y, H:i')
       : '—';
+
+  /* This screen, narrowed to one set. The reader's own marking has no
+     subject to name in the address; somebody else's does. */
+  $to = fn (string $s) => $mine
+      ? route('marking.mine', $s === 'all' ? [] : ['set' => $s])
+      : route('marking.show', $s === 'all' ? [$director] : [$director, 'set' => $s]);
+
+  /* The letter the report travels with, named rather than merely
+     counted. A Senior Inspector tracing a late case wants to know which
+     correspondence sat behind it, and the report and its letter are one
+     piece of work on every other screen here - see MyBoxTable::report().
+     Read off the documents the marking already loaded, so naming it
+     costs no query. */
+  $letterOn = function (?\App\Models\Inspection $inspection) {
+      $letter = $inspection?->accompanyingLetter();
+
+      if (! $letter) {
+          return null;
+      }
+
+      return collect([
+          \App\Services\LetterTemplates::typeName((string) $letter->letter_type),
+          $letter->reference_number,
+      ])->filter()->implode(' · ');
+  };
 @endphp
 
 <div class="page-head">
@@ -52,28 +85,45 @@
   </div>
 </div>
 
+{{-- ---------- The marking, and the way around it ----------
+     Every tile opens what it counted. The mean leads and opens the
+     whole marking, which is also how the screen arrives. --}}
 <div class="stats">
-  <div class="stat">
+  <a href="{{ $to('all') }}" class="stat {{ $set === 'all' ? 'on' : '' }}">
     <b>{{ $mark['pct'] === null ? '—' : $mark['pct'] . '%' }}</b><span>Mean mark</span>
-  </div>
-  <div class="stat g"><b>{{ $mark['onTime'] }}</b><span>Reviewed on time</span></div>
-  <div class="stat r"><b>{{ $mark['late'] }}</b><span>Reviewed late</span></div>
-  <div class="stat y">
+  </a>
+  <a href="{{ $to('ontime') }}" class="stat g {{ $set === 'ontime' ? 'on' : '' }}">
+    <b>{{ $mark['onTime'] }}</b><span>Reviewed on time</span>
+  </a>
+  <a href="{{ $to('late') }}" class="stat r {{ $set === 'late' ? 'on' : '' }}">
+    <b>{{ $mark['late'] }}</b><span>Reviewed late</span>
+  </a>
+  <a href="{{ $to('waiting') }}" class="stat y {{ $set === 'waiting' ? 'on' : '' }}">
     <b>{{ $mark['waiting'] }}</b><span>{{ $mine ? 'Waiting on you' : 'Still waiting' }}</span>
-  </div>
-  <div class="stat {{ $mark['overdue'] ? 'r' : '' }}">
+  </a>
+  <a href="{{ $to('overdue') }}"
+     class="stat {{ $mark['overdue'] ? 'r' : '' }} {{ $set === 'overdue' ? 'on' : '' }}">
     <b>{{ $mark['overdue'] }}</b><span>Past one o'clock</span>
-  </div>
+  </a>
 </div>
+
+@if($set !== 'all')
+  {{-- Which figure was clicked, said in words, with the way back. A
+       table that is a subset of itself and does not say so is how a
+       reader comes to believe a desk has four reports on it. --}}
+  <div class="set-note">
+    Showing <strong>{{ $sets[$set] }}</strong>.
+    <a href="{{ $to('all') }}">Show the whole marking</a>
+  </div>
+@endif
 
 {{-- ══════════ Still owed ══════════
      First, because it is the only part of this page that can still be
      changed. Each row opens the report, so the screen that says a
      review is late is one click from the screen that gives it. --}}
-@if($waiting->isNotEmpty())
+@if($showsWaiting && $waiting->isNotEmpty())
 <section>
-  <h3>{{ $waiting->count() }} {{ Str::plural('report', $waiting->count()) }}
-      waiting on {{ $mine ? 'your' : 'this' }} review</h3>
+  <h3>{{ $waiting->count() }} {{ Str::plural('report', $waiting->count()) }} waiting on {{ $mine ? 'your' : 'this' }} review</h3>
   <p class="lead">The team has handed these up and signed them. Soonest owed first; nothing here
      is scored yet, either way.</p>
 
@@ -90,12 +140,14 @@
       </thead>
       <tbody>
         @foreach($waiting as $row)
+          @php $letter = $letterOn($row['report']->inspection); @endphp
           <tr>
             <td>
               <strong>{{ $row['report']->inspection?->entity?->name ?? $row['report']->title }}</strong>
               @if($row['report']->inspection?->entity?->upi)
                 <br><span class="mini">{{ $row['report']->inspection->entity->upi }}</span>
               @endif
+              @if($letter)<br><span class="mini">{{ $letter }}</span>@endif
             </td>
             <td class="sm">{{ $kigali($row['arrivedAt']) }}</td>
             <td class="sm">{{ $kigali($row['dueBy']) }}</td>
@@ -126,59 +178,100 @@
     </table>
   </div>
 </section>
+@elseif($showsWaiting && ! $showsReviews)
+  {{-- A set about work still waiting, with none of it. Said here
+       rather than left to the reviews table below, which this set is
+       not about. --}}
+  <div class="empty">
+    <b>Nothing is waiting</b>
+    <span>
+      @if($set === 'overdue')
+        No report on this desk has passed one o'clock on the day after it arrived.
+      @else
+        Every report the teams have handed up has been answered.
+      @endif
+      <a href="{{ $to('all') }}">Show the whole marking</a>.
+    </span>
+  </div>
 @endif
 
 {{-- ══════════ Already closed ══════════ --}}
-@if($reviews->isEmpty())
-  <div class="empty">
-    <b>No review closed yet</b>
-    <span>Nothing has been sealed on this desk, so there is no mark to average. A report
-          counts here once the review has been given, with its arrival, the hour it was owed
-          by and the hour it was closed.</span>
-  </div>
-@else
-<section>
-  <h3>{{ $reviews->count() }} {{ Str::plural('review', $reviews->count()) }} closed</h3>
-  <p class="lead">Most recent first. Each row is one report, with the mark it earned.</p>
+@if($showsReviews)
+  @if($reviews->isEmpty())
+    <div class="empty">
+      <b>No review {{ $set === 'all' ? 'closed yet' : 'in this set' }}</b>
+      <span>
+        @if($set === 'late')
+          Every review closed on this desk was given before one o'clock on the day after the
+          report arrived.
+        @elseif($set === 'ontime')
+          No review closed on this desk was given inside its hour.
+        @else
+          Nothing has been sealed on this desk, so there is no mark to average. A report counts
+          here once the review has been given, with its arrival, the hour it was owed by and the
+          hour it was closed.
+        @endif
+        @if($set !== 'all')<a href="{{ $to('all') }}">Show the whole marking</a>.@endif
+      </span>
+    </div>
+  @else
+  <section>
+    @php $closedAs = $set === 'late' ? 'closed late'
+                    : ($set === 'ontime' ? 'closed on time' : 'closed'); @endphp
+    <h3>{{ $reviews->count() }} {{ Str::plural('review', $reviews->count()) }} {{ $closedAs }}</h3>
+    <p class="lead">Most recent first. Each row is one report, with the mark it earned.</p>
 
-  <div class="tbl-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>Premises</th>
-          <th>Handed up</th>
-          <th>Review owed by</th>
-          <th>Reviewed</th>
-          <th class="num">Days late</th>
-          <th class="num">Mark</th>
-        </tr>
-      </thead>
-      <tbody>
-        @foreach($reviews as $r)
+    <div class="tbl-wrap">
+      <table>
+        <thead>
           <tr>
-            <td>
-              <strong>{{ $r['report']->inspection?->entity?->name ?? $r['report']->title }}</strong>
-              @if($r['report']->inspection?->entity?->upi)
-                <br><span class="mini">{{ $r['report']->inspection->entity->upi }}</span>
-              @endif
-            </td>
-            <td class="sm">{{ $kigali($r['arrivedAt']) }}</td>
-            <td class="sm">{{ $kigali($r['dueBy']) }}</td>
-            <td class="sm">{{ $kigali($r['decidedAt']) }}</td>
-            <td class="num">
-              @if($r['periodsLate'] > 0)
-                <span class="pill poor">{{ $r['periodsLate'] }}</span>
-              @else
-                <span class="pill good">0</span>
-              @endif
-            </td>
-            <td class="num"><strong>{{ $r['mark'] }}</strong></td>
+            <th>Premises</th>
+            <th>Handed up</th>
+            <th>Review owed by</th>
+            <th>Reviewed</th>
+            <th class="num">Days late</th>
+            <th class="num">Mark</th>
+            <th></th>
           </tr>
-        @endforeach
-      </tbody>
-    </table>
-  </div>
-</section>
+        </thead>
+        <tbody>
+          @foreach($reviews as $r)
+            @php $letter = $letterOn($r['report']->inspection); @endphp
+            <tr>
+              <td>
+                <strong>{{ $r['report']->inspection?->entity?->name ?? $r['report']->title }}</strong>
+                @if($r['report']->inspection?->entity?->upi)
+                  <br><span class="mini">{{ $r['report']->inspection->entity->upi }}</span>
+                @endif
+                @if($letter)<br><span class="mini">{{ $letter }}</span>@endif
+              </td>
+              <td class="sm">{{ $kigali($r['arrivedAt']) }}</td>
+              <td class="sm">{{ $kigali($r['dueBy']) }}</td>
+              <td class="sm">{{ $kigali($r['decidedAt']) }}</td>
+              <td class="num">
+                @if($r['periodsLate'] > 0)
+                  <span class="pill poor">{{ $r['periodsLate'] }}</span>
+                @else
+                  <span class="pill good">0</span>
+                @endif
+              </td>
+              <td class="num"><strong>{{ $r['mark'] }}</strong></td>
+              <td class="num">
+                {{-- The sealed report itself, so a reader who wants to
+                     know what took the time can read the thing that
+                     took it. --}}
+                @if($r['report']->inspection)
+                  <a href="{{ route('inspection.show', $r['report']->inspection->id) }}"
+                     class="btn btn-ghost btn-sm">Open</a>
+                @endif
+              </td>
+            </tr>
+          @endforeach
+        </tbody>
+      </table>
+    </div>
+  </section>
+  @endif
 @endif
 
 @endsection
@@ -190,5 +283,17 @@
   /* The one line under a section's own heading, set apart from the
      page's strapline above it. */
   .lead{margin:-4px 0 16px;font-size:12.5px;color:var(--tertiary);max-width:90ch}
+
+  /* The tile standing for what is on the screen. Marked by its own
+     weight rather than by a colour of its own, so the five keep the
+     tones they already mean - green for on time, red for late. */
+  .stat.on{outline:2px solid var(--primary);outline-offset:-2px}
+
+  /* Which figure was clicked, and the way back from it. */
+  .set-note{background:var(--white);box-shadow:var(--shadow-sm);
+            border-left:3px solid var(--primary);padding:9px 14px;margin-bottom:16px;
+            font-size:12.5px;color:var(--tertiary)}
+  .set-note strong{color:var(--ink)}
+  .set-note a{margin-left:10px}
 </style>
 @endpush

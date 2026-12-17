@@ -379,6 +379,130 @@ class DirectorMarksTest extends TestCase
     }
 
     /* ==============================================================
+       Every figure opens what it counted
+       ============================================================== */
+
+    public function test_the_monitor_panel_links_each_figure_to_its_own_set(): void
+    {
+        $director = $this->director();
+
+        $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-13 07:30:00');
+        $this->reviewedReport($director,
+            handedUpAt: '2026-01-19 16:00:00', sealedAt: '2026-01-23 09:00:00');
+
+        $page = $this->actingAs($this->officer('Senior Inspector'))->get(route('staff.index'))
+            ->assertOk();
+
+        foreach (['ontime', 'late'] as $set) {
+            $page->assertSee(route('marking.show', [$director, 'set' => $set]), false);
+        }
+    }
+
+    public function test_a_figure_standing_at_nothing_offers_no_link(): void
+    {
+        /* One review, given on time. Nothing is late, nothing is
+           waiting - and a link to an empty table is worse than a figure
+           that does not offer one. */
+        $director = $this->director();
+
+        $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-13 07:30:00');
+
+        $this->actingAs($this->officer('Senior Inspector'))->get(route('staff.index'))
+            ->assertOk()
+            ->assertSee(route('marking.show', [$director, 'set' => 'ontime']), false)
+            ->assertDontSee(route('marking.show', [$director, 'set' => 'late']), false)
+            ->assertDontSee(route('marking.show', [$director, 'set' => 'waiting']), false);
+    }
+
+    public function test_the_late_set_shows_the_late_reviews_and_not_the_rest(): void
+    {
+        $director = $this->director();
+
+        $onTime = $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-13 07:30:00');
+        $late   = $this->reviewedReport($director,
+            handedUpAt: '2026-01-19 16:00:00', sealedAt: '2026-01-23 09:00:00');
+
+        $this->actingAs($this->officer('Senior Inspector'))
+            ->get(route('marking.show', [$director, 'set' => 'late']))
+            ->assertOk()
+            ->assertSee('Reviewed late')
+            ->assertSee($late->entity->name)
+            ->assertDontSee($onTime->entity->name)
+            ->assertSee('1 review closed late')
+            /* The figures stay whole on a narrowed screen: the mean is
+               still the mean of both reviews - 85 and 55 - and not of
+               the one the table is showing. */
+            ->assertSee('70%');
+    }
+
+    public function test_the_waiting_set_shows_what_is_owed_and_no_closed_reviews(): void
+    {
+        $director = $this->director();
+
+        $closed  = $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-13 07:30:00');
+        $waiting = $this->handedUpReport($director, '2026-01-19 16:00:00');
+
+        $this->actingAs($this->officer('Senior Inspector'))
+            ->get(route('marking.show', [$director, 'set' => 'waiting']))
+            ->assertOk()
+            ->assertSee($waiting->entity->name)
+            ->assertDontSee($closed->entity->name);
+    }
+
+    public function test_an_unknown_set_is_read_as_the_whole_marking(): void
+    {
+        /* A stale bookmark should show the marking, not a page saying
+           it could not. */
+        $director = $this->director();
+
+        $inspection = $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-13 07:30:00');
+
+        $this->actingAs($this->officer('Senior Inspector'))
+            ->get(route('marking.show', [$director, 'set' => 'nonsense']))
+            ->assertOk()
+            ->assertSee($inspection->entity->name)
+            ->assertDontSee('Showing');
+    }
+
+    public function test_a_director_reaches_each_set_from_their_own_card_and_tiles(): void
+    {
+        $director = $this->director();
+
+        $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-23 09:00:00');
+
+        /* The card on their own desk, counting the same way a Senior
+           Inspector's row counts, and opening the same sets. */
+        $this->actingAs($director)->get(route('mybox'))
+            ->assertOk()
+            ->assertSee(route('marking.mine', ['set' => 'late']), false);
+
+        /* And the tiles on the marking screen itself. */
+        $this->actingAs($director)->get(route('marking.mine'))
+            ->assertOk()
+            ->assertSee(route('marking.mine', ['set' => 'ontime']), false)
+            ->assertSee(route('marking.mine', ['set' => 'overdue']), false);
+    }
+
+    public function test_a_narrowed_screen_says_which_figure_it_is_showing(): void
+    {
+        $director = $this->director();
+
+        $this->reviewedReport($director,
+            handedUpAt: '2026-01-12 16:00:00', sealedAt: '2026-01-23 09:00:00');
+
+        $this->actingAs($director)->get(route('marking.mine', ['set' => 'late']))
+            ->assertOk()
+            ->assertSee('Showing')
+            ->assertSee('Show the whole marking');
+    }
+
+    /* ==============================================================
        Fixtures
        ============================================================== */
 
