@@ -950,6 +950,21 @@ class Document extends Model
      */
     public function teamSignedAt(): ?Carbon
     {
+        /* Read off the loaded signatures where they have been loaded,
+           the same way Inspection::accompanyingLetter() reads loaded
+           documents and for the same reason: a screen that asks this of
+           every row it lists would otherwise spend a query per row.
+           App\Services\DirectorMarks asks it of a whole window of
+           reports at once. The filtering is the same either way, and
+           the relation is already the live signatures only. */
+        if ($this->relationLoaded('signatures')) {
+            $last = $this->signatures
+                ->whereIn('stage', [self::STAGE_INSPECTOR, self::STAGE_BOTH])
+                ->max('signed_at');
+
+            return $last ? Carbon::parse($last) : null;
+        }
+
         $last = $this->signatures()
             ->whereIn('stage', [self::STAGE_INSPECTOR, self::STAGE_BOTH])
             ->max('signed_at');

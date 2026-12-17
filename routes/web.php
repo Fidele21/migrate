@@ -7,6 +7,7 @@ use App\Http\Controllers\AssignmentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeskReviewDecisionController;
+use App\Http\Controllers\DirectorMarkController;
 use App\Http\Controllers\EditorController;
 use App\Http\Controllers\EntityController;
 use App\Http\Controllers\FineAppealController;
@@ -125,6 +126,12 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
        the Lord Mayor and the Vice Mayor, whose own '/' answers to the
        executive view instead. See DashboardController::recoveryDesk(). */
     Route::get('/recovery-desk', [DashboardController::class, 'recoveryDesk'])->name('recovery.desk');
+    /* The Director's own marking, which the card on My Box opens: how
+       promptly they have cleared what the inspection teams sent up for
+       sealing - owed by 13:00 on the day after it arrived. Their own
+       only, so there is no scope to choose; /staff below is the screen
+       an office reads other people's marks from. */
+    Route::get('/my-marking', [DirectorMarkController::class, 'mine'])->name('marking.mine');
     Route::get('/staff',  [StaffPerformanceController::class, 'index'])->name('staff.index');
     Route::get('/staff/{inspector}/{type}', [StaffPerformanceController::class, 'show'])->name('staff.show');
     /* The Work Plan: the same assignments, read by period instead of by

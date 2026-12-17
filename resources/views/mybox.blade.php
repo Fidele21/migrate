@@ -310,6 +310,20 @@
 </div>
 
 
+{{-- ---------- This desk's own clock ----------
+     Where the desk has one. A Director is marked on how promptly they
+     close the reviews the inspection teams send up - owed by 13:00 on
+     the day after each report arrives - which is the other half of the
+     mark those teams are given for handing it up. It sits directly
+     under the summary because it is a figure about this desk rather
+     than a queue of work, and above the queues because the two counts
+     on it that matter - what is waiting, and what is already past its
+     hour - are answered by working through exactly those queues. --}}
+@if($marking ?? null)
+  @include('partials.director-marking-card')
+@endif
+
+
 @if($total === 0 && $myCompleted->count() === 0)
   <section>
     <div class="empty">

@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\FineAppeal;
 use App\Models\Inspection;
 use App\Models\User;
+use App\Services\DirectorMarks;
 use App\Services\MyBoxTable;
 use App\Services\TableExport;
 use Illuminate\Http\Request;
@@ -228,7 +229,24 @@ class MyBoxController extends Controller
             ? AssignmentController::openCountFor($user)
             : 0;
 
+        /* How this desk is keeping to its own clock, where the desk has
+           one. A Director is marked on the reviews they close on the
+           reports sent up to them - owed by one o'clock on the day
+           after each arrived - exactly as the teams below them are
+           marked on handing those reports up. The mark belongs on the
+           desk it is a mark of, which is this page.
+
+           Asked of report.approve rather than of a role, so an officer
+           standing in for an absent Director is shown the standing of
+           the reviews they themselves are closing. Null for everybody
+           else, and the card is not printed. Guarded on the table for
+           the same reason $assignmentCount is. */
+        $marking = $has('report.approve') && \Schema::hasTable('documents')
+            ? DirectorMarks::forDirector($user)
+            : null;
+
         return view('mybox', [
+            'marking'         => $marking,
             'myDrafts'        => $myDrafts,
             'myCompleted'     => $myCompleted,
             'awaiting'        => $awaiting,
