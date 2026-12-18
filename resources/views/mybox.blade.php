@@ -244,14 +244,43 @@
 
        Outside the fields rather than among them: that row scrolls
        sideways on a narrow window, and a download a reader has to go
-       looking for is a download they do not know is there. --}}
+       looking for is a download they do not know is there.
+
+       One control rather than three. The word Download and the three
+       formats beside it spent four slots of a bar that already scrolls
+       sideways, and asked the reader to choose a file format before
+       they had decided to take a file at all. Export is the decision;
+       the format is the detail, and it waits inside.
+
+       Built on <details> rather than on a script, so it opens with no
+       JavaScript at all and the keyboard reaches it the way it reaches
+       any other control. The script below only closes it again on a
+       click elsewhere or on Escape, which is courtesy rather than
+       function. --}}
   @if($toSignCount || $lettersOwedCount)
-    <div class="fb-dl" role="group" aria-label="Download this desk">
-      <span class="fb-dl-say">Download</span>
-      @foreach(['excel' => 'Excel', 'pdf' => 'PDF', 'word' => 'Word'] as $format => $label)
-        <a href="{{ route('mybox.export', ['format' => $format] + request()->query()) }}">{{ $label }}</a>
-      @endforeach
-    </div>
+    <details class="fb-dl" id="fb-export">
+      <summary class="fb-reset" title="Export this desk as a file">
+        Export
+        {{-- The caret, drawn rather than typed: a character would
+             inherit the uppercase letter-spacing around it and sit
+             crooked. --}}
+        <svg width="9" height="6" viewBox="0 0 9 6" aria-hidden="true" focusable="false">
+          <path d="M1 1l3.5 3.5L8 1" fill="none" stroke="currentColor"
+                stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </summary>
+      <div class="fb-dl-menu" role="group" aria-label="File format">
+        @foreach([
+          'excel' => ['Excel', 'A spreadsheet, to sort and total'],
+          'pdf'   => ['PDF',   'To print or table at a meeting'],
+          'word'  => ['Word',  'To paste into a report'],
+        ] as $format => $f)
+          <a href="{{ route('mybox.export', ['format' => $format] + request()->query()) }}">
+            <b>{{ $f[0] }}</b><span>{{ $f[1] }}</span>
+          </a>
+        @endforeach
+      </div>
+    </details>
   @endif
 </form>
 
@@ -823,6 +852,32 @@
 @endif
 
 <script>
+/* Export closes itself.
+   ------------------------------------------------------------------
+   <details> opens and closes on its own summary, which is the whole of
+   what it has to do; this only adds what a reader expects of anything
+   that drops down - that clicking elsewhere, or pressing Escape, puts
+   it away. Nothing here is load-bearing: with the script gone the
+   control still opens, still lists the three formats, and still
+   downloads. */
+(function () {
+  var ex = document.getElementById('fb-export');
+  if (!ex) return;
+
+  document.addEventListener('click', function (e) {
+    if (ex.open && !ex.contains(e.target)) ex.open = false;
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && ex.open) {
+      ex.open = false;
+      /* Back to the control that opened it, or the reader is left with
+         the focus nowhere. */
+      ex.querySelector('summary').focus();
+    }
+  });
+})();
+
 /* The kind-of-work picker.
    ------------------------------------------------------------------
    Narrows every queue on the page to one band and recounts their
@@ -1075,17 +1130,34 @@
      the quiet columns around it - and coloured, because a fortnight and
      an afternoon are not the same fact and the reader should not have
      to do that arithmetic. */
-  /* The three formats, as one quiet group beside Reset rather than
-     three buttons competing with the work. They sit in the filter bar
-     because that is what they obey: the file is the desk as the
-     reader narrowed it. */
-  .fb-dl{display:flex;align-items:center;gap:8px;flex:0 0 auto;
-         padding-left:12px;border-left:1px solid var(--border)}
-  .fb-dl-say{font-family:var(--f-head);font-size:10px;font-weight:700;
-             letter-spacing:1.1px;text-transform:uppercase;color:var(--tertiary)}
-  .fb-dl a{font-size:11.5px;color:var(--primary);text-decoration:none;
-           border-bottom:1px solid transparent}
-  .fb-dl a:hover{border-bottom-color:currentColor}
+  /* Export: one control beside Reset, wearing Reset's own shape so the
+     bar ends in two matching things rather than in a word and three
+     links. It sits in the filter bar because that is what the file
+     obeys - the desk as the reader narrowed it. */
+  .fb-dl{position:relative;flex:0 0 auto;padding-left:12px;
+         border-left:1px solid var(--border)}
+  /* The disclosure triangle a browser draws for itself, removed in the
+     two spellings that exist. */
+  .fb-dl > summary{list-style:none;cursor:pointer}
+  .fb-dl > summary::-webkit-details-marker{display:none}
+  .fb-dl[open] > summary{border-color:var(--primary);color:var(--primary)}
+  .fb-dl > summary svg{transition:transform .15s}
+  .fb-dl[open] > summary svg{transform:rotate(180deg)}
+
+  /* The formats, under the button rather than beside it. Right-aligned
+     because the control sits at the end of the bar, and a panel that
+     opened leftward would hang off the page. */
+  .fb-dl-menu{position:absolute;top:calc(100% + 5px);right:0;z-index:40;
+              min-width:210px;background:var(--white);border:1px solid var(--border);
+              box-shadow:var(--shadow);padding:5px 0}
+  .fb-dl-menu a{display:block;padding:8px 14px;text-decoration:none;color:inherit}
+  .fb-dl-menu a:hover{background:var(--canvas)}
+  .fb-dl-menu a:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+  .fb-dl-menu b{display:block;font-family:var(--f-head);font-size:12.5px;
+                font-weight:700;color:var(--ink)}
+  /* What each format is for. A reader who knows which they want reads
+     the name alone; one who does not should not have to try all three. */
+  .fb-dl-menu span{display:block;font-size:10.5px;color:var(--tertiary);margin-top:1px}
 
   .wait{display:inline-block;padding:1px 7px;font-family:var(--f-head);font-size:11px;
         font-weight:700;border:1px solid transparent;white-space:nowrap}
