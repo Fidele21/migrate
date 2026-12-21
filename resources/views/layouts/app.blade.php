@@ -1054,6 +1054,31 @@
           <a class="nav-link {{ $routeName === 'fine.import.removals' ? 'active' : '' }}" href="{{ route('fine.import.removals') }}">To Remove</a>
         @endcan
 
+        {{-- What premises owners have said back about an inspection -
+             the Premises Owner Portal's own side of the building. See
+             OwnerInvitationController.
+
+             Under Enforcement rather than under Inspection, because an
+             owner's response is answered from the same desk as the
+             letter and the fine it arrived alongside: the officer
+             reading "we replaced the tank, here is the receipt" is
+             deciding what happens to an improvement notice.
+
+             Offered to anybody who may read an inspection at all, which
+             is wider than the three offices that may issue an
+             invitation. The inspector who conducted the visit reads and
+             decides the responses to it - they are the person who can
+             say whether the photograph shows the wall that was cracked -
+             so a link gated on owner.invite would hide the queue from
+             the officers who work it. The controller narrows the list
+             itself by district the ordinary way. --}}
+        @if(auth()->user()->can('inspection.view.own')
+            || auth()->user()->can('inspection.view.district')
+            || auth()->user()->can('inspection.view.all'))
+          <a class="nav-link {{ Str::startsWith($routeName, 'owner.') ? 'active' : '' }}"
+             href="{{ route('owner.invitations') }}">Owner Responses</a>
+        @endif
+
         {{-- Across to the One Stop Center's portal, for the two offices
              that hold it alongside their own work - the Chief Inspector
              and the Senior Inspector. One link and not a group: the

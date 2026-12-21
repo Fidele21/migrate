@@ -1759,6 +1759,26 @@ class Inspection extends Model
     }
 
     /**
+     * The premises owner's invitations to answer this inspection.
+     *
+     * The owner's own follow-up, written from outside the platform with
+     * no account behind it - see App\Models\OwnerInvitation. Nothing
+     * reached through here can alter this inspection: an owner's answer
+     * is a row of its own that an inspector reads and decides on, and
+     * where it changes the official finding that change is made on this
+     * record in the ordinary way, carrying its own reason.
+     *
+     * Several over time is ordinary. An invitation that expired
+     * unanswered, or was withdrawn because it went to the wrong address,
+     * is followed by another; only one is ever live at once - see
+     * OwnerInvitationController::store().
+     */
+    public function ownerInvitations(): HasMany
+    {
+        return $this->hasMany(OwnerInvitation::class)->orderByDesc('created_at');
+    }
+
+    /**
      * What the One Stop Center did about this review.
      *
      * Only a desk review ever carries any: it is the Center's answer to

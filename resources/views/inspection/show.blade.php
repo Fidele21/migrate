@@ -128,6 +128,36 @@
          second way in would let an officer raise a duplicate. --}}
 
     {{--
+      Asking the premises owner to answer this inspection.
+
+      Offered only once the visit is recorded: inviting a business to
+      explain findings that are still being typed would show them items
+      about to change, and invite an explanation of a fault that may be
+      withdrawn before anybody reads it. The controller refuses a draft
+      too - a button that does not appear is a courtesy and never a
+      control.
+
+      Where an invitation is already open the button opens it instead of
+      issuing a second. One live invitation per inspection, because a
+      business holding two working links can answer one and find the
+      other still asking, and withdrawing one would leave the other
+      alive. See OwnerInvitationController::store(). --}}
+    @can('owner.invite')
+      @php $ownerInvitation = $inspection->ownerInvitations()->live()->first(); @endphp
+      @if($inspection->status === 'completed')
+        @if($ownerInvitation)
+          <a href="{{ route('owner.review', $ownerInvitation->id) }}" class="btn btn-ghost">
+            Owner response ({{ $ownerInvitation->daysLeft() }}d left)
+          </a>
+        @else
+          <a href="{{ route('owner.invite', $inspection) }}" class="btn btn-ghost">
+            Invite the owner to respond
+          </a>
+        @endif
+      @endif
+    @endcan
+
+    {{--
       A letter states findings; the report evidences them.
 
       The rule is asked of the inspection rather than spelled out here, so

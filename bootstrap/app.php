@@ -13,6 +13,14 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'password.changed' => \App\Http\Middleware\EnsurePasswordChanged::class,
+
+            /* The premises owner portal, which has no account behind it:
+               the invitation token is the credential and a one-time code
+               proves the address. See the middleware's own docblock - it
+               re-reads the invitation on every request rather than
+               trusting the session, so a revocation takes effect while
+               the holder has the page open. */
+            'owner.verified' => \App\Http\Middleware\VerifiedPremisesOwner::class,
         ]);
 
         /* Appended to the web group rather than replacing it: the

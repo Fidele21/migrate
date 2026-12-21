@@ -190,6 +190,26 @@ class RolePermissionSeeder extends Seeder
                the senior offices read the whole city and the Director
                reads their own district. See App\Services\DeskReviewDecisions. */
             'review.decide',
+            /* Inviting a premises owner to answer an inspection - the
+               Premises Owner Portal. An email leaving the building under
+               the City's name, carrying a single-purpose key to what was
+               found at a named business, so it sits with the two senior
+               offices and the district's own Director of Inspection and
+               not with the field.
+
+               Reading what comes back is deliberately NOT this
+               permission and is granted to nobody, because it needs no
+               grant: the officers who may read an inspection may read the
+               responses to it, which admits the inspector who conducted
+               the visit. They are the person who can say whether the
+               photograph attached to a response shows the wall that was
+               cracked, and a review queue restricted to this grant would
+               have the Chief Inspector deciding clarifications about
+               faults they never recorded. See
+               OwnerResponseReviewController, and the migration beside
+               the seeder that carries this grant to an installation this
+               has already run on. */
+            'owner.invite',
             /* Loading a permit the Center granted into the register. */
             'osc.permit.load',
             /* Reporting what the Center did about a desk review that
@@ -291,6 +311,14 @@ class RolePermissionSeeder extends Seeder
                district by DeskReviewDecisions::visibleTo() rather than
                by this permission. */
             'review.decide',
+            /* And inviting a premises owner to answer an inspection. The
+               same three offices that decide a returned review, for the
+               same reason: this one sends a key to an inspection file out
+               of the building under the City's name. Scoped to the
+               district a Director of Inspection covers by
+               OwnerInvitationController, not by this permission - which,
+               like every grant in $chief, is city-wide. */
+            'owner.invite',
         ]);
 
         /* The Mayors and the DEA work from the same reach as the Chief
@@ -303,8 +331,19 @@ class RolePermissionSeeder extends Seeder
            Inspector and Senior Inspector - work the files the Center's
            permits are about; a Mayor reads the city from the executive
            dashboard. Add 'osc.portal' to this list the day the question
-           is put, rather than it having arrived here by inheritance. */
-        $oversight = array_values(array_diff($chief, ['document.approve', 'osc.portal']));
+           is put, rather than it having arrived here by inheritance.
+
+           And owner.invite, which is withheld on the principle these four
+           offices exist for rather than for want of a request. Inviting a
+           premises owner to answer an inspection is an act upon the
+           record - an email in the City's name, a deadline the business
+           is held to, a key to a file - and oversight must not be able to
+           author the record it oversees. They read every owner response
+           in their scope, because reading is what these offices do; they
+           issue none. */
+        $oversight = array_values(array_diff($chief, [
+            'document.approve', 'osc.portal', 'owner.invite',
+        ]));
 
         /* What a Recovery Officer, and its district- and sector-bound
            counterparts, may do - collect what is owed and nothing else.
@@ -402,6 +441,13 @@ class RolePermissionSeeder extends Seeder
                    them; it is not a wider grant than report.approve
                    above already is. */
                 'review.decide',
+                /* And inviting a premises owner to answer an inspection,
+                   scoped to this district by OwnerInvitationController
+                   the same way every other screen narrows this office.
+                   The district's Director answers for its record, which
+                   makes them the right person to decide that a business
+                   should be asked to respond to it. */
+                'owner.invite',
             ]),
 
             'Senior Inspector' => array_merge($field, [
@@ -419,6 +465,10 @@ class RolePermissionSeeder extends Seeder
                 /* And the decision on a review sent back for one, as the
                    Chief Inspector. */
                 'review.decide',
+                /* Inviting a premises owner to answer an inspection, as
+                   the Chief Inspector - city-wide, like every other grant
+                   in this list. */
+                'owner.invite',
                 /* The seal on a desk review's report, above the
                    district Director's own verification. Held city-wide,
                    like every other grant in this list, and unlike

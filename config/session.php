@@ -167,9 +167,24 @@ return [
     | to the server if the browser has a HTTPS connection. This will keep
     | the cookie from being sent to you when it can't be done securely.
     |
+    | Defaulted ON in production rather than left unset, which is Laravel's
+    | own default and means "send this cookie over plain HTTP as well".
+    | Every session on this platform is a credential - an inspector's, and
+    | now also a premises owner's verified portal session, which is handed
+    | out to somebody with no account and stands in place of a sign-in.
+    | The application forces https links in production (see
+    | AppServiceProvider), so a cookie that would still travel over http is
+    | a cookie that only travels that way when something has gone wrong -
+    | which is exactly when it should not be sent at all.
+    |
+    | Read from APP_ENV rather than App::environment(), because this file
+    | is resolved before the application knows anything else about itself.
+    | SESSION_SECURE_COOKIE still overrides it either way, for a staging
+    | deployment behind a proxy that terminates TLS elsewhere.
+    |
     */
 
-    'secure' => env('SESSION_SECURE_COOKIE'),
+    'secure' => env('SESSION_SECURE_COOKIE', env('APP_ENV') === 'production'),
 
     /*
     |--------------------------------------------------------------------------

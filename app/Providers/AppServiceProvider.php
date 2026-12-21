@@ -21,6 +21,26 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        /* Links this platform generates are https in production.
+           ----------------------------------------------------------------
+           Asked for by the premises owner portal, and not only for it. A
+           portal link is emailed to somebody outside the building, is the
+           credential to an inspection file, and carries a one-time code
+           back over the same connection; an http:// link in that email is
+           a credential sent in clear, and the owner has no way to know it.
+           A reverse proxy terminating TLS leaves the application seeing
+           plain http, so route() builds exactly the wrong scheme unless it
+           is told - which is what this tells it.
+
+           Production only, deliberately. Forcing it in development would
+           break `php artisan serve`, and the redirect it causes is the
+           kind that gets worked around with an env flag nobody removes. */
+        if ($this->app->environment('production')) {
+            \Illuminate\Support\Facades\URL::forceScheme('https');
+        }
+
+        $this->registerOwnerPortalRateLimits();
+
         /* Every ->links() on this platform renders the City's own pager.
            ----------------------------------------------------------------
            resources/views/vendor/pagination/cok.blade.php was written to
@@ -132,5 +152,58 @@ class AppServiceProvider extends ServiceProvider
                rule. */
             $view->with('appealsToRespond', $desk['reasons']['awaiting your response'] ?? 0);
         });
+    }
+
+    /**
+     * Rate limits for the Premises Owner Portal.
+     *
+     * Named limiters rather than inline `throttle:30,1`, for a reason that
+     * cost an afternoon to find and would have shipped silently.
+     *
+     * ThrottleRequests keys an inline limit on the request's signature -
+     * route domain and client address - and not on the limit itself. So
+     * two inline throttles on one route share a single counter: a request
+     * reaching `throttle:30,1` on a group and `throttle:20,1` on the route
+     * increments that one counter twice, and the effective limit is half
+     * what either line says. The portal's upload route had exactly that
+     * pair, and refused an owner's eleventh photograph of twenty with no
+     * explanation on the screen and nothing in the log to say why.
+     *
+     * A named limiter gets its own key, so these four are four buckets,
+     * each meaning what it says. Keyed on the address rather than the
+     * invitation deliberately: the invitation is a credential that may be
+     * held by anybody, so the thing worth limiting is the caller.
+     *
+     * The per-invitation limits are elsewhere and are not a substitute for
+     * these - five code attempts and a resend wait, both held on the row -
+     * see App\Models\OwnerInvitation.
+     */
+    private function registerOwnerPortalRateLimits(): void
+    {
+        /* Following the link and working the form. Generous: an owner
+           filling in a long response saves drafts, attaches files and
+           reloads, and what actually protects the link is 256 bits of
+           entropy rather than a counter. */
+        \Illuminate\Support\Facades\RateLimiter::for('owner-portal',
+            fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(60)->by($request->ip()));
+
+        /* Asking for a code. Protects the owner's inbox and our mail
+           server, and meets an attacker enumerating invitations before
+           the per-invitation wait does. */
+        \Illuminate\Support\Facades\RateLimiter::for('owner-portal-code',
+            fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(5)->by($request->ip()));
+
+        /* Trying codes. The one that matters: six digits is a million
+           possibilities and a patient script would walk it. This and the
+           five-attempt lock on the invitation are what make that
+           impossible rather than merely slow. */
+        \Illuminate\Support\Facades\RateLimiter::for('owner-portal-verify',
+            fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by($request->ip()));
+
+        /* Uploading. The only portal request that costs real work - a
+           decode and a re-encode - so it has a limit of its own, set above
+           the number of files the form will accept at all. */
+        \Illuminate\Support\Facades\RateLimiter::for('owner-portal-upload',
+            fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(30)->by($request->ip()));
     }
 }

@@ -25,6 +25,10 @@ use App\Http\Controllers\LetterTemplatesController;
 use App\Http\Controllers\LetterWorkflowController;
 use App\Http\Controllers\MyBoxController;
 use App\Http\Controllers\OscController;
+use App\Http\Controllers\OwnerEvidenceController;
+use App\Http\Controllers\OwnerInvitationController;
+use App\Http\Controllers\OwnerPortalController;
+use App\Http\Controllers\OwnerResponseReviewController;
 use App\Http\Controllers\ParcelController;
 use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\ProfileController;
@@ -97,6 +101,83 @@ Route::middleware('throttle:30,1')->group(function () {
     Route::get('/verify/{token}/document', [ReportVerificationController::class, 'download'])->name('report.verify.download');
     Route::get('/verify/{token}/bundle',   [ReportVerificationController::class, 'bundle'])->name('report.verify.bundle');
 });
+
+/* ---------------------------------------------------------------
+   The Premises Owner Portal — also outside authentication
+
+   A premises owner answering an inspection has no account here and is not
+   given one: the invitation itself is the credential. See
+   App\Models\OwnerInvitation, and App\Http\Middleware\VerifiedPremisesOwner
+   for what stands in place of a sign-in.
+
+   THE TOKEN IS A URL SEGMENT AND IS CONSTRAINED. [A-Za-z0-9_-]{20,128}
+   matches what mintToken() produces, so a request carrying a path, a
+   quote, a null byte or an SQL fragment where the token should be never
+   reaches a controller, never reaches a query, and never reaches a log
+   line an officer will later read. It is not the defence - the lookup is
+   a hash comparison on a bound parameter, and nothing here interpolates -
+   it is the cheap first refusal in front of it.
+
+   FOUR RATE LIMITS, NOT ONE, because the things being protected are not
+   alike: following the link, asking for a code, trying a code, and
+   uploading a file. They are declared as NAMED limiters in
+   AppServiceProvider rather than written inline here, and that is not a
+   matter of taste - an inline `throttle:30,1` is keyed on the request's
+   address and not on the limit, so two of them on one route share a
+   single counter and each request increments it twice. The limit then
+   silently becomes half of what either line says. See
+   AppServiceProvider::registerOwnerPortalRateLimits(), which states what
+   each of the four actually allows and why.
+
+   One limiter per route, therefore, and never a second stacked on top.
+
+   Every limiter is keyed on the caller's address rather than on the
+   invitation, which is the right way round for a credential that may be
+   held by anybody. The per-invitation limits - five code attempts, and a
+   wait before a fresh code - are held on the row itself, in
+   App\Models\OwnerInvitation, and are not a substitute for these.
+   --------------------------------------------------------------- */
+Route::prefix('premises-response/{token}')
+    ->where(['token' => '[A-Za-z0-9_-]{20,128}'])
+    ->group(function () {
+
+        /* Getting in. Outside the verified middleware by necessity: this
+           is where verification happens. */
+        Route::get('/', [OwnerPortalController::class, 'open'])
+            ->middleware('throttle:owner-portal')->name('owner.portal.open');
+
+        Route::post('/code', [OwnerPortalController::class, 'sendCode'])
+            ->middleware('throttle:owner-portal-code')->name('owner.portal.code');
+
+        Route::post('/verify', [OwnerPortalController::class, 'verify'])
+            ->middleware('throttle:owner-portal-verify')->name('owner.portal.verify');
+
+        /* Everything past this point requires the registered address to
+           have proved itself. The middleware re-reads the invitation on
+           every request rather than trusting the session, so a revocation
+           or an expiry takes effect while the page is open. */
+        Route::middleware('owner.verified')->group(function () {
+            Route::middleware('throttle:owner-portal')->group(function () {
+                Route::get('/respond',  [OwnerPortalController::class, 'respond'])->name('owner.portal.respond');
+                Route::post('/save',    [OwnerPortalController::class, 'save'])->name('owner.portal.save');
+                Route::post('/submit',  [OwnerPortalController::class, 'submit'])->name('owner.portal.submit');
+                Route::post('/more-time', [OwnerPortalController::class, 'requestExtension'])
+                    ->name('owner.portal.extension');
+
+                Route::get('/evidence/{evidence}',    [OwnerEvidenceController::class, 'download'])
+                    ->name('owner.portal.evidence.show');
+                Route::delete('/evidence/{evidence}', [OwnerEvidenceController::class, 'remove'])
+                    ->name('owner.portal.evidence.remove');
+            });
+
+            /* Its own limiter rather than the portal's, and not alongside
+               it: the upload is the only request here that costs real work
+               - a decode and a re-encode - and stacking the two would halve
+               both. */
+            Route::post('/evidence', [OwnerEvidenceController::class, 'upload'])
+                ->middleware('throttle:owner-portal-upload')->name('owner.portal.evidence');
+        });
+    });
 
 /* ---------------------------------------------------------------
    The platform
@@ -269,6 +350,47 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     // Ownership is the gate, not a permission: the controller admits only
     // an inspector who was on the visit.
     Route::delete('/inspections/{inspection}',   [InspectionController::class, 'destroy'])->name('inspection.destroy');
+
+    /* ---- The premises owner's own follow-up ----
+
+       The Unit's side of the Premises Owner Portal: inviting an owner to
+       answer an inspection, and reading what comes back. The owner's own
+       side is outside authentication entirely, above.
+
+       Two different sets of officers, deliberately, and the permission
+       sits on the issuing half only. owner.invite - the Chief Inspector,
+       the Senior Inspector and the Director of Inspection - puts the
+       City's name to an email carrying a key to an inspection file.
+       Reading the response is wider: the inspector who conducted the
+       visit is the person who can say whether the photograph attached to
+       it shows the wall that was cracked, and the controllers scope both
+       halves by district on top of whatever permission applies. See
+       OwnerInvitationController and OwnerResponseReviewController.
+
+       `/owner-invitations` is declared before any route binding
+       {inspection}, so neither word is ever read as an inspection id. */
+    Route::get('/owner-invitations', [OwnerInvitationController::class, 'index'])
+        ->name('owner.invitations');
+    Route::get('/owner-invitations/{invitation}', [OwnerResponseReviewController::class, 'show'])
+        ->name('owner.review');
+    Route::post('/owner-invitations/{invitation}/responses/{response}',
+        [OwnerResponseReviewController::class, 'decide'])->name('owner.response.decide');
+    Route::get('/owner-invitations/{invitation}/evidence/{evidence}',
+        [OwnerEvidenceController::class, 'show'])->name('owner.evidence.show');
+
+    Route::middleware('can:owner.invite')->group(function () {
+        Route::get('/inspections/{inspection}/invite-owner',
+            [OwnerInvitationController::class, 'create'])->name('owner.invite');
+        Route::post('/inspections/{inspection}/invite-owner',
+            [OwnerInvitationController::class, 'store'])->name('owner.invite.store');
+        /* POST and not DELETE: withdrawing takes a written reason, the
+           same as every other undoing on this platform, and a reason is a
+           body. */
+        Route::post('/owner-invitations/{invitation}/revoke',
+            [OwnerInvitationController::class, 'revoke'])->name('owner.invitation.revoke');
+        Route::post('/owner-invitations/{invitation}/more-time',
+            [OwnerInvitationController::class, 'extend'])->name('owner.invitation.extend');
+    });
 
     /* ---- The One Stop Center portal ----
        The office that grants the permit, reading what the Inspection

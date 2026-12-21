@@ -105,3 +105,36 @@ if ($summary) {
             . \App\Models\ReportSchedule::zone() . ')'
         );
 }
+
+/*
+ | The premises owner portal's daily sweep: one reminder to each owner
+ | whose response period is nearly over, and the status written down on
+ | the ones that have run out. See App\Console\Commands\RemindPremisesOwners.
+ |
+ | Fixed at 08:00 Kigali rather than read from a table, unlike the Summary
+ | above. The Summary goes to the City's own offices and the Unit asked to
+ | be able to move it from the screen; this goes to businesses, once per
+ | invitation, and there is nothing about the hour that any office has a
+ | view on. A setting nobody will ever change is a setting that only adds
+ | a way for the job to be switched off by accident.
+ |
+ | The timezone is stated, as it is for the Summary: 08:00 without it
+ | fires at ten in Kigali, which is not when somebody reads a deadline
+ | reminder.
+ |
+ | withoutOverlapping() because a sweep that is still sending when the next
+ | one starts would remind the same owner twice - the reminded_at stamp is
+ | written before the mail is attempted precisely so that cannot happen,
+ | and this is the belt beside that brace.
+ |
+ | Expiry does NOT depend on this running. Every guard in
+ | App\Models\OwnerInvitation asks the clock rather than the status column,
+ | so a scheduler that has stopped leaves nothing accessible that should
+ | not be - only lists that say "opened" where the screen will correct
+ | them to "expired" anyway.
+ */
+Schedule::command('owners:remind')
+    ->dailyAt('08:00')
+    ->timezone(\App\Support\Kigali::ZONE)
+    ->withoutOverlapping()
+    ->description('Remind premises owners before their response deadline, and close expired invitations');
