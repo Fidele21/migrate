@@ -34,6 +34,11 @@ class RoadPermissionSeeder extends Seeder
         'DEA',
         'Lord Mayor',
         'Vice Mayor',
+        /* The fourth oversight office, holding the Mayors' reach without
+           the signature that is theirs - see RolePermissionSeeder's
+           $oversight. Named here for the same reason the three above
+           are: this register is part of what those offices work from. */
+        'City Manager',
     ];
 
     public function run(): void

@@ -526,9 +526,9 @@
            the one number that says whether the panel behind it has
            anything in it before a reader opens it. --}}
       <div class="stat y has-open">
-        <b data-count="{{ $liveWithWork->count() }}">0</b><span>The Summary</span>
+        <b data-count="{{ $liveWithWork->count() }}">0</b><span>Summary</span>
         <button type="button" class="chart-expand stat-open" data-chart="list-summary"
-                data-title="The Summary — each inspection type on its own terms"
+                data-title="Summary — each inspection type on its own terms"
                 title="Open the Summary" aria-label="Open the Summary">
         <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
           <path d="M1.4 2.6h13.2v2H1.4zM1.4 7h13.2v2H1.4zM1.4 11.4h13.2v2H1.4z"/>
@@ -2875,7 +2875,372 @@
     });
 
     wireExport(panel, pane);
+    wireTransmit(panel, scopeFrom);
   };
+
+  /* ---- The Summary as a mail ----
+     The button opens a composer; the composer sends. Nothing is sent by
+     the click that opens it, which is the whole reason the press-twice
+     confirmation it replaced is gone: that asked an officer to be sure
+     of something it had never told them. This tells them - who it
+     reaches, what it covers, whether the week's has already gone - and
+     then asks.
+
+     Unlike the export beside it, nothing is read off the screen: the
+     send posts the scope and the server recounts every figure under it,
+     because a report going to the City Manager under the City's name may
+     not carry figures that arrived from a browser. See
+     DashboardController::transmitSummary().
+
+     Three requests, and each is its own thing:
+       GET  .../transmit            what a send would do - opens with it
+       POST .../transmit            the send itself
+       POST .../transmit/schedule   the automatic send's own settings */
+  function wireTransmit(panel, scopeFrom) {
+    var btn = panel.querySelector('.sum-transmit');
+    var box = panel.querySelector('.tx-panel');
+    if (!btn || !box) return;
+
+    var token = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+
+    var el = {
+      scope:   box.querySelector('.tx-scope'),
+      toOff:   box.querySelector('.tx-to-offices'),
+      ccOff:   box.querySelector('.tx-cc-offices'),
+      addTo:   box.querySelector('.tx-add-to'),
+      addCc:   box.querySelector('.tx-add-cc'),
+      chipsTo: box.querySelector('.tx-chips-to'),
+      chipsCc: box.querySelector('.tx-chips-cc'),
+      enabled: box.querySelector('.tx-enabled'),
+      day:     box.querySelector('.tx-day'),
+      time:    box.querySelector('.tx-time'),
+      next:    box.querySelector('.tx-next'),
+      last:    box.querySelector('.tx-last'),
+      save:    box.querySelector('.tx-save'),
+      saveSay: box.querySelector('.tx-save-say'),
+      say:     box.querySelector('.tx-say'),
+      send:    box.querySelector('.tx-send'),
+    };
+
+    /* The addresses the sender has added, held here rather than read
+       back out of the chips: the list is the state and the chips are a
+       drawing of it. Seeded from the schedule when the preview answers,
+       so what the automatic send carries is what the composer opens
+       with. */
+    var extra = { to: [], cc: [] };
+    var busy  = false;
+
+    /* ---- Saying things ---- */
+    function tell(node, text, tone) {
+      if (!node) return;
+      node.hidden = !text;
+      node.textContent = text || '';
+      node.className = (node === el.say ? 'tx-say' : 'tx-save-say') + (tone ? ' ' + tone : '');
+    }
+
+    function esc(text) {
+      var d = document.createElement('div');
+      d.textContent = text == null ? '' : text;
+      return d.innerHTML;
+    }
+
+    /* ---- The offices, as the City addresses them ----
+       An office with nobody in it is drawn as such and in red. That
+       absence is the single most useful thing on this panel: it is the
+       difference between "this will go to the City Manager" and "this
+       will not go at all", and it used to be discoverable only by
+       pressing Send. */
+    function offices(node, list) {
+      if (!node) return;
+
+      node.innerHTML = (list || []).map(function (office) {
+        var held = office.addresses || [];
+
+        return '<li' + (held.length ? '' : ' class="nil"') + '>'
+             + '<b>' + esc(office.role) + '</b>'
+             + '<span>' + (held.length ? esc(held.join(', ')) : 'no account holds this office') + '</span>'
+             + '</li>';
+      }).join('');
+    }
+
+    /* ---- Added addresses ---- */
+    function chips(which) {
+      var node = which === 'to' ? el.chipsTo : el.chipsCc;
+      if (!node) return;
+
+      node.innerHTML = extra[which].map(function (address, i) {
+        return '<li>' + esc(address)
+             + '<button type="button" data-which="' + which + '" data-at="' + i + '"'
+             + ' aria-label="Remove ' + esc(address) + '">&times;</button></li>';
+      }).join('');
+    }
+
+    function add(which, raw) {
+      var address = (raw || '').trim().replace(/[,;]+$/, '');
+      if (!address) return true;
+
+      /* The same shape the server insists on, asked here so a typo is
+         caught where the cursor already is rather than after a round
+         trip. The server validates again regardless - this is a
+         courtesy, not the guard. */
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(address)) {
+        tell(el.say, '"' + address + '" is not an email address.', 'bad');
+        return false;
+      }
+
+      var already = extra[which].some(function (a) {
+        return a.toLowerCase() === address.toLowerCase();
+      });
+
+      if (!already) extra[which].push(address);
+
+      chips(which);
+      tell(el.say, '', '');
+      return true;
+    }
+
+    ['to', 'cc'].forEach(function (which) {
+      var input = which === 'to' ? el.addTo : el.addCc;
+      if (!input) return;
+
+      /* Enter and comma both commit, because people type both. Enter is
+         caught rather than allowed to submit anything - this panel sits
+         outside the filter form precisely so it has nothing to submit. */
+      input.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' && e.key !== ',') return;
+        e.preventDefault();
+        if (add(which, input.value)) input.value = '';
+      });
+
+      /* Leaving the box commits too. An address typed and not entered is
+         an address the officer meant to add, and losing it silently on
+         Send is worse than adding it. */
+      input.addEventListener('blur', function () {
+        if (add(which, input.value)) input.value = '';
+      });
+    });
+
+    box.addEventListener('click', function (e) {
+      var x = e.target.closest('.tx-chips button');
+      if (!x) return;
+
+      extra[x.dataset.which].splice(parseInt(x.dataset.at, 10), 1);
+      chips(x.dataset.which);
+    });
+
+    /* ---- The automatic send, as the server reports it ---- */
+    function showSchedule(state) {
+      if (!state) return;
+
+      if (el.enabled) el.enabled.checked = !!state.enabled;
+      if (el.day)     el.day.value  = String(state.day_of_week);
+      if (el.time)    el.time.value = state.time_of_day;
+
+      tell(el.next, state.enabled
+        ? 'Next automatic send: ' + state.next + ' (' + state.zone + ').'
+        : 'Automatic sending is off. The button below still works.', '');
+      if (el.next) el.next.hidden = false;
+
+      tell(el.last, state.last_sent
+        ? 'Last sent ' + state.last_sent
+            + (state.last_sent_by ? ' by ' + state.last_sent_by : ' automatically')
+            + ((state.last_sent_to || []).length
+                 ? ' to ' + state.last_sent_to.join(', ') : '') + '.'
+        : 'Not yet sent from this platform.', '');
+      if (el.last) el.last.hidden = false;
+    }
+
+    /* ---- Opening ---- */
+    function place() {
+      /* Fixed rather than absolute, for the reason the export menu is:
+         the filter row scrolls sideways and so clips its own children,
+         which would cut this off at the row's height. Placed from the
+         button, flipped above it where there is no room below. */
+      var at   = btn.getBoundingClientRect();
+      var tall = box.offsetHeight || 420;
+      var room = window.innerHeight - at.bottom;
+
+      box.style.left = Math.max(8, Math.min(
+        at.right - box.offsetWidth, window.innerWidth - box.offsetWidth - 8
+      )) + 'px';
+
+      box.style.top = (room > tall + 10
+        ? at.bottom + 4
+        : Math.max(8, at.top - tall - 4)) + 'px';
+    }
+
+    function show(open) {
+      box.hidden = !open;
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      btn.classList.toggle('on', open);
+
+      if (!open) return;
+
+      place();
+      load();
+    }
+
+    /* What a send would do, asked fresh every time it opens. Live
+       because it has to be: who holds an office changes, and a panel
+       answering for whoever held it when the page was drawn would be
+       telling a sender something that was true this morning. */
+    function load() {
+      var q = scopeFrom().toString();
+
+      tell(el.say, 'Checking who this would reach…', '');
+      if (el.send) el.send.disabled = true;
+
+      fetch(box.dataset.preview + (q ? '?' + q : ''),
+            { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+        .then(function (d) {
+          if (el.scope) el.scope.textContent = d.scope || '';
+
+          offices(el.toOff, d.to);
+          offices(el.ccOff, d.cc);
+
+          extra.to = (d.extra && d.extra.to) || [];
+          extra.cc = (d.extra && d.extra.cc) || [];
+          chips('to');
+          chips('cc');
+
+          showSchedule(d.schedule);
+          place();
+
+          if (el.send) el.send.disabled = !d.sendable;
+
+          tell(el.say, d.sendable
+            ? ''
+            : 'There is nobody to send this to yet. Add an address below, or ask an '
+              + 'administrator to appoint the office named above.',
+            d.sendable ? '' : 'bad');
+        })
+        .catch(function () {
+          tell(el.say, 'Could not work out who this would reach. Close this and try again.', 'bad');
+        });
+    }
+
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      show(box.hidden);
+    });
+
+    box.addEventListener('click', function (e) { e.stopPropagation(); });
+
+    box.querySelectorAll('.tx-x, .tx-cancel').forEach(function (x) {
+      x.addEventListener('click', function () { show(false); });
+    });
+
+    document.addEventListener('click', function (e) {
+      if (box.hidden) return;
+      if (!box.contains(e.target) && e.target !== btn) show(false);
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !box.hidden) { show(false); btn.focus(); }
+    });
+
+    /* A fixed panel does not travel with what it was placed against. */
+    window.addEventListener('resize', function () { if (!box.hidden) place(); });
+
+    /* ---- Saving the automatic send ---- */
+    if (el.save) {
+      el.save.addEventListener('click', function () {
+        if (busy) return;
+
+        busy = true;
+        el.save.disabled = true;
+        tell(el.saveSay, 'Saving…', '');
+
+        fetch(box.dataset.schedule, {
+          method: 'POST',
+          headers: {
+            'X-CSRF-TOKEN': token,
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            enabled:     el.enabled ? el.enabled.checked : false,
+            day_of_week: parseInt(el.day.value, 10),
+            time_of_day: el.time.value,
+            extra_to:    extra.to,
+            extra_cc:    extra.cc,
+          }),
+        })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            if (!res.ok) {
+              tell(el.saveSay, 'That schedule could not be saved. Check the day and time.', 'bad');
+              return;
+            }
+
+            showSchedule(res.d.schedule);
+            tell(el.saveSay, 'Saved.', 'good');
+          })
+          .catch(function () {
+            tell(el.saveSay, 'That schedule could not be saved.', 'bad');
+          })
+          .then(function () {
+            busy = false;
+            el.save.disabled = false;
+          });
+      });
+    }
+
+    /* ---- Sending ---- */
+    if (el.send) {
+      el.send.addEventListener('click', function () {
+        if (busy) return;
+
+        busy = true;
+        el.send.disabled = true;
+        el.send.textContent = 'Sending…';
+        tell(el.say, 'Building the summary and sending it…', '');
+
+        var q = scopeFrom().toString();
+
+        fetch(box.dataset.send + (q ? '?' + q : ''), {
+          method: 'POST',
+          headers: {
+            'X-CSRF-TOKEN': token,
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+          },
+          /* extra_to and extra_cc, not to and cc: the scope travels in
+             this request's query string and the scope's own end date is
+             called 'to'. See DashboardController::transmitSummary(). */
+          body: JSON.stringify({ extra_to: extra.to, extra_cc: extra.cc }),
+        })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            if (!res.ok || !res.d.sent) {
+              /* The server's own words where it has any - "no City
+                 Manager account has an email address" is something a
+                 reader can act on, and a generic failure is not. */
+              tell(el.say, res.d.reason || 'That report could not be sent.', 'bad');
+              return;
+            }
+
+            var cc = (res.d.cc || []).length;
+
+            tell(el.say, 'Sent to ' + (res.d.to || []).join(', ')
+                 + (cc ? ' — copied to ' + res.d.cc.join(', ') : '') + '.', 'good');
+
+            /* The panel stays open: the addresses it went to are worth
+               reading back, and "last sent" is now a different answer. */
+            load();
+          })
+          .catch(function () {
+            tell(el.say, 'That report could not be sent. Check the connection and try again.', 'bad');
+          })
+          .then(function () {
+            busy = false;
+            el.send.disabled = false;
+            el.send.textContent = 'Send now';
+          });
+      });
+    }
+  }
 
   /* ---- The Summary as a file ----
      Every table at once, each under its own heading, read off the
@@ -3304,6 +3669,138 @@
   .sf-scope{flex:0 1 auto;min-width:0;margin-left:auto;padding-left:4px;
         font-size:11px;color:var(--tertiary);
         white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* ---- Transmit ----
+     Beside the Export and plainly not it: outlined rather than filled,
+     because the two sit side by side and a reader reaching for a
+     download must not find a mail. Export is the act of the page; this
+     is the act that leaves the building. */
+  .sum-transmit{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;
+        flex:0 0 auto;cursor:pointer;white-space:nowrap;
+        font-family:var(--f-head);font-size:11px;font-weight:700;letter-spacing:.6px;
+        text-transform:uppercase;color:var(--esri-greenDark);background:var(--white);
+        border:1px solid var(--esri-greenDark);transition:background .15s,color .15s}
+  .sum-transmit svg{width:12px;height:12px;fill:currentColor;display:block}
+  .sum-transmit:hover,
+  .sum-transmit.on{background:var(--esri-greenDark);color:#fff}
+
+  /* ---- The composer ----
+     Fixed and placed from the button by the script, for the reason the
+     export menu is: the filter row scrolls sideways and so clips its own
+     children, which would cut a panel hanging below it off at the row's
+     own height.
+
+     Sized to be read rather than to be small. This is the one place on
+     the dashboard where somebody is about to do something they cannot
+     undo, and the panel's job is to say enough that they do it on
+     purpose - the scope, every address, and whether the week's has
+     already gone. It scrolls inside itself on a short window rather than
+     shrinking its type. */
+  .tx-panel{position:fixed;z-index:60;width:380px;max-width:calc(100vw - 16px);
+        max-height:calc(100vh - 24px);display:flex;flex-direction:column;
+        background:var(--white);border:1px solid var(--esri-line);
+        box-shadow:0 18px 44px rgba(16,24,40,.22);
+        font-family:var(--f-body);color:var(--esri-text)}
+
+  .tx-head{display:flex;align-items:center;gap:8px;padding:10px 12px;
+        border-bottom:1px solid var(--esri-line);background:var(--esri-el)}
+  .tx-head b{flex:1 1 auto;font-family:var(--f-head);font-size:12px;font-weight:700;
+        letter-spacing:.7px;text-transform:uppercase;color:var(--esri-greenDark)}
+  .tx-x{flex:0 0 auto;width:22px;height:22px;line-height:1;border:0;background:none;
+        font-size:18px;color:var(--tertiary);cursor:pointer}
+  .tx-x:hover{color:var(--esri-text)}
+
+  .tx-body{flex:1 1 auto;overflow-y:auto;padding:2px 12px 8px}
+
+  .tx-sec{padding:10px 0;border-bottom:1px solid var(--esri-line)}
+  .tx-sec:last-child{border-bottom:0}
+  .tx-sec h5{margin:0 0 5px;font-family:var(--f-head);font-size:10px;font-weight:700;
+        letter-spacing:.8px;text-transform:uppercase;color:var(--tertiary)}
+
+  .tx-scope{margin:0;font-size:13px;font-weight:600;color:var(--esri-text)}
+
+  /* Each named office and the addresses it holds. An office nobody holds
+     is the one thing on this panel that must not be skimmed past, so it
+     is the only thing on it drawn in red. */
+  .tx-offices{list-style:none;margin:0 0 8px;padding:0;display:flex;
+        flex-direction:column;gap:4px}
+  .tx-offices li{display:flex;flex-direction:column;gap:1px;padding:5px 8px;
+        background:var(--esri-el);border-left:2px solid var(--esri-greenDark)}
+  .tx-offices li.nil{border-left-color:#C62828;background:#FDECEA}
+  .tx-offices b{font-size:11.5px;font-weight:700}
+  .tx-offices span{font-size:11.5px;color:var(--tertiary);word-break:break-all}
+  .tx-offices li.nil span{color:#C62828}
+
+  .tx-add{display:flex;align-items:center;gap:6px;margin:0 0 5px}
+  .tx-add span{flex:0 0 86px;font-family:var(--f-head);font-size:10px;font-weight:700;
+        letter-spacing:.6px;text-transform:uppercase;color:var(--tertiary)}
+  .tx-add input{flex:1 1 auto;min-width:0;height:28px;padding:0 8px;
+        border:1px solid var(--esri-line);background:var(--white);
+        font-family:var(--f-body);font-size:12px;color:var(--esri-text)}
+  .tx-add input:focus{outline:2px solid var(--esri-green);outline-offset:-1px}
+
+  /* An added address, with the way to take it off again on it. */
+  .tx-chips{list-style:none;margin:0 0 6px;padding:0;display:flex;flex-wrap:wrap;gap:4px}
+  .tx-chips li{display:inline-flex;align-items:center;gap:4px;padding:2px 4px 2px 7px;
+        background:#E8F5E9;border:1px solid #C8E6C9;
+        font-size:11.5px;color:#2E7D32;word-break:break-all}
+  .tx-chips button{width:16px;height:16px;line-height:1;border:0;background:none;
+        font-size:14px;color:#2E7D32;cursor:pointer;opacity:.7}
+  .tx-chips button:hover{opacity:1}
+
+  .tx-hint{margin:2px 0 0;font-size:11px;line-height:1.5;color:var(--tertiary)}
+
+  /* ---- The automatic send ---- */
+  .tx-switch{display:flex;align-items:center;gap:7px;margin:0 0 8px;cursor:pointer;
+        font-size:12.5px;font-weight:600}
+  .tx-switch input{width:15px;height:15px;accent-color:var(--esri-greenDark);cursor:pointer}
+
+  .tx-when{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;margin:0 0 8px}
+  .tx-when label{display:flex;flex-direction:column;gap:2px}
+  .tx-when span{font-family:var(--f-head);font-size:10px;font-weight:700;
+        letter-spacing:.6px;text-transform:uppercase;color:var(--tertiary)}
+  .tx-when select,
+  .tx-when input{height:28px;padding:0 7px;border:1px solid var(--esri-line);
+        background:var(--white);font-family:var(--f-body);font-size:12px;
+        color:var(--esri-text)}
+  .tx-when select:focus,
+  .tx-when input:focus{outline:2px solid var(--esri-green);outline-offset:-1px}
+  .tx-zone{align-self:flex-end;padding-bottom:6px;font-size:11px;color:var(--tertiary)}
+
+  .tx-next,.tx-last{margin:0 0 3px;font-size:11.5px;line-height:1.5;color:var(--tertiary)}
+  .tx-next{color:var(--esri-greenDark);font-weight:600}
+
+  .tx-save{height:27px;margin-top:6px;padding:0 10px;border:1px solid var(--esri-line);
+        background:var(--white);font-family:var(--f-head);font-size:10px;font-weight:700;
+        letter-spacing:.7px;text-transform:uppercase;color:var(--tertiary);cursor:pointer}
+  .tx-save:hover:not(:disabled){color:var(--esri-greenDark);border-color:var(--esri-green)}
+  .tx-save:disabled{opacity:.55;cursor:progress}
+  .tx-save-say{margin:5px 0 0;font-size:11.5px;line-height:1.5;color:var(--tertiary)}
+  .tx-save-say.good{color:#2E7D32}
+  .tx-save-say.bad{color:#C62828}
+
+  /* ---- The foot ----
+     Outside the scrolling body, so Send and whatever it answered are
+     always in view - a result that scrolled out of sight is a result
+     nobody read. */
+  .tx-foot{flex:0 0 auto;padding:9px 12px;border-top:1px solid var(--esri-line);
+        background:var(--esri-el)}
+  .tx-say{margin:0 0 7px;font-size:11.5px;line-height:1.5;color:var(--tertiary)}
+  .tx-say.good{color:#2E7D32;font-weight:600}
+  .tx-say.bad{color:#C62828;font-weight:600}
+
+  .tx-actions{display:flex;justify-content:flex-end;gap:7px}
+  .tx-cancel{height:30px;padding:0 12px;border:1px solid var(--esri-line);
+        background:var(--white);font-family:var(--f-head);font-size:10.5px;font-weight:700;
+        letter-spacing:.7px;text-transform:uppercase;color:var(--tertiary);cursor:pointer}
+  .tx-cancel:hover{color:var(--esri-text)}
+  /* The one filled button on the panel, because it is the one act. */
+  .tx-send{height:30px;padding:0 16px;border:1px solid var(--esri-greenDark);
+        background:var(--esri-greenDark);color:#fff;
+        font-family:var(--f-head);font-size:10.5px;font-weight:700;
+        letter-spacing:.7px;text-transform:uppercase;cursor:pointer}
+  .tx-send:hover:not(:disabled){background:var(--esri-green);border-color:var(--esri-green)}
+  .tx-send:disabled{opacity:.5;cursor:not-allowed}
 
   /* ---- Every activity ---- */
   .sum-h{display:flex;align-items:baseline;gap:9px;margin:14px 0 7px;

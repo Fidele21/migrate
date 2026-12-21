@@ -172,6 +172,38 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
         ->whereIn('format', ['excel', 'pdf', 'word'])
         ->name('dashboard.export');
 
+    /* The Summary sent out rather than downloaded - the same sheet, as a
+       PDF, to the offices config/reports.php names: the City Manager,
+       with the Vice Mayor and the Director of Inspection copied in. Sent
+       by the two offices holding report.summary.transmit and by no other
+       reader of this page. The scope rides in the query string so
+       that executiveScope() reads it here exactly as it reads it for the
+       panel, and the report covers what the reader had narrowed the
+       Summary to.
+
+       A POST because it leaves the building. A link that mails the City
+       Manager is a link somebody can be made to follow; this carries the
+       page's token. See DashboardController::transmitSummary(), and the
+       weekly send at reports:weekly-summary, which is the same service
+       with nobody pressing anything. */
+    Route::post('/dashboard/summary/transmit', [DashboardController::class, 'transmitSummary'])
+        ->name('dashboard.transmit');
+
+    /* What a send would do, before anybody does it: the addresses it
+       would reach, the scope it would cover, and the state of the
+       automatic send. A GET because it sends nothing and is safe to open
+       twice - which is exactly why the send beside it is not one. */
+    Route::get('/dashboard/summary/transmit', [DashboardController::class, 'transmitPreview'])
+        ->name('dashboard.transmit.preview');
+
+    /* The automatic send: on or off, which day, what time, and who else
+       it copies. Held by the same two offices that may send by hand -
+       moving this week's figures to Tuesday is the same kind of act as
+       sending them. Who the City addresses the report to is not here and
+       is not editable from any screen; that is config/reports.php's. */
+    Route::post('/dashboard/summary/schedule', [DashboardController::class, 'saveSummarySchedule'])
+        ->name('dashboard.transmit.schedule');
+
     Route::get('/drafts', [InspectionController::class, 'drafts'])->name('inspection.drafts');
 
     /* ---- Register ---- */

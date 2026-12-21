@@ -18,7 +18,8 @@
      without permit" has to become thirty-one addresses to visit.
 
      Takes: $cards, $tables, $level, $filters, $liveTypes, $districts,
-            $places, $cityWide, $scopeName, $periodLabel. --}}
+            $places, $cityWide, $scopeName, $periodLabel, $mayTransmit,
+            $schedule. --}}
 
 @php
   /* What the figures were read under, carried into the panel's own
@@ -95,7 +96,54 @@
          looking at, not five downloads to collate by hand. See
          TableExport::buildSections(). --}}
     @include('dashboard.partials.list-export', ['exportName' => 'Inspection Summary'])
+
+    {{-- ---- Transmit ----
+         The same sheet sent rather than downloaded: to the City
+         Manager, with the Vice Mayor and the Director of Inspection
+         copied in, as a PDF. Who exactly is config/reports.php's
+         business and not this page's.
+
+         Drawn for the two offices that may send it - Chief Inspector
+         and Senior Inspector, by report.summary.transmit - and for
+         nobody else. The other four offices that read this panel get
+         the Export and no Transmit, rather than a button that answers
+         403. See DashboardController::TRANSMIT_SUMMARY.
+
+         Beside the Export and not instead of it, because the two are
+         different acts. Export hands the reader their own copy of what
+         is on screen; Transmit puts a document under the City's name in
+         an office that did not ask for it this morning, and whose staff
+         will quote the figures in it. So this one recounts every figure
+         from the register under the scope shown rather than posting the
+         screen's own rows up - see DashboardController::transmitSummary().
+
+         It covers the scope the filter row above states, which is why
+         the button sits inside that row: a reader who has narrowed to
+         Gasabo and to last week transmits Gasabo and last week.
+
+         The button opens the composer below rather than sending; see
+         dashboard/partials/summary-transmit, and wireTransmit() in this
+         page's own script. --}}
+    @if($mayTransmit ?? false)
+      <button type="button" class="sum-transmit"
+              aria-haspopup="dialog" aria-expanded="false"
+              title="Email this summary as a PDF to the City's named offices"
+              aria-label="Transmit this summary">
+        <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+          <path d="M1 7.4 15 1.2l-4.1 13.6-2.6-5z"/>
+        </svg>
+        Transmit
+      </button>
+    @endif
   </form>
+
+  {{-- The composer the button above opens. Outside the filter form on
+       purpose - that form's own script reads every element in it to
+       build the scope, so an email box inside it would travel as a
+       filter. See the partial's own note. --}}
+  @if($mayTransmit ?? false)
+    @include('dashboard.partials.summary-transmit', ['schedule' => $schedule])
+  @endif
 
   {{-- ---- Every activity ----
        The first thing read, and the way back out to the others: a

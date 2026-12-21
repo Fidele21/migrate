@@ -19,13 +19,21 @@ use Spatie\Permission\PermissionRegistrar;
  * OVERSIGHT (read the record, never act on it):
  *   Lord Mayor               sees the whole city, as the Chief Inspector does
  *   Vice Mayor               sees the whole city, as the Chief Inspector does
+ *   City Manager             sees the whole city, as the Mayors do
  *   DEA                      sees one district, as its Director does
  *
- * These three sit outside the approval chain by design. They may read
+ * These four sit outside the approval chain by design. They may read
  * every inspection in their scope and export from it, but they hold no
  * signing, verification, approval or issuing permission, and they raise
  * no inspection of their own - oversight must not be able to author the
  * record it oversees.
+ *
+ * The City Manager is the office the inspection Summary is addressed to -
+ * see config/reports.php - and reads the same executive dashboard the
+ * figures in it are drawn from, so that a report arriving on a Monday can
+ * be opened rather than only read. Addressed, and not the office that
+ * sends: transmitting is report.summary.transmit, held by the two
+ * inspector offices below and by nobody above them.
  *
  * SUPPORTING ROLES (outside the approval chain):
  *   Secretary                  letter reference, printing, stamping, scan
@@ -189,6 +197,26 @@ class RolePermissionSeeder extends Seeder
                never touches the Unit's finding - see
                App\Models\OscAction. */
             'osc.action.record',
+
+            // ---- Sending a report out of the platform ----
+            /* Emailing the inspection Summary to the offices the City
+               has named - the City Manager, with the Vice Mayor and the
+               Director of Inspection copied in. See config/reports.php
+               and DashboardController::transmitSummary().
+
+               Its own permission and not a role list, because reading
+               these figures and sending them are different acts. Six
+               offices read the executive dashboard; this is held by the
+               two the Unit asked for - Chief Inspector and Senior
+               Inspector - and deliberately not by the offices it is
+               addressed to, nor by the Director of Inspection, who is
+               copied on what it sends. An office does not transmit a
+               report to itself.
+
+               The weekly send holds no permission at all because nobody
+               presses it: it runs as reports:weekly-summary, from the
+               scheduler, under no account. */
+            'report.summary.transmit',
 
             // ---- Search, export, reference data ----
             'entity.search', 'export.excel', 'export.pdf',
@@ -415,9 +443,20 @@ class RolePermissionSeeder extends Seeder
                    that carries this grant to an installation the
                    seeder has already run on. */
                 'fine.override',
+                /* Emailing the inspection Summary to the City Manager,
+                   with the Vice Mayor and the Director of Inspection
+                   copied in. One of the two offices the Unit asked to
+                   hold it - see the permission's own note above. */
+                'report.summary.transmit',
             ]),
 
-            'Chief Inspector' => $chief,
+            /* As stated in $chief, plus the one thing that is this
+               office's and not every holder of $chief's reach: sending
+               the Summary out of the platform. Added here rather than to
+               $chief itself, because $oversight is carved out of that
+               list - see below - and the Mayors, the City Manager and
+               the DEA read these figures without sending them. */
+            'Chief Inspector' => array_merge($chief, ['report.summary.transmit']),
 
             /* The Chief Inspector's reach without the final signature, and
                without the closure approval the Mayors carry. */
@@ -432,6 +471,21 @@ class RolePermissionSeeder extends Seeder
             'Lord Mayor' => array_merge($oversight, ['document.approve.closure.permanent', 'osc.portal']),
 
             'Vice Mayor' => array_merge($oversight, ['document.approve.closure.temporary', 'osc.portal']),
+
+            /* The office the inspection Summary is addressed to.
+
+               Plain $oversight: the whole city read, nothing signed. The
+               two closure signatures are the Mayors' own and are not
+               shared out - a notice that shuts a premises is an elected
+               office's act - and the Center's portal is withheld for the
+               same reason it is withheld from the Mayors, which is that
+               nobody has asked for it. Add 'osc.portal' here the day
+               the question is put.
+
+               City-wide and never pinned to a district; see
+               UserController::CITY_WIDE, which is what actually enforces
+               that when an account is created. */
+            'City Manager' => $oversight,
 
             /* The City of Kigali's own secretariat: one registry and one
                fine register, read across all three districts. The

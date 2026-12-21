@@ -55,6 +55,19 @@ use Illuminate\Support\Facades\DB;
  *             marked not applicable. This counts a property of the
  *             premises, not a failing — whether it has a lift.
  *
+ *  'osc'      What the One Stop Center did with the file afterwards,
+ *             asked of OscRegister under the same scope — 'reviewed',
+ *             'revoked' or 'modified'. The only source here that is
+ *             not a fact the Unit recorded on the inspection: a permit
+ *             is cancelled or amended at the Center's counter, days
+ *             after the review was sealed, and nothing on the
+ *             inspection row says so. Asked of the register rather
+ *             than recounted, so this panel and the Center's own
+ *             review list cannot come to disagree — the same reason
+ *             the executive screen's desk tiles read it. Only the
+ *             desk review table declares it, so for every other type
+ *             the register is never asked.
+ *
  * Only the verdict columns partition a table. The named findings
  * overlap on purpose and are not meant to add up: a site on an expired
  * permit with no insurance is counted under both, and under Not Comply
@@ -62,7 +75,12 @@ use Illuminate\Support\Facades\DB;
  */
 class TypeSummary
 {
-    public function __construct(private InspectionStats $stats) {}
+    public function __construct(
+        private InspectionStats $stats,
+        /* Read by the desk review table alone, and only for the three
+           columns the Center answers — see the 'osc' source above. */
+        private OscRegister $osc,
+    ) {}
 
     /**
      * The tables the Summary draws, in the order it draws them.
@@ -291,6 +309,39 @@ class TypeSummary
                 'total'      => ['label' => 'Total Inspection', 'tone' => 'total', 'verdict' => 'all'],
                 'comply'     => ['label' => 'Comply',     'tone' => 'good', 'verdict' => 'comply'],
                 'not_comply' => ['label' => 'Non Comply', 'tone' => 'bad',  'verdict' => 'not_comply'],
+
+                /* The three columns the One Stop Center answers rather
+                   than the Unit: a desk review is read at the Unit's
+                   desk and then acted on at the Center's counter, and
+                   what became of the file afterwards is not a finding
+                   recorded on the inspection at all. See the 'osc'
+                   source at the head of this file, and OscRegister.
+
+                   Labelled in the register's own words - the same ones
+                   OscRegister::STANDINGS prints on the Center's review
+                   list - so a figure read here and the tab it belongs
+                   to on that list are plainly the same set. */
+                'reviewed' => [
+                    'label' => 'Reviewed',
+                    'tone'  => 'flat',
+                    'osc'   => 'reviewed',
+                    'note'  => 'Read, sealed, and carrying a finding - the reviews the '
+                             . 'One Stop Center may act on. Never more than the total beside '
+                             . 'it, which counts drafts as well.',
+                ],
+                'revoked' => [
+                    'label' => 'Revoked Permit',
+                    'tone'  => 'bad',
+                    'osc'   => 'revoked',
+                    'note'  => 'Found wanting, and the One Stop Center cancelled the permit.',
+                ],
+                'modified' => [
+                    'label' => 'Modification',
+                    'tone'  => 'warn',
+                    'osc'   => 'modified',
+                    'note'  => 'Found wanting, and the One Stop Center required the permit '
+                             . 'be amended.',
+                ],
             ],
         ],
 
@@ -525,6 +576,7 @@ class TypeSummary
         $faults = $this->needs($cols, 'faults') ? $this->faultsHeld($ids) : collect();
         $failed = $this->needs($cols, 'items')   ? $this->answers($spec['type'], $ids, 'failed')  : collect();
         $asked  = $this->needs($cols, 'present') ? $this->answers($spec['type'], $ids, 'present') : collect();
+        $center = $this->needs($cols, 'osc')     ? $this->centerStandings($filters, $cols)        : [];
 
         foreach ($rows as $row) {
             $decisions = $this->decisionsOf($row);
@@ -556,6 +608,17 @@ class TypeSummary
             $in = [];
 
             foreach ($cols as $name => $col) {
+                /* Answered by the Center rather than by the verdict,
+                   the faults or the checklist: the review either is in
+                   the set the register handed back or it is not. Asked
+                   first, because such a column declares no verdict and
+                   would otherwise fall to the named-finding default and
+                   read false on every row. */
+                if (isset($col['osc'])) {
+                    $in[$name] = isset($center[$col['osc']][$row->id]);
+                    continue;
+                }
+
                 $in[$name] = match ($col['verdict'] ?? null) {
                     'all'        => true,
                     'comply'     => $comply,
@@ -585,6 +648,65 @@ class TypeSummary
     private function needs(array $columns, string $source): bool
     {
         return collect($columns)->contains(fn ($col) => ! empty($col[$source]));
+    }
+
+    /**
+     * What the One Stop Center made of these files, as a set of
+     * inspection ids per standing.
+     *
+     * Asked of OscRegister with the very queries the Center's own
+     * screens count with — reviewedQuery() for "read at all",
+     * standingQuery() for the two the counter decided — so a figure
+     * here, the executive screen's desk tiles and the register's own
+     * tabs are one query asked three times rather than three
+     * definitions kept in step.
+     *
+     * The scope is handed over in the register's own words. Its four
+     * are four of this page's: district, sector, cell and the date
+     * window, which both sides read as the day the review was carried
+     * out. Every other key the register accepts is named and passed
+     * null, so a filter added there surfaces here as a missing key
+     * rather than as a panel quietly ignoring it — the same bargain
+     * DashboardController::oscFilters() strikes.
+     *
+     * Flipped to id-keyed arrays because the marking asks about one
+     * row at a time: in_array() across a city-wide register would be a
+     * linear scan per row per column.
+     *
+     * One query per standing the table actually declares, and none at
+     * all for a table declaring none.
+     *
+     * @return array<string, array<int, int>>
+     */
+    private function centerStandings(array $filters, array $cols): array
+    {
+        $f = [
+            'q'        => null,
+            'district' => $filters['district'] ?? null,
+            'sector'   => $filters['sector'] ?? null,
+            'cell'     => $filters['cell'] ?? null,
+            'from'     => $filters['from'] ?? null,
+            'to'       => $filters['to'] ?? null,
+            'category' => null,
+            'zoning'   => null,
+            'kind'     => null,
+            'validity' => null,
+            'issue'    => null,
+        ];
+
+        return collect($cols)
+            ->pluck('osc')
+            ->filter()
+            ->unique()
+            ->mapWithKeys(fn (string $standing) => [
+                $standing => array_flip(
+                    $standing === 'reviewed'
+                        ? $this->osc->reviewedIds($f)
+                        : $this->osc->standingQuery($f, $standing)
+                                    ->pluck('inspections.id')->all()
+                ),
+            ])
+            ->all();
     }
 
     /** One row of a table: its place, and a figure per column. */

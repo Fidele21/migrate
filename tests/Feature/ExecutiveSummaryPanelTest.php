@@ -171,14 +171,18 @@ class ExecutiveSummaryPanelTest extends TestCase
        The tile and the shell
        ============================================================== */
 
-    public function test_the_tile_is_named_the_summary_and_opens_a_fetched_panel(): void
+    public function test_the_tile_is_named_summary_and_opens_a_fetched_panel(): void
     {
         $this->visit($this->site('A SITE'), 60);
 
         $html = $this->actingAs($this->mayor())->get(route('dashboard'))
             ->assertOk()->getContent();
 
-        $this->assertStringContainsString('<span>The Summary</span>', $html);
+        $this->assertStringContainsString('<span>Summary</span>', $html);
+
+        /* Named plainly. "The Summary" read as a proper noun on a row of
+           tiles whose every other label is the thing it counts. */
+        $this->assertStringNotContainsString('<span>The Summary</span>', $html);
         $this->assertStringContainsString('data-chart="list-summary"', $html);
         $this->assertStringContainsString(
             'data-src="' . route('dashboard.list', ['pane' => 'summary-panel']), $html

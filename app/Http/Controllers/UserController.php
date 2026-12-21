@@ -79,7 +79,12 @@ class UserController extends Controller
     /** Roles that operate across all districts. */
     private const CITY_WIDE = [
         'Senior Inspector', 'Chief Inspector', 'Administrator',
-        'Lord Mayor', 'Vice Mayor',
+        /* The three city offices that read the whole of it. The City
+           Manager is named here for the same reason the Mayors are: one
+           office for all three districts, and an account pinned to one
+           of them would read as district-bound to everything that asks
+           while holding inspection.view.all regardless. */
+        'Lord Mayor', 'Vice Mayor', 'City Manager',
         /* The City of Kigali's secretariat - one registry and one fine
            register for all three districts. Named here rather than left
            out of both lists, which is what it used to be: a role in

@@ -26,7 +26,12 @@ class FineAdjustSeeder extends Seeder
 {
     private const GRANTS = [
         'fine.adjust' => ['Chief Inspector', 'Senior Inspector', 'Director of Inspection',
-                           'DEA', 'Lord Mayor', 'Vice Mayor'],
+                           /* Every oversight office, which is what the
+                              last of these is: the City Manager holds the
+                              Mayors' reach without the signature that is
+                              theirs - see RolePermissionSeeder's
+                              $oversight. */
+                           'DEA', 'Lord Mayor', 'Vice Mayor', 'City Manager'],
     ];
 
     public function run(): void

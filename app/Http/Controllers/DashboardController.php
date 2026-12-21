@@ -8,6 +8,7 @@ use App\Models\Document;
 use App\Models\Fine;
 use App\Models\FinePayment;
 use App\Models\Inspection;
+use App\Models\ReportSchedule;
 use App\Models\User;
 use App\Services\ActivityFilter;
 use App\Services\FollowUpsDue;
@@ -17,6 +18,7 @@ use App\Services\InspectorMarks;
 use App\Services\MyWork;
 use App\Services\OscRegister;
 use App\Services\RecoveryDashboard;
+use App\Services\SummaryReport;
 use App\Services\TableExport;
 use App\Services\TypeSummary;
 use App\Support\ComplianceBand;
@@ -49,8 +51,29 @@ class DashboardController extends Controller
      */
     public const EXECUTIVE_ROLES = [
         'Lord Mayor', 'Vice Mayor', 'DEA',
+        /* The office the inspection Summary is addressed to. It reads
+           the dashboard those figures are drawn from, so a report
+           arriving on a Monday can be opened rather than only read -
+           see config/reports.php. Reading only: sending is
+           report.summary.transmit, which this office does not hold. */
+        'City Manager',
         'Chief Inspector', 'Senior Inspector', 'Director of Inspection',
     ];
+
+    /**
+     * Sending the Summary out of the platform, as against reading it.
+     *
+     * Named here because two places ask it and they must not drift: the
+     * panel decides whether to draw the Transmit button at all, and
+     * transmitSummary() decides whether to act on it. A button drawn for
+     * somebody the action then refuses is a button that reports 403, and
+     * a button withheld from somebody who holds the right is a right
+     * that cannot be reached.
+     *
+     * Granted to the Chief Inspector and the Senior Inspector - see
+     * RolePermissionSeeder, which is where that is decided.
+     */
+    public const TRANSMIT_SUMMARY = 'report.summary.transmit';
 
     public function __construct(
         private InspectionStats $stats,
@@ -118,6 +141,9 @@ class DashboardController extends Controller
             'Director of Inspection',
             'Lord Mayor',
             'Vice Mayor',
+            /* The City Manager reads it too - the office the Summary is
+               addressed to, reading the screen it is drawn from. */
+            'City Manager',
             'DEA'              => $this->executive($user, $role),
 
             // Field work, the same as an Inspector - bound to one
@@ -1568,6 +1594,18 @@ class DashboardController extends Controller
                 'cityWide'    => $user->isCityWide(),
                 'scopeName'   => ($filters['district'] ?? null) ?: 'All districts',
                 'periodLabel' => $this->executiveScope($user)[4],
+                /* Whether this reader may send the sheet as well as
+                   read it. Six offices open this panel and two of them
+                   may transmit, so the button is drawn for those two
+                   and not for the four who would only meet a 403. */
+                'mayTransmit' => $user->can(self::TRANSMIT_SUMMARY),
+                /* The composer's own initial state - whether the weekly
+                   send is on, which day and time it runs, and which
+                   addresses it carries. Drawn with the panel so the
+                   controls are correct before the preview request comes
+                   back, and refreshed from that response the moment it
+                   does. */
+                'schedule'    => ReportSchedule::for(),
             ]),
 
             /* One figure of one Summary table - the visits behind
@@ -1727,6 +1765,314 @@ class DashboardController extends Controller
             'Content-Type'        => $spec['mime'],
             'Content-Disposition' => 'attachment; filename="' . $stem . '.' . $spec['extension'] . '"',
         ]);
+    }
+
+    /**
+     * The Summary, sent to the City's named offices.
+     *
+     * The one act on this page that leaves the building. Everything else
+     * here answers a reader who asked; this puts a document under the
+     * City's name into an inbox that did not, and the figures in it will
+     * be quoted. Three things follow from that.
+     *
+     * It is a POST and it carries the page's CSRF token, because it
+     * changes something outside the platform. A GET that mails the City
+     * Manager is a link somebody can be made to follow.
+     *
+     * It is for the two offices the Unit asked to hold it - the Chief
+     * Inspector and the Senior Inspector - and for nobody else. Six
+     * offices read these figures on this page; reading them and putting
+     * them in the City Manager's inbox under the City's name are not the
+     * same act, and this page's own reading list is not the right gate
+     * for the second. Held as report.summary.transmit rather than as a
+     * role list here, so the one place that decides it is
+     * RolePermissionSeeder, where every other right is stated.
+     *
+     * Deliberately not held by the offices it is addressed to, nor by
+     * the Director of Inspection, who is copied on what it sends. An
+     * office does not transmit a report to itself.
+     *
+     * And every figure in what goes out is recounted here from the
+     * register rather than taken from the screen. The Export beside this
+     * button does the opposite on purpose: it posts the reader's own
+     * rows up so that what leaves is what was being read. A file a
+     * reader downloads for themselves may be their copy of the screen;
+     * a report addressed to the City Manager under the City's name may
+     * not. See App\Services\SummaryReport, which recounts the Summary
+     * under the reader's scope and attaches it as a PDF.
+     *
+     * The scope travels in the query string rather than the body, which
+     * is what lets executiveScope() read it here exactly as it reads it
+     * for the panel itself - so the report covers what the reader had
+     * narrowed the Summary to, down to the district and the dates, and
+     * the Transmit button needs no scope plumbing of its own.
+     */
+    public function transmitSummary(\Illuminate\Http\Request $request, SummaryReport $report)
+    {
+        $user = $request->user();
+
+        abort_unless($user->can(self::TRANSMIT_SUMMARY), 403);
+
+        /* Addresses the sender added on top of the offices the City
+           named. Validated as addresses and capped: this is a composer,
+           not a mailing list, and an officer who needs forty recipients
+           needs a distribution address rather than forty boxes.
+
+           Nothing here can replace the named offices - see
+           SummaryReport::send(), which merges rather than substitutes -
+           so the worst a mistyped line can do is add one wrong inbox,
+           which is the same risk as any mail anybody sends by hand.
+
+           Named extra_to and extra_cc, and not to/cc, because the scope
+           rides in the query string of this same request and the scope's
+           own end date is called 'to'. Laravel validates the two merged,
+           so the plain names collided: a send narrowed to a date range
+           arrived with 'to' holding a date where an array was expected,
+           and was refused. The prefix also says what these are - they
+           are added to the offices the City named, never instead of
+           them. */
+        $added = $request->validate([
+            'extra_to'   => ['nullable', 'array', 'max:20'],
+            'extra_to.*' => ['email:rfc', 'max:190'],
+            'extra_cc'   => ['nullable', 'array', 'max:20'],
+            'extra_cc.*' => ['email:rfc', 'max:190'],
+        ]);
+
+        /* The scope is still read the executive way, because the scope
+           is this page's and not the permission's - and the two offices
+           that hold the permission are both on EXECUTIVE_ROLES, so
+           nothing reaches here with a scope the page would not have
+           drawn. */
+        [$filters, , , , $periodLabel] = $this->executiveScope($user);
+
+        $scopeLine = $this->summaryScopeLine($filters, $periodLabel);
+
+        try {
+            $result = $report->send(
+                $filters,
+                $periodLabel ?: 'All time',
+                $scopeLine,
+                $user,
+                $added['extra_to'] ?? [],
+                $added['extra_cc'] ?? [],
+            );
+        } catch (\Throwable $e) {
+            /* A mail server that is down is not this reader's fault and
+               not something they can act on, so they are told plainly
+               that it did not go and the detail goes to the log. */
+            report($e);
+
+            return response()->json([
+                'sent'   => false,
+                'reason' => 'The report could not be sent. The mail service did not accept it; '
+                          . 'the failure has been logged.',
+            ], 502);
+        }
+
+        if (! $result['sent']) {
+            /* Refused rather than failed - there is nobody to send to.
+               422 and not 500: nothing broke, and the answer tells the
+               reader which office has no address on its account. */
+            return response()->json($result, 422);
+        }
+
+        return response()->json($result + ['scope' => $scopeLine]);
+    }
+
+    /**
+     * What a send would do, before anybody does it.
+     *
+     * The Transmit button opens rather than fires, and this is what it
+     * opens onto: the addresses the report would reach, the scope and
+     * period it would cover, and the state of the automatic send. An
+     * officer putting a document into the City Manager's inbox under the
+     * City's name is entitled to see what they are about to do - the old
+     * press-twice confirmation asked them to be sure of something it had
+     * not told them.
+     *
+     * A GET, and it sends nothing. Safe to open, safe to open twice, and
+     * safe to land on from a stale tab. The send stays a POST for exactly
+     * the reason this is not one.
+     *
+     * The addresses come back resolved rather than as role names: "the
+     * City Manager" is not something a sender can check, and
+     * "city.manager@kigalicity.gov.rw" is. Where a named office has
+     * nobody in it that is said here, on the screen, rather than
+     * discovered by pressing Send.
+     */
+    public function transmitPreview(\Illuminate\Http\Request $request, SummaryReport $report)
+    {
+        $user = $request->user();
+
+        abort_unless($user->can(self::TRANSMIT_SUMMARY), 403);
+
+        [$filters, , , , $periodLabel] = $this->executiveScope($user);
+
+        $schedule = ReportSchedule::for();
+
+        $toRoles = (array) config('reports.summary.to', []);
+        $ccRoles = (array) config('reports.summary.cc', []);
+
+        return response()->json([
+            'scope'  => $this->summaryScopeLine($filters, $periodLabel),
+            'period' => $periodLabel ?: 'All time',
+
+            /* Each named office with the addresses it currently resolves
+               to, so a sender can see at a glance that the City Manager
+               seat is filled and which address it is. An office with
+               nobody in it comes back with an empty list rather than
+               being left out - that absence is the thing worth seeing. */
+            'to' => $this->officeAddresses($report, $toRoles),
+            'cc' => $this->officeAddresses($report, $ccRoles),
+
+            /* Whether it could go at all. The button is drawn disabled
+               against this rather than letting somebody press Send to
+               find out. */
+            'sendable' => (bool) $report->holders($toRoles)->count()
+                              || (bool) $schedule->extraTo(),
+
+            'extra' => [
+                'to' => $schedule->extraTo(),
+                'cc' => $schedule->extraCc(),
+            ],
+
+            'schedule' => $this->scheduleState($schedule),
+
+            /* The same link the mail will carry, so the panel can offer
+               the sender a look at what the recipient will land on. */
+            'summaryUrl' => SummaryReport::summaryUrl($filters),
+        ]);
+    }
+
+    /**
+     * Turn the automatic send on or off, move it, or change who else it
+     * copies.
+     *
+     * Held by the same two offices that may send by hand, and for the
+     * same reason: deciding that this week's figures go out on Tuesday
+     * instead of Monday is the same kind of act as sending them, and an
+     * office trusted with one is trusted with the other. What stays out
+     * of reach either way is who the City addresses the report to -
+     * that is config/reports.php's, and no screen may edit it.
+     *
+     * Everything is recorded against whoever changed it. A schedule that
+     * stopped sending is the first thing somebody asks about, and "it was
+     * switched off" is only half an answer.
+     */
+    public function saveSummarySchedule(\Illuminate\Http\Request $request)
+    {
+        $user = $request->user();
+
+        abort_unless($user->can(self::TRANSMIT_SUMMARY), 403);
+
+        $data = $request->validate([
+            'enabled'     => ['required', 'boolean'],
+            /* 0 Sunday to 6 Saturday, as Carbon and cron both count. */
+            'day_of_week' => ['required', 'integer', 'between:0,6'],
+            /* HH:MM on a 24-hour clock, which is what <input type=time>
+               posts. Checked here as well because a request is a request
+               and not a browser. */
+            'time_of_day' => ['required', 'date_format:H:i'],
+            /* The same two names the send uses, for one vocabulary
+               across both requests - see transmitSummary() on why they
+               are not simply 'to' and 'cc'. */
+            'extra_to'    => ['nullable', 'array', 'max:20'],
+            'extra_to.*'  => ['email:rfc', 'max:190'],
+            'extra_cc'    => ['nullable', 'array', 'max:20'],
+            'extra_cc.*'  => ['email:rfc', 'max:190'],
+        ]);
+
+        $schedule = ReportSchedule::for();
+
+        $schedule->fill([
+            'enabled'     => (bool) $data['enabled'],
+            'day_of_week' => (int) $data['day_of_week'],
+            'time_of_day' => $data['time_of_day'],
+            'extra_to'    => ReportSchedule::clean($data['extra_to'] ?? []),
+            'extra_cc'    => ReportSchedule::clean($data['extra_cc'] ?? []),
+            'updated_by'  => $user->id,
+        ])->save();
+
+        return response()->json([
+            'saved'    => true,
+            'schedule' => $this->scheduleState($schedule->fresh()),
+        ]);
+    }
+
+    /**
+     * The schedule as the panel reads it.
+     *
+     * Built in one place because two actions answer with it - the preview
+     * and the save - and a panel told two different shapes of the same
+     * thing is a panel with two code paths for drawing it.
+     *
+     * Every time is stated on Kigali's clock and said in words as well as
+     * in figures: "Monday 08:00" is what an officer agreed to, and an ISO
+     * timestamp in UTC is not something anybody can check at a glance.
+     *
+     * @return array<string, mixed>
+     */
+    private function scheduleState(ReportSchedule $schedule): array
+    {
+        $next = $schedule->nextRunAt();
+        $last = $schedule->lastSentAtLocal();
+
+        return [
+            'enabled'     => $schedule->enabled,
+            'day_of_week' => $schedule->day_of_week,
+            'day_name'    => $schedule->dayName(),
+            'time_of_day' => $schedule->timeOfDay(),
+            'zone'        => ReportSchedule::zone(),
+            'days'        => ReportSchedule::DAYS,
+
+            /* Only meaningful while it is on. A "next due" date printed
+               against a switched-off schedule reads as a promise the
+               platform is not making. */
+            'next'        => $schedule->enabled
+                                 ? $next->format('l j M Y') . ' at ' . $next->format('H:i')
+                                 : null,
+
+            'last_sent'   => $last ? $last->format('j M Y') . ' at ' . $last->format('H:i') : null,
+            'last_sent_to' => $schedule->last_sent_to ?: [],
+            'last_sent_by' => $schedule->lastSentBy?->name,
+            'updated_by'   => $schedule->updatedBy?->name,
+        ];
+    }
+
+    /**
+     * Each named office and the addresses it currently resolves to.
+     *
+     * @param  list<string>  $roles
+     * @return list<array{role: string, addresses: list<string>}>
+     */
+    private function officeAddresses(SummaryReport $report, array $roles): array
+    {
+        return collect($roles)
+            ->map(fn (string $role) => [
+                'role'      => $role,
+                'addresses' => $report->holders([$role])->pluck('email')->all(),
+            ])
+            ->all();
+    }
+
+    /**
+     * What the figures were read under, in one line.
+     *
+     * The line the panel prints above its own tables, the line the file
+     * carries on every page, and the line the mail says it covers. One
+     * method because those three disagreeing is a reader with three
+     * answers to what the report is about.
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    private function summaryScopeLine(array $filters, ?string $periodLabel): string
+    {
+        return collect([
+            ($filters['district'] ?? null) ?: 'All districts',
+            $filters['sector'] ?? null,
+            $filters['cell'] ?? null,
+            $periodLabel ?: null,
+        ])->filter()->implode(' · ');
     }
 
     /**

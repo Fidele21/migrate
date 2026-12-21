@@ -189,4 +189,35 @@
   window.addEventListener('resize', function () {
     if (modal.classList.contains('on')) resizeOpenChart();
   });
+
+  /* ---- Opened by the address, not by a click ----
+     ?open=summary lands on the page with the Summary already showing.
+     The transmitted report's "Open the Summary" button is such a link,
+     and it carries the scope the attachment was built under in the rest
+     of the query string - which the page has already read by the time
+     this runs, so the panel opens on the same figures the reader was
+     sent. See App\Services\SummaryReport::summaryUrl().
+
+     Done by clicking the page's own button rather than by opening the
+     frame directly: a panel has filters, expanders and row handlers to
+     wire, and open() is where all of that is arranged. A second way in
+     would be a second place for that to be got wrong.
+
+     The parameter names the panel in the reader's words - "summary" -
+     and is mapped to the shell's id here. A name nothing answers to
+     opens nothing and is not an error: a stale bookmark should land on
+     the dashboard, not on a message about it. */
+  var PANELS = { summary: 'list-summary' };
+
+  var wanted = new URLSearchParams(window.location.search).get('open');
+  var target = wanted && PANELS[wanted.toLowerCase()];
+
+  if (target) {
+    var opener = document.querySelector('.chart-expand[data-chart="' + target + '"]');
+
+    /* After this tick, so every other block in the page's own script -
+       the charts, the filter row, the Summary's wiring - has finished
+       binding before a panel is opened on top of them. */
+    if (opener) setTimeout(function () { opener.click(); }, 0);
+  }
 })();

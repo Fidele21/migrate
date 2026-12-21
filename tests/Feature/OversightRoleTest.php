@@ -14,11 +14,18 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * The DEA and the two Mayors work from the Chief Inspector's reach with the
- * final approval withheld, and the Mayors alone sign off a closure.
+ * The DEA, the two Mayors and the City Manager work from the Chief
+ * Inspector's reach with the final approval withheld, and the Mayors alone
+ * sign off a closure.
  *
  * The narrowness of that signature is the point: it must let a Mayor
  * approve a notice that shuts a premises and nothing else whatsoever.
+ *
+ * The City Manager is the newest of the four and the one with a reason of
+ * its own: it is the office the inspection Summary is addressed to - see
+ * config/reports.php - and it reads the dashboard those figures are drawn
+ * from so that the report can be opened rather than only read. Sending
+ * that report is report.summary.transmit, which no office here holds.
  */
 class OversightRoleTest extends TestCase
 {
@@ -62,27 +69,88 @@ class OversightRoleTest extends TestCase
         $this->assertNull(Role::where('name', 'Lead Inspector')->first());
     }
 
-    public function test_the_three_oversight_roles_exist(): void
+    public function test_the_oversight_roles_exist(): void
     {
-        foreach (['DEA', 'Lord Mayor', 'Vice Mayor'] as $name) {
+        foreach (['DEA', 'Lord Mayor', 'Vice Mayor', 'City Manager'] as $name) {
             $this->assertNotNull(Role::where('name', $name)->first(), "$name should exist");
         }
     }
 
-    /** They match the Chief Inspector everywhere except the final approval. */
-    public function test_they_have_the_chief_inspectors_reach_without_approval(): void
+    /**
+     * They match the Chief Inspector, less what that office holds and
+     * oversight does not.
+     *
+     * Which is the definition of $oversight in RolePermissionSeeder,
+     * asserted here from the other end: start at the Chief Inspector's
+     * list and take away the three rights that are the Chief Inspector's
+     * own, and what is left is what every oversight office holds.
+     *
+     *   document.approve           the final signature. Giving it away
+     *                              would leave the approval step with no
+     *                              single owner.
+     *
+     *   osc.portal                 the One Stop Center's own screens,
+     *                              asked for by the two offices that
+     *                              work the files its permits are about.
+     *                              The two Mayors were granted it since,
+     *                              which is why it is taken off both
+     *                              sides below rather than off one - the
+     *                              DEA and the City Manager still hold
+     *                              no part of it.
+     *
+     *   report.summary.transmit    emailing the inspection Summary to
+     *                              the City Manager, with the Vice Mayor
+     *                              and the Director of Inspection copied
+     *                              in. Oversight is sent that report; it
+     *                              does not send it, and two of these
+     *                              four offices are on its own address
+     *                              list. See config/reports.php.
+     *
+     * The closure signatures come off the oversight side for the mirror
+     * image of that reason: they are the Mayors' own and the Chief
+     * Inspector holds neither.
+     */
+    public function test_they_have_the_chief_inspectors_reach_without_what_is_his_own(): void
     {
+        /* Held by the Chief Inspector and by no oversight office. */
+        $chiefsOwn = ['document.approve', 'osc.portal', 'report.summary.transmit'];
+
         $chief = $this->userWith('Chief Inspector')
-            ->getAllPermissions()->pluck('name')->reject(fn ($p) => $p === 'document.approve')
+            ->getAllPermissions()->pluck('name')
+            ->reject(fn ($p) => in_array($p, $chiefsOwn, true))
             ->sort()->values()->all();
 
-        foreach (['DEA', 'Lord Mayor', 'Vice Mayor'] as $role) {
+        foreach (['DEA', 'Lord Mayor', 'Vice Mayor', 'City Manager'] as $role) {
             $held = $this->userWith($role, $role === 'DEA' ? 'GASABO' : null)
                 ->getAllPermissions()->pluck('name')
-                ->reject(fn ($p) => str_starts_with($p, 'document.approve.closure'))
+                /* The two closure signatures, which are the Mayors'
+                   alone, and the portal, which the Mayors were granted
+                   and the other two were not. */
+                ->reject(fn ($p) => str_starts_with($p, 'document.approve.closure')
+                                 || $p === 'osc.portal')
                 ->sort()->values()->all();
 
-            $this->assertSame($chief, $held, "$role should mirror the Chief Inspector minus approval");
+            $this->assertSame($chief, $held, "$role should mirror the Chief Inspector minus his own");
+        }
+    }
+
+    /**
+     * And none of the four may send the report they are sent.
+     *
+     * Two of them are on its address list - the City Manager it is
+     * addressed to and the Vice Mayor copied on it - so this is not a
+     * detail of the permission table: an office that could mail the
+     * Summary to itself would be an office quoting figures nobody else
+     * had signed off on sending.
+     */
+    public function test_no_oversight_office_may_transmit_the_summary(): void
+    {
+        foreach ([['DEA', 'GASABO'], ['Lord Mayor', null],
+                  ['Vice Mayor', null], ['City Manager', null]] as [$role, $district]) {
+            $this->assertFalse(
+                $this->userWith($role, $district)->can('report.summary.transmit'),
+                "$role must not hold report.summary.transmit"
+            );
         }
     }
 
