@@ -11,6 +11,7 @@ use App\Models\OwnerInvitation;
 use App\Models\OwnerInvitationEvent;
 use App\Models\OwnerResponse;
 use App\Models\User;
+use App\Services\OwnerSelfAssessment;
 use Database\Seeders\DistrictSeeder;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -20,13 +21,22 @@ use Tests\Support\InvitesPremisesOwners;
 use Tests\TestCase;
 
 /**
- * What a premises owner may write, and what they may not touch.
+ * What a premises owner may answer, what it comes to, and what they may
+ * not touch.
  *
- * The first half is the ordinary business of the portal: the findings it
- * offers, saving a draft, submitting once. The second half is the promise
- * the whole module rests on - that nothing an owner sends can alter the
- * City's record of what was found at their premises - and it is tested by
- * trying to break it rather than by reading the code.
+ * Three things this holds in place.
+ *
+ * THE FORM IS THE FOLLOW-UP CHECKLIST. Every requirement on the
+ * inspection's template, answered Yes / No / N-A the way an inspector
+ * answers it, with the inspector's own answer carried in beside it.
+ *
+ * IT IS NEVER A VISIT. No inspections row is created, no
+ * inspection_answers row is touched, and the official mark does not move -
+ * whatever the owner answers and however the request is shaped.
+ *
+ * THE MARK IS THEIRS AND IS CALCULATED LIKE AN INSPECTOR'S. Earned weight
+ * over possible weight, prohibition rule honoured, N-A counting towards
+ * neither side.
  */
 class OwnerPortalResponseTest extends TestCase
 {
@@ -77,55 +87,72 @@ class OwnerPortalResponseTest extends TestCase
         return $user->fresh();
     }
 
-    /** The key for a finding, as the form builds it. */
-    private function answerKey(): string
+    private function key(string $itemCode): string
     {
-        return 'answer:' . $this->inspection->answers()->where('status', 'no')->value('id');
+        return $this->itemKey($this->inspection, $itemCode);
     }
 
-    private function faultKey(): string
+    private function mark(): ?array
     {
-        return 'fault:' . $this->inspection->faults()->value('id');
+        return app(OwnerSelfAssessment::class)->for($this->invitation->fresh());
     }
 
     /* ==============================================================
-       What the portal offers
+       The form is the follow-up checklist
        ============================================================== */
 
     /**
-     * Only the findings that went against the premises.
+     * Every requirement, not only the failures.
      *
-     * A checklist answers every item and most of them pass; sending a
-     * business a hundred rows is how you guarantee nobody answers. And an
-     * item the inspector marked not applicable is not a finding against
-     * them at all.
+     * The change this whole rework exists for: a mark needs a
+     * denominator, and a form showing three of seventy requirements has
+     * none.
      */
-    public function test_the_portal_offers_failed_items_and_faults_and_nothing_else(): void
+    public function test_the_portal_offers_the_whole_checklist(): void
     {
         $response = $this->get(route('owner.portal.respond', ['token' => $this->token]))
             ->assertOk();
 
-        $findings = $response->viewData('findings');
+        $checklist = $response->viewData('checklist');
 
-        $this->assertCount(2, $findings,
-            'One failed checklist item and one fault; the passing item and the '
-            . 'not-applicable item must not be offered.');
+        $this->assertCount(1, $checklist, 'One section on this template.');
+        $this->assertCount(3, $checklist->first()['items'],
+            'All three requirements must be offered, not only the one that failed.');
 
         $response->assertSee('fire extinguisher', false)
-                 ->assertSee('Occupation without an occupation permit')
-                 ->assertDontSee('Emergency exits are unobstructed')
-                 ->assertDontSee('generator room is separately ventilated');
+                 ->assertSee('Emergency exits are unobstructed')
+                 ->assertSee('The generator room is separately ventilated');
     }
 
-    /** The owner sees what the inspector wrote, or they cannot answer it. */
-    public function test_the_portal_shows_the_inspectors_own_note(): void
+    /** The inspector's own answer travels with each requirement. */
+    public function test_each_requirement_shows_what_the_inspector_answered(): void
+    {
+        $items = $this->get(route('owner.portal.respond', ['token' => $this->token]))
+            ->assertOk()
+            ->assertSee('No extinguisher on the second floor.')
+            ->assertSee('At the inspection:', false)
+            ->viewData('checklist')->first()['items']->keyBy('reference');
+
+        $this->assertSame('no',  $items['FS-1']['official_status']);
+        $this->assertTrue($items['FS-1']['was_failure']);
+
+        $this->assertSame('yes', $items['FS-2']['official_status']);
+        $this->assertFalse($items['FS-2']['was_failure']);
+
+        $this->assertSame('na',  $items['FS-3']['official_status']);
+        $this->assertFalse($items['FS-3']['was_failure'],
+            'An item the inspector marked N/A is not a finding against the premises.');
+    }
+
+    /** Faults are offered too, and keep their own vocabulary. */
+    public function test_faults_are_offered_separately_from_the_checklist(): void
     {
         $this->get(route('owner.portal.respond', ['token' => $this->token]))
-            ->assertSee('No extinguisher on the second floor.')
-            ->assertSee('The second-floor extinguisher was missing its service tag.');
+            ->assertOk()
+            ->assertSee('Occupation without an occupation permit')
+            ->assertSee('These are contraventions recorded at the visit', false);
     }
 
-    /** And the remaining period, on every screen, always. */
     public function test_every_portal_screen_states_the_remaining_period(): void
     {
         $this->get(route('owner.portal.respond', ['token' => $this->token]))
@@ -142,25 +169,24 @@ class OwnerPortalResponseTest extends TestCase
        Drafting
        ============================================================== */
 
-    public function test_a_draft_is_saved_and_read_back(): void
+    public function test_a_checklist_answer_is_saved_and_read_back(): void
     {
         $this->post(route('owner.portal.save', ['token' => $this->token]), [
             'answers' => [
-                $this->answerKey() => [
-                    'compliance'  => OwnerResponse::COMPLIED,
+                $this->key('FS-1') => [
+                    'status'      => 'yes',
                     'explanation' => 'Replaced on 3 March by Safety Rwanda Ltd.',
                 ],
             ],
-            'overall_explanation' => 'Most of this has been dealt with.',
         ])->assertRedirect(route('owner.portal.respond', ['token' => $this->token]));
 
         $saved = $this->invitation->responses()
-            ->where('subject_type', OwnerResponse::SUBJECT_ANSWER)->first();
+            ->where('subject_type', OwnerResponse::SUBJECT_ITEM)->sole();
 
-        $this->assertSame(OwnerResponse::COMPLIED, $saved->compliance);
+        $this->assertSame('yes', $saved->status);
+        $this->assertNull($saved->compliance, 'A requirement carries no claim vocabulary.');
         $this->assertSame('Replaced on 3 March by Safety Rwanda Ltd.', $saved->explanation);
 
-        /* A draft is not a submission. */
         $this->assertNull($this->invitation->fresh()->submitted_at);
 
         $this->get(route('owner.portal.respond', ['token' => $this->token]))
@@ -173,66 +199,222 @@ class OwnerPortalResponseTest extends TestCase
     }
 
     /**
-     * A form posts a field for every finding, answered or not.
+     * A seventy-item form posts a field per requirement, answered or not.
      *
-     * Nine findings and three answers must not leave six empty rows behind,
-     * or the review screen shows six findings as answered with nothing in
-     * them.
+     * Thirty empty rows behind an abandoned draft would be thirty rows the
+     * mark and the progress count both had to learn to ignore.
      */
-    public function test_an_empty_answer_leaves_no_row_behind(): void
+    public function test_an_unanswered_requirement_leaves_no_row_behind(): void
     {
         $this->post(route('owner.portal.save', ['token' => $this->token]), [
             'answers' => [
-                $this->answerKey() => ['compliance' => '', 'explanation' => ''],
-                $this->faultKey()  => ['compliance' => OwnerResponse::DISPUTED,
-                                       'explanation' => 'The permit was issued in 2021.'],
+                $this->key('FS-1') => ['status' => 'yes'],
+                $this->key('FS-2') => ['status' => '', 'explanation' => ''],
+                $this->key('FS-3') => ['status' => ''],
             ],
         ])->assertRedirect();
 
         $this->assertSame(1, $this->invitation->responses()->count());
-        $this->assertSame(OwnerResponse::SUBJECT_FAULT,
-            $this->invitation->responses()->first()->subject_type);
     }
 
-    /** Saving twice updates the row rather than making a second one. */
     public function test_saving_again_updates_the_same_row(): void
     {
-        foreach (['First attempt.', 'Corrected wording.'] as $words) {
+        foreach (['no', 'yes'] as $status) {
             $this->post(route('owner.portal.save', ['token' => $this->token]), [
-                'answers' => [$this->answerKey() => [
-                    'compliance' => OwnerResponse::COMPLIED, 'explanation' => $words,
-                ]],
+                'answers' => [$this->key('FS-1') => ['status' => $status]],
             ])->assertRedirect();
         }
 
         $this->assertSame(1, $this->invitation->responses()->count());
-        $this->assertSame('Corrected wording.',
-            $this->invitation->responses()->first()->explanation);
+        $this->assertSame('yes', $this->invitation->responses()->sole()->status);
     }
 
     /**
-     * A key naming a finding on another inspection is dropped in silence.
+     * A key naming a requirement on another inspection is dropped silently.
      *
-     * Not refused with a message - there is nothing to tell an honest
-     * owner, whose form cannot have produced it, and nothing worth
-     * confirming to anybody who sent it deliberately.
+     * There is nothing to tell an honest owner, whose form cannot have
+     * produced it, and nothing worth confirming to anybody who sent it
+     * deliberately.
      */
-    public function test_an_answer_for_another_inspections_finding_is_discarded(): void
+    public function test_an_answer_for_another_inspections_requirement_is_discarded(): void
     {
-        $other    = $this->premisesWithFindings($this->inspector());
-        $theirKey = 'answer:' . $other->answers()->where('status', 'no')->value('id');
+        $other = $this->premisesWithFindings($this->inspector());
 
         $this->post(route('owner.portal.save', ['token' => $this->token]), [
             'answers' => [
-                $theirKey => [
-                    'compliance'  => OwnerResponse::COMPLIED,
-                    'explanation' => 'Nothing to see here.',
-                ],
+                $this->itemKey($other, 'FS-1') => ['status' => 'yes'],
             ],
         ])->assertRedirect();
 
         $this->assertSame(0, OwnerResponse::count(),
-            "An invitation must not be able to answer another inspection's findings.");
+            "An invitation must not be able to answer another inspection's checklist.");
+    }
+
+    /**
+     * The two vocabularies do not cross.
+     *
+     * A claim posted against a requirement, or a status posted against a
+     * fault, is discarded. Allowing either would put a value in a column
+     * that is read as something else - and `status` on a fault would reach
+     * the mark, which is the one way a figure could be inflated by a field
+     * the form never offered.
+     */
+    public function test_a_claim_cannot_be_posted_against_a_requirement(): void
+    {
+        $this->post(route('owner.portal.save', ['token' => $this->token]), [
+            'answers' => [
+                $this->key('FS-1') => [
+                    'status'     => 'yes',
+                    'compliance' => OwnerResponse::COMPLIED,
+                ],
+                $this->faultKey($this->inspection) => [
+                    'status'     => 'yes',
+                    'compliance' => OwnerResponse::DISPUTED,
+                ],
+            ],
+        ])->assertRedirect();
+
+        $item = $this->invitation->responses()
+            ->where('subject_type', OwnerResponse::SUBJECT_ITEM)->sole();
+        $fault = $this->invitation->responses()
+            ->where('subject_type', OwnerResponse::SUBJECT_FAULT)->sole();
+
+        $this->assertSame('yes', $item->status);
+        $this->assertNull($item->compliance);
+
+        $this->assertSame(OwnerResponse::DISPUTED, $fault->compliance);
+        $this->assertNull($fault->status,
+            'A status on a fault would reach the mark, and a fault carries no weight.');
+    }
+
+    public function test_an_invented_status_is_refused(): void
+    {
+        $this->post(route('owner.portal.save', ['token' => $this->token]), [
+            'answers' => [$this->key('FS-1') => ['status' => 'compliant']],
+        ])->assertSessionHasErrors('answers.' . $this->key('FS-1') . '.status');
+
+        $this->assertSame(0, OwnerResponse::count());
+    }
+
+    /* ==============================================================
+       The mark
+       ============================================================== */
+
+    /** Earned over possible, exactly as Inspection::recalculate() does it. */
+    public function test_the_mark_is_calculated_from_the_owners_own_answers(): void
+    {
+        $this->post(route('owner.portal.save', ['token' => $this->token]), [
+            'answers' => [
+                $this->key('FS-1') => ['status' => 'yes'],
+                $this->key('FS-2') => ['status' => 'yes'],
+                $this->key('FS-3') => ['status' => 'no'],
+            ],
+        ])->assertRedirect();
+
+        $mark = $this->mark();
+
+        /* Two of three at weight 5: 10 earned of 15 possible. */
+        $this->assertSame(10.0, $mark['earned']);
+        $this->assertSame(15.0, $mark['possible']);
+        $this->assertSame(66.67, $mark['percentage']);
+        $this->assertSame(3, $mark['answered']);
+        $this->assertSame(3, $mark['total']);
+        $this->assertSame('improve', $mark['band']['key']);
+    }
+
+    /** N/A counts towards neither side, the same as for an inspector. */
+    public function test_not_applicable_leaves_the_denominator_alone(): void
+    {
+        $this->post(route('owner.portal.save', ['token' => $this->token]), [
+            'answers' => [
+                $this->key('FS-1') => ['status' => 'yes'],
+                $this->key('FS-2') => ['status' => 'yes'],
+                $this->key('FS-3') => ['status' => 'na'],
+            ],
+        ])->assertRedirect();
+
+        $mark = $this->mark();
+
+        $this->assertSame(10.0, $mark['possible'], 'N/A must not be asked of the premises.');
+        $this->assertSame(100.0, $mark['percentage']);
+        $this->assertSame(2, $mark['answered']);
+        $this->assertSame('compliant', $mark['band']['key']);
+    }
+
+    /** A mark earned on part of the checklist says so. */
+    public function test_a_mark_on_too_little_of_the_checklist_is_flagged(): void
+    {
+        $this->post(route('owner.portal.save', ['token' => $this->token]), [
+            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
+        ])->assertRedirect();
+
+        $assessment = $this->mark();
+
+        $this->assertSame(100.0, $assessment['percentage']);
+        $this->assertFalse(app(OwnerSelfAssessment::class)->isRepresentative($assessment));
+
+        $this->get(route('owner.portal.respond', ['token' => $this->token]))
+            ->assertSee('not answered enough of the checklist', false);
+    }
+
+    /** The owner sees both marks, and which is which. */
+    public function test_the_portal_shows_the_owners_mark_beside_the_citys(): void
+    {
+        $this->post(route('owner.portal.save', ['token' => $this->token]), [
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes'),
+        ])->assertRedirect();
+
+        $this->get(route('owner.portal.respond', ['token' => $this->token]))
+            ->assertOk()
+            ->assertSee('Your self-assessment')
+            ->assertSee('The City&rsquo;s mark at the inspection', false)
+            ->assertSee('not the City&rsquo;s mark', false)
+            /* 66.67% is the inspection's own figure, from the fixture. */
+            ->assertSee('66.67%')
+            ->assertSee('100%');
+    }
+
+    /** And it is on the screen a submission lands on. */
+    public function test_the_mark_is_shown_after_submitting(): void
+    {
+        $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes'),
+            'overall_explanation' => 'We have been through it ourselves.',
+        ])->assertRedirect(route('owner.portal.open', ['token' => $this->token]));
+
+        $this->get(route('owner.portal.open', ['token' => $this->token]))
+            ->assertOk()
+            ->assertSee('Your self-assessment')
+            ->assertSee('What happens now');
+    }
+
+    /** A category that is not scored is shown no figure at all. */
+    public function test_a_desk_review_has_no_mark(): void
+    {
+        $this->inspection->forceFill(['type_code' => 'desk_review'])->save();
+
+        $this->assertNull($this->mark(),
+            'A desk review is not scored, and 0% would read as a catastrophic result.');
+
+        $this->get(route('owner.portal.respond', ['token' => $this->token]))
+            ->assertOk()
+            ->assertDontSee('Your self-assessment');
+    }
+
+    /** The mark is kept with the submission, not only displayed. */
+    public function test_the_mark_is_recorded_on_the_audit_trail(): void
+    {
+        $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes'),
+            'overall_explanation' => 'All put right.',
+        ])->assertRedirect();
+
+        $event = $this->invitation->events()
+            ->where('event', OwnerInvitationEvent::SUBMITTED)->sole();
+
+        $this->assertSame('100%', $event->detail['self_assessment']);
+        $this->assertSame('Compliant', $event->detail['band']);
+        $this->assertSame('3 of 3', $event->detail['items_answered']);
     }
 
     /* ==============================================================
@@ -242,12 +424,8 @@ class OwnerPortalResponseTest extends TestCase
     public function test_submitting_closes_the_response_and_tells_the_officers(): void
     {
         $this->post(route('owner.portal.submit', ['token' => $this->token]), [
-            'answers' => [
-                $this->answerKey() => [
-                    'compliance'  => OwnerResponse::COMPLIED,
-                    'explanation' => 'Extinguisher fitted and serviced.',
-                ],
-                $this->faultKey() => [
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes') + [
+                $this->faultKey($this->inspection) => [
                     'compliance'  => OwnerResponse::DISPUTED,
                     'explanation' => 'The occupation permit was issued in 2021.',
                 ],
@@ -261,11 +439,8 @@ class OwnerPortalResponseTest extends TestCase
         $this->assertSame(OwnerInvitation::SUBMITTED, $invitation->status);
         $this->assertFalse($invitation->mayAcceptWork());
 
-        /* Three rows: two findings and the covering statement. */
-        $this->assertSame(3, $invitation->responses()->count());
-        $this->assertSame('Dealt with as set out above.',
-            $invitation->responses()->where('subject_type', OwnerResponse::SUBJECT_OVERALL)
-                       ->value('explanation'));
+        /* Three requirements, one fault, and the covering statement. */
+        $this->assertSame(5, $invitation->responses()->count());
 
         Mail::assertSent(OwnerResponseSubmitted::class);
 
@@ -278,7 +453,7 @@ class OwnerPortalResponseTest extends TestCase
     public function test_submitting_takes_a_covering_statement(): void
     {
         $this->post(route('owner.portal.submit', ['token' => $this->token]), [
-            'answers' => [$this->answerKey() => ['compliance' => OwnerResponse::COMPLIED]],
+            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
             'overall_explanation' => '   ',
         ])->assertSessionHasErrors('overall_explanation');
 
@@ -288,9 +463,7 @@ class OwnerPortalResponseTest extends TestCase
     public function test_a_submitted_response_cannot_be_edited(): void
     {
         $this->post(route('owner.portal.submit', ['token' => $this->token]), [
-            'answers' => [$this->answerKey() => [
-                'compliance' => OwnerResponse::COMPLIED, 'explanation' => 'Done.',
-            ]],
+            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
             'overall_explanation' => 'Dealt with.',
         ])->assertRedirect();
 
@@ -299,20 +472,18 @@ class OwnerPortalResponseTest extends TestCase
         $this->verifiedSession($this->invitation->fresh(), $this->token);
 
         $this->post(route('owner.portal.save', ['token' => $this->token]), [
-            'answers' => [$this->answerKey() => [
-                'compliance' => OwnerResponse::DISPUTED, 'explanation' => 'Changed my mind.',
-            ]],
+            'answers' => [$this->key('FS-1') => ['status' => 'no']],
         ])->assertForbidden();
 
-        $this->assertSame('Done.', $this->invitation->responses()
-            ->where('subject_type', OwnerResponse::SUBJECT_ANSWER)->value('explanation'));
+        $this->assertSame('yes', $this->invitation->responses()
+            ->where('subject_type', OwnerResponse::SUBJECT_ITEM)->value('status'));
     }
 
     /** A double-click, or a phone and a laptop at once. */
     public function test_a_second_submission_cannot_overwrite_the_first(): void
     {
         $payload = [
-            'answers' => [$this->answerKey() => ['compliance' => OwnerResponse::COMPLIED]],
+            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
             'overall_explanation' => 'Dealt with.',
         ];
 
@@ -335,17 +506,15 @@ class OwnerPortalResponseTest extends TestCase
      * The server decides whether the period is over, not the page.
      *
      * The portal hides the button past the deadline. A hidden button is a
-     * courtesy and never a control, and the request can be replayed from
-     * a tab that was open before midnight.
+     * courtesy and never a control, and the request can be replayed from a
+     * tab that was open before midnight.
      */
     public function test_the_deadline_is_enforced_on_the_server(): void
     {
         $this->travel(15)->days();
 
-        /* Verified afresh, inside the grace period, so the refusal below
-           is unmistakably the deadline and not a session that timed out.
-           The owner can still get in and read what they sent - that is
-           what the grace period is for - and still cannot add to it. */
+        /* Verified afresh, inside the grace period, so the refusal below is
+           unmistakably the deadline and not a session that timed out. */
         $this->verifiedSession($this->invitation->fresh(), $this->token);
 
         $this->get(route('owner.portal.respond', ['token' => $this->token]))
@@ -353,12 +522,12 @@ class OwnerPortalResponseTest extends TestCase
             ->assertSee('response period is closed');
 
         $this->post(route('owner.portal.submit', ['token' => $this->token]), [
-            'answers' => [$this->answerKey() => ['compliance' => OwnerResponse::COMPLIED]],
+            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
             'overall_explanation' => 'Late.',
         ])->assertForbidden();
 
         $this->post(route('owner.portal.save', ['token' => $this->token]), [
-            'answers' => [$this->answerKey() => ['compliance' => OwnerResponse::COMPLIED]],
+            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
         ])->assertForbidden();
 
         $this->assertNull($this->invitation->fresh()->submitted_at);
@@ -366,18 +535,42 @@ class OwnerPortalResponseTest extends TestCase
     }
 
     /* ==============================================================
-       What an owner cannot touch
-
-       The promise the module rests on, tested by trying to break it.
+       It is never a visit, and never the City's record
        ============================================================== */
+
+    /**
+     * Answering the checklist creates no inspection.
+     *
+     * The requirement this rework was asked for alongside the mark: the
+     * owner's form looks like a follow-up and must not be recorded as one.
+     * Only an inspector records a visit.
+     */
+    public function test_submitting_does_not_record_a_visit(): void
+    {
+        $before = Inspection::withTrashed()->pluck('id')->all();
+
+        $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes'),
+            'overall_explanation' => 'All put right.',
+        ])->assertRedirect();
+
+        $this->assertSame($before, Inspection::withTrashed()->pluck('id')->all(),
+            'No inspections row may be created by an owner answering the checklist.');
+
+        $this->assertSame(1, $this->inspection->entity->inspections()->count(),
+            'The premises still has exactly the one visit an inspector carried out.');
+
+        /* And the visit number did not move: a follow-up increments it, a
+           self-assessment does not exist in that sequence at all. */
+        $this->assertSame(1, (int) $this->inspection->fresh()->visit_number);
+    }
 
     /**
      * No request shape reaches the official record.
      *
      * Every column a hostile request might hope to write is named here,
      * posted alongside a legitimate answer, and the official rows are
-     * compared before and after. The portal takes a claim, an explanation
-     * and a date, and there is no path from a request to anything else.
+     * compared before and after.
      */
     public function test_nothing_an_owner_posts_can_alter_the_official_record(): void
     {
@@ -394,39 +587,42 @@ class OwnerPortalResponseTest extends TestCase
             /* A legitimate answer, so the request is accepted and the
                writes below are not simply refused wholesale. */
             'answers' => [
-                $this->answerKey() => [
-                    'compliance'  => OwnerResponse::DISPUTED,
-                    'explanation' => 'We disagree.',
+                $this->key('FS-1') => [
+                    'status'      => 'yes',
+                    'explanation' => 'Done.',
 
-                    /* And everything a hostile client might try to smuggle
+                    /* And everything a hostile client might smuggle
                        alongside it. */
-                    'status'        => 'yes',
                     'comment'       => 'Rewritten by the owner.',
                     'decision'      => OwnerResponse::ACCEPTED,
                     'decision_note' => 'Accepted by myself.',
                     'decided_by'    => 1,
                     'amount'        => 0,
+                    'max_score'     => 999,
                 ],
             ],
             'overall_explanation' => 'See above.',
 
             /* At the top level too, where a careless controller might
                merge the request into a model. */
-            'compliance'     => 100,
-            'decision'       => Inspection::DECISION_COMPLIANT,
-            'earned_score'   => 15,
-            'status'         => Inspection::DRAFT,
-            'observations'   => 'The premises was perfect.',
+            'compliance'      => 100,
+            'earned_score'    => 15,
+            'possible_score'  => 15,
+            'decision'        => Inspection::DECISION_COMPLIANT,
+            'status'          => Inspection::DRAFT,
+            'observations'    => 'The premises was perfect.',
             'letter_required' => 0,
-            'inspection_id'  => 999,
-            'entity_id'      => 999,
-            'submitted_at'   => '2020-01-01 00:00:00',
-            'responds_by'    => '2099-01-01 00:00:00',
-            'expires_at'     => '2099-01-01 00:00:00',
-            'revoked_at'     => null,
-            'token_hash'     => str_repeat('0', 64),
-            'otp_hash'       => null,
-            'verified_at'    => '2020-01-01 00:00:00',
+            'visit_type'      => 'followup',
+            'visit_number'    => 2,
+            'inspection_id'   => 999,
+            'entity_id'       => 999,
+            'submitted_at'    => '2020-01-01 00:00:00',
+            'responds_by'     => '2099-01-01 00:00:00',
+            'expires_at'      => '2099-01-01 00:00:00',
+            'revoked_at'      => null,
+            'token_hash'      => str_repeat('0', 64),
+            'otp_hash'        => null,
+            'verified_at'     => '2020-01-01 00:00:00',
         ])->assertRedirect();
 
         $this->assertEquals($before['inspection'],
@@ -435,22 +631,22 @@ class OwnerPortalResponseTest extends TestCase
 
         $this->assertEquals($before['answer'],
             DB::table('inspection_answers')->find($answer->id),
-            'A checklist answer is the inspector\'s record and must be untouched.');
+            "A checklist answer is the inspector's record and must be untouched.");
 
         $this->assertEquals($before['fault'],
             DB::table('inspection_faults')->find($fault->id),
             'A recorded fault, and its amount, must be untouched.');
 
-        /* And the owner's own row carries no decision: the inspector's
-           half of it is not fillable, so a posted decision cannot land
-           even on the table the owner does write to. */
+        /* The owner's own row carries no decision: the inspector's half is
+           not fillable, so a posted decision cannot land even on the table
+           the owner does write to. */
         $written = $this->invitation->responses()
-            ->where('subject_type', OwnerResponse::SUBJECT_ANSWER)->first();
+            ->where('subject_type', OwnerResponse::SUBJECT_ITEM)->sole();
 
         $this->assertNull($written->decision);
         $this->assertNull($written->decision_note);
         $this->assertNull($written->decided_by);
-        $this->assertSame(OwnerResponse::DISPUTED, $written->compliance);
+        $this->assertSame('yes', $written->status);
 
         /* Nor could they move their own deadline or re-verify themselves. */
         $invitation = $this->invitation->fresh();
@@ -459,25 +655,29 @@ class OwnerPortalResponseTest extends TestCase
         $this->assertSame(hash('sha256', $this->token), $invitation->token_hash);
     }
 
-    /** An owner's claim is never read as a compliance status. */
-    public function test_an_owners_claim_does_not_change_the_premises_compliance(): void
+    /** A perfect self-assessment does not move the City's figure. */
+    public function test_a_full_self_assessment_does_not_change_the_official_mark(): void
     {
         $compliance = $this->inspection->compliance;
         $decision   = $this->inspection->decision;
+        $earned     = $this->inspection->earned_score;
 
         $this->post(route('owner.portal.submit', ['token' => $this->token]), [
-            'answers' => [
-                $this->answerKey() => ['compliance' => OwnerResponse::COMPLIED],
-                $this->faultKey()  => ['compliance' => OwnerResponse::COMPLIED],
-            ],
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes'),
             'overall_explanation' => 'Everything has been put right.',
         ])->assertRedirect();
 
         $fresh = $this->inspection->fresh();
 
         $this->assertEquals($compliance, $fresh->compliance);
+        $this->assertEquals($earned, $fresh->earned_score);
         $this->assertEquals($decision, $fresh->decision);
         $this->assertSame(Inspection::COMPLETED, $fresh->status);
+
+        /* And the owner's own mark says 100% beside it, which is the point:
+           two numbers, both true, neither pretending to be the other. */
+        $this->assertSame(100.0, $this->mark()['percentage']);
+        $this->assertSame(66.67, $this->mark()['official']['percentage']);
     }
 
     /** And they cannot delete any of it either. */
@@ -486,17 +686,26 @@ class OwnerPortalResponseTest extends TestCase
         $answers = InspectionAnswer::where('inspection_id', $this->inspection->id)->count();
         $faults  = InspectionFault::where('inspection_id', $this->inspection->id)->count();
 
-        /* The only DELETE the portal exposes is the one that removes the
-           owner's own attachment, and it is scoped to the invitation. */
-        $this->delete(route('owner.portal.evidence.remove', [
-            'token' => $this->token, 'evidence' => 1,
-        ]))->assertNotFound();
+        $this->post(route('owner.portal.save', ['token' => $this->token]), [
+            'answers' => [$this->key('FS-1') => ['status' => '']],
+        ])->assertRedirect();
 
         $this->assertSame($answers,
             InspectionAnswer::where('inspection_id', $this->inspection->id)->count());
         $this->assertSame($faults,
             InspectionFault::where('inspection_id', $this->inspection->id)->count());
         $this->assertNotNull($this->inspection->fresh());
+    }
+
+    /** There is no upload endpoint at all any more. */
+    public function test_the_portal_takes_no_uploads(): void
+    {
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('owner.portal.evidence'));
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('owner.evidence.show'));
+        $this->assertFalse(\Illuminate\Support\Facades\Schema::hasTable('owner_evidence'));
+
+        $this->post('/premises-response/' . $this->token . '/evidence', [])
+            ->assertNotFound();
     }
 
     /* ==============================================================
@@ -521,9 +730,7 @@ class OwnerPortalResponseTest extends TestCase
 
     public function test_more_time_may_only_be_asked_for_once(): void
     {
-        $ask = [
-            'days' => 14, 'reason' => 'We need longer to gather the receipts.',
-        ];
+        $ask = ['days' => 14, 'reason' => 'We need longer to check every item.'];
 
         $this->post(route('owner.portal.extension', ['token' => $this->token]), $ask)
             ->assertRedirect();

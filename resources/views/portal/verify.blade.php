@@ -28,6 +28,19 @@
       {{ $invitation->expires_at->timezone(\App\Support\Kigali::ZONE)->format('j F Y') }}
       to read what you sent.
     </div>
+
+    {{-- The mark the owner has just earned on their own answers, shown
+         here because this is the screen a submission lands on and the
+         Unit asked for the owner to see it at that moment. Null for a
+         category that is not scored - a desk review or a construction
+         inspection - and the panel is then simply absent. --}}
+    @if($assessment)
+      @include('portal.partials.mark', [
+        'assessment'     => $assessment,
+        'representative' => $representative,
+        'submitted'      => true,
+      ])
+    @endif
   @endif
 
   @if($closed = $invitation->closedReason())
@@ -142,16 +155,22 @@
       <ul class="muted" style="margin:0;padding-left:20px;line-height:1.8">
         <li>You will not be asked to create an account or a password.</li>
         <li>
-          You will be shown each finding from the inspection and asked what you have done
-          about it. You can attach photographs and documents.
+          You will be given the same checklist the inspector used, and asked to go through
+          it yourself and answer each requirement as the premises stands today.
+        </li>
+        <li>
+          You will see your own compliance mark as you work, calculated the same way an
+          inspector&rsquo;s is. It is your assessment of yourself, not the City&rsquo;s
+          mark, and submitting it does not record a new inspection.
         </li>
         <li>
           You can save your answers and come back to them. Nothing reaches the Inspection
           Unit until you press Submit.
         </li>
         <li>
-          You cannot change the inspection findings themselves. If you believe one is
-          wrong, say so against that finding and an inspector will consider it.
+          You cannot change the inspection findings themselves, and nothing is uploaded
+          here. If you believe a finding is wrong, say so in the comment against it and an
+          inspector will consider it.
         </li>
         <li>
           <b>Nobody from the City will telephone you to ask for the code.</b> If somebody

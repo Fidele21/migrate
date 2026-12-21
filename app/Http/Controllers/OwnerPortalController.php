@@ -8,6 +8,7 @@ use App\Models\OwnerInvitationEvent;
 use App\Models\OwnerResponse;
 use App\Services\OwnerFindings;
 use App\Services\OwnerInvitations;
+use App\Services\OwnerSelfAssessment;
 use App\Support\Kigali;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,29 +24,41 @@ use Illuminate\Validation\ValidationException;
  * report. The difference, and it is the whole reason this file is more
  * careful than that one: verification only ever reads, and this writes.
  *
- * WHAT AN OWNER CAN DO HERE. Answer each finding, explain, attach
- * photographs and documents, save a draft, and submit. That is the
- * complete list.
+ * WHAT AN OWNER CAN DO HERE. Work down the inspection's own checklist,
+ * answering Yes, No or Not applicable against each requirement the way an
+ * inspector does on a follow-up visit; say what they have done; answer any
+ * fault recorded against them; write a covering statement; save a draft;
+ * and submit once. That is the complete list.
  *
- * WHAT AN OWNER CANNOT DO, STRUCTURALLY. Change a finding, a score, an
+ * They upload nothing. Evidence of the state of a premises is recorded by
+ * the officer who stood in front of it - see the
+ * evidence_on_a_premises_is_the_inspectors_to_upload migration.
+ *
+ * AND IT IS NOT A VISIT. The answers go to owner_responses and are scored
+ * there, as a self-assessment. Nothing here writes inspection_answers and
+ * nothing here creates an inspections row: a visit is something an
+ * inspector carried out, and only an inspector records one. What this
+ * produces is what the owner says about themselves, which an inspector
+ * then goes and checks.
+ *
+ * WHAT AN OWNER CANNOT DO, STRUCTURALLY. Change a requirement, a score, an
  * inspector's observation, a decision, a fault, an amount, or anything
  * else on the City's record. Not because this controller checks before
  * allowing it - because nothing here writes to those tables at all. The
- * only models this file saves are OwnerResponse and OwnerEvidence, and
- * the official findings reach the template as plain arrays from
- * OwnerFindings, which hands out no writable model. An owner cannot
- * override a finding for the same reason they cannot delete a district:
- * there is no code that would do it.
+ * only model this file saves is OwnerResponse, and the checklist reaches
+ * the template as plain arrays from OwnerFindings, which hands out no
+ * writable model. An owner cannot override a finding for the same reason
+ * they cannot delete a district: there is no code that would do it.
  *
  * WHERE THE AUTHORISATION ACTUALLY IS. Not in this file, mostly. The
  * token resolves to exactly one invitation and that invitation names its
  * own inspection and premises; every read below starts from
  * $this->invitation($request), which is the row the middleware already
  * resolved and re-checked. No method here takes an inspection id, an
- * entity id, a response id or a file id from the request and looks it up
- * - the three that take an id at all scope the lookup to the invitation
- * first. That is what makes an IDOR here not a bug that was prevented but
- * a request that has nowhere to go.
+ * entity id or a response id from the request and looks it up. The posted
+ * answer keys are matched against this inspection's own checklist before
+ * anything is written. That is what makes an IDOR here not a bug that was
+ * prevented but a request that has nowhere to go.
  *
  * RATE LIMITING is on the routes - see routes/web.php - because it has to
  * apply to requests this controller never gets to run for.
@@ -55,6 +68,7 @@ class OwnerPortalController extends Controller
     public function __construct(
         private OwnerInvitations $invitations,
         private OwnerFindings $findings,
+        private OwnerSelfAssessment $assessment,
     ) {
     }
 
@@ -88,9 +102,19 @@ class OwnerPortalController extends Controller
             return redirect()->route('owner.portal.respond', ['token' => $token]);
         }
 
+        /* The mark goes to the landing screen too, because this is where
+           a submission lands - see the redirect at the end of submit().
+           Computed only once there is something to compute from, so an
+           unopened invitation does not run the sum. */
+        $assessment = $invitation->isSubmitted()
+            ? $this->assessment->for($invitation)
+            : null;
+
         return view('portal.verify', [
             'invitation' => $invitation,
             'token'      => $token,
+            'assessment' => $assessment,
+            'representative' => $this->assessment->isRepresentative($assessment),
             /* Masked, because this page is reachable by anybody holding
                the link and the address is the second factor. Showing it in
                full would hand a forwarded link its own answer. */
@@ -200,24 +224,37 @@ class OwnerPortalController extends Controller
        The portal itself
        ============================================================== */
 
-    /** The findings, the owner's answers so far, and what is left to do. */
+    /**
+     * The checklist, the owner's answers so far, and where they have got
+     * to.
+     *
+     * The mark is handed to the view on every load, not only after
+     * submitting: an owner working down seventy requirements should be
+     * able to watch the figure move, which is most of what makes the
+     * exercise worth doing. It is labelled a self-assessment throughout -
+     * see OwnerSelfAssessment on why that wording is not decoration.
+     */
     public function respond(Request $request)
     {
         $invitation = $this->invitation($request);
 
         $invitation->load([
-            'entity', 'inspection.inspector', 'responses.evidence', 'evidence',
+            'entity', 'inspection.inspector', 'inspection.answers',
+            'inspection.template.sections.items', 'responses.item',
         ]);
+
+        $assessment = $this->assessment->for($invitation);
 
         return view('portal.respond', [
             'invitation' => $invitation,
             'token'      => $request->route('token'),
-            'findings'   => $this->findings->withResponses($invitation),
+            'checklist'  => $this->findings->checklist($invitation->inspection),
+            'faults'     => $this->findings->faults($invitation->inspection),
+            'answers'    => $this->findings->responsesByKey($invitation),
             'overall'    => $this->findings->overall($invitation),
             'progress'   => $this->findings->progress($invitation),
-            /* Attachments the owner put against the response as a whole
-               rather than against one finding. */
-            'general'    => $invitation->evidence->whereNull('owner_response_id'),
+            'assessment' => $assessment,
+            'representative' => $this->assessment->isRepresentative($assessment),
             'claims'     => OwnerResponse::CLAIMS,
             'readOnly'   => ! $invitation->mayAcceptWork(),
             'closed'     => $invitation->closedReason(),
@@ -320,15 +357,26 @@ class OwnerPortalController extends Controller
 
             $invitation->setRawAttributes($fresh->getAttributes(), true);
 
+            /* The mark is recorded with the submission, not only
+               displayed. What the business claimed about itself on the day
+               it answered is part of the record - an inspector arriving
+               six weeks later to find 62% where the owner self-assessed
+               at 97% is looking at the single most useful line in this
+               table, and it must not be something that gets recalculated
+               out from under them if a checklist is later amended. */
+            $mark = $this->assessment->for($invitation);
+
             $invitation->record(OwnerInvitationEvent::SUBMITTED, OwnerInvitationEvent::OWNER, null, [
-                'answered' => count($answers),
-                'files'    => $invitation->evidence()->count(),
+                'answered'        => count($answers),
+                'self_assessment' => $mark ? $mark['percentage'] . '%' : null,
+                'band'            => $mark['band']['label'] ?? null,
+                'items_answered'  => $mark ? $mark['answered'] . ' of ' . $mark['total'] : null,
             ]);
         });
 
         /* Outside the transaction: a mail server that is down must not
            roll back a submission the owner has been told was received. */
-        $this->invitations->notifySubmission($invitation->fresh()->load(['responses', 'evidence']));
+        $this->invitations->notifySubmission($invitation->fresh()->load('responses'));
 
         VerifiedPremisesOwner::forget($request);
 
@@ -389,49 +437,61 @@ class OwnerPortalController extends Controller
     private function validatedAnswers(Request $request, OwnerInvitation $invitation): array
     {
         $request->validate([
-            'answers'                 => ['nullable', 'array'],
-            'answers.*.compliance'    => ['nullable', Rule::in(array_keys(OwnerResponse::CLAIMS))],
-            'answers.*.explanation'   => ['nullable', 'string', 'max:4000'],
-            'answers.*.expected_by'   => ['nullable', 'date', 'after_or_equal:today',
-                                          'before:' . Kigali::today()->addYears(2)->toDateString()],
-            'overall_explanation'     => ['nullable', 'string', 'max:8000'],
+            'answers'               => ['nullable', 'array'],
+            /* A checklist requirement, answered the way an inspector
+               answers it. */
+            'answers.*.status'      => ['nullable', Rule::in(['yes', 'no', 'na'])],
+            /* A fault, which carries no weight and is answered by
+               agreeing with it or contesting it. */
+            'answers.*.compliance'  => ['nullable', Rule::in(array_keys(OwnerResponse::CLAIMS))],
+            'answers.*.explanation' => ['nullable', 'string', 'max:4000'],
+            'answers.*.expected_by' => ['nullable', 'date', 'after_or_equal:today',
+                                       'before:' . Kigali::today()->addYears(2)->toDateString()],
+            'overall_explanation'   => ['nullable', 'string', 'max:8000'],
         ], [
-            'answers.*.explanation.max' => 'One of your explanations is longer than this form '
-                                         . 'accepts. Please shorten it, or attach the detail as '
-                                         . 'a document instead.',
+            'answers.*.explanation.max' => 'One of your comments is longer than this form '
+                                         . 'accepts. Please shorten it.',
             'answers.*.expected_by.after_or_equal' => 'A date for completing work cannot be in '
                                                     . 'the past.',
         ]);
 
-        $permitted = $this->findings->forInspection($invitation->inspection)
-            ->mapWithKeys(fn ($f) => [
-                $f['subject_type'] . ':' . $f['subject_id'] => [
-                    'subject_type' => $f['subject_type'],
-                    'subject_id'   => $f['subject_id'],
-                ],
-            ])
-            ->all();
+        /* Every requirement on this inspection's own checklist, and every
+           fault recorded at the visit, keyed as the form keys them. A
+           posted key that is not in here names something this invitation
+           was not issued about. */
+        $permitted = $this->findings->answerable($invitation->inspection);
 
         $kept = [];
 
         foreach ((array) $request->input('answers', []) as $key => $posted) {
-            /* Not one of this invitation's findings. Dropped in silence:
-               there is nothing to tell an honest owner, whose form cannot
-               have produced this, and nothing worth confirming to anybody
-               who sent it deliberately. */
+            /* Not one of this invitation's own. Dropped in silence: there
+               is nothing to tell an honest owner, whose form cannot have
+               produced this, and nothing worth confirming to anybody who
+               sent it deliberately. */
             if (! isset($permitted[$key]) || ! is_array($posted)) {
                 continue;
             }
 
+            $isItem = $permitted[$key]['subject_type'] === OwnerResponse::SUBJECT_ITEM;
+
+            /* The two vocabularies do not cross. A status posted against a
+               fault, or a claim posted against a checklist requirement, is
+               discarded rather than stored somewhere it would later be
+               read as the other thing - and it is the only way a mark
+               could be inflated by a field the form never offered. */
+            $status     = $isItem ? ($posted['status'] ?? null) : null;
+            $compliance = $isItem ? null : ($posted['compliance'] ?? null);
+
             $kept[$key] = $permitted[$key] + [
-                'compliance'  => $posted['compliance'] ?? null,
+                'status'      => $status,
+                'compliance'  => $compliance,
                 'explanation' => isset($posted['explanation'])
                                     ? trim((string) $posted['explanation']) ?: null
                                     : null,
-                /* A date only means anything against work in progress.
-                   Kept off every other claim so a stale value left in the
-                   form by a changed answer does not travel with it. */
-                'expected_by' => ($posted['compliance'] ?? null) === OwnerResponse::IN_PROGRESS
+                /* A date only means anything against work in progress on a
+                   fault. Kept off everything else so a stale value left in
+                   the form by a changed answer does not travel with it. */
+                'expected_by' => $compliance === OwnerResponse::IN_PROGRESS
                                     ? ($posted['expected_by'] ?? null) ?: null
                                     : null,
             ];
@@ -441,17 +501,17 @@ class OwnerPortalController extends Controller
     }
 
     /**
-     * Write them, one row per finding.
+     * Write them, one row per requirement or fault.
      *
      * updateOrCreate against the unique key, so a replayed submission
-     * cannot leave two answers to one finding - the database refuses it
+     * cannot leave two answers to one requirement - the database refuses it
      * and this turns it into an update.
      *
-     * A row with nothing in it is deleted rather than saved. The form
-     * posts a field for every finding on the page, so an owner who
-     * answered three of nine would otherwise leave six empty rows behind
-     * and the review screen would show six findings as answered with
-     * nothing in them.
+     * A row with nothing in it is deleted rather than saved. The form posts
+     * a field for every requirement on the page, and a seventy-item
+     * checklist answered to item forty would otherwise leave thirty empty
+     * rows behind - which the progress count and the mark would both have
+     * to learn to ignore.
      */
     private function writeResponses(OwnerInvitation $invitation, array $answers): void
     {
@@ -462,24 +522,20 @@ class OwnerPortalController extends Controller
                     'subject_id'   => $answer['subject_id'],
                 ];
 
-                $isEmpty = $answer['compliance'] === null
+                $isEmpty = $answer['status'] === null
+                        && $answer['compliance'] === null
                         && $answer['explanation'] === null
                         && $answer['expected_by'] === null;
 
                 if ($isEmpty) {
-                    /* Only where it has no evidence hanging off it. An
-                       owner who attached a photograph and then cleared the
-                       text has not withdrawn the photograph. */
-                    $invitation->responses()
-                        ->where($key)
-                        ->whereDoesntHave('evidence')
-                        ->delete();
+                    $invitation->responses()->where($key)->delete();
 
                     continue;
                 }
 
                 $invitation->responses()->updateOrCreate($key, [
                     'inspection_id' => $invitation->inspection_id,
+                    'status'        => $answer['status'],
                     'compliance'    => $answer['compliance'],
                     'explanation'   => $answer['explanation'],
                     'expected_by'   => $answer['expected_by'],

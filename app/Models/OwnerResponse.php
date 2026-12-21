@@ -4,33 +4,53 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * What a premises owner says about one finding, and what an inspector
  * made of it.
  *
- * One row, two voices, deliberately. The owner writes `compliance` and
- * `explanation`; an inspector writes `decision` and `decision_note`. The
- * owner can never write the second pair - nothing in the portal's
- * validated input names those columns - and an inspector never rewrites
- * the first: a disagreement is recorded as a rejection with a note, not
- * by correcting what the business said. What the business said is the
- * record.
+ * One row, two voices, deliberately. The owner writes `status`,
+ * `compliance` and `explanation`; an inspector writes `decision` and
+ * `decision_note`. The owner can never write the second pair - nothing in
+ * the portal's validated input names those columns - and an inspector
+ * never rewrites the first: a disagreement is recorded as a rejection
+ * with a note, not by correcting what the business said. What the
+ * business said is the record.
  *
- * Nothing here is a compliance status. `compliance` is the owner's claim
- * about a finding, and reads as such everywhere it is shown. The
- * official status of the premises lives on the inspection and changes
- * only when an inspector changes it through the inspection workflow -
- * see OwnerResponseReviewController, which sends an officer there rather
- * than writing it from the review screen.
+ * TWO VOCABULARIES, BECAUSE THERE ARE TWO KINDS OF THING TO ANSWER.
+ * A checklist requirement is answered `status` - Yes, No or Not
+ * applicable - exactly as an inspector answers it on a follow-up visit,
+ * and it carries the item's weight, so these rows are what the owner's
+ * self-assessed mark is calculated from. A recorded fault carries no
+ * weight and is answered `compliance`, by agreeing with it or contesting
+ * it. See CLAIMS.
+ *
+ * NONE OF IT IS A VISIT, AND NONE OF IT IS THE CITY'S MARK. These rows
+ * never reach inspection_answers and never create an inspections row: a
+ * visit is something an inspector carried out, and only an inspector
+ * records one. The mark calculated from them is the owner's
+ * self-assessment, labelled as such on every screen that shows it. The
+ * official compliance of the premises lives on the inspection and changes
+ * only when an inspector changes it through the inspection workflow - see
+ * OwnerResponseReviewController, which sends an officer there rather than
+ * writing it from the review screen.
  */
 class OwnerResponse extends Model
 {
     /* ---- What the owner is answering about ---- */
 
-    /** A checklist item that did not comply, by inspection_answers id. */
-    public const SUBJECT_ANSWER = 'answer';
+    /**
+     * A checklist requirement, by checklist_items id.
+     *
+     * Keyed to the item and not to the inspector's answer to it, for two
+     * reasons: the owner is offered every item on the template, including
+     * ones the inspector never answered and which therefore have no
+     * inspection_answers row to point at; and a checklist item is the
+     * stable identity of a requirement, which is what the inspector's own
+     * follow-up form keys its fields on. The two forms now name the same
+     * things in the same way.
+     */
+    public const SUBJECT_ITEM = 'item';
 
     /** A fault recorded at the visit, by inspection_faults id. */
     public const SUBJECT_FAULT = 'fault';
@@ -46,7 +66,14 @@ class OwnerResponse extends Model
     public const NOT_APPLICABLE = 'na';
 
     /**
-     * What each claim means and how it reads.
+     * What each claim means and how it reads. FAULTS ONLY.
+     *
+     * A checklist item is answered Yes, No or Not applicable, the way an
+     * inspector answers it - see `status` below. A fault is not a
+     * checklist item: it carries no weight, scores nothing, and is
+     * answered by agreeing with it or contesting it. So the two halves of
+     * the owner's form speak differently on purpose, and this vocabulary
+     * belongs to the fault half.
      *
      * The wording matters more here than it looks. These labels appear in
      * a portal read by a business owner who may be reading about a fine,
@@ -106,7 +133,7 @@ class OwnerResponse extends Model
     protected $fillable = [
         'owner_invitation_id', 'inspection_id',
         'subject_type', 'subject_id',
-        'compliance', 'explanation', 'expected_by',
+        'status', 'compliance', 'explanation', 'expected_by',
     ];
 
     protected function casts(): array
@@ -132,9 +159,68 @@ class OwnerResponse extends Model
         return $this->belongsTo(User::class, 'decided_by');
     }
 
-    public function evidence(): HasMany
+    /**
+     * The checklist requirement this row answers, where it answers one.
+     *
+     * Null on a fault row and on the covering statement, which have no
+     * item behind them. Needed because the mark is earned weight over
+     * possible weight and the weight lives on the item.
+     */
+    public function item(): BelongsTo
     {
-        return $this->hasMany(OwnerEvidence::class, 'owner_response_id')->orderBy('id');
+        return $this->belongsTo(ChecklistItem::class, 'subject_id');
+    }
+
+    /* ==============================================================
+       Answering a checklist requirement
+       ============================================================== */
+
+    public function isChecklistItem(): bool
+    {
+        return $this->subject_type === self::SUBJECT_ITEM;
+    }
+
+    /**
+     * Did the owner's own answer comply?
+     *
+     * The same rule InspectionAnswer::complied() applies, and deliberately
+     * the same words: most items ask whether something required is
+     * present, so "yes" complies; a prohibition item asks whether
+     * something forbidden is present - a kitchen at a petrol station - so
+     * "no" complies. Two copies of this rule that disagreed would mean an
+     * owner's mark and an inspector's mark could not be compared, which is
+     * the one thing the mark is for.
+     */
+    public function complied(): bool
+    {
+        if (! in_array($this->status, ['yes', 'no'], true)) {
+            return false;
+        }
+
+        return $this->item?->is_prohibition
+            ? $this->status === 'no'
+            : $this->status === 'yes';
+    }
+
+    /** How the owner's own answer reads. */
+    public function verdict(): string
+    {
+        return match (true) {
+            $this->status === null  => 'Not answered',
+            $this->status === 'na'  => 'Not applicable',
+            $this->complied()       => 'Complies',
+            default                 => 'Does not comply',
+        };
+    }
+
+    public function verdictTone(): string
+    {
+        return match (true) {
+            $this->status === null => 'muted',
+            $this->status === 'na' => 'muted',
+            $this->complied()      => 'good',
+            default                => 'weak',
+        };
     }
 
     /** How the owner's claim reads. Blank where they have not answered yet. */

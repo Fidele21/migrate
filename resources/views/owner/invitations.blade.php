@@ -68,7 +68,6 @@
             <th>Due</th>
             <th>Status</th>
             <th>Answers</th>
-            <th>Files</th>
             <th></th>
           </tr>
         </thead>
@@ -101,7 +100,6 @@
                 <span class="pill {{ $invitation->statusTone() }}">{{ $invitation->statusLabel() }}</span>
               </td>
               <td>{{ $invitation->responses_count }}</td>
-              <td>{{ $invitation->evidence_count }}</td>
               <td>
                 <a href="{{ route('owner.review', $invitation->id) }}" class="btn btn-ghost btn-sm">
                   {{ $invitation->isSubmitted() ? 'Review' : 'Open' }}

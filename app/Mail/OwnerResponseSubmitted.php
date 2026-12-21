@@ -22,7 +22,8 @@ use Illuminate\Queue\SerializesModels;
  *
  * This one goes to a colleague with an account, so unlike the mail the
  * owner receives it may safely say what was answered: how many findings,
- * how many disputed, how much evidence. Not the owner's words themselves -
+ * how many disputed, and the mark they gave themselves. Not the owner's
+ * words themselves -
  * those are read on the review screen, behind a sign-in, where they can
  * be acted on rather than only read.
  */
@@ -53,10 +54,21 @@ class OwnerResponseSubmitted extends Mailable
                 'reviewUrl' => route('owner.review', $this->invitation->id),
                 'disputed'  => $this->invitation->responses
                     ->where('compliance', \App\Models\OwnerResponse::DISPUTED)->count(),
+                /* Requirements and faults alike. A checklist answer sets
+                   `status` and a fault answer sets `compliance`, so
+                   counting either column alone would report a seventy-item
+                   checklist as nothing answered at all. */
                 'answered'  => $this->invitation->responses
                     ->where('subject_type', '!=', \App\Models\OwnerResponse::SUBJECT_OVERALL)
-                    ->whereNotNull('compliance')->count(),
-                'files'     => $this->invitation->evidence->count(),
+                    ->filter(fn ($r) => $r->status !== null || $r->compliance !== null)
+                    ->count(),
+                /* The mark the owner gave themselves, which is the line
+                   an inspector actually opens this for: a premises that
+                   self-assessed at 97% against an inspection that scored
+                   62% has made a claim worth going to look at. Null where
+                   the category is not scored at all. */
+                'mark'      => app(\App\Services\OwnerSelfAssessment::class)
+                                   ->for($this->invitation),
             ],
         );
     }

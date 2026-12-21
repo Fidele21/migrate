@@ -2,94 +2,131 @@
 
 namespace App\Services;
 
+use App\Models\ChecklistItem;
 use App\Models\Inspection;
-use App\Models\InspectionAnswer;
 use App\Models\InspectionFault;
 use App\Models\OwnerInvitation;
 use App\Models\OwnerResponse;
 use Illuminate\Support\Collection;
 
 /**
- * The findings a premises owner is being asked to answer, assembled once.
+ * The form a premises owner answers, assembled once.
  *
  * Three screens read this and must agree exactly: the owner's portal, the
- * inspector's review of what came back, and the invitation form that
- * tells an officer how much they are asking the business to work through.
+ * inspector's review of what came back, and the invitation form that tells
+ * an officer how much they are asking the business to work through.
  * Assembling it in three places would be three chances for the review
- * screen to show a finding the portal never offered - which reads, to an
- * owner, as being marked down for something they were never shown.
+ * screen to show a requirement the portal never offered - which reads, to
+ * an owner, as being marked down for something they were never shown.
  *
- * WHAT IS OFFERED, AND WHAT IS NOT
+ * THE WHOLE CHECKLIST, THE WAY A FOLLOW-UP VISIT ASKS IT
  *
- * Only what did not comply. An inspection answers every item on a
- * checklist and most of them pass; sending a business a hundred and
- * twenty-two rows and asking it to respond to each is how you guarantee
- * nobody responds. So the self-inspection list is the items that failed,
- * plus every fault recorded at the visit, plus one covering statement.
+ * Every requirement on the inspection's template, in its sections, with
+ * the inspector's own answer from the visit carried in beside it. That is
+ * what a follow-up form does - see inspection/form.blade.php, where
+ * `$carried` marks an answer brought forward from the previous visit - and
+ * the owner's form now mirrors it.
  *
- * Items marked "not applicable" by the inspector are left out too. The
- * officer has already said the item does not bear on this premises, and
- * inviting the owner to disagree would be inviting an argument about
- * something that is not a finding against them.
+ * This replaced a form that offered only the failed items. The reason is
+ * arithmetic: a compliance mark is earned weight over possible weight
+ * across the checklist, so a form showing only failures has no
+ * denominator. A premises that failed three of seventy could score only
+ * 0% or 100%. The Unit asked for the owner to see their mark, and the
+ * mark requires the whole list.
+ *
+ * It also reads better. An owner answering seventy requirements is doing
+ * their own walk-through, which is the thing the Unit actually wants them
+ * to do before the next visit; an owner answering three is filling in a
+ * complaints form.
+ *
+ * FAULTS SIT APART, AND ARE ANSWERED DIFFERENTLY
+ *
+ * A fault is not a checklist item. It carries no weight, scores nothing,
+ * and is answered by agreeing with it or contesting it rather than by Yes
+ * or No - so it keeps its own vocabulary, and is excluded from the mark.
+ * See OwnerResponse::CLAIMS.
  *
  * EVERYTHING HERE IS READ-ONLY, AND SAYS SO IN ITS SHAPE
  *
  * The rows this returns are plain arrays, not models. An owner's portal
- * holding live InspectionAnswer and InspectionFault models is a portal
- * one careless `->update()` away from a business editing the City's
- * record of what was found at it. The template cannot save what it was
- * never handed. The identifiers travel - the portal has to be able to
- * say which finding a response is about - but nothing else writable does.
+ * holding live InspectionAnswer and InspectionFault models is a portal one
+ * careless `->update()` away from a business editing the City's record of
+ * what was found at it. The template cannot save what it was never handed.
+ * The identifiers travel - the portal has to say which requirement an
+ * answer is about - but nothing else writable does.
  */
 class OwnerFindings
 {
     /**
-     * Every finding on one inspection, in the order the portal shows them.
+     * The checklist, section by section, as the portal shows it.
      *
-     * @return Collection<int, array>
+     * Grouped rather than flat: a seventy-item checklist read as one
+     * column is unusable, and the sections are how the document itself is
+     * organised.
+     *
+     * @return Collection<int, array{title: string, number: mixed, items: Collection<int, array>}>
      */
-    public function forInspection(Inspection $inspection): Collection
+    public function checklist(Inspection $inspection): Collection
     {
-        return $this->failedAnswers($inspection)->concat($this->faults($inspection))->values();
+        $template = $inspection->template;
+
+        if (! $template) {
+            /* Wastewater and anything recorded before a template was
+               attached. There is no checklist to answer; the portal falls
+               back to the faults and the covering statement. */
+            return collect();
+        }
+
+        /* The inspector's own answers, by item, so each requirement can
+           show what was found on the day. */
+        $byItem = ($inspection->relationLoaded('answers')
+            ? $inspection->answers
+            : $inspection->answers()->get())->keyBy('item_id');
+
+        return $template->sections()->with('items')->get()
+            ->map(fn ($section) => [
+                'title'  => $section->title,
+                'number' => $section->section_number,
+                'items'  => $section->items->map(function (ChecklistItem $item) use ($byItem, $inspection) {
+                    $official = $byItem->get($item->id);
+
+                    return [
+                        'subject_type' => OwnerResponse::SUBJECT_ITEM,
+                        'subject_id'   => $item->id,
+                        'reference'    => $item->item_code,
+                        'requirement'  => rtrim((string) $item->label, '. '),
+                        'weight'       => (float) $item->max_score,
+                        'prohibition'  => (bool) $item->is_prohibition,
+                        'allows_na'    => (bool) $item->allows_na,
+
+                        /* What the inspector recorded on the visit. Shown
+                           so the owner is correcting a stated position
+                           rather than answering into the dark, and so they
+                           can see which requirements they are expected to
+                           have done something about. */
+                        'official_status'  => $official?->status,
+                        'official_verdict' => $official?->verdict(),
+                        'official_note'    => $official?->comment,
+                        'was_failure'      => $official !== null
+                                              && $official->status !== 'na'
+                                              && ! $official->complied(),
+                    ];
+                })->values(),
+            ])
+            ->values();
     }
 
     /**
-     * The checklist items that did not comply.
+     * Every requirement, flat, for validating what was posted against it.
      *
-     * Read through InspectionAnswer::complied(), which already knows that
-     * a prohibition item answers the other way round - "is there a kitchen
-     * at this petrol station" complies when the answer is no. Getting that
-     * wrong here would show an owner a passing item as a failure and ask
-     * them to explain it.
+     * The gate the portal's writes depend on: an answer survives only if
+     * its key names a requirement on this inspection's own template.
+     *
+     * @return Collection<int, array>
      */
-    private function failedAnswers(Inspection $inspection): Collection
+    public function requirements(Inspection $inspection): Collection
     {
-        $answers = $inspection->relationLoaded('answers')
-            ? $inspection->answers
-            : $inspection->answers()->with('item.section')->get();
-
-        return $answers
-            ->filter(fn (InspectionAnswer $a) => $a->status !== 'na' && ! $a->complied())
-            ->sortBy([
-                fn ($a) => $a->item?->section?->sort_order ?? 0,
-                fn ($a) => $a->item?->sort_order ?? 0,
-            ])
-            ->map(fn (InspectionAnswer $a) => [
-                'subject_type' => OwnerResponse::SUBJECT_ANSWER,
-                'subject_id'   => $a->id,
-                'group'        => $a->item?->section?->title ?? 'Checklist',
-                'reference'    => $a->item?->item_code,
-                'requirement'  => $a->item?->label ?? 'Checklist item no longer on the register',
-                /* What the inspector wrote against it on the day. Shown to
-                   the owner because an explanation they cannot see the
-                   reason for is an explanation they cannot answer. */
-                'observation'  => $a->comment,
-                'verdict'      => $a->verdict(),
-                'kind'         => 'requirement',
-                'amount'       => null,
-                'action'       => null,
-            ])
-            ->values();
+        return $this->checklist($inspection)->flatMap(fn ($section) => $section['items']);
     }
 
     /**
@@ -98,10 +135,12 @@ class OwnerFindings
      * Heavier than a checklist item and shown as such: a fault carries the
      * action the schedule sets and, where one applies, a figure. The
      * figure is stated to the owner deliberately. A business answering a
-     * finding that costs it money should know that it does, and the
-     * amount is on the letter it has already been served anyway.
+     * finding that costs it money should know that it does, and the amount
+     * is on the letter it has already been served anyway.
+     *
+     * @return Collection<int, array>
      */
-    private function faults(Inspection $inspection): Collection
+    public function faults(Inspection $inspection): Collection
     {
         $faults = $inspection->relationLoaded('faults')
             ? $inspection->faults
@@ -111,12 +150,9 @@ class OwnerFindings
             ->map(fn (InspectionFault $f) => [
                 'subject_type' => OwnerResponse::SUBJECT_FAULT,
                 'subject_id'   => $f->id,
-                'group'        => 'Faults recorded',
                 'reference'    => $f->fault?->code,
                 'requirement'  => $f->fault?->title ?? 'Fault no longer on the schedule',
                 'observation'  => $f->note,
-                'verdict'      => 'Recorded as a contravention',
-                'kind'         => 'fault',
                 /* The amount as the schedule set it on the day, from the
                    copy kept on the row - see InspectionFault. The schedule
                    may have been amended since; what the premises was told
@@ -128,71 +164,94 @@ class OwnerFindings
     }
 
     /**
-     * The findings with the owner's answers already attached.
+     * Everything that can be answered, keyed, for checking a posted key.
      *
-     * Used by the portal, which renders a form, and by the review screen,
-     * which renders what came back. Keyed so a template can ask for the
-     * response to a finding without searching a collection per row.
+     * Requirements and faults together. A key that is not in here names
+     * something this invitation was not issued about, and the write is
+     * dropped - see OwnerPortalController::validatedAnswers().
      *
-     * @return Collection<int, array>
+     * @return array<string, array{subject_type: string, subject_id: int}>
      */
-    public function withResponses(OwnerInvitation $invitation): Collection
+    public function answerable(Inspection $inspection): array
+    {
+        return $this->requirements($inspection)
+            ->concat($this->faults($inspection))
+            ->mapWithKeys(fn ($row) => [
+                $row['subject_type'] . ':' . $row['subject_id'] => [
+                    'subject_type' => $row['subject_type'],
+                    'subject_id'   => $row['subject_id'],
+                ],
+            ])
+            ->all();
+    }
+
+    /**
+     * The owner's answers, keyed the way the templates ask for them.
+     *
+     * @return Collection<string, OwnerResponse>
+     */
+    public function responsesByKey(OwnerInvitation $invitation): Collection
     {
         $responses = $invitation->relationLoaded('responses')
             ? $invitation->responses
-            : $invitation->responses()->with('evidence')->get();
+            : $invitation->responses()->with('item')->get();
 
-        $byKey = $responses->keyBy(fn (OwnerResponse $r) => $r->subject_type . ':' . $r->subject_id);
-
-        return $this->forInspection($invitation->inspection)
-            ->map(function (array $finding) use ($byKey) {
-                $finding['response'] = $byKey->get(
-                    $finding['subject_type'] . ':' . $finding['subject_id']
-                );
-
-                return $finding;
-            });
+        return $responses->keyBy(
+            fn (OwnerResponse $r) => $r->subject_type . ':' . $r->subject_id
+        );
     }
 
-    /**
-     * The covering statement's row, which has no finding behind it.
-     *
-     * Created on demand rather than kept: an invitation nobody opened
-     * should not have left a response row behind it, or the review queue
-     * would count it as half-answered.
-     */
+    /** The covering statement's row, which has no subject behind it. */
     public function overall(OwnerInvitation $invitation): ?OwnerResponse
     {
-        return $invitation->responses
-            ->firstWhere('subject_type', OwnerResponse::SUBJECT_OVERALL);
+        return $this->responsesByKey($invitation)
+            ->get(OwnerResponse::SUBJECT_OVERALL . ':');
     }
 
     /**
-     * How many findings an invitation asks about.
+     * How much is being asked of the business.
      *
      * Shown on the invitation form before anything is sent, so an officer
-     * can see they are about to ask a business to work through forty
-     * items - and reconsider the fortnight they were about to give it.
+     * can see they are about to ask a premises to work through seventy
+     * requirements - and reconsider the fortnight they were about to give
+     * it.
+     *
+     * @return array{requirements: int, faults: int, failures: int}
      */
-    public function count(Inspection $inspection): int
+    public function workload(Inspection $inspection): array
     {
-        return $this->forInspection($inspection)->count();
+        $requirements = $this->requirements($inspection);
+
+        return [
+            'requirements' => $requirements->count(),
+            'faults'       => $this->faults($inspection)->count(),
+            'failures'     => $requirements->where('was_failure', true)->count(),
+        ];
     }
 
     /**
-     * Which findings the owner has answered, as a fraction.
+     * How far through the owner is.
+     *
+     * Counted over requirements and faults alike, because the progress
+     * line on the portal is about the form as a whole.
      *
      * @return array{answered: int, total: int}
      */
     public function progress(OwnerInvitation $invitation): array
     {
-        $findings = $this->withResponses($invitation);
+        $answerable = $this->answerable($invitation->inspection);
+        $byKey      = $this->responsesByKey($invitation);
 
-        return [
-            'answered' => $findings->filter(
-                fn ($f) => $f['response'] && $f['response']->compliance !== null
-            )->count(),
-            'total' => $findings->count(),
-        ];
+        $answered = 0;
+
+        foreach ($answerable as $key => $subject) {
+            $response = $byKey->get($key);
+
+            if ($response && ($response->status !== null || $response->compliance !== null)) {
+                $answered++;
+            }
+        }
+
+        return ['answered' => $answered, 'total' => count($answerable)];
     }
 }

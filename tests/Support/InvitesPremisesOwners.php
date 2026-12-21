@@ -19,12 +19,12 @@ use Illuminate\Support\Facades\Mail;
 /**
  * Fixtures for the Premises Owner Portal tests.
  *
- * Five test classes need the same thing to exist before they can say
- * anything: a premises, a completed inspection of it with at least one
- * failed checklist item and one fault, and an officer who may invite its
- * owner. Building that in each of them would be five copies of a fixture
- * drifting apart, and a test that fails because its fixture differs from
- * its neighbour's teaches nothing.
+ * Four test classes need the same thing to exist before they can say
+ * anything: a premises, a completed inspection of it carrying a published
+ * checklist and a recorded fault, and an officer who may invite its owner.
+ * Building that in each of them would be four copies of a fixture drifting
+ * apart, and a test that fails because its fixture differs from its
+ * neighbour's teaches nothing.
  *
  * Deliberately not a factory. There are no factories on this platform
  * except for User, and adding four would be a wider change than this
@@ -68,9 +68,13 @@ trait InvitesPremisesOwners
             'updated_at'     => now(),
         ]);
 
-        /* Three items: one that failed, one that passed, one the
-           inspector marked not applicable. The portal must offer the
-           first and neither of the others - see OwnerFindings. */
+        /* Three requirements of equal weight, answered one of each way by
+           the inspector: failed, passed, and not applicable. The owner is
+           offered all three - they answer the whole checklist, as a
+           follow-up visit does - and the inspector's own answer is carried
+           in beside each. Equal weights keep the arithmetic in the mark
+           tests obvious: each requirement is worth a third of whatever
+           denominator the owner's own answers produce. */
         $items = [];
 
         foreach ([
@@ -154,7 +158,9 @@ trait InvitesPremisesOwners
             'recorded_by'       => $inspector->id,
         ]);
 
-        return $inspection->fresh(['entity', 'answers.item.section', 'faults.fault']);
+        return $inspection->fresh([
+            'entity', 'answers.item.section', 'template.sections.items', 'faults.fault',
+        ]);
     }
 
     /**
@@ -198,6 +204,40 @@ trait InvitesPremisesOwners
             ->orderByDesc('id')->firstOrFail();
 
         return [$invitation, (string) $token];
+    }
+
+    /**
+     * The form key for one checklist requirement, by its item code.
+     *
+     * "item:41", as the portal's own form builds it. Tests name the
+     * requirement rather than the id so that a changed fixture does not
+     * silently point an assertion at a different item.
+     */
+    protected function itemKey(Inspection $inspection, string $itemCode): string
+    {
+        $id = \App\Models\ChecklistItem::whereHas(
+            'section',
+            fn ($q) => $q->where('template_id', $inspection->template_id)
+        )->where('item_code', $itemCode)->value('id');
+
+        return \App\Models\OwnerResponse::SUBJECT_ITEM . ':' . $id;
+    }
+
+    /** Every requirement answered the same way, as the form would post it. */
+    protected function answerWholeChecklist(Inspection $inspection, string $status): array
+    {
+        return collect(['FS-1', 'FS-2', 'FS-3'])
+            ->mapWithKeys(fn ($code) => [
+                $this->itemKey($inspection, $code) => ['status' => $status],
+            ])
+            ->all();
+    }
+
+    /** The form key for the fault recorded at the visit. */
+    protected function faultKey(Inspection $inspection): string
+    {
+        return \App\Models\OwnerResponse::SUBJECT_FAULT . ':'
+             . $inspection->faults()->value('id');
     }
 
     /** Pull the token out of a portal URL. */

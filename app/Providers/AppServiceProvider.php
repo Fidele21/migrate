@@ -169,7 +169,7 @@ class AppServiceProvider extends ServiceProvider
      * pair, and refused an owner's eleventh photograph of twenty with no
      * explanation on the screen and nothing in the log to say why.
      *
-     * A named limiter gets its own key, so these four are four buckets,
+     * A named limiter gets its own key, so these three are three buckets,
      * each meaning what it says. Keyed on the address rather than the
      * invitation deliberately: the invitation is a credential that may be
      * held by anybody, so the thing worth limiting is the caller.
@@ -199,11 +199,5 @@ class AppServiceProvider extends ServiceProvider
            impossible rather than merely slow. */
         \Illuminate\Support\Facades\RateLimiter::for('owner-portal-verify',
             fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(10)->by($request->ip()));
-
-        /* Uploading. The only portal request that costs real work - a
-           decode and a re-encode - so it has a limit of its own, set above
-           the number of files the form will accept at all. */
-        \Illuminate\Support\Facades\RateLimiter::for('owner-portal-upload',
-            fn ($request) => \Illuminate\Cache\RateLimiting\Limit::perMinute(30)->by($request->ip()));
     }
 }

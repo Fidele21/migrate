@@ -7,6 +7,7 @@ use App\Models\OwnerInvitationEvent;
 use App\Models\OwnerResponse;
 use App\Models\User;
 use App\Services\OwnerFindings;
+use App\Services\OwnerSelfAssessment;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -16,18 +17,17 @@ use Illuminate\Validation\Rule;
  *
  * WHO. Not owner.invite. Reviewing is deliberately wider than issuing:
  * the officer who conducted the visit is the person who stood in front of
- * the cracked wall, and they are the only one who can say whether the
- * photograph attached to the response shows the same wall. A review queue
- * restricted to the two senior offices would have the Chief Inspector
- * deciding clarifications about faults they never recorded.
+ * the cracked wall, and they are the only one who can say whether "the
+ * wall was repaired in March" is plausible. A review queue restricted to
+ * the two senior offices would have the Chief Inspector deciding
+ * clarifications about faults they never recorded.
  *
  * So the rule is the one every other inspection screen uses - city-wide
  * viewers, the district's own viewers, and the officers who conducted the
  * visit - and it is the same rule in InspectionPhotoController and in
- * OwnerEvidenceController, stated the same way. Three copies of one rule
- * is not ideal; three different rules about who may read an inspection's
- * material would be considerably worse, and a policy for viewing an
- * inspection does not exist on this platform yet.
+ * OwnerInvitation::readableBy(), which holds it once for every screen in
+ * this module - a policy for viewing an inspection does not exist on this
+ * platform yet, and inventing one here would be a wider change than this.
  *
  * WHAT A DECISION HERE IS, AND WHAT IT IS NOT.
  *
@@ -37,7 +37,7 @@ use Illuminate\Validation\Rule;
  * fitted", "no, that is a different doorway", "tell me when the tank was
  * last emptied" - and it changes nothing on the inspection.
  *
- * Where the owner's evidence means the official finding should change,
+ * Where the owner's answer means the official finding should change,
  * the officer changes it on the inspection, through the inspection
  * workflow, where the change carries a reason and a signature and reaches
  * the report. This screen links them there and does not do it for them.
@@ -47,8 +47,10 @@ use Illuminate\Validation\Rule;
  */
 class OwnerResponseReviewController extends Controller
 {
-    public function __construct(private OwnerFindings $findings)
-    {
+    public function __construct(
+        private OwnerFindings $findings,
+        private OwnerSelfAssessment $assessment,
+    ) {
     }
 
     /** Everything that came back, beside what was asked. */
@@ -58,25 +60,39 @@ class OwnerResponseReviewController extends Controller
 
         $invitation->load([
             'entity', 'inspection.entity', 'inspection.inspector', 'createdBy', 'revokedBy',
-            'extensionDecidedBy', 'responses.evidence', 'responses.decidedBy', 'evidence',
-            'events.actor',
+            'extensionDecidedBy', 'responses.item', 'responses.decidedBy',
+            'inspection.answers', 'inspection.template.sections.items',
+            'inspection.faults.fault', 'events.actor',
         ]);
 
         return view('owner.review', [
             'invitation' => $invitation,
             'inspection' => $invitation->inspection,
-            'findings'   => $this->findings->withResponses($invitation),
+            'checklist'  => $this->findings->checklist($invitation->inspection),
+            'faults'     => $this->findings->faults($invitation->inspection),
+            'answers'    => $this->findings->responsesByKey($invitation),
             'overall'    => $this->findings->overall($invitation),
             'progress'   => $this->findings->progress($invitation),
-            'general'    => $invitation->evidence->whereNull('owner_response_id'),
+            /* What the business made of itself, beside what the City made
+               of it. The comparison is the point of the screen: an owner
+               self-assessing at 97% against an inspection that scored 62%
+               has made a claim an inspector can go and test. */
+            'assessment' => $this->assessment->for($invitation),
             /* Whether this reader may also act on the invitation itself -
                withdraw it, answer a request for more time. An inspector
                who may read the responses does not necessarily hold that. */
             'mayManage'  => $request->user()->can('owner.invite')
                             && $invitation->readableBy($request->user()),
+            /* Only what the owner actually answered is awaiting a
+               decision. A seventy-item checklist would otherwise report
+               seventy outstanding the moment it was submitted, most of
+               them requirements the owner marked compliant and nobody
+               needs to rule on one by one. */
             'undecided'  => $invitation->responses
                                 ->where('subject_type', '!=', OwnerResponse::SUBJECT_OVERALL)
-                                ->whereNull('decision')->count(),
+                                ->filter(fn ($r) => $r->decision === null
+                                    && ($r->status !== null || $r->compliance !== null))
+                                ->count(),
         ]);
     }
 

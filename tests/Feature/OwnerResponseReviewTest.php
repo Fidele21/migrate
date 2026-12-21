@@ -22,16 +22,17 @@ use Tests\TestCase;
  * Two things these tests exist to hold in place.
  *
  * WHO MAY REVIEW is wider than who may invite. The officer who conducted
- * the visit is the only person who can say whether the photograph attached
- * to a response shows the wall that was cracked, so they read and decide
- * the responses to their own inspections whether or not they could have
- * issued the invitation.
+ * the visit is the only person who can say whether "fitted on 3 March" is
+ * plausible, so they read and decide the responses to their own
+ * inspections whether or not they could have issued the invitation.
  *
- * A DECISION HERE IS NOT A CHANGE TO THE INSPECTION. Accepting an answer
- * does not make the premises compliant and rejecting one does not make it
- * worse. Where the owner's evidence means the official finding should
- * change, that change is made on the inspection, through the inspection
- * workflow, where it carries a reason and reaches the report.
+ * A DECISION HERE IS NOT A CHANGE TO THE INSPECTION, AND NEITHER IS THE
+ * OWNER'S MARK. Accepting an answer does not make the premises compliant
+ * and rejecting one does not make it worse; a self-assessment of 100%
+ * leaves the inspection's own figure exactly where it was. Where what the
+ * owner says means the official finding should change, that change is
+ * made on the inspection, through the inspection workflow, where it
+ * carries a reason and reaches the report.
  */
 class OwnerResponseReviewTest extends TestCase
 {
@@ -87,16 +88,15 @@ class OwnerResponseReviewTest extends TestCase
     {
         $this->verifiedSession($this->invitation, $this->token);
 
-        $answerId = $this->inspection->answers()->where('status', 'no')->value('id');
-        $faultId  = $this->inspection->faults()->value('id');
-
         $this->post(route('owner.portal.submit', ['token' => $this->token]), [
             'answers' => [
-                "answer:$answerId" => [
-                    'compliance'  => OwnerResponse::COMPLIED,
-                    'explanation' => 'Extinguisher fitted on 3 March; certificate attached.',
+                $this->itemKey($this->inspection, 'FS-1') => [
+                    'status'      => 'yes',
+                    'explanation' => 'Extinguisher fitted on 3 March by Safety Rwanda Ltd.',
                 ],
-                "fault:$faultId" => [
+                $this->itemKey($this->inspection, 'FS-2') => ['status' => 'yes'],
+                $this->itemKey($this->inspection, 'FS-3') => ['status' => 'yes'],
+                $this->faultKey($this->inspection) => [
                     'compliance'  => OwnerResponse::DISPUTED,
                     'explanation' => 'The occupation permit was issued in 2021.',
                 ],
@@ -108,10 +108,12 @@ class OwnerResponseReviewTest extends TestCase
         $this->flushSession();
     }
 
+    /** One of the owner's checklist answers, for deciding on. */
     private function aResponse(): OwnerResponse
     {
         return $this->invitation->responses()
-            ->where('subject_type', OwnerResponse::SUBJECT_ANSWER)->firstOrFail();
+            ->where('subject_type', OwnerResponse::SUBJECT_ITEM)
+            ->orderBy('id')->firstOrFail();
     }
 
     /* ==============================================================
@@ -274,11 +276,9 @@ class OwnerResponseReviewTest extends TestCase
     {
         $this->verifiedSession($this->invitation, $this->token);
 
-        $answerId = $this->inspection->answers()->where('status', 'no')->value('id');
-
         $this->post(route('owner.portal.save', ['token' => $this->token]), [
-            'answers' => ["answer:$answerId" => [
-                'compliance' => OwnerResponse::COMPLIED, 'explanation' => 'Still typing.',
+            'answers' => [$this->itemKey($this->inspection, 'FS-1') => [
+                'status' => 'yes', 'explanation' => 'Still typing.',
             ]],
         ])->assertRedirect();
 
@@ -366,6 +366,48 @@ class OwnerResponseReviewTest extends TestCase
             ->assertOk()
             ->assertSee('not change the inspection', false)
             ->assertSee(route('inspection.show', $this->inspection->id), false);
+    }
+
+    /**
+     * Both marks, and the gap between them.
+     *
+     * The gap is what tells an officer whether the visit is urgent: a
+     * premises that scored 66.67% and now marks itself 100% is claiming a
+     * 33-point improvement, and that claim is the thing to go and test.
+     */
+    public function test_the_review_screen_shows_both_marks_and_the_claim(): void
+    {
+        $this->ownerAnswers();
+
+        $response = $this->actingAs($this->officer())
+            ->get(route('owner.review', $this->invitation->id))
+            ->assertOk();
+
+        $assessment = $response->viewData('assessment');
+
+        $this->assertSame(100.0, $assessment['percentage']);
+        $this->assertSame(66.67, $assessment['official']['percentage']);
+
+        $response->assertSee('Official, at the inspection', false)
+                 ->assertSee('The owner&rsquo;s self-assessment', false)
+                 ->assertSee('The claim being made')
+                 ->assertSee('+33.33')
+                 ->assertSee('Worth verifying on a visit', false);
+    }
+
+    /** The screen offers the visit it exists to prepare. */
+    public function test_the_review_screen_offers_a_follow_up_visit(): void
+    {
+        $this->ownerAnswers();
+
+        $this->actingAs($this->conductingInspector)
+            ->get(route('owner.review', $this->invitation->id))
+            ->assertOk()
+            ->assertSee('Record a follow-up visit')
+            ->assertSee(route('inspection.followup', [
+                'code'   => $this->inspection->type_code,
+                'entity' => $this->inspection->entity_id,
+            ]), false);
     }
 
     /** The whole history, both sides of it, on the screen. */

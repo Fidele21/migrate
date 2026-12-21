@@ -1,31 +1,32 @@
 {{--
-  The response form itself.
+  The owner's own walk-through of the inspection's checklist.
 
-  One card per finding: what the inspection found, and underneath it the
-  owner's answer. Side by side rather than two lists, because an owner
-  scrolling between "finding 7" and "answer 7" will answer the wrong one.
+  Deliberately shaped like inspection/form.blade.php, which is the form an
+  inspector fills in on a follow-up visit: the same Yes / No / N/A per
+  requirement, the same sections, the same weights, and the inspector's
+  answer from the visit carried in beside each one. An owner who has been
+  served a report recognises the document they are answering, and an
+  inspector reading the result recognises the form they use themselves.
 
-  WHAT IS READ-ONLY, AND HOW THE PAGE SAYS SO. Everything in the grey
-  block at the top of each card is the City's record: the requirement, the
-  inspector's observation, the verdict, the fault's amount. None of it is
-  in a field. There is no disabled input to re-enable, no hidden value to
-  change, and nothing the form posts that names any of it - the server
-  takes only a claim, an explanation and a date per finding, against a key
-  it checks against this invitation's own findings. A page cannot save
-  what it was never given, which is a stronger statement than a page that
-  checks.
+  IT IS NOT A VISIT, AND THE PAGE SAYS SO MORE THAN ONCE. Nothing here
+  creates an inspection. What the owner produces is a self-assessment: a
+  claim about their own premises, which an inspector then goes and checks.
+  The mark at the top is labelled that way everywhere it appears, and the
+  City's own mark is shown beside it rather than replaced by it.
 
-  THE DRAFT IS ONE FORM AND SO IS THE SUBMISSION. Same fields, two
-  buttons, two actions. An owner who has filled in nine findings and
-  presses Submit must not discover that only the ones they saved went -
-  so Submit posts everything on the page, exactly as Save does, and the
-  server writes the answers and marks it submitted in one transaction.
+  WHAT IS READ-ONLY. Everything in the grey strip under each requirement
+  is the City's record - what the inspector answered on the day, and the
+  note they wrote. None of it is in a field. There is no disabled input to
+  re-enable and nothing the form posts that names any of it: the server
+  takes a status, a comment, and nothing else, against a key it checks
+  against this inspection's own checklist.
 
-  UPLOADS ARE THEIR OWN FORMS. A file input inside the main form would
-  mean the whole response was re-posted every time somebody attached a
-  photograph, over a field connection, with the risk of losing typed text
-  if it failed. Each attachment is a small form of its own that returns
-  to this page.
+  NO UPLOADS. Evidence of the state of a premises is the inspector's to
+  record. The owner says what they have done; somebody comes and looks.
+
+  THE MARK MOVES AS THEY WORK. It is recalculated on every save, not only
+  on submission, because watching the figure climb is most of what makes a
+  business work through seventy requirements at all.
 --}}
 @extends('portal.layout')
 @section('title', 'Respond to the inspection')
@@ -63,15 +64,18 @@
         <div style="font-size:14px">{!! nl2br(e($invitation->inspection->observations)) !!}</div>
       </div>
     @endif
-
-    @unless($readOnly)
-      <p class="muted" style="margin:16px 0 0">
-        You have answered <b>{{ $progress['answered'] }}</b> of
-        <b>{{ $progress['total'] }}</b> findings. Nothing is sent to the Inspection Unit
-        until you press <b>Submit my response</b> at the bottom of this page.
-      </p>
-    @endunless
   </div>
+
+  {{-- ---------------------------------------------------------------
+       The mark
+       --------------------------------------------------------------- --}}
+  @if($assessment)
+    @include('portal.partials.mark', [
+      'assessment'     => $assessment,
+      'representative' => $representative,
+      'submitted'      => $invitation->isSubmitted(),
+    ])
+  @endif
 
   {{-- ---------------------------------------------------------------
        More time
@@ -97,249 +101,276 @@
     </div>
   @endif
 
-  {{-- ---------------------------------------------------------------
-       The findings
-       --------------------------------------------------------------- --}}
-  @if($findings->isEmpty())
+  <form method="POST" id="responseForm"
+        action="{{ route('owner.portal.save', ['token' => $token]) }}">
+    @csrf
 
-    <div class="card">
-      <h2>Findings</h2>
-      <div class="note info" style="margin-bottom:0">
-        This inspection recorded no failed requirements and no faults. There is nothing
-        itemised for you to answer. You may still write a statement below and submit it.
+    {{-- ---------------------------------------------------------------
+         The checklist
+         --------------------------------------------------------------- --}}
+    @if($checklist->isNotEmpty())
+
+      <div class="card">
+        <h2>Your own check of the premises</h2>
+        <p class="lead" style="margin-bottom:0">
+          This is the same checklist the inspector used. Go through it as it stands
+          <b>today</b> and answer each requirement for yourself. Where the inspector found
+          something was not met, their note is shown underneath so you can see what was
+          expected.
+          @unless($readOnly)
+            You have answered <b>{{ $progress['answered'] }}</b> of
+            <b>{{ $progress['total'] }}</b>. Nothing reaches the Inspection Unit until you
+            press <b>Submit my response</b> at the bottom.
+          @endunless
+        </p>
       </div>
-    </div>
 
-  @else
-
-    <form method="POST" id="responseForm"
-          action="{{ route('owner.portal.save', ['token' => $token]) }}">
-      @csrf
-
-      @php $group = null; @endphp
-
-      @foreach($findings as $finding)
-        @php
-          $key      = $finding['subject_type'] . ':' . $finding['subject_id'];
-          $response = $finding['response'];
-          /* Old input wins over what is stored, so a validation failure
-             does not throw away what the owner had just typed. */
-          $claim    = old("answers.$key.compliance",  $response?->compliance);
-          $words    = old("answers.$key.explanation", $response?->explanation);
-          $byWhen   = old("answers.$key.expected_by", $response?->expected_by?->toDateString());
-        @endphp
-
-        @if($finding['group'] !== $group)
-          @php $group = $finding['group']; @endphp
-          <h3 style="margin:26px 0 12px;font-size:14px;text-transform:uppercase;
-                     letter-spacing:.06em;color:var(--muted)">{{ $group }}</h3>
-        @endif
-
+      @foreach($checklist as $section)
         <div class="card" style="padding:0;overflow:hidden">
-
-          {{-- The City's record. Not a field, not editable, not posted. --}}
-          <div style="background:#f7f9fb;border-bottom:1px solid var(--line);padding:16px 20px">
-            <div style="display:flex;gap:10px;align-items:flex-start;justify-content:space-between;
-                        flex-wrap:wrap">
-              <div style="flex:1 1 320px">
-                <div class="muted" style="font-size:12px;text-transform:uppercase;
-                                          letter-spacing:.06em;font-weight:700;margin-bottom:4px">
-                  {{ $finding['kind'] === 'fault' ? 'Fault recorded' : 'Requirement not met' }}
-                  @if($finding['reference']) &middot; {{ $finding['reference'] }} @endif
-                </div>
-                <div style="font-size:15px;font-weight:600">{{ $finding['requirement'] }}</div>
-              </div>
-              <span class="pill weak">{{ $finding['verdict'] }}</span>
+          <div style="background:#f0f3f7;border-bottom:1px solid var(--line);padding:13px 18px;
+                      display:flex;justify-content:space-between;gap:10px;align-items:baseline">
+            <div style="font-weight:700;font-size:14.5px">
+              @if($section['number'])
+                <span class="muted" style="font-weight:600">{{ $section['number'] }}.</span>
+              @endif
+              {{ $section['title'] }}
             </div>
-
-            @if($finding['observation'])
-              <div style="margin-top:10px;font-size:14px;color:var(--muted)">
-                <b style="color:var(--ink)">Inspector&rsquo;s note:</b>
-                {{ $finding['observation'] }}
-              </div>
-            @endif
-
-            @if($finding['action'] || $finding['amount'])
-              <div style="margin-top:10px;font-size:13.5px;color:var(--muted)">
-                @if($finding['action'])
-                  <b style="color:var(--ink)">Action required:</b> {{ $finding['action'] }}
-                @endif
-                @if($finding['amount'])
-                  <span style="margin-left:10px"><b style="color:var(--ink)">Penalty set by
-                  the schedule:</b> {{ $finding['amount'] }}</span>
-                @endif
-              </div>
-            @endif
+            <div class="muted" style="font-size:12.5px">
+              {{ $section['items']->count() }}
+              {{ \Illuminate\Support\Str::plural('requirement', $section['items']->count()) }}
+            </div>
           </div>
 
-          {{-- The owner's answer. --}}
-          <div style="padding:18px 20px">
+          @foreach($section['items'] as $item)
+            @php
+              $key      = $item['subject_type'] . ':' . $item['subject_id'];
+              $response = $answers->get($key);
+              /* Old input wins over what is stored, so a validation
+                 failure does not throw away what the owner had typed. */
+              $status   = old("answers.$key.status",      $response?->status);
+              $comment  = old("answers.$key.explanation", $response?->explanation);
+            @endphp
 
-            @if($readOnly)
+            <div style="padding:14px 18px;border-bottom:1px solid var(--line)">
 
-              <div class="muted" style="font-size:12px;text-transform:uppercase;
-                                        letter-spacing:.06em;font-weight:700;margin-bottom:6px">
-                Your answer
+              <div style="display:flex;gap:10px;justify-content:space-between;
+                          align-items:flex-start;flex-wrap:wrap">
+                <div style="flex:1 1 300px;min-width:0">
+                  <div style="font-size:14.5px;font-weight:600">
+                    @if($item['reference'])
+                      <span class="muted" style="font-weight:600">{{ $item['reference'] }}</span>
+                    @endif
+                    {{ $item['requirement'] }}
+                  </div>
+                  @if($item['prohibition'])
+                    <div class="muted" style="font-size:12.5px;margin-top:3px;color:#8A0A1E">
+                      Prohibited &mdash; answer <b>No</b> to comply
+                    </div>
+                  @endif
+                </div>
+                @if($item['was_failure'])
+                  <span class="pill weak">Not met at the inspection</span>
+                @endif
               </div>
-              @if($response?->compliance)
-                <span class="pill {{ $response->claimTone() }}">{{ $response->claimLabel() }}</span>
-              @else
-                <span class="pill muted">Not answered</span>
-              @endif
-              @if($response?->explanation)
-                <p style="margin:10px 0 0;font-size:14.5px">{{ $response->explanation }}</p>
-              @endif
-              @if($response?->expected_by)
-                <p class="muted" style="margin:6px 0 0">
-                  Expected to be completed by {{ $response->expected_by->format('j F Y') }}.
-                </p>
-              @endif
 
-              @if($response?->isDecided())
-                <div class="note {{ $response->decisionTone() === 'good' ? 'ok' : 'warn' }}"
-                     style="margin:14px 0 0">
-                  <b>The Inspection Unit has {{ strtolower($response->decisionLabel()) }} this
-                     answer</b>
-                  {{ $response->decision_note }}
+              {{-- The City's record of this requirement. Not a field. --}}
+              @if($item['official_status'] || $item['official_note'])
+                <div style="margin-top:9px;background:#f7f9fb;border-left:3px solid var(--line);
+                            padding:8px 12px;font-size:13px;color:var(--muted)">
+                  <b style="color:var(--ink)">At the inspection:</b>
+                  {{ $item['official_verdict'] ?: 'not answered' }}@if($item['official_note']) &mdash;
+                    {{ $item['official_note'] }}@endif
                 </div>
               @endif
 
-            @else
-
-              <label for="c-{{ $loop->index }}">What have you done about this?</label>
-              <select name="answers[{{ $key }}][compliance]" id="c-{{ $loop->index }}"
->
-                <option value="">— choose one —</option>
-                @foreach($claims as $value => $meta)
-                  <option value="{{ $value }}" @selected($claim === $value)>
-                    {{ $meta['label'] }}
-                  </option>
-                @endforeach
-              </select>
-
-              <div style="margin-top:14px">
-                <label for="e-{{ $loop->index }}">
-                  Explain, in your own words
-                  <span style="font-weight:400">(what was done, when, by whom)</span>
-                </label>
-                <textarea name="answers[{{ $key }}][explanation]" id="e-{{ $loop->index }}"
-                          maxlength="4000"
-                          placeholder="For example: the fire extinguisher was replaced on 3 March by Safety Rwanda Ltd; the service certificate is attached.">{{ $words }}</textarea>
-              </div>
-
-              {{-- Only meaningful against work in progress. Shown always
-                   rather than toggled by script: a field that appears and
-                   disappears is a field people distrust, and the server
-                   discards it on any other claim anyway. --}}
-              <div style="margin-top:14px;max-width:260px">
-                <label for="d-{{ $loop->index }}">
-                  If it is still being put right, by when?
-                </label>
-                <input type="date" name="answers[{{ $key }}][expected_by]"
-                       id="d-{{ $loop->index }}" value="{{ $byWhen }}"
-                       min="{{ \App\Support\Kigali::today()->toDateString() }}">
-              </div>
-
-              {{-- Evidence against this finding. A separate form, posted
-                   on its own - see the file docblock. --}}
-              @if($response?->evidence?->count())
-                <div style="margin-top:16px">
-                  <div class="muted" style="font-size:12px;text-transform:uppercase;
-                                            letter-spacing:.06em;font-weight:700;margin-bottom:6px">
-                    Attached to this finding
-                  </div>
-                  @foreach($response->evidence as $file)
-                    @include('portal.partials.evidence-row', ['file' => $file, 'token' => $token])
+              {{-- The owner's answer. --}}
+              @if($readOnly)
+                <div style="margin-top:9px">
+                  <span class="pill {{ $response?->verdictTone() ?? 'muted' }}">
+                    Your answer: {{ $response?->verdict() ?? 'Not answered' }}
+                  </span>
+                  @if($comment)
+                    <div style="margin-top:6px;font-size:14px">{{ $comment }}</div>
+                  @endif
+                  @if($response?->isDecided())
+                    <div class="note {{ $response->decisionTone() === 'good' ? 'ok' : 'warn' }}"
+                         style="margin:10px 0 0">
+                      <b>The Inspection Unit has {{ strtolower($response->decisionLabel()) }}
+                         this answer</b>
+                      {{ $response->decision_note }}
+                    </div>
+                  @endif
+                </div>
+              @else
+                <div style="margin-top:10px;display:flex;gap:7px;flex-wrap:wrap;align-items:center">
+                  @foreach(['yes' => 'Yes', 'no' => 'No', 'na' => 'N/A'] as $value => $label)
+                    <label class="sbtn {{ $status === $value ? 'on s-' . $value : '' }}">
+                      <input type="radio" name="answers[{{ $key }}][status]" value="{{ $value }}"
+                             {{ $status === $value ? 'checked' : '' }}>{{ $label }}
+                    </label>
                   @endforeach
                 </div>
+
+                <input type="text" name="answers[{{ $key }}][explanation]" maxlength="4000"
+                       value="{{ $comment }}" placeholder="Comment (optional)"
+                       style="margin-top:9px;font-size:14px">
               @endif
-
-            @endif
-          </div>
-
-          @unless($readOnly)
-            <div style="border-top:1px solid var(--line);background:#fcfdfd;padding:12px 20px">
-              @include('portal.partials.upload-form', [
-                'token' => $token, 'responseKey' => $key, 'label' => 'Attach evidence for this finding',
-              ])
             </div>
-          @endunless
+          @endforeach
         </div>
       @endforeach
 
-      {{-- ---------------------------------------------------------------
-           The covering statement, and the two buttons
-           --------------------------------------------------------------- --}}
+    @endif
+
+    {{-- ---------------------------------------------------------------
+         Faults — answered differently, and scored not at all
+         --------------------------------------------------------------- --}}
+    @if($faults->isNotEmpty())
       <div class="card">
-        <h2>Your covering statement</h2>
+        <h2>Faults recorded against this premises</h2>
         <p class="lead">
-          A short summary of your position on this inspection as a whole. This is read
-          first by the officer reviewing your response.
+          These are contraventions recorded at the visit, separate from the checklist above.
+          They carry no mark. Say whether each has been dealt with, or that you disagree
+          with it.
         </p>
 
-        @if($readOnly)
-          <p style="font-size:14.5px;margin:0">
-            {{ $overall?->explanation ?: 'No statement was recorded.' }}
-          </p>
-        @else
-          <textarea name="overall_explanation" maxlength="8000"
-                    placeholder="For example: we accept most of the findings and have dealt with them as set out above. We disagree with the finding about the drainage channel, for the reason given against it.">{{ old('overall_explanation', $overall?->explanation) }}</textarea>
-          @error('overall_explanation')
-            <div class="err">{{ $message }}</div>
-          @enderror
-        @endif
+        @foreach($faults as $fault)
+          @php
+            $key      = $fault['subject_type'] . ':' . $fault['subject_id'];
+            $response = $answers->get($key);
+            $claim    = old("answers.$key.compliance",  $response?->compliance);
+            $words    = old("answers.$key.explanation", $response?->explanation);
+            $byWhen   = old("answers.$key.expected_by", $response?->expected_by?->toDateString());
+          @endphp
+
+          <div style="border:1px solid var(--line);border-radius:8px;margin-bottom:14px;
+                      overflow:hidden">
+            <div style="background:#f7f9fb;border-bottom:1px solid var(--line);padding:13px 16px">
+              <div class="muted" style="font-size:11.5px;text-transform:uppercase;
+                                        letter-spacing:.06em;font-weight:700">
+                Fault @if($fault['reference']) &middot; {{ $fault['reference'] }} @endif
+              </div>
+              <div style="font-size:14.5px;font-weight:600;margin-top:3px">
+                {{ $fault['requirement'] }}
+              </div>
+              @if($fault['observation'])
+                <div class="muted" style="font-size:13px;margin-top:5px">
+                  {{ $fault['observation'] }}
+                </div>
+              @endif
+              @if($fault['action'] || $fault['amount'])
+                <div class="muted" style="font-size:13px;margin-top:5px">
+                  @if($fault['action'])<b style="color:var(--ink)">Action required:</b>
+                    {{ $fault['action'] }}@endif
+                  @if($fault['amount'])
+                    <span style="margin-left:8px"><b style="color:var(--ink)">Penalty:</b>
+                    {{ $fault['amount'] }}</span>
+                  @endif
+                </div>
+              @endif
+            </div>
+
+            <div style="padding:14px 16px">
+              @if($readOnly)
+                <span class="pill {{ $response?->claimTone() ?? 'muted' }}">
+                  {{ $response?->claimLabel() ?? 'Not answered' }}
+                </span>
+                @if($words)<div style="margin-top:8px;font-size:14px">{{ $words }}</div>@endif
+                @if($response?->expected_by)
+                  <div class="muted" style="margin-top:5px">
+                    Expected complete by {{ $response->expected_by->format('j F Y') }}.
+                  </div>
+                @endif
+                @if($response?->isDecided())
+                  <div class="note {{ $response->decisionTone() === 'good' ? 'ok' : 'warn' }}"
+                       style="margin:12px 0 0">
+                    <b>The Inspection Unit has {{ strtolower($response->decisionLabel()) }}
+                       this answer</b>
+                    {{ $response->decision_note }}
+                  </div>
+                @endif
+              @else
+                <label>What have you done about this?</label>
+                <select name="answers[{{ $key }}][compliance]">
+                  <option value="">— choose one —</option>
+                  @foreach($claims as $value => $meta)
+                    <option value="{{ $value }}" @selected($claim === $value)>{{ $meta['label'] }}</option>
+                  @endforeach
+                </select>
+
+                <div style="margin-top:12px">
+                  <label>Explain, in your own words</label>
+                  <textarea name="answers[{{ $key }}][explanation]"
+                            maxlength="4000">{{ $words }}</textarea>
+                </div>
+
+                <div style="margin-top:12px;max-width:250px">
+                  <label>If it is still being put right, by when?</label>
+                  <input type="date" name="answers[{{ $key }}][expected_by]" value="{{ $byWhen }}"
+                         min="{{ \App\Support\Kigali::today()->toDateString() }}">
+                </div>
+              @endif
+            </div>
+          </div>
+        @endforeach
       </div>
+    @endif
 
-      @unless($readOnly)
-        <div class="card">
-          <h2>General attachments</h2>
-          <p class="lead">
-            Anything that supports your response as a whole rather than one finding.
-          </p>
+    {{-- ---------------------------------------------------------------
+         The covering statement, and the two buttons
+         --------------------------------------------------------------- --}}
+    <div class="card">
+      <h2>Your covering statement</h2>
+      <p class="lead">
+        A short summary of your position on this inspection as a whole. This is read first
+        by the officer reviewing your response.
+      </p>
 
-          @foreach($general as $file)
-            @include('portal.partials.evidence-row', ['file' => $file, 'token' => $token])
-          @endforeach
+      @if($readOnly)
+        <p style="font-size:14.5px;margin:0">
+          {{ $overall?->explanation ?: 'No statement was recorded.' }}
+        </p>
+      @else
+        <textarea name="overall_explanation" maxlength="8000"
+                  placeholder="For example: we have been through the checklist ourselves and put right everything in sections 1 and 2. The drainage item in section 4 we believe does not apply to this building, for the reason given against it.">{{ old('overall_explanation', $overall?->explanation) }}</textarea>
+        @error('overall_explanation')
+          <div class="err">{{ $message }}</div>
+        @enderror
+      @endif
+    </div>
 
-          @include('portal.partials.upload-form', [
-            'token' => $token, 'responseKey' => null, 'label' => 'Attach a file',
-          ])
+    @unless($readOnly)
+      <div class="card">
+        <h2>Finish</h2>
 
-          <p class="muted" style="margin:14px 0 0">
-            Photographs ({{ implode(', ', config('owner_portal.uploads.images.extensions')) }})
-            and PDF documents, up to
-            {{ round(config('owner_portal.uploads.max_file_kb', 8192) / 1024, 1) }} MB each,
-            {{ config('owner_portal.uploads.max_files', 10) }} files in total.
-          </p>
+        <div class="note warn">
+          <b>Submitting is final.</b>
+          Once you submit you cannot change your answers. Save a draft instead if you are
+          not ready &mdash; you can come back to it until {{ $invitation->deadlineLabel() }}.
         </div>
 
-        <div class="card">
-          <h2>Finish</h2>
-
-          <div class="note warn">
-            <b>Submitting is final.</b>
-            Once you submit, you cannot change your answers or remove an attachment. Save a
-            draft instead if you are not ready &mdash; you can come back to it until
-            {{ $invitation->deadlineLabel() }}.
-          </div>
-
-          <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <button type="submit" class="btn">Save as draft</button>
-
-            {{-- Same form, different action. formaction rather than a
-                 second form, so Submit carries every answer on the page
-                 and not only what was last saved. --}}
-            <button type="submit" class="btn solid"
-                    formaction="{{ route('owner.portal.submit', ['token' => $token]) }}"
-                    onclick="return confirm('Submit your response to the Inspection Unit? You will not be able to change it afterwards.')">
-              Submit my response
-            </button>
-          </div>
+        <div class="note info">
+          <b>This is your own assessment, not a new inspection.</b>
+          Submitting it does not record a visit and does not change the City&rsquo;s
+          findings. An officer will read what you have said and may arrange to come and
+          see for themselves.
         </div>
-      @endunless
-    </form>
 
-  @endif
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button type="submit" class="btn">Save as draft</button>
+
+          {{-- Same form, different action. formaction rather than a second
+               form, so Submit carries every answer on the page and not
+               only what was last saved. --}}
+          <button type="submit" class="btn solid"
+                  formaction="{{ route('owner.portal.submit', ['token' => $token]) }}"
+                  onclick="return confirm('Submit your response to the Inspection Unit? You will not be able to change it afterwards.')">
+            Submit my response
+          </button>
+        </div>
+      </div>
+    @endunless
+  </form>
 
   {{-- ---------------------------------------------------------------
        Asking for more time

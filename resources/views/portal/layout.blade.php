@@ -101,6 +101,21 @@
 
     .err{color:#8A0A1E;font-size:13.5px;margin-top:6px}
 
+    /* Yes / No / N-A, as the inspector's own follow-up form shows them.
+       The radio itself is hidden and the label is the button, so the
+       control stays a real radio for a keyboard and for a screen reader
+       while looking like the three-way switch an inspector uses. */
+    .sbtn{display:inline-flex;align-items:center;justify-content:center;min-width:58px;
+          padding:7px 13px;border:1px solid var(--line);border-radius:7px;cursor:pointer;
+          font-size:13.5px;font-weight:600;color:var(--muted);background:#fff;
+          user-select:none}
+    .sbtn input{position:absolute;opacity:0;width:0;height:0}
+    .sbtn:hover{border-color:var(--blue);color:var(--blue)}
+    .sbtn:focus-within{outline:2px solid var(--blue);outline-offset:1px}
+    .sbtn.on.s-yes{background:#E9F5EE;border-color:#2E7D32;color:#00552B}
+    .sbtn.on.s-no{background:#FDECEE;border-color:#C8102E;color:#8A0A1E}
+    .sbtn.on.s-na{background:var(--canvas);border-color:var(--muted);color:var(--ink)}
+
     .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11.5px;
           font-weight:700;letter-spacing:.04em;text-transform:uppercase}
     .pill.good{background:#E9F5EE;color:#00552B}

@@ -12,9 +12,11 @@
   period is fair for what is being asked. Everything else is settled by
   config or by the inspection.
 
-  It shows how many findings the owner will be asked to work through,
+  It shows how many requirements the owner will be asked to work through,
   above the period field, so that an officer about to give three days for
-  forty items can see that is what they are doing before they do it.
+  a seventy-item checklist can see that is what they are doing before they
+  do it. The owner answers the whole checklist, not only what failed - a
+  compliance mark has no denominator otherwise.
 --}}
 
 <div class="page-head">
@@ -36,9 +38,10 @@
 </div>
 
 <div class="stats">
-  <div class="stat"><b>{{ $findings }}</b><span>Findings to answer</span></div>
-  <div class="stat t"><b>{{ $inspection->faults()->count() }}</b><span>Faults recorded</span></div>
-  <div class="stat y"><b>{{ $existing->count() }}</b><span>Invitations so far</span></div>
+  <div class="stat"><b>{{ $workload['requirements'] }}</b><span>Requirements to answer</span></div>
+  <div class="stat y"><b>{{ $workload['failures'] }}</b><span>Not met at the visit</span></div>
+  <div class="stat t"><b>{{ $workload['faults'] }}</b><span>Faults recorded</span></div>
+  <div class="stat"><b>{{ $existing->count() }}</b><span>Invitations so far</span></div>
 </div>
 
 <section>
@@ -50,12 +53,12 @@
     &middot; inspected {{ $inspection->inspection_date?->format('j F Y') }}
   </div>
 
-  @if($findings === 0)
+  @if($workload['requirements'] === 0 && $workload['faults'] === 0)
     <div class="flash warn">
-      <strong>Nothing itemised to answer</strong>
-      This inspection records no failed requirements and no faults. An owner invited to
-      respond would be shown an empty list and asked for a statement. That may be what you
-      intend &mdash; but check you are on the right inspection first.
+      <strong>Nothing to answer</strong>
+      This inspection has no checklist attached and no faults recorded. An owner invited to
+      respond would be shown an empty form and asked only for a statement. That may be what
+      you intend &mdash; but check you are on the right inspection first.
     </div>
   @endif
 
@@ -123,9 +126,9 @@
         <div class="desc" style="margin:6px 0 0;font-size:12.5px">
           Between {{ config('owner_portal.response_days.minimum') }} and
           {{ config('owner_portal.response_days.maximum') }} days.
-          @if($findings > 20)
-            <b>This inspection carries {{ $findings }} findings</b> &mdash; consider whether
-            the period is enough for the business to gather evidence on each.
+          @if($workload['requirements'] > 20)
+            <b>The owner will work through {{ $workload['requirements'] }} requirements</b>
+            &mdash; consider whether the period is enough for a business to check each one.
           @endif
           The link stays readable for {{ config('owner_portal.grace_days') }} days after
           the deadline, but stops accepting anything on the day itself.
@@ -136,10 +139,23 @@
 
     <div class="flash warn" style="margin-top:22px;max-width:860px">
       <strong>What the owner will be able to do</strong>
-      Read the findings that did not comply and the faults recorded, answer each one, attach
-      photographs and documents, and submit once. They cannot alter a finding, a score, an
-      observation, a decision or an amount &mdash; and nothing they send changes the official
-      compliance status. That stays with you, on the inspection.
+      Work down this inspection's own checklist, answering Yes, No or N/A against each
+      requirement exactly as you would on a follow-up visit, with your answers from the
+      visit shown beside theirs. Answer any fault recorded. Write a covering statement.
+      Submit once.
+      @if($scored)
+        They will see a compliance mark calculated from their own answers, labelled
+        throughout as their self-assessment and shown beside the City's mark from the
+        inspection.
+      @else
+        This category is not scored, so no mark is shown &mdash; they answer the checklist
+        and nothing is calculated from it.
+      @endif
+      <br><br>
+      They upload nothing: evidence of the state of a premises stays yours to record. They
+      cannot alter a requirement, a score, an observation, a decision or an amount. And
+      <b>submitting does not record a visit</b> &mdash; it is their account of themselves,
+      which you then verify.
     </div>
 
     <div style="margin-top:20px;display:flex;gap:10px;flex-wrap:wrap">

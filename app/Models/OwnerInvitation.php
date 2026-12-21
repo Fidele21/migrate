@@ -122,11 +122,6 @@ class OwnerInvitation extends Model
         return $this->hasMany(OwnerResponse::class, 'owner_invitation_id');
     }
 
-    public function evidence(): HasMany
-    {
-        return $this->hasMany(OwnerEvidence::class, 'owner_invitation_id')->orderBy('id');
-    }
-
     public function events(): HasMany
     {
         return $this->hasMany(OwnerInvitationEvent::class, 'owner_invitation_id')
@@ -523,9 +518,9 @@ class OwnerInvitation extends Model
        Stated once, here, in two forms that have to agree: the question
        asked of one row, and the same question asked as a query. Three
        controllers and one listing ask it - the invitation screens, the
-       review screen and the evidence endpoint - and a district rule
-       copied into four places is a district rule that will be four
-       slightly different rules within a year.
+       review screen and the invitation form - and a district rule copied
+       into four places is a district rule that will be four slightly
+       different rules within a year.
 
        The rule itself is not novel: it is the one the inspection lists,
        the dashboard and InspectionPhotoController already apply.

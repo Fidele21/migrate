@@ -30,9 +30,10 @@
               </p>
 
               <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#41485a;">
-                The premises owner invited to respond to the inspection below has submitted
-                their response. It is waiting for your review: you can accept or reject each
-                answer, ask for clarification, and open the evidence they attached.
+                The premises owner invited to respond to the inspection below has worked
+                through its checklist themselves and submitted their answers. It is waiting
+                for your review: you can accept or reject each answer and ask for
+                clarification.
               </p>
 
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
@@ -60,15 +61,32 @@
                       What came back
                     </div>
                     <div style="font-size:14px;color:#41485a;margin-top:2px;line-height:1.6;">
-                      {{ $answered }} {{ \Illuminate\Support\Str::plural('finding', $answered) }} answered{{ $files ? ',' : '.' }}
-                      @if($files)
-                        {{ $files }} {{ \Illuminate\Support\Str::plural('file', $files) }} attached.
-                      @endif
+                      {{ $answered }} {{ \Illuminate\Support\Str::plural('item', $answered) }} answered.
                       @if($disputed)
                         <br><b style="color:#8A0A1E;">{{ $disputed }}
-                        {{ \Illuminate\Support\Str::plural('finding', $disputed) }} disputed.</b>
+                        {{ \Illuminate\Support\Str::plural('fault', $disputed) }} disputed.</b>
                       @endif
                     </div>
+
+                    @if($mark)
+                      {{-- The comparison is why an officer opens this. A
+                           premises that scored 62% and now marks itself
+                           97% has made a claim worth going to test. --}}
+                      <div style="font-size:12px;color:#6b7280;text-transform:uppercase;letter-spacing:.06em;margin-top:12px;">
+                        Marks
+                      </div>
+                      <div style="font-size:14px;color:#41485a;margin-top:2px;line-height:1.6;">
+                        @if($mark['official'])
+                          Official, at the inspection:
+                          <b>{{ rtrim(rtrim(number_format($mark['official']['percentage'], 2), '0'), '.') }}%</b>
+                          ({{ $mark['official']['band']['label'] }})<br>
+                        @endif
+                        Owner&rsquo;s self-assessment:
+                        <b>{{ rtrim(rtrim(number_format($mark['percentage'], 2), '0'), '.') }}%</b>
+                        ({{ $mark['band']['label'] }}), on {{ $mark['answered'] }} of
+                        {{ $mark['total'] }} requirements.
+                      </div>
+                    @endif
                   </td>
                 </tr>
               </table>
@@ -85,10 +103,16 @@
                 </tr>
               </table>
 
+              <p style="margin:0 0 10px;font-size:13px;line-height:1.6;color:#6b7280;">
+                The owner&rsquo;s mark is their own assessment of themselves, not the City&rsquo;s.
+                Submitting it records no visit and changes no finding.
+              </p>
+
               <p style="margin:0;font-size:13px;line-height:1.6;color:#6b7280;">
-                Reviewing a response does not change the inspection. Where the owner's evidence
-                means the official finding should change, make that change on the inspection
-                itself, in the usual way, so that the record carries the reason for it.
+                Reviewing a response does not change the inspection either. Where what the owner
+                says means the official finding should change, make that change on the inspection
+                itself, in the usual way, so that the record carries the reason for it &mdash; and
+                where it needs verifying, record a follow-up visit.
               </p>
             </td>
           </tr>

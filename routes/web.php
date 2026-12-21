@@ -25,7 +25,6 @@ use App\Http\Controllers\LetterTemplatesController;
 use App\Http\Controllers\LetterWorkflowController;
 use App\Http\Controllers\MyBoxController;
 use App\Http\Controllers\OscController;
-use App\Http\Controllers\OwnerEvidenceController;
 use App\Http\Controllers\OwnerInvitationController;
 use App\Http\Controllers\OwnerPortalController;
 use App\Http\Controllers\OwnerResponseReviewController;
@@ -118,9 +117,9 @@ Route::middleware('throttle:30,1')->group(function () {
    a hash comparison on a bound parameter, and nothing here interpolates -
    it is the cheap first refusal in front of it.
 
-   FOUR RATE LIMITS, NOT ONE, because the things being protected are not
-   alike: following the link, asking for a code, trying a code, and
-   uploading a file. They are declared as NAMED limiters in
+   THREE RATE LIMITS, NOT ONE, because the things being protected are not
+   alike: following the link, asking for a code, and trying a code. They
+   are declared as NAMED limiters in
    AppServiceProvider rather than written inline here, and that is not a
    matter of taste - an inline `throttle:30,1` is keyed on the request's
    address and not on the limit, so two of them on one route share a
@@ -163,19 +162,7 @@ Route::prefix('premises-response/{token}')
                 Route::post('/submit',  [OwnerPortalController::class, 'submit'])->name('owner.portal.submit');
                 Route::post('/more-time', [OwnerPortalController::class, 'requestExtension'])
                     ->name('owner.portal.extension');
-
-                Route::get('/evidence/{evidence}',    [OwnerEvidenceController::class, 'download'])
-                    ->name('owner.portal.evidence.show');
-                Route::delete('/evidence/{evidence}', [OwnerEvidenceController::class, 'remove'])
-                    ->name('owner.portal.evidence.remove');
             });
-
-            /* Its own limiter rather than the portal's, and not alongside
-               it: the upload is the only request here that costs real work
-               - a decode and a re-encode - and stacking the two would halve
-               both. */
-            Route::post('/evidence', [OwnerEvidenceController::class, 'upload'])
-                ->middleware('throttle:owner-portal-upload')->name('owner.portal.evidence');
         });
     });
 
@@ -375,8 +362,6 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
         ->name('owner.review');
     Route::post('/owner-invitations/{invitation}/responses/{response}',
         [OwnerResponseReviewController::class, 'decide'])->name('owner.response.decide');
-    Route::get('/owner-invitations/{invitation}/evidence/{evidence}',
-        [OwnerEvidenceController::class, 'show'])->name('owner.evidence.show');
 
     Route::middleware('can:owner.invite')->group(function () {
         Route::get('/inspections/{inspection}/invite-owner',

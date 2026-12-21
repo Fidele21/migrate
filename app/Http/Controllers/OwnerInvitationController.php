@@ -55,7 +55,7 @@ class OwnerInvitationController extends Controller
             'You do not take part in the premises owner response process.');
 
         $invitations = OwnerInvitation::with(['entity', 'inspection', 'createdBy'])
-            ->withCount(['responses', 'evidence'])
+            ->withCount('responses')
             ->visibleTo($user)
             ->when($request->query('show') === 'open',
                 fn ($q) => $q->live())
@@ -80,15 +80,24 @@ class OwnerInvitationController extends Controller
     {
         $this->authorizeIssuing($inspection, $request->user());
 
-        $inspection->load(['entity', 'answers.item.section', 'faults.fault']);
+        $inspection->load([
+            'entity', 'answers', 'template.sections.items', 'faults.fault',
+        ]);
 
         return view('owner.invite', [
             'inspection' => $inspection,
             'entity'     => $inspection->entity,
-            /* How much is being asked of the business. An officer about to
-               give a fortnight for forty findings should be able to see
-               that is what they are doing. */
-            'findings'   => $this->findings->count($inspection),
+            /* How much is being asked of the business: the whole checklist
+               now, not only its failures, because the owner answers all of
+               it to earn a mark. An officer about to give a fortnight for
+               seventy requirements should be able to see that is what they
+               are doing. */
+            'workload'   => $this->findings->workload($inspection),
+            /* Whether the owner will get a mark at all. A desk review and
+               a construction inspection are not scored - see
+               Inspection::scoreIsMeaningful() - and the form says so,
+               rather than promising a figure that will never appear. */
+            'scored'     => $inspection->scoreIsMeaningful(),
             'existing'   => $inspection->ownerInvitations()
                                 ->with('createdBy')->orderByDesc('created_at')->get(),
             'defaultDays' => (int) config('owner_portal.response_days.default', 14),
@@ -131,7 +140,7 @@ class OwnerInvitationController extends Controller
             'email.email' => 'That does not look like an address mail can be delivered to. '
                            . 'An invitation that bounces is an owner who was never asked.',
             'days.min'    => 'A premises owner needs at least ' . (int) $bounds['minimum']
-                           . ' days to gather evidence and answer.',
+                           . ' days to work through the checklist and answer.',
             'days.max'    => 'The longest response period this platform issues is '
                            . (int) $bounds['maximum'] . ' days.',
         ]);

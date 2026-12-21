@@ -6,7 +6,6 @@ use App\Mail\OwnerInvitationReminder;
 use App\Models\District;
 use App\Models\OwnerInvitation;
 use App\Models\OwnerInvitationEvent;
-use App\Models\OwnerResponse;
 use App\Models\User;
 use Database\Seeders\DistrictSeeder;
 use Database\Seeders\RolePermissionSeeder;
@@ -218,12 +217,9 @@ class OwnerInvitationReminderTest extends TestCase
 
         $this->verifiedSession($invitation, $token);
 
-        $inspection = $invitation->inspection;
-        $answerId   = $inspection->answers()->where('status', 'no')->value('id');
-
         $this->post(route('owner.portal.save', ['token' => $token]), [
-            'answers' => ["answer:$answerId" => [
-                'compliance'  => OwnerResponse::IN_PROGRESS,
+            'answers' => [$this->itemKey($invitation->inspection, 'FS-1') => [
+                'status'      => 'no',
                 'explanation' => 'The contractor is coming on Friday.',
             ]],
         ])->assertRedirect();
