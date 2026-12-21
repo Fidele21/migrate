@@ -21,6 +21,82 @@ class Branding
     private const LOGO    = 'images/cok-logo.png';
     private const LOGO_SM = 'images/cok-logo-sm.png';
 
+    /**
+     * The city photograph the sign-in page opens with, if one has been
+     * put there.
+     *
+     * Any of these names, first one found, so a photograph can be
+     * dropped in without touching code or a deployment - which is the
+     * point: the City's own picture of itself is not something this
+     * repository should be choosing. Several extensions because
+     * whoever exports it will export whatever their tool offers, and
+     * being told "wrong file type" for a photograph is a silly way to
+     * lose an afternoon. WebP first where it exists: the same view at
+     * a third of the bytes, on a page served before anyone has signed
+     * in and often over a phone connection.
+     *
+     * Null until then, and the page draws its own artwork instead -
+     * see resources/views/auth/login.blade.php, which never shows a
+     * broken frame.
+     */
+    public static function cityscape(): ?string
+    {
+        return self::cityscapes()[0] ?? null;
+    }
+
+    /**
+     * Every city photograph there is, in the order they will be shown.
+     *
+     * The sign-in page turns slowly through them, so one picture is a
+     * still page and six are the city as somebody actually knows it -
+     * a hillside in the morning, the centre at dusk, a market street.
+     * Drop them in public/images/kigali/ and they are picked up: no
+     * list to maintain here, because a list in code is a list that goes
+     * stale the first time somebody adds a photograph and does not know
+     * it has to be registered.
+     *
+     * Sorted by name, so the order is something the City controls by
+     * what it calls the files (01-..., 02-...) rather than whatever
+     * order the filesystem happens to hand back.
+     *
+     * The single images/kigali.jpg is still honoured, and comes first:
+     * it was the one name this page answered to before there was a
+     * folder, and an installation that already has one should not lose
+     * it to a refactor.
+     *
+     * @return list<string>
+     */
+    public static function cityscapes(): array
+    {
+        $shots = [];
+
+        foreach ([
+            'images/kigali.webp',
+            'images/kigali.jpg',
+            'images/kigali.jpeg',
+            'images/kigali.png',
+            'images/kigali-city.jpg',
+        ] as $file) {
+            if (is_file(public_path($file))) {
+                $shots[] = asset($file);
+                break;
+            }
+        }
+
+        $dir = public_path('images/kigali');
+
+        if (is_dir($dir)) {
+            $found = glob($dir . '/*.{jpg,jpeg,png,webp,JPG,JPEG,PNG,WEBP}', GLOB_BRACE) ?: [];
+            sort($found, SORT_NATURAL | SORT_FLAG_CASE);
+
+            foreach ($found as $path) {
+                $shots[] = asset('images/kigali/' . basename($path));
+            }
+        }
+
+        return array_values(array_unique($shots));
+    }
+
     /** For the interface. Small: the sidebar and the sign-in card. */
     public static function url(bool $small = true): ?string
     {

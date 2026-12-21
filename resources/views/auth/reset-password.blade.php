@@ -21,30 +21,12 @@
        background:var(--canvas);min-height:100vh;display:flex;flex-direction:column;
        -webkit-font-smoothing:antialiased}
   h1,h2,h3{font-family:var(--f-head);color:var(--ink)}
-  .wrap{flex:1;display:grid;grid-template-columns:1fr 1fr;min-height:100vh}
-  @media(max-width:900px){.wrap{grid-template-columns:1fr}}
-  .side{background:var(--primary);color:#fff;padding:56px 60px;display:flex;
-        flex-direction:column;justify-content:space-between;position:relative;overflow:hidden}
-  @media(max-width:900px){.side{padding:34px 26px;min-height:auto}}
-  .side::after{content:'';position:absolute;right:-140px;bottom:-140px;width:420px;height:420px;
-               background:rgba(255,255,255,.06);transform:rotate(45deg)}
-  .brand{display:flex;align-items:center;gap:16px;position:relative;z-index:2}
-  .mark{width:56px;height:56px;background:var(--white);display:flex;align-items:center;
-        justify-content:center;font-family:var(--f-head);font-weight:800;font-size:17px;
-        color:var(--primary);flex-shrink:0}
-  .mark-img{width:60px;height:60px;object-fit:contain;flex-shrink:0;display:block;
-            background:var(--white);padding:4px;border-radius:2px}
-  .brand .rep{font-family:var(--f-head);font-size:10px;font-weight:600;letter-spacing:2.4px;
-              text-transform:uppercase;opacity:.85}
-  .brand .city{font-family:var(--f-head);font-size:21px;font-weight:800;line-height:1.2}
-  .side-mid{position:relative;z-index:2;padding:52px 0}
-  .side-mid h1{font-family:var(--f-head);font-size:34px;font-weight:700;color:#fff;
-               line-height:1.25;letter-spacing:-.5px;margin-bottom:14px}
-  .side-mid p{font-size:15px;opacity:.94;max-width:400px;line-height:1.75}
-  .side-foot{position:relative;z-index:2;font-family:var(--f-head);font-size:11px;
-             letter-spacing:.8px;opacity:.8}
-  .panel{display:flex;align-items:center;justify-content:center;padding:56px 40px}
-  @media(max-width:900px){.panel{padding:40px 24px}}
+  /* The two-column grid and the city panel in it are the partial's -
+     see auth/partials/city-panel.blade.php, included below. What is
+     left here is this page's own form. */
+  .panel{display:flex;align-items:center;justify-content:center;
+         padding:56px 44px;background:var(--white)}
+  @media(max-width:980px){.panel{padding:38px 24px 46px}}
   .form-box{width:100%;max-width:400px}
   .form-box h2{font-family:var(--f-head);font-size:27px;font-weight:700;margin-bottom:6px}
   .form-box .lead{font-size:14.5px;margin-bottom:34px}
@@ -87,28 +69,14 @@
 
 <div class="wrap">
 
-  <aside class="side">
-    <div class="brand">
-      @if($cokLogo = \App\Services\Branding::url())
-        <img src="{{ $cokLogo }}" alt="City of Kigali" class="mark-img">
-      @else
-        <div class="mark">CoK</div>
-      @endif
-      <div>
-        <div class="rep">Republic of Rwanda</div>
-        <div class="city">Kigali City</div>
-      </div>
-    </div>
-
-    <div class="side-mid">
-      <h1>Choose a new password</h1>
-      <p>Pick something you have not used on this account before. Once
-         it is set, every other device signed in to this account is
-         signed out.</p>
-    </div>
-
-    <div class="side-foot">CoK Inspection Unit &middot; {{ date('Y') }}</div>
-  </aside>
+  {{-- The same city panel the sign-in page opens with, and the same
+       photograph - a reader walks between these three in one sitting.
+       No points on this one: it interrupts somebody mid-task, and a
+       list of what the system does is not what they came for. --}}
+  @include('auth.partials.city-panel', [
+      'heading' => 'Choose a new password',
+      'sub'     => 'Pick something you have not used on this account before. Once it is set, every other device signed in to this account is signed out.',
+  ])
 
   <main class="panel">
     <div class="form-box">
