@@ -520,6 +520,89 @@ class LetterTemplateTest extends TestCase
         $this->assertStringContainsString('fine amount', $reason);
     }
 
+    /**
+     * And it says what will actually fix it.
+     *
+     * The refusal used to end "Record that against the inspection and the
+     * letter can be printed", whatever the missing fact was. For a notice
+     * of fine that is advice nobody can follow: no field anywhere takes a
+     * fine amount. ProposedFine raises the fine from the faults' own
+     * sanctions, and only once the Director has sealed the report.
+     *
+     * An officer reading the old message did the one thing it suggested -
+     * filled in "the fine, in words" on the letter's own form, a different
+     * field for a different purpose - and came back to the identical
+     * refusal with nothing else to try. Letter 148 on this installation is
+     * exactly that: faults priced at two million, report unsealed, no fine.
+     */
+    public function test_a_fine_letter_awaiting_the_seal_is_told_to_have_the_report_signed(): void
+    {
+        $letter = $this->letter('fine', 'building');
+
+        $letter->inspection->faults()->create([
+            'fault_id' => $this->fault()->id, 'amount' => 2000000,
+            'action' => 'Fine as scheduled',
+        ]);
+
+        $this->assertFalse($letter->inspection->hasSealedReport(),
+            'this case is about a report that has not been sealed');
+
+        $reason = LetterBody::incompleteReason($letter->fresh());
+
+        $this->assertStringContainsString('Director seals the report', $reason);
+
+        /* And it no longer sends the officer looking for a field to type
+           the amount into, which is what went wrong. */
+        $this->assertStringNotContainsString('Record that against the inspection', $reason);
+    }
+
+    /**
+     * A notice of fine on an inspection where nothing carries a penalty is
+     * not awaiting a signature - it is the wrong kind of letter, and saying
+     * "have the report signed" would send the officer to wait for something
+     * that will not help.
+     */
+    public function test_a_fine_letter_with_no_priced_fault_is_told_so(): void
+    {
+        $letter = $this->letter('fine', 'building');
+
+        $letter->inspection->faults()->create([
+            'fault_id' => $this->fault()->id, 'amount' => 0,
+            'action' => 'Correct within the deadline',
+        ]);
+
+        $reason = LetterBody::incompleteReason($letter->fresh());
+
+        $this->assertStringContainsString('carries a fine', $reason);
+        $this->assertStringNotContainsString('Director seals the report', $reason);
+    }
+
+    /** A fault to hang a sanction on. The schedule itself is not what these test. */
+    private function fault(): \App\Models\Fault
+    {
+        return \App\Models\Fault::firstOrCreate(
+            ['type_code' => 'building', 'code' => 'T1'],
+            ['title' => 'A fault found at the inspection', 'is_active' => true]
+        );
+    }
+
+    /**
+     * A fact that really is recorded by hand keeps the original wording.
+     * The fine is the exception, not the new rule.
+     */
+    public function test_a_missing_fact_that_is_recorded_by_hand_still_says_so(): void
+    {
+        $letter = $this->letter('extension', 'building');
+
+        $reason = LetterBody::incompleteReason($letter);
+
+        if ($reason === null) {
+            $this->markTestSkipped('an extension letter is not incomplete on this configuration');
+        }
+
+        $this->assertStringContainsString('Record that against the inspection', $reason);
+    }
+
     public function test_the_export_refuses_an_incomplete_letter(): void
     {
         $inspector = $this->inspector();

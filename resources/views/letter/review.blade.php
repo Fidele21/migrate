@@ -40,6 +40,14 @@
   /* The letter as one assembly, shared with the letter page, the print
      view and the Word export. */
   $body = \App\Services\LetterBody::for($letter);
+
+  /* Whether anything actually differs - not merely whether the letter holds
+     its own copy of the wording. A letter whose stored body now reads
+     exactly as the approved wording does (an administrator having since
+     revised the form to match) gives a reviewer nothing to check, and
+     offering them a tab of unchanged paragraphs would waste the one
+     signal that is meant to mean something. */
+  $hasDiff = \App\Services\LetterWordingDiff::changed($letter);
 @endphp
 
 <div class="page-head">
@@ -206,6 +214,9 @@
 {{-- ══════════ Tabs ══════════ --}}
 <div class="tabs no-print">
   <button class="tab on" data-pane="pane-letter">The Letter</button>
+  @if($hasDiff)
+    <button class="tab" data-pane="pane-changes">What Changed</button>
+  @endif
   <button class="tab" data-pane="pane-report">Inspection Report</button>
   <button class="tab" data-pane="pane-history">History</button>
 </div>
@@ -236,6 +247,30 @@
     @include('partials.letter-cautions', ['body' => $body, 'letter' => $letter])
   @endunless
 
+  {{--
+    That the wording is the officer's own, and where to read what they did
+    with it.
+
+    The letter page says "The wording was edited on this letter"; this
+    screen said nothing at all, which is the wrong way round - the officer
+    who edited it already knows, and the reviewer deciding whether to put
+    the Chief Inspector's name to it is the one who needs telling. Said
+    here rather than in letter-cautions because it is not a caution: an
+    officer editing the wording is allowed, expected, and the whole reason
+    the approval chain exists.
+  --}}
+  @if($hasDiff)
+    <div class="note no-print">
+      <strong>The wording is this officer&rsquo;s own</strong>
+      These paragraphs were edited rather than taken from
+      {{ \App\Services\LetterTemplates::hasFor($letter)
+          ? 'the approved form'
+          : 'the unit\'s standard clauses' }}.
+      Read <button type="button" class="wd-jump" data-pane="pane-changes">what
+      changed</button> before approving it.
+    </div>
+  @endif
+
   {{-- A pending letter has no wording to approve, and an imported one is a
        file the platform did not write, so there is no assembly to render.
        An imported letter's own wording is read out of the file: a reviewer
@@ -249,6 +284,19 @@
     @include('partials.letter-document', ['body' => $body, 'forWord' => false])
   @endif
 </section>
+
+{{-- ---------- What changed ---------- ----------
+
+  Beside the letter rather than inside it: the reviewer approves the letter
+  as it will be served, and reads the changes to judge it. Putting the marks
+  through the letter pane itself would show them a document that does not
+  exist.
+--}}
+@if($hasDiff)
+<section id="pane-changes" class="pane" style="display:none">
+  @include('partials.letter-wording-diff', ['letter' => $letter])
+</section>
+@endif
 
 {{-- ---------- Report ---------- --}}
 <section id="pane-report" class="pane" style="display:none">
@@ -374,13 +422,34 @@
 
 <script>
 (function () {
+  /* One way to open a pane, so a link in the body of one pane lands the
+     reader on another with its tab lit - rather than switching the pane
+     and leaving the tabs claiming they are still on the letter. */
+  function show(pane, scroll) {
+    var target = document.getElementById(pane);
+
+    if (! target) { return; }
+
+    document.querySelectorAll('.tab').forEach(function (x) { x.classList.remove('on'); });
+    document.querySelectorAll('.pane').forEach(function (p) { p.style.display = 'none'; });
+
+    var tab = document.querySelector('.tab[data-pane="' + pane + '"]');
+    if (tab) { tab.classList.add('on'); }
+
+    target.style.display = '';
+
+    /* Only for a jump from inside another pane: the tabs sit at the top of
+       the page already, so scrolling on a tab click would move the page
+       under a reader who asked for nothing of the sort. */
+    if (scroll) { target.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  }
+
   document.querySelectorAll('.tab').forEach(function (t) {
-    t.addEventListener('click', function () {
-      document.querySelectorAll('.tab').forEach(function (x) { x.classList.remove('on'); });
-      document.querySelectorAll('.pane').forEach(function (p) { p.style.display = 'none'; });
-      t.classList.add('on');
-      document.getElementById(t.dataset.pane).style.display = '';
-    });
+    t.addEventListener('click', function () { show(t.dataset.pane, false); });
+  });
+
+  document.querySelectorAll('.wd-jump').forEach(function (j) {
+    j.addEventListener('click', function () { show(j.dataset.pane, true); });
   });
 
   var rb = document.getElementById('return-btn');

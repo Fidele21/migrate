@@ -348,7 +348,7 @@ final class LetterFile
 
         $extension = strtolower($file->getClientOriginalExtension() ?: 'docx');
 
-        return self::put(
+        $path = self::put(
             $letter,
             (string) file_get_contents($file->getRealPath()),
             $extension,
@@ -362,6 +362,16 @@ final class LetterFile
             ],
             touch: true
         );
+
+        /* Start converting it for the screen now, rather than when the
+           first reviewer opens it: LibreOffice takes the better part of
+           half a minute to start, and the officer importing is the one
+           person who is not waiting to read it. Through LetterRender, which
+           is where the questions of whether there is a converter at all and
+           whether one is already queued are answered. */
+        LetterRender::queueFor($letter);
+
+        return $path;
     }
 
     /**
@@ -431,6 +441,12 @@ final class LetterFile
         if (filled($letter->letter_file_path)) {
             Storage::disk('local')->delete($letter->letter_file_path);
         }
+
+        /* And the screen's rendering of it. A rendering is named for the
+           digest of the file it was made from, so one left behind is
+           already unreachable - this is what stops it sitting on disk for
+           the life of the letter. */
+        LetterRender::forget($letter);
     }
 
     /* ==============================================================

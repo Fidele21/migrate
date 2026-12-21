@@ -236,9 +236,68 @@ class LetterOneBodyTest extends TestCase
             $this->assertStringContainsString('Igika nanditse njyewe, kuri (CoK_SP).', $content,
                 "the officer's own wording is missing from {$url}");
 
-            $this->assertStringNotContainsString('bihagaritswe burundu', $content,
+            $this->assertStringNotContainsString('bihagaritswe burundu', self::theLetterOn($content),
                 "the approved wording it replaced is still on {$url}");
         }
+    }
+
+    /**
+     * The page with the reviewer's diff taken off it.
+     *
+     * The review screen now quotes the approved wording on purpose, struck
+     * through, in its own pane, so a reviewer can see what the officer
+     * changed - which is the point of partials/letter-wording-diff and the
+     * one thing that screen never showed them.
+     *
+     * So the guard above is stated as what it has always been protecting:
+     * the letter - the thing that prints and is served - must not carry the
+     * wording the officer replaced. "The string appears nowhere on the
+     * page" was the same assertion only while nothing on the page had any
+     * business quoting it. The diff pane is not the letter, says so, and
+     * never prints; test_the_reviewers_diff_is_never_printed holds it to
+     * that.
+     */
+    private static function theLetterOn(string $content): string
+    {
+        $start = strpos($content, 'id="pane-changes"');
+
+        if ($start === false) {
+            return $content;
+        }
+
+        $end = strpos($content, '<section', $start + 1);
+
+        return substr($content, 0, $start)
+             . ($end === false ? '' : substr($content, $end));
+    }
+
+    /**
+     * The diff a reviewer reads must never reach paper.
+     *
+     * It quotes wording the letter does not say. On screen that is the
+     * whole point and it is labelled as such; printed onto City stationery
+     * over the Chief Inspector's name it would be the exact fault this
+     * class exists to prevent, with the struck paragraph reading as part
+     * of the letter.
+     */
+    public function test_the_reviewers_diff_is_never_printed(): void
+    {
+        $letter = $this->letter('closure_permanent');
+
+        $this->edit($letter, 'Igika nanditse njyewe, kuri (${premises}).');
+
+        $content = $this->actingAs($this->officerFor($letter))
+            ->get(route('letter.review', $letter))->assertOk()->getContent();
+
+        $pane = strstr(substr($content, (int) strpos($content, 'id="pane-changes"')), '</section>', true);
+
+        $this->assertIsString($pane, 'the review screen is not showing the diff at all');
+
+        $this->assertStringContainsString('bihagaritswe burundu', $pane,
+            'the diff is not showing the reviewer the wording that was replaced');
+
+        $this->assertStringContainsString('no-print', $pane,
+            'the diff is printable, and would be served as part of the letter');
     }
 
     /**

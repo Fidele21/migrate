@@ -706,6 +706,50 @@ return [
     | written; this applies to the working copy that becomes the export.
     |
     */
+    /*
+    |--------------------------------------------------------------------
+    | Reading an imported letter on screen
+    |--------------------------------------------------------------------
+    |
+    | An imported letter is read back as bare paragraph text, which drops
+    | the tables, the lists, the formatting and anything in an image - and
+    | a .doc it cannot read at all, so the reviewer is sent to Word to read
+    | a letter the platform is holding.
+    |
+    | LibreOffice converts either format to HTML, which the screen can show
+    | whole. It is optional throughout: where it is not installed, every
+    | screen falls back to the paragraph text it has always shown, and a
+    | letter stays readable on a machine that has no converter. See
+    | App\Services\LetterRender.
+    |
+    | 'binary' names the executable outright, for an installation that put
+    | it somewhere of its own. Left empty, 'search' is tried in order.
+    |
+    */
+    'preview' => [
+
+        'binary' => env('LIBREOFFICE_BINARY'),
+
+        /* Where LibreOffice puts itself. The Windows paths are for a
+           developer's machine; the rest are what a Linux server gets from
+           its package manager.
+           soffice.com before soffice.exe: on Windows the .exe is a GUI
+           binary that hands off and returns at once, so the caller can
+           read the output directory before anything has been written to
+           it. The .com is the console wrapper, which waits. */
+        'search' => [
+            'C:\Program Files\LibreOffice\program\soffice.com',
+            'C:\Program Files\LibreOffice\program\soffice.exe',
+            'C:\Program Files (x86)\LibreOffice\program\soffice.com',
+            'C:\Program Files (x86)\LibreOffice\program\soffice.exe',
+            '/usr/bin/soffice',
+            '/usr/bin/libreoffice',
+            '/usr/local/bin/soffice',
+            '/snap/bin/libreoffice',
+            '/Applications/LibreOffice.app/Contents/MacOS/soffice',
+        ],
+    ],
+
     'word' => [
 
         /* Points. Word stores half-points, so 10.5 becomes w:sz 21. */

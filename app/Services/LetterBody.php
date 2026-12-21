@@ -569,8 +569,90 @@ final class LetterBody
             ->join(', ', ' and ');
 
         return 'This ' . $body['letter_name'] . ' is not complete: it still needs '
-            . $wants . '. Record that against the inspection and the letter can '
-            . 'be printed.';
+            . $wants . '. ' . self::howToComplete($letter, $body);
+    }
+
+    /**
+     * What the officer should actually do about it.
+     *
+     * This used to say "Record that against the inspection" whatever the
+     * missing fact was, which for a notice of fine is advice that cannot be
+     * followed: there is no field anywhere that takes a fine amount. A fine
+     * is raised by ProposedFine from the faults' own sanctions, and only
+     * once the Director has sealed the report - until then the letter has
+     * no figures to cite and nothing an officer types will give it any.
+     *
+     * An officer who read the old message did the one thing it suggested:
+     * filled in "the fine, in words" on the letter's own form, which is a
+     * different field for a different purpose, and came back to the same
+     * refusal with no idea what else to try.
+     *
+     * So the fine case is answered on its own terms, and in terms of the
+     * step that is actually outstanding. Everything else keeps the original
+     * wording, which for a permit number or a reply date is right: those are
+     * recorded against the inspection, by hand.
+     */
+    private static function howToComplete(Document $letter, array $body): string
+    {
+        $byHand = 'Record that against the inspection and the letter can be printed.';
+
+        $missing = collect($body['incomplete'])
+            ->flatMap(fn ($key) => $body['omitted'][$key] ?? [$key])
+            ->unique();
+
+        /* The figures, which no officer types, and the words, which only an
+           officer can. They are missing for opposite reasons and the answer
+           to each is different. */
+        $figures = ['fine_amount', 'fine_legal_basis', 'fine_due_date'];
+        $words   = 'fine_amount_words';
+
+        /* Anything else missing is a second, unrelated thing to fix, and a
+           letter also lacking its fault number should not be told the
+           report's seal is all that stands in its way. */
+        if ($missing->isEmpty() || $missing->diff([...$figures, $words])->isNotEmpty()) {
+            return $byHand;
+        }
+
+        $inspection = $letter->inspection;
+
+        /* The words are the officer's own, and they go on this letter's
+           form - not against the inspection, which is where the old message
+           sent them. */
+        $forWords = $missing->contains($words)
+            ? ' The amount in words is yours to write, in the letter\'s own '
+              . '"The fine, in words" box.'
+            : '';
+
+        if ($missing->intersect($figures)->isEmpty()) {
+            return trim($forWords) ?: $byHand;
+        }
+
+        if ($inspection === null) {
+            return $byHand;
+        }
+
+        $priced = $inspection->faults()->where('amount', '>', 0)->exists();
+
+        /* Faults priced but no fine raised: the seal is what is outstanding.
+           This is the case an officer actually hits, and the one the old
+           message sent looking for a field to type in. */
+        if ($priced && ! $inspection->hasSealedReport()) {
+            return 'The figures are not typed in anywhere: they are raised '
+                 . 'from the faults\' own sanctions when the Director seals '
+                 . 'the report, and appear here the moment it is. Have the '
+                 . 'report signed and then print the letter.' . $forWords;
+        }
+
+        /* Nothing priced - so no notice of fine can be raised from this
+           inspection at all, and waiting for a signature will not help. */
+        if (! $priced) {
+            return 'No fault recorded at this inspection carries a fine, so '
+                 . 'there is no amount to state. Either a fault with a '
+                 . 'sanction is missing from the report, or this should be '
+                 . 'an enforcement notice rather than a notice of fine.';
+        }
+
+        return $byHand . $forWords;
     }
 
     /** The role whose signature this letter takes. */
