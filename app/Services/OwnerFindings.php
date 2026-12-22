@@ -265,6 +265,68 @@ class OwnerFindings
     }
 
     /**
+     * The requirements this owner has not yet answered.
+     *
+     * Every checklist requirement is mandatory before a response may be
+     * submitted - see OwnerPortalController::submit(). A self-assessment
+     * built from a checklist answered in part is not a self-assessment of
+     * the premises; it is a percentage of whatever the owner felt like
+     * filling in, and an inspector reading "100%" cannot tell which of
+     * the two they have been handed.
+     *
+     * Faults are deliberately not included. A fault is answered by
+     * agreeing with it or contesting it, carries no weight, and an owner
+     * who simply accepts one has nothing to say about it. Holding a
+     * submission hostage to that would be requiring a business to argue.
+     *
+     * What comes back is enough for a reader to find the gap: which
+     * section, where in it, and the wording of the requirement itself.
+     *
+     * @return Collection<int, array{key: string, anchor: string, section: string,
+     *     section_index: int, position: int, requirement: string}>
+     */
+    public function unanswered(OwnerInvitation $invitation): Collection
+    {
+        $byKey = $this->responsesByKey($invitation);
+        $gaps  = collect();
+
+        foreach ($this->checklist($invitation->inspection) as $index => $section) {
+            foreach ($section['items'] as $item) {
+                $key = $item['subject_type'] . ':' . $item['subject_id'];
+
+                if ($byKey->get($key)?->status !== null) {
+                    continue;
+                }
+
+                $gaps->push([
+                    'key'           => $key,
+                    'anchor'        => self::anchorFor($key),
+                    'section'       => $section['title'],
+                    'section_index' => $index,
+                    'position'      => $item['position'],
+                    'requirement'   => $item['requirement'],
+                ]);
+            }
+        }
+
+        return $gaps;
+    }
+
+    /**
+     * The DOM id for one requirement.
+     *
+     * A key carries a colon - "item:51" - which is legal in an HTML id and
+     * a nuisance in a CSS selector and in a URL fragment. Stated here
+     * because the form, the missing-items list and the JavaScript all have
+     * to agree on it, and a second opinion about the shape of an anchor
+     * means a jump link that goes nowhere.
+     */
+    public static function anchorFor(string $key): string
+    {
+        return 'q-' . str_replace(':', '-', $key);
+    }
+
+    /**
      * How far through the owner is.
      *
      * Counted over requirements and faults alike, because the progress

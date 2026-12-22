@@ -258,6 +258,13 @@ class OwnerPortalController extends Controller
             'claims'     => OwnerResponse::CLAIMS,
             'readOnly'   => ! $invitation->mayAcceptWork(),
             'closed'     => $invitation->closedReason(),
+
+            /* Requirements a refused submission has just sent back, so the
+               page can mark each one and list them. Flashed by submit();
+               empty on an ordinary visit. Read here rather than in the
+               template so that the view has no reason to touch the
+               session at all. */
+            'missing'    => collect(session('missing', []))->flip(),
         ]);
     }
 
@@ -292,12 +299,29 @@ class OwnerPortalController extends Controller
      * Submit, formally.
      *
      * The step that matters, and the one that cannot be undone from this
-     * side. Three things happen together, in one transaction: the answers
-     * are written, the invitation is marked submitted, and the audit line
-     * is recorded. A submission that saved the answers and failed to mark
-     * the invitation would leave an owner who had answered being chased by
-     * a reminder; the reverse would lose their work and tell them it
-     * arrived.
+     * side.
+     *
+     * EVERY REQUIREMENT HAS TO BE ANSWERED. A self-assessment built from a
+     * checklist filled in halfway is not a self-assessment of the
+     * premises - it is a percentage of whatever the owner felt like
+     * answering, and an inspector reading "100%" cannot tell which of the
+     * two they have been handed. So the whole checklist is mandatory, and
+     * this is where that is enforced; the page's own warning is a
+     * courtesy in front of it and never the control.
+     *
+     * WHAT THEY TYPED IS SAVED BEFORE ANYTHING IS REFUSED. An owner who
+     * has worked down sixty-eight of seventy requirements and pressed
+     * Submit must not be handed their form back empty. The draft is
+     * written first, every time, and the refusal comes after it - so the
+     * worst case is a trip back to the page with the gaps marked, rather
+     * than an afternoon's work lost to a validation rule.
+     *
+     * Then three things happen together, in one transaction: the covering
+     * statement is written, the invitation is marked submitted, and the
+     * audit line is recorded. A submission that saved the answers and
+     * failed to mark the invitation would leave an owner who had answered
+     * being chased by a reminder; the reverse would lose their work and
+     * tell them it arrived.
      *
      * The verified session is closed on the way out. There is nothing
      * further to do, the response is readable again by following the link,
@@ -312,21 +336,63 @@ class OwnerPortalController extends Controller
 
         $answers = $this->validatedAnswers($request, $invitation);
 
-        /* A covering statement is required. Not as bureaucracy: a
-           submission with every finding left blank and nothing written is
-           indistinguishable from an accident, and an inspector reading it
-           cannot tell whether the business answered or mis-clicked. */
+        /* Written before anything below can refuse. See the docblock: the
+           owner's work is never the price of a rule they broke. */
+        $this->writeResponses($invitation, $answers);
+
         $overall = trim((string) $request->input('overall_explanation'));
 
+        /* Both complaints at once. Sending somebody back for the missing
+           requirements, and then back again for the statement, is two
+           round trips for one form. */
+        $missing = $this->findings->unanswered($invitation->fresh()->load('responses.item'));
+        $errors  = [];
+
+        if ($missing->isNotEmpty()) {
+            $errors['answers'] = $missing->count() === 1
+                ? 'One requirement is still unanswered. Every requirement has to be '
+                  . 'answered before you can submit - it is marked below.'
+                : $missing->count() . ' requirements are still unanswered. Every requirement '
+                  . 'has to be answered before you can submit - they are marked below.';
+        }
+
+        /* A covering statement is required. Not as bureaucracy: a
+           submission with nothing written is indistinguishable from an
+           accident, and an inspector reading it cannot tell whether the
+           business answered or mis-clicked. */
         if ($overall === '') {
-            throw ValidationException::withMessages(['overall_explanation' =>
+            $errors['overall_explanation'] =
                 'Please write a short covering statement before submitting. One or two '
-                . 'sentences on what you have done about this inspection is enough.']);
+                . 'sentences on what you have done about this inspection is enough.';
+        }
+
+        if ($errors) {
+            $invitation->record(OwnerInvitationEvent::DRAFT_SAVED, OwnerInvitationEvent::OWNER,
+                null, ['saved_on_an_incomplete_submission' => true,
+                       'unanswered' => $missing->count()]);
+
+            /* The gaps travel back with the redirect so the page can mark
+               each one and list them. Keys only: the page resolves them
+               against the checklist it renders anyway, and a session
+               carrying the wording of seventy requirements is a session
+               cookie nobody needs.
+
+               Named explicitly rather than back(). back() reads the
+               referer, which a form post normally carries and which a
+               proxy, a privacy extension or a referrer policy may strip -
+               and this page sets `referrer: no-referrer` itself, for the
+               good reason that the URL is the credential. Sending the
+               owner to "wherever you came from" when the answer is
+               "nowhere" would land them on the sign-in page of a platform
+               they have no account on. */
+            return redirect()
+                ->route('owner.portal.respond', ['token' => $request->route('token')])
+                ->withErrors($errors)
+                ->with('missing', $missing->pluck('key')->all())
+                ->withInput();
         }
 
         DB::transaction(function () use ($invitation, $answers, $overall) {
-            $this->writeResponses($invitation, $answers);
-
             $invitation->responses()->updateOrCreate(
                 [
                     'subject_type' => OwnerResponse::SUBJECT_OVERALL,

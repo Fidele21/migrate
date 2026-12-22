@@ -456,6 +456,165 @@ class OwnerPortalResponseTest extends TestCase
         ]);
     }
 
+    /* ==============================================================
+       Every requirement is mandatory
+       ============================================================== */
+
+    /**
+     * A checklist answered in part cannot be submitted.
+     *
+     * A self-assessment built from half a checklist is a percentage of
+     * whatever the owner felt like answering, and an inspector reading
+     * "100%" cannot tell which of the two they have been handed.
+     */
+    public function test_an_incomplete_checklist_cannot_be_submitted(): void
+    {
+        $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => [
+                $this->key('FS-1') => ['status' => 'yes'],
+                $this->key('FS-2') => ['status' => 'yes'],
+                /* FS-3 left alone. */
+            ],
+            'overall_explanation' => 'Mostly done.',
+        ])->assertRedirect()->assertSessionHasErrors('answers');
+
+        $this->assertNull($this->invitation->fresh()->submitted_at,
+            'An incomplete checklist must not submit.');
+    }
+
+    /** The complaint says how many, so the number is never a surprise. */
+    public function test_the_refusal_counts_what_is_missing(): void
+    {
+        $response = $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
+            'overall_explanation' => 'Started.',
+        ])->assertRedirect();
+
+        $this->assertStringContainsString(
+            '2 requirements are still unanswered',
+            $response->getSession()->get('errors')->first('answers')
+        );
+    }
+
+    /**
+     * What the owner typed survives a refusal.
+     *
+     * Somebody who has worked down sixty-eight of seventy requirements and
+     * pressed Submit must not be handed their form back empty. The draft
+     * is written before anything is refused.
+     */
+    public function test_a_refused_submission_still_saves_the_draft(): void
+    {
+        $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => [
+                $this->key('FS-1') => ['status' => 'yes',
+                                       'explanation' => 'Extinguisher fitted in March.'],
+                $this->key('FS-2') => ['status' => 'no'],
+            ],
+            'overall_explanation' => 'Partly done.',
+        ])->assertRedirect()->assertSessionHasErrors('answers');
+
+        $saved = $this->invitation->responses()
+            ->where('subject_type', OwnerResponse::SUBJECT_ITEM)->get();
+
+        $this->assertCount(2, $saved, 'The answers given must be kept.');
+        $this->assertSame('Extinguisher fitted in March.',
+            $saved->firstWhere('status', 'yes')->explanation);
+    }
+
+    /**
+     * And the page is told exactly which ones, so it can point at them.
+     *
+     * The keys travel in the session; the page resolves them against the
+     * checklist it renders anyway. See OwnerFindings::unanswered().
+     */
+    public function test_the_refusal_names_the_missing_requirements(): void
+    {
+        $response = $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
+            'overall_explanation' => 'Started.',
+        ])->assertRedirect();
+
+        $this->assertEqualsCanonicalizing(
+            [$this->key('FS-2'), $this->key('FS-3')],
+            $response->getSession()->get('missing')
+        );
+    }
+
+    /** And the page marks them and lists them where they can be reached. */
+    public function test_the_page_marks_and_lists_each_missing_requirement(): void
+    {
+        $anchor = \App\Services\OwnerFindings::anchorFor($this->key('FS-2'));
+
+        $this->followingRedirects()
+            ->post(route('owner.portal.submit', ['token' => $this->token]), [
+                'answers' => [$this->key('FS-1') => ['status' => 'yes']],
+                'overall_explanation' => 'Started.',
+            ])
+            ->assertOk()
+            ->assertSee('Every requirement has to be answered before you can submit')
+            /* The gap carries the anchor its jump link points at. */
+            ->assertSee('id="' . $anchor . '"', false)
+            ->assertSee('href="#' . $anchor . '"', false)
+            ->assertSee('is-missing', false);
+    }
+
+    /** A complete checklist submits, and the gap panel never appears. */
+    public function test_a_complete_checklist_submits(): void
+    {
+        $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes'),
+            'overall_explanation' => 'All of it has been checked.',
+        ])->assertRedirect(route('owner.portal.open', ['token' => $this->token]))
+          ->assertSessionHasNoErrors();
+
+        $this->assertNotNull($this->invitation->fresh()->submitted_at);
+    }
+
+    /**
+     * Not applicable is an answer.
+     *
+     * The rule is that every requirement is answered, not that every
+     * requirement is met - an owner marking an item N/A has engaged with
+     * it, and refusing that would be refusing the honest response.
+     */
+    public function test_not_applicable_counts_as_answered(): void
+    {
+        $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => $this->answerWholeChecklist($this->inspection, 'na'),
+            'overall_explanation' => 'None of this applies to us.',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertNotNull($this->invitation->fresh()->submitted_at);
+    }
+
+    /**
+     * A fault left unanswered does not block the submission.
+     *
+     * A fault is answered by agreeing with it or contesting it, and an
+     * owner who simply accepts one has nothing to say. Holding a
+     * submission hostage to that would require a business to argue.
+     */
+    public function test_an_unanswered_fault_does_not_block_submission(): void
+    {
+        $this->post(route('owner.portal.submit', ['token' => $this->token]), [
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes'),
+            'overall_explanation' => 'The checklist is done; we accept the fault.',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertNotNull($this->invitation->fresh()->submitted_at);
+    }
+
+    /** Saving a draft is never held to the same rule. */
+    public function test_a_draft_may_be_saved_half_finished(): void
+    {
+        $this->post(route('owner.portal.save', ['token' => $this->token]), [
+            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame(1, $this->invitation->responses()->count());
+    }
+
     public function test_submitting_takes_a_covering_statement(): void
     {
         $this->post(route('owner.portal.submit', ['token' => $this->token]), [
@@ -469,9 +628,9 @@ class OwnerPortalResponseTest extends TestCase
     public function test_a_submitted_response_cannot_be_edited(): void
     {
         $this->post(route('owner.portal.submit', ['token' => $this->token]), [
-            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes'),
             'overall_explanation' => 'Dealt with.',
-        ])->assertRedirect();
+        ])->assertRedirect()->assertSessionHasNoErrors();
 
         /* The session is closed on submission, so reopen one to prove the
            refusal is the invitation's state and not the missing session. */
@@ -489,7 +648,7 @@ class OwnerPortalResponseTest extends TestCase
     public function test_a_second_submission_cannot_overwrite_the_first(): void
     {
         $payload = [
-            'answers' => [$this->key('FS-1') => ['status' => 'yes']],
+            'answers' => $this->answerWholeChecklist($this->inspection, 'yes'),
             'overall_explanation' => 'Dealt with.',
         ];
 

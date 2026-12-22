@@ -117,6 +117,31 @@
   .seg-opt[data-v=na]:has(input:checked){background:var(--muted);border-color:var(--muted)}
 
   /* ==============================================================
+     A requirement that still needs an answer
+     ============================================================== */
+  .q.is-missing{background:var(--red-wash);
+                box-shadow:inset 3px 0 0 var(--red)}
+  .q.is-missing .q-ask{color:#8E2622}
+  .q.is-missing .seg-opt{border-color:var(--red-line)}
+  .sec.has-gap{border-color:var(--red-line)}
+  .sec.has-gap .sec-no{background:var(--red-wash);color:#8E2622}
+
+  /* The list of gaps. Jump links, because on a seventy-item checklist
+     "you missed three" is useless without "and here they are". */
+  .gaps{background:var(--red-wash);border:1.5px solid var(--red-line);
+        border-radius:var(--r-lg);padding:16px 18px;margin-bottom:16px}
+  .gaps[hidden]{display:none}
+  .gaps-head{display:flex;gap:10px;align-items:center;margin-bottom:8px;
+             font-size:15px;color:#8E2622}
+  .gaps-list{margin:0;padding-left:22px;font-size:14.5px;line-height:1.5}
+  .gaps-list li{margin-bottom:9px}
+  .gaps-list li:last-child{margin-bottom:0}
+  .gaps-list a{color:#8E2622;font-weight:600;text-decoration:none}
+  .gaps-list a:hover{text-decoration:underline}
+  .gaps-where{display:block;font-size:12px;font-weight:700;letter-spacing:.04em;
+              text-transform:uppercase;color:var(--red);opacity:.85}
+
+  /* ==============================================================
      The comment, folded away until wanted
      ============================================================== */
   .note-toggle{margin-top:10px;background:none;border:0;padding:4px 0;cursor:pointer;
@@ -213,7 +238,11 @@
       <details class="how">
         <summary>How this works &mdash; read once</summary>
         <ul>
-          <li>Answer each requirement as your premises stands <b>today</b>.</li>
+          <li>Answer <b>every</b> requirement, as your premises stands <b>today</b>.
+              A response cannot be submitted with any left blank &mdash; if you miss one,
+              you will be shown exactly where it is.</li>
+          <li><b>Not applicable</b> is an answer. Use it where a requirement does not
+              bear on this premises.</li>
           <li>Your answers are saved as a draft. Nothing reaches the Inspection Unit
               until you press <b>Submit</b>.</li>
           <li>Submitting is final, and it does <b>not</b> record a new inspection.
@@ -269,6 +298,35 @@
     </div>
   @endif
 
+  {{-- Where the gaps are. Rendered by the server on a refused
+       submission, and rebuilt by portal.js when the reader tries to
+       submit with gaps still open - so it says the same thing whether or
+       not JavaScript is running. --}}
+  <div class="gaps" id="gapPanel" @unless($missing->isNotEmpty()) hidden @endunless>
+    <div class="gaps-head">
+      <span class="chip bad" id="gapCount">{{ $missing->count() }}</span>
+      <b>Every requirement has to be answered before you can submit</b>
+    </div>
+    <p class="tiny" style="margin:0 0 10px">
+      Tap one to go straight to it.
+    </p>
+    <ol class="gaps-list" id="gapList">
+      @foreach($checklist as $gi => $gsection)
+        @foreach($gsection['items'] as $gitem)
+          @php $gkey = $gitem['subject_type'] . ':' . $gitem['subject_id']; @endphp
+          @if($missing->has($gkey))
+            <li>
+              <a href="#{{ \App\Services\OwnerFindings::anchorFor($gkey) }}">
+                <span class="gaps-where">{{ $gsection['title'] }}</span>
+                {{ \Illuminate\Support\Str::limit($gitem['requirement'], 90) }}
+              </a>
+            </li>
+          @endif
+        @endforeach
+      @endforeach
+    </ol>
+  </div>
+
   <form method="POST" id="responseForm"
         action="{{ route('owner.portal.save', ['token' => $token]) }}">
     @csrf
@@ -293,7 +351,16 @@
                   ));
         @endphp
 
-        <details class="sec" id="sec{{ $i }}" data-sec {{ $open || $readOnly ? 'open' : '' }}>
+        @php
+          /* A section holding a requirement the server has just sent back
+             opens regardless of where the reader had got to: the whole
+             point of the trip back is to be shown the gap. */
+          $hasGap = $items->contains(fn ($it) =>
+              $missing->has($it['subject_type'] . ':' . $it['subject_id']));
+        @endphp
+
+        <details class="sec {{ $hasGap ? 'has-gap' : '' }}" id="sec{{ $i }}"
+                 data-sec {{ $open || $readOnly || $hasGap ? 'open' : '' }}>
           <summary class="sec-head">
             <span class="sec-no">{{ $section['number'] ?: $i + 1 }}</span>
             <span class="sec-title">{{ $section['title'] }}</span>
@@ -311,8 +378,10 @@
                 $comment  = old("answers.$key.explanation", $response?->explanation);
               @endphp
 
-              <div class="q {{ $status ? 'is-done' : '' }}"
-                   data-q data-weight="{{ $item['weight'] }}"
+              <div class="q {{ $status ? 'is-done' : '' }} {{ $missing->has($key) ? 'is-missing' : '' }}"
+                   id="{{ \App\Services\OwnerFindings::anchorFor($key) }}"
+                   data-q data-key="{{ $key }}"
+                   data-weight="{{ $item['weight'] }}"
                    data-prohibition="{{ $item['prohibition'] ? '1' : '0' }}">
 
                 @php
@@ -517,8 +586,12 @@
     @unless($readOnly)
       <div class="acts">
         <div class="acts-in">
+          {{-- The server's own wording, which is what a reader with
+               JavaScript off sees. portal.js replaces it with a live
+               count once it loads. --}}
           <span class="acts-hint" id="actsHint">
-            Nothing is sent until you submit.
+            {{ $progress['total'] - $progress['answered'] }} still to answer &mdash;
+            every requirement is required.
           </span>
           <button type="button" class="btn sm" id="nextUnanswered" hidden>Next unanswered</button>
           <button type="submit" class="btn">Save draft</button>

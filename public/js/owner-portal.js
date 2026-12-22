@@ -65,6 +65,9 @@
     var markEl    = document.getElementById('trackMark');
     var nextBtn   = document.getElementById('nextUnanswered');
     var hintEl    = document.getElementById('actsHint');
+    var gapPanel  = document.getElementById('gapPanel');
+    var gapList   = document.getElementById('gapList');
+    var gapCount  = document.getElementById('gapCount');
 
     function answerOf(question) {
         var picked = question.querySelector('input[type=radio]:checked');
@@ -96,6 +99,11 @@
 
             answered += 1;
             question.classList.add('is-done');
+
+            /* The moment a gap is filled it stops being one. Leaving the
+               red on a question the reader has just answered is how a
+               form starts arguing with the person using it. */
+            question.classList.remove('is-missing');
 
             if (value === 'na') {
                 return;   /* counts towards neither side */
@@ -181,6 +189,15 @@
 
         var remaining = state.total - state.answered;
 
+        /* The gap panel goes once there is nothing left for it to list. */
+        if (gapPanel && !gapPanel.hidden && remaining === 0) {
+            gapPanel.hidden = true;
+
+            document.querySelectorAll('.sec.has-gap').forEach(function (section) {
+                section.classList.remove('has-gap');
+            });
+        }
+
         if (nextBtn) {
             nextBtn.hidden = remaining === 0;
         }
@@ -188,9 +205,90 @@
         if (hintEl) {
             hintEl.textContent = remaining === 0
                 ? 'Every requirement answered. Nothing is sent until you submit.'
-                : remaining + (remaining === 1 ? ' requirement left.' : ' requirements left.')
-                  + ' Nothing is sent until you submit.';
+                : remaining + (remaining === 1 ? ' requirement' : ' requirements')
+                  + ' still to answer — every one is required.';
         }
+    }
+
+    /* ==============================================================
+       Where the gaps are
+
+       The server renders this same panel on a refused submission - see
+       OwnerPortalController::submit() and portal/respond.blade.php - so
+       the two have to agree. This rebuilds it from the page when the
+       reader tries to submit with requirements still open, which saves
+       them a round trip to be told something the page already knows.
+       ============================================================== */
+
+    function unansweredList() {
+        return questions.filter(function (question) {
+            return answerOf(question) === null;
+        });
+    }
+
+    function showGaps(gaps) {
+        if (!gapPanel) {
+            return;
+        }
+
+        if (!gaps.length) {
+            gapPanel.hidden = true;
+
+            return;
+        }
+
+        if (gapCount) {
+            gapCount.textContent = gaps.length;
+        }
+
+        if (gapList) {
+            gapList.innerHTML = '';
+
+            gaps.forEach(function (question) {
+                var section = question.closest('[data-sec]');
+                var title   = section ? section.querySelector('.sec-title') : null;
+                var ask     = question.querySelector('.q-ask');
+
+                var li = document.createElement('li');
+                var a  = document.createElement('a');
+
+                a.href = '#' + question.id;
+
+                if (title) {
+                    var where = document.createElement('span');
+
+                    where.className = 'gaps-where';
+                    where.textContent = title.textContent.trim();
+                    a.appendChild(where);
+                }
+
+                /* textContent, never innerHTML: this is a requirement's
+                   own wording going back onto the page, and it has come
+                   from a checklist somebody typed. */
+                a.appendChild(document.createTextNode(
+                    ask ? ask.textContent.trim() : 'A requirement'
+                ));
+
+                li.appendChild(a);
+                gapList.appendChild(li);
+            });
+        }
+
+        gaps.forEach(function (question) {
+            question.classList.add('is-missing');
+
+            var section = question.closest('[data-sec]');
+
+            if (section) {
+                section.classList.add('has-gap');
+
+                if (!section.open) {
+                    section.open = true;
+                }
+            }
+        });
+
+        gapPanel.hidden = false;
     }
 
     /* ==============================================================
@@ -297,17 +395,29 @@
                 : null);
 
         if (button && button.hasAttribute('data-submit')) {
-            var state = tally();
-            var left  = state.total - state.answered;
+            var gaps = unansweredList();
 
-            var message = left > 0
-                ? 'You have ' + left + ' requirement' + (left === 1 ? '' : 's')
-                  + ' still unanswered.\n\nSubmit anyway? You will not be able to change '
-                  + 'your response afterwards.'
-                : 'Submit your response to the Inspection Unit?\n\nYou will not be able to '
-                  + 'change it afterwards.';
+            /* Every requirement is mandatory. The server refuses an
+               incomplete submission outright - see
+               OwnerPortalController::submit() - and this stops the trip
+               there and back, marks each gap and lists them with a link.
+               It is a courtesy in front of the rule, never the rule
+               itself: with JavaScript off the server says the same thing
+               on the next page load. */
+            if (gaps.length) {
+                event.preventDefault();
 
-            if (!window.confirm(message)) {
+                showGaps(gaps);
+
+                if (gapPanel) {
+                    gapPanel.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                }
+
+                return;
+            }
+
+            if (!window.confirm('Submit your response to the Inspection Unit?'
+                + '\n\nYou will not be able to change it afterwards.')) {
                 event.preventDefault();
 
                 return;

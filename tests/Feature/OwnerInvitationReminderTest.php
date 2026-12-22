@@ -127,9 +127,14 @@ class OwnerInvitationReminderTest extends TestCase
         [$invitation, $token] = $this->invitation(days: 2);
 
         $this->verifiedSession($invitation, $token);
+
+        /* The whole checklist: every requirement is mandatory before a
+           response will submit at all - see
+           OwnerPortalController::submit(). */
         $this->post(route('owner.portal.submit', ['token' => $token]), [
+            'answers' => $this->answerWholeChecklist($invitation->inspection, 'yes'),
             'overall_explanation' => 'Already dealt with.',
-        ])->assertRedirect();
+        ])->assertRedirect()->assertSessionHasNoErrors();
 
         $this->artisan('owners:remind')->assertSuccessful();
 
