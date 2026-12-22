@@ -66,18 +66,45 @@ class SummaryReport
     }
 
     /* ==============================================================
-       The week
+       The period a send covers
        ============================================================== */
+
+    /**
+     * The hour after which today's figures are in.
+     *
+     * A send at 18:00 is a send at the end of the working day, and the
+     * day it goes out is a day it can speak for. A send at 08:00 is a
+     * send before anybody has been anywhere, and the last day it can
+     * speak for is yesterday. One number decides which of the two a
+     * given run is, and both windows below read it.
+     */
+    private const CLOSE_OF_DAY = 17;
 
     /**
      * The week that has just ended, as the scope keys the dashboard
      * narrows by.
      *
-     * Monday to Sunday, on Kigali's clock and not the application's —
-     * the platform reckons in UTC, and a report sent at eight on Monday
-     * morning in Kigali is still Sunday evening in UTC. Taking the week
-     * off the UTC clock would hand the City Manager a window that ends
-     * two hours before the week did.
+     * Seven days ending on the last day the send can speak for, rather
+     * than a fixed Monday-to-Sunday. The difference is the whole reason
+     * the weekly send can be moved to a Friday evening at all: a
+     * calendar week would have a Friday 18:00 send report the week that
+     * closed the Sunday before, which is five days of work the reader
+     * did and the report does not mention. This way every day is
+     * reported exactly once, whichever day the schedule falls on, and
+     * the figures are current to the hour the mail goes out.
+     *
+     *   Friday  18:00  →  Saturday to Friday, this week
+     *   Monday  08:00  →  Monday to Sunday, the week just closed
+     *
+     * The second of those is what this method has always returned, and
+     * still does: at 08:00 the last day it can speak for is yesterday,
+     * Sunday, and seven days back from a Sunday is a Monday.
+     *
+     * On Kigali's clock and not the application's — the platform reckons
+     * in UTC, and a report sent at eight on Monday morning in Kigali is
+     * still Sunday evening in UTC. Taking the week off the UTC clock
+     * would hand the City Manager a window that ends two hours before
+     * the week did.
      *
      * Returns the dates as plain strings because that is what every
      * reader of a scope here takes: InspectionStats, OscRegister and
@@ -87,17 +114,58 @@ class SummaryReport
      */
     public static function lastWeek(?Carbon $asOf = null): array
     {
-        $zone = config('reports.summary.zone', 'Africa/Kigali');
-        $now  = ($asOf ? $asOf->copy() : Carbon::now())->setTimezone($zone);
+        $now = self::nowInKigali($asOf);
 
-        $from = $now->copy()->startOfWeek(Carbon::MONDAY)->subWeek();
-        $to   = $from->copy()->addDays(6);
+        $to   = $now->hour >= self::CLOSE_OF_DAY ? $now->copy() : $now->copy()->subDay();
+        $from = $to->copy()->subDays(6);
 
         return [
             'from'  => $from->toDateString(),
             'to'    => $to->toDateString(),
             'label' => $from->format('j M Y') . ' to ' . $to->format('j M Y'),
         ];
+    }
+
+    /**
+     * The month the monthly send reports on.
+     *
+     * The month now ending where the send is going out at the end of its
+     * last day — which is what the schedule arranges — and otherwise the
+     * month that has closed. The same rule as the week above: a period
+     * ends on the day the mail goes out, and a send before the close of
+     * day cannot speak for the day it is sent on, which on the first of
+     * the month means it cannot speak for that month at all.
+     *
+     *   31 December 18:00  →  December, the month just finishing
+     *   5 January  10:00   →  December, the month that closed
+     *   31 December 09:00  →  November, because December is not over
+     *
+     * Labelled by name rather than as two dates. "December 2026" is what
+     * a monthly report is called in the meeting it is read at, and a
+     * calendar month needs no window spelled out to be understood.
+     *
+     * @return array{from: string, to: string, label: string}
+     */
+    public static function lastMonth(?Carbon $asOf = null): array
+    {
+        $now = self::nowInKigali($asOf);
+
+        $month = ($now->day === $now->copy()->endOfMonth()->day && $now->hour >= self::CLOSE_OF_DAY)
+            ? $now->copy()
+            : $now->copy()->startOfMonth()->subDay();   // into the month before
+
+        return [
+            'from'  => $month->copy()->startOfMonth()->toDateString(),
+            'to'    => $month->copy()->endOfMonth()->toDateString(),
+            'label' => $month->format('F Y'),
+        ];
+    }
+
+    /** Now, on the clock every period here is reckoned on. */
+    private static function nowInKigali(?Carbon $asOf = null): Carbon
+    {
+        return ($asOf ? $asOf->copy() : Carbon::now())
+            ->setTimezone((string) config('reports.summary.zone', 'Africa/Kigali'));
     }
 
     /* ==============================================================
@@ -114,6 +182,9 @@ class SummaryReport
      *                         null for the weekly send, which nobody did
      * @param  list<string>  $extraTo  addresses added on top of the offices
      * @param  list<string>  $extraCc
+     * @param  string  $record  which schedule row this send is noted
+     *                          against — the week's by default, which is
+     *                          also where a send by hand is noted
      *
      * @return array{sent: bool, to: list<string>, cc: list<string>,
      *               tables: int, reason: ?string}
@@ -125,6 +196,7 @@ class SummaryReport
         ?User $by = null,
         array $extraTo = [],
         array $extraCc = [],
+        string $record = ReportSchedule::SUMMARY,
     ): array {
         $to = $this->addresses((array) config('reports.summary.to', []), $extraTo);
         $cc = $this->addresses((array) config('reports.summary.cc', []), $extraCc);
@@ -182,10 +254,12 @@ class SummaryReport
 
         Mail::to($to)->cc($cc)->send($mail);
 
-        /* What went out, noted against the schedule, so the panel can say
-           whether this week's has already gone before somebody sends a
-           second copy of it. */
-        ReportSchedule::for()->recordSend($to, $by);
+        /* What went out, noted against the schedule this send belongs to,
+           so the panel can say whether the period's has already gone
+           before somebody sends a second copy of it. The month's send
+           notes itself on the month's row; everything else, a send by
+           hand included, is noted on the week's. */
+        ReportSchedule::for($record)->recordSend($to, $by);
 
         return [
             'sent'   => true,

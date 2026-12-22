@@ -19,7 +19,7 @@
 
      Takes: $cards, $tables, $level, $filters, $liveTypes, $districts,
             $places, $cityWide, $scopeName, $periodLabel, $mayTransmit,
-            $schedule. --}}
+            $schedules. --}}
 
 @php
   /* What the figures were read under, carried into the panel's own
@@ -134,6 +134,35 @@
         </svg>
         Transmit
       </button>
+
+      {{-- ---- Whether anything sends itself ----
+           The state of the two automatic sends, in the filter row, where
+           it is read without opening anything. It used to be inside the
+           composer, which meant that the answer to "is this report
+           going out on its own?" - the question an officer actually
+           asks - was behind a button whose other meaning is "send a
+           report to the City Manager". Nobody should have to open that
+           to find out that the answer is no.
+
+           A button rather than a label: it opens the composer on the
+           automatic section, so reading the state and changing it are
+           one gesture apart. Re-worded by the script the moment a
+           schedule is saved, from the same words the model states - see
+           ReportSchedule::whenInShort(). --}}
+      @php
+        $autoOn = collect($schedules)->filter->enabled;
+      @endphp
+
+      <button type="button"
+              class="sum-auto {{ $autoOn->isNotEmpty() ? 'on' : '' }}"
+              aria-label="Automatic sending"
+              title="{{ $autoOn->isNotEmpty()
+                          ? 'This summary is sent automatically ' . $autoOn->map->whenInWords()->join(', and ') . '. Open to change it.'
+                          : 'This summary is not sent automatically. Open to switch it on.' }}">
+        {{ $autoOn->isNotEmpty()
+             ? 'Auto · ' . $autoOn->map->whenInShort()->join(' · ')
+             : 'Auto off' }}
+      </button>
     @endif
   </form>
 
@@ -142,7 +171,7 @@
        build the scope, so an email box inside it would travel as a
        filter. See the partial's own note. --}}
   @if($mayTransmit ?? false)
-    @include('dashboard.partials.summary-transmit', ['schedule' => $schedule])
+    @include('dashboard.partials.summary-transmit', ['schedules' => $schedules])
   @endif
 
   {{-- ---- Every activity ----

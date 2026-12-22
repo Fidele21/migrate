@@ -2895,7 +2895,7 @@
      Three requests, and each is its own thing:
        GET  .../transmit            what a send would do - opens with it
        POST .../transmit            the send itself
-       POST .../transmit/schedule   the automatic send's own settings */
+       POST .../transmit/schedule   both automatic sends, in one go */
   function wireTransmit(panel, scopeFrom) {
     var btn = panel.querySelector('.sum-transmit');
     var box = panel.querySelector('.tx-panel');
@@ -2911,16 +2911,43 @@
       addCc:   box.querySelector('.tx-add-cc'),
       chipsTo: box.querySelector('.tx-chips-to'),
       chipsCc: box.querySelector('.tx-chips-cc'),
-      enabled: box.querySelector('.tx-enabled'),
-      day:     box.querySelector('.tx-day'),
-      time:    box.querySelector('.tx-time'),
-      next:    box.querySelector('.tx-next'),
-      last:    box.querySelector('.tx-last'),
+      body:    box.querySelector('.tx-body'),
+      autoSec: box.querySelector('.tx-auto-sec'),
       save:    box.querySelector('.tx-save'),
       saveSay: box.querySelector('.tx-save-say'),
       say:     box.querySelector('.tx-say'),
       send:    box.querySelector('.tx-send'),
     };
+
+    /* The chip in the filter row, which answers "does this go out on its
+       own?" without the composer being opened. Outside the composer and
+       inside the panel, so it is looked up from the panel. */
+    var chip = panel.querySelector('.sum-auto');
+
+    /* One entry per automatic send, keyed by the name on its section -
+       'weekly', 'monthly'. Read off the markup rather than listed here,
+       so a third cadence would be a section in the partial and no change
+       in this function. The month has no day control; everything below
+       therefore checks before it touches one. */
+    var autos = {};
+
+    box.querySelectorAll('.tx-auto').forEach(function (sec) {
+      autos[sec.dataset.auto] = {
+        sec:     sec,
+        enabled: sec.querySelector('.tx-enabled'),
+        day:     sec.querySelector('.tx-day'),
+        time:    sec.querySelector('.tx-time'),
+        state:   sec.querySelector('.tx-state'),
+        next:    sec.querySelector('.tx-next'),
+        last:    sec.querySelector('.tx-last'),
+
+        /* What the server last said this send was, as against what the
+           controls now show. The difference between the two is the one
+           thing a switch like this must not hide: a ticked box that has
+           not been saved is not a send that is running. */
+        saved:   null,
+      };
+    });
 
     /* The addresses the sender has added, held here rather than read
        back out of the chips: the list is the state and the chips are a
@@ -2930,12 +2957,19 @@
     var extra = { to: [], cc: [] };
     var busy  = false;
 
-    /* ---- Saying things ---- */
+    /* ---- Saying things ----
+       Every paragraph on this panel is written through here, and each
+       keeps the class the partial gave it: there are now five of them -
+       the send's own line, the save's, and a next and a last for each
+       automatic send - and a function that reinstated one fixed class
+       would restyle four of them into the fifth. */
     function tell(node, text, tone) {
       if (!node) return;
+      if (node.dataset.base === undefined) node.dataset.base = node.className;
+
       node.hidden = !text;
       node.textContent = text || '';
-      node.className = (node === el.say ? 'tx-say' : 'tx-save-say') + (tone ? ' ' + tone : '');
+      node.className = node.dataset.base + (tone ? ' ' + tone : '');
     }
 
     function esc(text) {
@@ -3028,27 +3062,97 @@
       chips(x.dataset.which);
     });
 
-    /* ---- The automatic send, as the server reports it ---- */
-    function showSchedule(state) {
-      if (!state) return;
+    /* ---- The automatic sends, as the server reports them ---- */
+    function showSchedules(states) {
+      if (!states) return;
 
-      if (el.enabled) el.enabled.checked = !!state.enabled;
-      if (el.day)     el.day.value  = String(state.day_of_week);
-      if (el.time)    el.time.value = state.time_of_day;
+      Object.keys(autos).forEach(function (which) {
+        showAuto(which, states[which]);
+      });
 
-      tell(el.next, state.enabled
-        ? 'Next automatic send: ' + state.next + ' (' + state.zone + ').'
-        : 'Automatic sending is off. The button below still works.', '');
-      if (el.next) el.next.hidden = false;
+      paintChip(states);
+    }
 
-      tell(el.last, state.last_sent
+    function showAuto(which, state) {
+      var a = autos[which];
+      if (!a || !state) return;
+
+      a.saved = state;
+
+      if (a.enabled) a.enabled.checked = !!state.enabled;
+      if (a.day)     a.day.value  = String(state.day_of_week);
+      if (a.time)    a.time.value = state.time_of_day;
+
+      paintState(which);
+
+      tell(a.next, state.enabled
+        ? 'Next: ' + state.next + ' (' + state.zone + ').'
+        : 'Switched off — this one sends nothing.', '');
+
+      tell(a.last, state.last_sent
         ? 'Last sent ' + state.last_sent
             + (state.last_sent_by ? ' by ' + state.last_sent_by : ' automatically')
             + ((state.last_sent_to || []).length
                  ? ' to ' + state.last_sent_to.join(', ') : '') + '.'
         : 'Not yet sent from this platform.', '');
-      if (el.last) el.last.hidden = false;
     }
+
+    /* The word beside each switch: what this send IS, which is what the
+       server last confirmed - not what the box has just been ticked to.
+       A box ticked and not saved says so, because "On" against a
+       schedule that is not running is the one thing this panel exists to
+       stop happening. */
+    function paintState(which) {
+      var a = autos[which];
+      if (!a || !a.state) return;
+
+      var now   = !!(a.enabled && a.enabled.checked);
+      var day   = a.day  ? parseInt(a.day.value, 10) : null;
+      var time  = a.time ? a.time.value : null;
+      var saved = a.saved;
+
+      var moved = saved && (now !== !!saved.enabled
+                            || (day !== null && day !== saved.day_of_week)
+                            || (time !== null && time !== saved.time_of_day));
+
+      a.state.textContent = moved ? 'Not saved' : (now ? 'On' : 'Off');
+      a.state.classList.toggle('on', !moved && now);
+      a.state.classList.toggle('moved', !!moved);
+    }
+
+    /* ---- The chip in the filter row ----
+       The same answer as the switches above, in the row, for a reader
+       who has not opened anything. Worded from what the server said, in
+       the words the model states - see ReportSchedule::whenInShort() -
+       so the chip and the panel cannot word it two ways. */
+    function paintChip(states) {
+      if (!chip || !states) return;
+
+      var on = Object.keys(autos)
+        .map(function (which) { return states[which]; })
+        .filter(function (state) { return state && state.enabled; });
+
+      chip.classList.toggle('on', on.length > 0);
+
+      chip.textContent = on.length
+        ? 'Auto · ' + on.map(function (s) { return s.when_short; }).join(' · ')
+        : 'Auto off';
+
+      chip.title = on.length
+        ? 'This summary is sent automatically '
+          + on.map(function (s) { return s.when; }).join(', and ') + '. Open to change it.'
+        : 'This summary is not sent automatically. Open to switch it on.';
+    }
+
+    /* A control touched re-reads the word beside its own switch, so the
+       panel never shows "On" against something the officer has changed
+       and not yet saved. */
+    Object.keys(autos).forEach(function (which) {
+      ['enabled', 'day', 'time'].forEach(function (part) {
+        var node = autos[which][part];
+        if (node) node.addEventListener('change', function () { paintState(which); });
+      });
+    });
 
     /* ---- Opening ---- */
     function place() {
@@ -3077,7 +3181,27 @@
       if (!open) return;
 
       place();
+
+      /* Focus into the panel, so Escape closes it for somebody who
+         arrived by keyboard and so a screen reader announces what has
+         just opened. The panel itself and not the first control: the
+         first thing to read here is what this would send, not a box to
+         type in. */
+      try { box.focus({ preventScroll: true }); } catch (e) { box.focus(); }
+
       load();
+    }
+
+    /* The automatic section brought into view, for the way in that asks
+       about it: the chip reports the state, and opening from the chip
+       should land on the controls that set it rather than at the top of
+       a panel the reader then has to scroll. */
+    function showAutoSection() {
+      show(true);
+
+      if (el.body && el.autoSec) {
+        el.body.scrollTop = Math.max(0, el.autoSec.offsetTop - el.body.offsetTop);
+      }
     }
 
     /* What a send would do, asked fresh every time it opens. Live
@@ -3104,7 +3228,7 @@
           chips('to');
           chips('cc');
 
-          showSchedule(d.schedule);
+          showSchedules(d.schedules);
           place();
 
           if (el.send) el.send.disabled = !d.sendable;
@@ -3125,6 +3249,15 @@
       show(box.hidden);
     });
 
+    if (chip) {
+      chip.addEventListener('click', function (e) {
+        e.stopPropagation();
+
+        if (box.hidden) showAutoSection();
+        else            show(false);
+      });
+    }
+
     box.addEventListener('click', function (e) { e.stopPropagation(); });
 
     box.querySelectorAll('.tx-x, .tx-cancel').forEach(function (x) {
@@ -3133,7 +3266,10 @@
 
     document.addEventListener('click', function (e) {
       if (box.hidden) return;
-      if (!box.contains(e.target) && e.target !== btn) show(false);
+      if (box.contains(e.target) || btn.contains(e.target)) return;
+      if (chip && chip.contains(e.target)) return;
+
+      show(false);
     });
 
     document.addEventListener('keydown', function (e) {
@@ -3159,26 +3295,37 @@
             'Accept': 'application/json',
             'Content-Type': 'application/json',
           },
+          /* Both sends in one request, because the officer made one
+             decision about automatic sending and half of it landing
+             would be worse than none of it. The month posts no day: the
+             last day of the month is what monthly means here, and there
+             is no control for it to come from. */
           body: JSON.stringify({
-            enabled:     el.enabled ? el.enabled.checked : false,
-            day_of_week: parseInt(el.day.value, 10),
-            time_of_day: el.time.value,
-            extra_to:    extra.to,
-            extra_cc:    extra.cc,
+            weekly: {
+              enabled:     !!(autos.weekly && autos.weekly.enabled && autos.weekly.enabled.checked),
+              day_of_week: autos.weekly && autos.weekly.day ? parseInt(autos.weekly.day.value, 10) : 5,
+              time_of_day: autos.weekly && autos.weekly.time ? autos.weekly.time.value : '18:00',
+            },
+            monthly: {
+              enabled:     !!(autos.monthly && autos.monthly.enabled && autos.monthly.enabled.checked),
+              time_of_day: autos.monthly && autos.monthly.time ? autos.monthly.time.value : '18:00',
+            },
+            extra_to: extra.to,
+            extra_cc: extra.cc,
           }),
         })
           .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
           .then(function (res) {
             if (!res.ok) {
-              tell(el.saveSay, 'That schedule could not be saved. Check the day and time.', 'bad');
+              tell(el.saveSay, 'That could not be saved. Check the day and the times.', 'bad');
               return;
             }
 
-            showSchedule(res.d.schedule);
+            showSchedules(res.d.schedules);
             tell(el.saveSay, 'Saved.', 'good');
           })
           .catch(function () {
-            tell(el.saveSay, 'That schedule could not be saved.', 'bad');
+            tell(el.saveSay, 'That could not be saved.', 'bad');
           })
           .then(function () {
             busy = false;
@@ -3684,6 +3831,22 @@
   .sum-transmit:hover,
   .sum-transmit.on{background:var(--esri-greenDark);color:#fff}
 
+  /* ---- Whether anything sends itself ----
+     Quieter than the button it follows, and deliberately so: it reports
+     rather than acts. Grey where nothing is scheduled, green where
+     something is, so the state is legible before the words are read -
+     which is the whole point of it being out here rather than inside the
+     composer. */
+  .sum-auto{display:inline-flex;align-items:center;height:28px;padding:0 9px;
+        flex:0 0 auto;cursor:pointer;white-space:nowrap;
+        font-family:var(--f-head);font-size:10px;font-weight:700;letter-spacing:.5px;
+        text-transform:uppercase;color:var(--tertiary);background:var(--white);
+        border:1px solid var(--esri-line);transition:color .15s,border-color .15s}
+  .sum-auto:hover{color:var(--esri-text);border-color:var(--tertiary)}
+  .sum-auto.on{color:var(--esri-greenDark);border-color:var(--esri-green);
+        background:#F1F8E9}
+  .sum-auto.on:hover{border-color:var(--esri-greenDark)}
+
   /* ---- The composer ----
      Fixed and placed from the button by the script, for the reason the
      export menu is: the filter row scrolls sideways and so clips its own
@@ -3701,6 +3864,22 @@
         background:var(--white);border:1px solid var(--esri-line);
         box-shadow:0 18px 44px rgba(16,24,40,.22);
         font-family:var(--f-body);color:var(--esri-text)}
+
+  /* The rule without which this panel cannot be closed, and was not.
+     `hidden` is display:none in the browser's own stylesheet, and the
+     display:flex above is in this one; an author rule beats a user-agent
+     rule whatever its specificity, so the panel was drawn open over the
+     figures from the moment the Summary loaded, with an × that set an
+     attribute nothing in the cascade was reading. Stated beside the
+     class rather than anywhere further away, because the two have to be
+     read together: any display given to .tx-panel needs this line after
+     it. */
+  .tx-panel[hidden]{display:none}
+
+  /* Focused when it opens, so Escape reaches it and a screen reader
+     announces it. Not drawn as a focus ring: the panel is not a control
+     and a box inside a box reads as an error. */
+  .tx-panel:focus{outline:none}
 
   .tx-head{display:flex;align-items:center;gap:8px;padding:10px 12px;
         border-bottom:1px solid var(--esri-line);background:var(--esri-el)}
@@ -3750,10 +3929,30 @@
 
   .tx-hint{margin:2px 0 0;font-size:11px;line-height:1.5;color:var(--tertiary)}
 
-  /* ---- The automatic send ---- */
+  /* ---- The automatic sends ----
+     Two blocks, each a switch and the time it keeps. Separated by a rule
+     and indented under their own heading rather than run together: they
+     are two independent arrangements, and a reader has to be able to see
+     that turning one on has not turned the other on. */
+  .tx-auto-note{margin:0 0 9px}
+  .tx-auto{padding:8px 0 9px;border-top:1px dashed var(--esri-line)}
+  .tx-auto:first-of-type{border-top:0;padding-top:2px}
+
   .tx-switch{display:flex;align-items:center;gap:7px;margin:0 0 8px;cursor:pointer;
         font-size:12.5px;font-weight:600}
   .tx-switch input{width:15px;height:15px;accent-color:var(--esri-greenDark);cursor:pointer}
+  .tx-switch span{flex:1 1 auto}
+
+  /* What this send is, as against what the box has just been ticked to.
+     "Not saved" is the state worth drawing in a colour of its own: a
+     ticked box is not a schedule, and the gap between the two lasts
+     exactly as long as it takes to press Save. */
+  .tx-state{flex:0 0 auto;font-style:normal;font-family:var(--f-head);font-size:9.5px;
+        font-weight:700;letter-spacing:.7px;text-transform:uppercase;
+        padding:2px 6px;color:var(--tertiary);background:var(--esri-el);
+        border:1px solid var(--esri-line)}
+  .tx-state.on{color:#2E7D32;background:#E8F5E9;border-color:#C8E6C9}
+  .tx-state.moved{color:#E65100;background:#FFF3E0;border-color:#FFE0B2}
 
   .tx-when{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;margin:0 0 8px}
   .tx-when label{display:flex;flex-direction:column;gap:2px}

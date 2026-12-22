@@ -1599,13 +1599,16 @@ class DashboardController extends Controller
                    may transmit, so the button is drawn for those two
                    and not for the four who would only meet a 403. */
                 'mayTransmit' => $user->can(self::TRANSMIT_SUMMARY),
-                /* The composer's own initial state - whether the weekly
-                   send is on, which day and time it runs, and which
-                   addresses it carries. Drawn with the panel so the
-                   controls are correct before the preview request comes
-                   back, and refreshed from that response the moment it
-                   does. */
-                'schedule'    => ReportSchedule::for(),
+                /* The composer's own initial state - whether each
+                   automatic send is on, when it runs, and which addresses
+                   it carries. Drawn with the panel so the controls are
+                   correct before the preview request comes back, and
+                   refreshed from that response the moment it does.
+                   Drawn with the panel for one more reason as well: the
+                   chip beside the Transmit button reports whether
+                   anything is sending itself, and that has to be legible
+                   without the panel being opened at all. */
+                'schedules'   => ReportSchedule::both(),
             ]),
 
             /* One figure of one Summary table - the visits behind
@@ -1908,7 +1911,8 @@ class DashboardController extends Controller
 
         [$filters, , , , $periodLabel] = $this->executiveScope($user);
 
-        $schedule = ReportSchedule::for();
+        $schedules = ReportSchedule::both();
+        $schedule  = $schedules['weekly'];
 
         $toRoles = (array) config('reports.summary.to', []);
         $ccRoles = (array) config('reports.summary.cc', []);
@@ -1936,7 +1940,14 @@ class DashboardController extends Controller
                 'cc' => $schedule->extraCc(),
             ],
 
-            'schedule' => $this->scheduleState($schedule),
+            /* Both automatic sends, each answering for itself. Keyed
+               rather than listed, because the panel draws one named
+               section per key and a list would leave it guessing which
+               of two rows is the month's. */
+            'schedules' => [
+                'weekly'  => $this->scheduleState($schedules['weekly']),
+                'monthly' => $this->scheduleState($schedules['monthly']),
+            ],
 
             /* The same link the mail will carry, so the panel can offer
                the sender a look at what the recipient will land on. */
@@ -1945,8 +1956,8 @@ class DashboardController extends Controller
     }
 
     /**
-     * Turn the automatic send on or off, move it, or change who else it
-     * copies.
+     * Turn the automatic sends on or off, move them, or change who else
+     * they copy.
      *
      * Held by the same two offices that may send by hand, and for the
      * same reason: deciding that this week's figures go out on Tuesday
@@ -1966,13 +1977,28 @@ class DashboardController extends Controller
         abort_unless($user->can(self::TRANSMIT_SUMMARY), 403);
 
         $data = $request->validate([
-            'enabled'     => ['required', 'boolean'],
+            /* Both sends in one request, because the panel saves the
+               section rather than the switch: an officer who turns the
+               week off and the month on has made one decision about
+               automatic sending, and two requests would let half of it
+               land. */
+            'weekly'              => ['required', 'array'],
+            'weekly.enabled'      => ['required', 'boolean'],
             /* 0 Sunday to 6 Saturday, as Carbon and cron both count. */
-            'day_of_week' => ['required', 'integer', 'between:0,6'],
+            'weekly.day_of_week'  => ['required', 'integer', 'between:0,6'],
             /* HH:MM on a 24-hour clock, which is what <input type=time>
                posts. Checked here as well because a request is a request
                and not a browser. */
-            'time_of_day' => ['required', 'date_format:H:i'],
+            'weekly.time_of_day'  => ['required', 'date_format:H:i'],
+
+            /* No day for the month's send. The last day of the month is
+               what "monthly" means here rather than something chosen -
+               see ReportSchedule::cronExpression() - so there is no field
+               to post and nothing to validate. */
+            'monthly'             => ['required', 'array'],
+            'monthly.enabled'     => ['required', 'boolean'],
+            'monthly.time_of_day' => ['required', 'date_format:H:i'],
+
             /* The same two names the send uses, for one vocabulary
                across both requests - see transmitSummary() on why they
                are not simply 'to' and 'cc'. */
@@ -1982,20 +2008,39 @@ class DashboardController extends Controller
             'extra_cc.*'  => ['email:rfc', 'max:190'],
         ]);
 
-        $schedule = ReportSchedule::for();
+        /* One list of added addresses on the panel, so one list on both
+           rows. The composer shows "also send to" once and an officer
+           reading it takes it to mean this report, not this cadence -
+           writing it to the week's row alone would make a month-end send
+           quietly drop the consultant they added. */
+        $extraTo = ReportSchedule::clean($data['extra_to'] ?? []);
+        $extraCc = ReportSchedule::clean($data['extra_cc'] ?? []);
 
-        $schedule->fill([
-            'enabled'     => (bool) $data['enabled'],
-            'day_of_week' => (int) $data['day_of_week'],
-            'time_of_day' => $data['time_of_day'],
-            'extra_to'    => ReportSchedule::clean($data['extra_to'] ?? []),
-            'extra_cc'    => ReportSchedule::clean($data['extra_cc'] ?? []),
+        $schedules = ReportSchedule::both();
+
+        $schedules['weekly']->fill([
+            'enabled'     => (bool) $data['weekly']['enabled'],
+            'day_of_week' => (int) $data['weekly']['day_of_week'],
+            'time_of_day' => $data['weekly']['time_of_day'],
+            'extra_to'    => $extraTo,
+            'extra_cc'    => $extraCc,
+            'updated_by'  => $user->id,
+        ])->save();
+
+        $schedules['monthly']->fill([
+            'enabled'     => (bool) $data['monthly']['enabled'],
+            'time_of_day' => $data['monthly']['time_of_day'],
+            'extra_to'    => $extraTo,
+            'extra_cc'    => $extraCc,
             'updated_by'  => $user->id,
         ])->save();
 
         return response()->json([
-            'saved'    => true,
-            'schedule' => $this->scheduleState($schedule->fresh()),
+            'saved'     => true,
+            'schedules' => [
+                'weekly'  => $this->scheduleState($schedules['weekly']->fresh()),
+                'monthly' => $this->scheduleState($schedules['monthly']->fresh()),
+            ],
         ]);
     }
 
@@ -2018,12 +2063,20 @@ class DashboardController extends Controller
         $last = $schedule->lastSentAtLocal();
 
         return [
+            'report'      => $schedule->report,
+            'frequency'   => $schedule->frequency,
             'enabled'     => $schedule->enabled,
             'day_of_week' => $schedule->day_of_week,
             'day_name'    => $schedule->dayName(),
             'time_of_day' => $schedule->timeOfDay(),
             'zone'        => ReportSchedule::zone(),
             'days'        => ReportSchedule::DAYS,
+
+            /* When it goes, in the words the model states it in, so the
+               panel, the chip beside the button and `schedule:list` can
+               never word it three ways. */
+            'when'        => $schedule->whenInWords(),
+            'when_short'  => $schedule->whenInShort(),
 
             /* Only meaningful while it is on. A "next due" date printed
                against a switched-off schedule reads as a promise the

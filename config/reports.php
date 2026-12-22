@@ -78,12 +78,12 @@ return [
 
         /*
          |--------------------------------------------------------------
-         | The weekly send — FIRST-RUN DEFAULTS ONLY
+         | The two automatic sends — FIRST-RUN DEFAULTS ONLY
          |--------------------------------------------------------------
          |
-         | These three are no longer what governs the automatic send.
-         | They are the values the schedule row is created with the first
-         | time it is asked for, and after that the row is the authority:
+         | These five are not what governs the automatic sends. They are
+         | the values each schedule row is created with the first time it
+         | is asked for, and after that the row is the authority:
          | see App\Models\ReportSchedule and the Transmit panel on the
          | executive dashboard, which an officer uses to turn the send on
          | or off and to move it.
@@ -100,14 +100,36 @@ return [
          | operational decision an officer must be able to make without a
          | deployment — so it lives in the database.
          |
-         | Monday morning covering the week that has just ended, because
-         | the report is what the week's figures were: sending it on the
-         | Friday would report a week whose last two days have not
-         | happened yet.
+         | OFF to begin with, both of them, and that is the one default
+         | here that is not merely a sensible value. An installation that
+         | starts posting documents to the City Manager in the week it is
+         | commissioned is posting them because nobody decided not to.
+         | Switching an automatic send on is an act with a name against
+         | it — see report_schedules.updated_by — and it is made on the
+         | screen. The Transmit button is unaffected either way: turning
+         | the schedule off was never meant to take the act away.
+         |
+         | THE WEEK  Friday at 18:00, the close of the working week. The
+         |           window the send covers follows the hour it goes out
+         |           rather than being fixed to a calendar week — see
+         |           SummaryReport::lastWeek() — so a Friday evening send
+         |           reports the week the reader has just worked, and a
+         |           morning send reports the one that closed yesterday.
+         |
+         | THE MONTH The last day of each month at 18:00, covering that
+         |           month. Same reasoning, a month over: it goes out at
+         |           the hour the period it reports on ends.
          */
-        'weekly' => env('REPORT_SUMMARY_WEEKLY', true),
-        'day'    => 'monday',
-        'at'     => '08:00',
+        'weekly' => env('REPORT_SUMMARY_WEEKLY', false),
+        'day'    => 'friday',
+        'at'     => '18:00',
+
+        /* The monthly send. No day of its own: the last day of the month
+           is not a choice, it is what "monthly" means here, and a screen
+           offering the 29th would be offering a date three months of the
+           year do not have. */
+        'monthly'    => env('REPORT_SUMMARY_MONTHLY', false),
+        'monthly_at' => '18:00',
 
         /* Kigali, not UTC. See App\Services\TableExport::ZONE — every
            time this platform prints is stated on this clock. */

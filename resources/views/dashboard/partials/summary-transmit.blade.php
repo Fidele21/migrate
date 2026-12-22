@@ -22,10 +22,22 @@
                     such rather than left out — that absence is the thing
                     most worth seeing before pressing Send.
 
-       AUTOMATIC    whether the weekly send runs, on which day, at what
-                    time, and when it last went out.
+       AUTOMATIC    the two sends that run on their own — the week's and
+                    the month's — whether each is on, when it goes, and
+                    when it last went.
 
        SEND         and what came of it, in the same place.
+
+     A PANEL, AND IT CLOSES. It opens from the Transmit button, closes on
+     the ×, on Cancel, on Escape and on a click anywhere outside it, and
+     it starts closed. That last one is worth stating because it was once
+     not true: `hidden` puts display:none on an element through the
+     browser's own stylesheet, and .tx-panel below sets display:flex in
+     this page's, which wins — so the panel was drawn open, over the
+     figures, with a close button that set an attribute nothing was
+     reading. The rule that fixes it is .tx-panel[hidden], beside the
+     class itself, and it is the reason every show/hide here can go on
+     being a plain `hidden =`.
 
      Deliberately OUTSIDE the .sum-filters form above it, and that is not
      a layout preference. The filter row's own script reads every element
@@ -35,13 +47,14 @@
      Summary. The button stays in the row (a type=button is skipped);
      everything that holds a value lives out here.
 
-     Takes: $schedule — App\Models\ReportSchedule, for the initial state.
+     Takes: $schedules — ['weekly' => ReportSchedule, 'monthly' => …],
+            for the initial state of the two switches.
             Everything else arrives from the preview endpoint when the
             panel opens, because it is live: who holds an office changes,
             and a panel rendered with the page would be answering for
             whoever held it when the page was drawn. --}}
 
-<div class="tx-panel" hidden
+<div class="tx-panel" hidden tabindex="-1"
      role="dialog" aria-modal="false" aria-label="Transmit the Summary"
      data-preview="{{ route('dashboard.transmit.preview') }}"
      data-send="{{ route('dashboard.transmit') }}"
@@ -89,42 +102,86 @@
 
       <p class="tx-hint">
         Press Enter to add an address. Added addresses receive the PDF and nothing
-        else — they reach no screen and hold no permission. Save the schedule below
-        to keep them for the automatic send as well.
+        else — they reach no screen and hold no permission. Save the automatic
+        sending below to keep them for the sends that run on their own.
       </p>
     </section>
 
-    {{-- ---- The automatic send ---- --}}
+    {{-- ---- The automatic sends ----
+         Two of them, each with its own switch, because they are not
+         alternatives: a Friday sheet for the unit's own week and a
+         month-end sheet for the City Manager's file are both wanted by
+         the offices that wanted either, and one control that chose
+         between them would make turning the second on turn the first
+         off. Two rows in report_schedules, two switches here.
+
+         Both start off, and say so. A platform that begins mailing the
+         City Manager in the week it is installed is mailing him because
+         nobody decided not to; switching a send on is an act, and this
+         is where it is made, with a name recorded against it. --}}
     <section class="tx-sec tx-auto-sec">
-      <h5>Automatic weekly transmission</h5>
+      <h5>Automatic sending</h5>
 
-      <label class="tx-switch">
-        <input type="checkbox" class="tx-enabled" @checked($schedule->enabled)>
-        <span>Send automatically every week</span>
-      </label>
+      <p class="tx-hint tx-auto-note">
+        Neither send runs until it is switched on here. Transmit below is
+        unaffected either way — it sends what is on screen, now, whatever
+        these say.
+      </p>
 
-      <div class="tx-when">
-        <label>
-          <span>Day</span>
-          <select class="tx-day">
-            @foreach(\App\Models\ReportSchedule::DAYS as $number => $name)
-              <option value="{{ $number }}" @selected($schedule->day_of_week === $number)>{{ $name }}</option>
-            @endforeach
-          </select>
+      {{-- The week --}}
+      <div class="tx-auto" data-auto="weekly">
+        <label class="tx-switch">
+          <input type="checkbox" class="tx-enabled" @checked($schedules['weekly']->enabled)>
+          <span>Every week</span>
+          <i class="tx-state {{ $schedules['weekly']->enabled ? 'on' : '' }}">{{ $schedules['weekly']->enabled ? 'On' : 'Off' }}</i>
         </label>
 
-        <label>
-          <span>Time</span>
-          <input type="time" class="tx-time" value="{{ $schedule->timeOfDay() }}" step="60">
-        </label>
+        <div class="tx-when">
+          <label>
+            <span>Day</span>
+            <select class="tx-day">
+              @foreach(\App\Models\ReportSchedule::DAYS as $number => $name)
+                <option value="{{ $number }}" @selected($schedules['weekly']->day_of_week === $number)>{{ $name }}</option>
+              @endforeach
+            </select>
+          </label>
 
-        <span class="tx-zone">{{ \App\Models\ReportSchedule::zone() }}</span>
+          <label>
+            <span>Time</span>
+            <input type="time" class="tx-time" value="{{ $schedules['weekly']->timeOfDay() }}" step="60">
+          </label>
+
+          <span class="tx-zone">{{ \App\Models\ReportSchedule::zone() }}</span>
+        </div>
+
+        <p class="tx-next"></p>
+        <p class="tx-last"></p>
       </div>
 
-      <p class="tx-next"></p>
-      <p class="tx-last"></p>
+      {{-- The month. No day to choose: the last day of the month is what
+           monthly means here, and a selector offering the 29th would be
+           offering a date three months of the year do not have. --}}
+      <div class="tx-auto" data-auto="monthly">
+        <label class="tx-switch">
+          <input type="checkbox" class="tx-enabled" @checked($schedules['monthly']->enabled)>
+          <span>Every month, on its last day</span>
+          <i class="tx-state {{ $schedules['monthly']->enabled ? 'on' : '' }}">{{ $schedules['monthly']->enabled ? 'On' : 'Off' }}</i>
+        </label>
 
-      <button type="button" class="tx-save">Save schedule</button>
+        <div class="tx-when">
+          <label>
+            <span>Time</span>
+            <input type="time" class="tx-time" value="{{ $schedules['monthly']->timeOfDay() }}" step="60">
+          </label>
+
+          <span class="tx-zone">{{ \App\Models\ReportSchedule::zone() }}</span>
+        </div>
+
+        <p class="tx-next"></p>
+        <p class="tx-last"></p>
+      </div>
+
+      <button type="button" class="tx-save">Save automatic sending</button>
       <p class="tx-save-say" hidden></p>
     </section>
   </div>

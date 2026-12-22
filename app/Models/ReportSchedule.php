@@ -15,10 +15,17 @@ use Illuminate\Support\Carbon;
  * the_summary_transmission_is_set_from_the_screen migration for why the
  * line falls there.
  *
- * One row per report. Asked for by name through for(), which creates the
- * row on first use, so nothing anywhere has to check whether it exists —
- * a fresh installation, a database restored from before this table, and
- * a row somebody deleted by hand all behave the same way.
+ * One row per send, and there are two of them: the week's and the
+ * month's. Rows rather than one row with a frequency the screen switches
+ * between, because an officer who wants both wants both — a Friday sheet
+ * for the unit's own week and a month-end sheet for the City Manager's
+ * file are not alternatives, and a single row would make turning one on
+ * turn the other off.
+ *
+ * Asked for by name through for(), which creates the row on first use, so
+ * nothing anywhere has to check whether it exists — a fresh installation,
+ * a database restored from before this table, and a row somebody deleted
+ * by hand all behave the same way.
  *
  * Nothing here is cached. It is read once per scheduler tick and once per
  * screen, and a cached schedule is a schedule that goes on sending after
@@ -26,11 +33,16 @@ use Illuminate\Support\Carbon;
  */
 class ReportSchedule extends Model
 {
-    /** The one report there is. */
-    public const SUMMARY = 'summary';
+    /** The week's send, and the month's. */
+    public const SUMMARY         = 'summary';
+    public const SUMMARY_MONTHLY = 'summary-monthly';
+
+    /** How often a row goes out. There is no third. */
+    public const WEEKLY  = 'weekly';
+    public const MONTHLY = 'monthly';
 
     protected $fillable = [
-        'report', 'enabled', 'day_of_week', 'time_of_day',
+        'report', 'frequency', 'enabled', 'day_of_week', 'time_of_day',
         'extra_to', 'extra_cc', 'updated_by',
         'last_sent_at', 'last_sent_by', 'last_sent_to',
     ];
@@ -59,35 +71,64 @@ class ReportSchedule extends Model
     ];
 
     /**
-     * The schedule for one report, made on first use.
+     * The schedule for one send, made on first use.
      *
-     * Defaults come from config/reports.php, so an installation that has
-     * never opened the screen behaves exactly as it did before this table
-     * existed.
+     * Defaults come from config/reports.php — off, Friday at 18:00 for
+     * the week, the last day of the month at 18:00 for the month. Off is
+     * the part that matters: a row created by the first screen to ask for
+     * it has had nobody decide anything, and a schedule nobody decided on
+     * must not be putting documents in the City Manager's inbox.
      */
     public static function for(string $report = self::SUMMARY): self
     {
+        $monthly = $report === self::SUMMARY_MONTHLY;
+
         return static::firstOrCreate(
             ['report' => $report],
             [
-                'enabled'     => (bool) config("reports.{$report}.weekly", true),
-                'day_of_week' => self::dayNumber((string) config("reports.{$report}.day", 'monday')),
-                'time_of_day' => substr((string) config("reports.{$report}.at", '08:00'), 0, 5),
+                'frequency'   => $monthly ? self::MONTHLY : self::WEEKLY,
+                'enabled'     => (bool) config('reports.summary.' . ($monthly ? 'monthly' : 'weekly'), false),
+                'day_of_week' => self::dayNumber((string) config('reports.summary.day', 'friday')),
+                'time_of_day' => substr(
+                    (string) config('reports.summary.' . ($monthly ? 'monthly_at' : 'at'), '18:00'), 0, 5
+                ),
             ],
         );
     }
 
-    /** A day named in config, as a number. Monday where it cannot be read. */
+    /** The month's send, by name, so no caller has to spell the key. */
+    public static function monthly(): self
+    {
+        return static::for(self::SUMMARY_MONTHLY);
+    }
+
+    /**
+     * Both sends, in the order the panel draws them.
+     *
+     * @return array{weekly: self, monthly: self}
+     */
+    public static function both(): array
+    {
+        return ['weekly' => static::for(), 'monthly' => static::monthly()];
+    }
+
+    /** Whether this row is the month's rather than the week's. */
+    public function isMonthly(): bool
+    {
+        return $this->frequency === self::MONTHLY;
+    }
+
+    /** A day named in config, as a number. Friday where it cannot be read. */
     public static function dayNumber(string $name): int
     {
         return match (strtolower(trim($name))) {
             'sunday'    => 0,
+            'monday'    => 1,
             'tuesday'   => 2,
             'wednesday' => 3,
             'thursday'  => 4,
-            'friday'    => 5,
             'saturday'  => 6,
-            default     => 1,
+            default     => 5,
         };
     }
 
@@ -116,27 +157,62 @@ class ReportSchedule extends Model
     {
         return preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', (string) $this->time_of_day)
             ? $this->time_of_day
-            : '08:00';
+            : '18:00';
     }
 
     public function dayName(): string
     {
-        return self::DAYS[$this->day_of_week] ?? 'Monday';
+        return self::DAYS[$this->day_of_week] ?? 'Friday';
+    }
+
+    /**
+     * When it goes, said the way an officer says it.
+     *
+     * Written once here because three places say it and none of them may
+     * disagree: the panel, the chip beside the Transmit button that
+     * reports the state without the panel being opened at all, and the
+     * line `schedule:list` prints.
+     */
+    public function whenInWords(): string
+    {
+        return $this->isMonthly()
+            ? 'the last day of each month at ' . $this->timeOfDay()
+            : 'every ' . $this->dayName() . ' at ' . $this->timeOfDay();
+    }
+
+    /** The same, in the width of a chip: "Fri 18:00", "Month end 18:00". */
+    public function whenInShort(): string
+    {
+        return $this->isMonthly()
+            ? 'Month end ' . $this->timeOfDay()
+            : substr($this->dayName(), 0, 3) . ' ' . $this->timeOfDay();
     }
 
     /**
      * The cron expression the scheduler registers this under.
      *
-     * Minute, hour, day-of-month, month, day-of-week — the two fields
-     * this screen sets and wildcards for the three it does not. Handed
-     * to Laravel with ->timezone() beside it, so the hour is read on
+     * Minute, hour, day-of-month, month, day-of-week — the fields the
+     * screen sets, and wildcards for the ones it does not. Handed to
+     * Laravel with ->timezone() beside it, so the hour is read on
      * Kigali's clock and not the server's.
+     *
+     * The month's send names a day of the month, and that day is worked
+     * out rather than stored. A stored 31 would not fire at all in the
+     * four months that end on the 30th, nor in February. routes/console.php
+     * is re-evaluated by every `schedule:run` — which is to say every
+     * minute — so the number here is always the current month's own last
+     * day. Read on Kigali's clock for the same reason the hour is: at
+     * half past midnight on the first, UTC is still in the month before.
      */
     public function cronExpression(): string
     {
-        [$hour, $minute] = explode(':', $this->timeOfDay());
+        [$hour, $minute] = array_map('intval', explode(':', $this->timeOfDay()));
 
-        return sprintf('%d %d * * %d', (int) $minute, (int) $hour, $this->day_of_week);
+        if ($this->isMonthly()) {
+            return sprintf('%d %d %d * *', $minute, $hour, Carbon::now(self::zone())->endOfMonth()->day);
+        }
+
+        return sprintf('%d %d * * %d', $minute, $hour, $this->day_of_week);
     }
 
     /**
@@ -152,14 +228,31 @@ class ReportSchedule extends Model
     {
         [$hour, $minute] = array_map('intval', explode(':', $this->timeOfDay()));
 
-        $at = ($from ? $from->copy() : Carbon::now())
-            ->setTimezone(self::zone())
-            ->setTime($hour, $minute, 0);
+        /* Reckoned from the moment asked about and not from the wall
+           clock. isPast() would ask the clock, which makes "when is this
+           next due as of a given day" answer about today instead - and
+           that is exactly the question a test, or a report dated to a
+           period gone by, is asking. */
+        $now = ($from ? $from->copy() : Carbon::now())->setTimezone(self::zone());
+        $at  = $now->copy()->setTime($hour, $minute, 0);
+
+        if ($this->isMonthly()) {
+            /* This month's last day where the hour has not passed,
+               otherwise next month's. Counted from the first of the month
+               and not from the last day of it: 31 January plus a month is
+               a date February does not have. */
+            $end = $at->copy()->endOfMonth()->setTime($hour, $minute, 0);
+
+            return $end->lessThan($now)
+                ? $end->copy()->startOfMonth()->addMonthNoOverflow()
+                      ->endOfMonth()->setTime($hour, $minute, 0)
+                : $end;
+        }
 
         /* Today if today is the day and the hour has not passed;
            otherwise the next one of that weekday. next() on the day it
            already is would skip a whole week. */
-        if ($at->dayOfWeek !== $this->day_of_week || $at->isPast()) {
+        if ($at->dayOfWeek !== $this->day_of_week || $at->lessThan($now)) {
             $at = $at->next($this->day_of_week)->setTime($hour, $minute, 0);
         }
 

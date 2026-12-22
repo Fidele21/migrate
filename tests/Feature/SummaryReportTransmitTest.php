@@ -843,8 +843,31 @@ class SummaryReportTransmitTest extends TestCase
     }
 
     /* ==============================================================
-       The automatic send
+       The automatic sends
        ============================================================== */
+
+    /**
+     * Neither of them runs until somebody says so.
+     *
+     * The one default on this feature that is not merely a sensible
+     * value. A platform that begins posting documents to the City
+     * Manager in the week it is commissioned is posting them because
+     * nobody decided not to - so both switches start off, and the chip
+     * in the filter row says as much without the composer being opened.
+     */
+    public function test_both_automatic_sends_start_switched_off(): void
+    {
+        $schedules = ReportSchedule::both();
+
+        $this->assertFalse($schedules['weekly']->enabled);
+        $this->assertFalse($schedules['monthly']->enabled);
+
+        /* And on the defaults the Unit asked for. */
+        $this->assertSame('Friday', $schedules['weekly']->dayName());
+        $this->assertSame('18:00', $schedules['weekly']->timeOfDay());
+        $this->assertSame('18:00', $schedules['monthly']->timeOfDay());
+        $this->assertTrue($schedules['monthly']->isMonthly());
+    }
 
     /** Off, on, moved - and recorded against whoever moved it. */
     public function test_the_automatic_send_can_be_turned_off_and_moved(): void
@@ -853,19 +876,18 @@ class SummaryReportTransmitTest extends TestCase
 
         $this->actingAs($senior)
             ->postJson(route('dashboard.transmit.schedule'), [
-                'enabled'     => false,
-                'day_of_week' => 4,
-                'time_of_day' => '17:30',
-                'extra_cc'    => ['committee@example.com'],
+                'weekly'   => ['enabled' => false, 'day_of_week' => 4, 'time_of_day' => '17:30'],
+                'monthly'  => ['enabled' => false, 'time_of_day' => '18:00'],
+                'extra_cc' => ['committee@example.com'],
             ])
             ->assertOk()
             ->assertJsonPath('saved', true)
-            ->assertJsonPath('schedule.enabled', false)
-            ->assertJsonPath('schedule.day_name', 'Thursday')
-            ->assertJsonPath('schedule.time_of_day', '17:30')
+            ->assertJsonPath('schedules.weekly.enabled', false)
+            ->assertJsonPath('schedules.weekly.day_name', 'Thursday')
+            ->assertJsonPath('schedules.weekly.time_of_day', '17:30')
             /* No next date while it is off: printing one would be a
                promise the platform is not making. */
-            ->assertJsonPath('schedule.next', null);
+            ->assertJsonPath('schedules.weekly.next', null);
 
         $schedule = ReportSchedule::for();
 
@@ -884,13 +906,13 @@ class SummaryReportTransmitTest extends TestCase
     {
         $this->actingAs($this->seniorInspector())
             ->postJson(route('dashboard.transmit.schedule'), [
-                'enabled'     => true,
-                'day_of_week' => 1,
-                'time_of_day' => '08:00',
+                'weekly'  => ['enabled' => true, 'day_of_week' => 1, 'time_of_day' => '08:00'],
+                'monthly' => ['enabled' => false, 'time_of_day' => '18:00'],
             ])
             ->assertOk()
-            ->assertJsonPath('schedule.enabled', true)
-            ->assertJsonPath('schedule.zone', 'Africa/Kigali');
+            ->assertJsonPath('schedules.weekly.enabled', true)
+            ->assertJsonPath('schedules.weekly.zone', 'Africa/Kigali')
+            ->assertJsonPath('schedules.weekly.when', 'every Monday at 08:00');
 
         $next = ReportSchedule::for()->nextRunAt();
 
@@ -899,15 +921,77 @@ class SummaryReportTransmitTest extends TestCase
         $this->assertTrue($next->isFuture());
     }
 
-    /** A time or a day that is not one is refused. */
+    /**
+     * The month's send, switched on, falls on the last day of the month.
+     *
+     * Whichever month that is. The day is worked out rather than stored,
+     * because a stored 31 would not fire at all in the four months that
+     * end on the 30th - nor in February, ever.
+     */
+    public function test_the_monthly_send_falls_on_the_last_day_of_the_month(): void
+    {
+        $this->actingAs($this->seniorInspector())
+            ->postJson(route('dashboard.transmit.schedule'), [
+                'weekly'  => ['enabled' => false, 'day_of_week' => 5, 'time_of_day' => '18:00'],
+                'monthly' => ['enabled' => true,  'time_of_day' => '18:00'],
+            ])
+            ->assertOk()
+            ->assertJsonPath('schedules.monthly.enabled', true)
+            ->assertJsonPath('schedules.monthly.when', 'the last day of each month at 18:00');
+
+        $monthly = ReportSchedule::monthly();
+
+        /* February from the inside: the 28th, and not a 31 that would
+           never come round. The expression is built from the month the
+           scheduler is in when it reads it - routes/console.php is
+           evaluated afresh every minute - so the clock is held still to
+           ask which month that is. */
+        $this->travelTo(Carbon::parse('2026-02-10 09:00:00', 'Africa/Kigali'));
+
+        $this->assertSame(
+            '0 18 28 * *',
+            $monthly->cronExpression(),
+            'the cron names February\'s own last day'
+        );
+
+        $this->travelBack();
+
+        $next = $monthly->nextRunAt(Carbon::parse('2026-02-10 09:00:00', 'Africa/Kigali'));
+
+        $this->assertSame('2026-02-28 18:00', $next->format('Y-m-d H:i'));
+
+        /* And on the last day itself, before the hour, it is today
+           rather than a month away. */
+        $this->assertSame(
+            '2026-02-28 18:00',
+            $monthly->nextRunAt(Carbon::parse('2026-02-28 09:00:00', 'Africa/Kigali'))->format('Y-m-d H:i'),
+        );
+
+        /* After it, next month's own last day - counted from the first
+           of the month, because 31 January plus a month is a date
+           February does not have. */
+        $this->assertSame(
+            '2026-03-31 18:00',
+            $monthly->nextRunAt(Carbon::parse('2026-02-28 19:00:00', 'Africa/Kigali'))->format('Y-m-d H:i'),
+        );
+    }
+
+    /** One decision, so one request: a save that names only half is refused. */
     public function test_an_impossible_schedule_is_refused(): void
     {
         $senior = $this->seniorInspector();
 
+        $month = ['enabled' => false, 'time_of_day' => '18:00'];
+
         foreach ([
-            ['enabled' => true, 'day_of_week' => 9,  'time_of_day' => '08:00'],
-            ['enabled' => true, 'day_of_week' => 1,  'time_of_day' => 'later'],
-            ['enabled' => true, 'day_of_week' => 1,  'time_of_day' => '25:00'],
+            ['weekly' => ['enabled' => true, 'day_of_week' => 9, 'time_of_day' => '08:00'], 'monthly' => $month],
+            ['weekly' => ['enabled' => true, 'day_of_week' => 1, 'time_of_day' => 'later'], 'monthly' => $month],
+            ['weekly' => ['enabled' => true, 'day_of_week' => 1, 'time_of_day' => '25:00'], 'monthly' => $month],
+            /* The month's own hour, and then the month left out
+               altogether - half a decision does not land. */
+            ['weekly' => ['enabled' => true, 'day_of_week' => 1, 'time_of_day' => '08:00'],
+             'monthly' => ['enabled' => true, 'time_of_day' => '25:00']],
+            ['weekly' => ['enabled' => true, 'day_of_week' => 1, 'time_of_day' => '08:00']],
         ] as $posted) {
             $this->actingAs($senior)
                 ->postJson(route('dashboard.transmit.schedule'), $posted)
@@ -918,15 +1002,79 @@ class SummaryReportTransmitTest extends TestCase
     /** And an office that may not send may not move the schedule either. */
     public function test_an_office_that_may_not_send_may_not_change_the_schedule(): void
     {
+        ReportSchedule::for()->update(['enabled' => true]);
+
         $this->actingAs($this->viceMayor())
             ->postJson(route('dashboard.transmit.schedule'), [
-                'enabled'     => false,
-                'day_of_week' => 1,
-                'time_of_day' => '08:00',
+                'weekly'  => ['enabled' => false, 'day_of_week' => 1, 'time_of_day' => '08:00'],
+                'monthly' => ['enabled' => false, 'time_of_day' => '18:00'],
             ])
             ->assertForbidden();
 
         $this->assertTrue(ReportSchedule::for()->enabled, 'the schedule is untouched');
+    }
+
+    /**
+     * Whether anything sends itself is legible without opening anything.
+     *
+     * The state used to live inside the composer, which put the answer to
+     * "is this going out on its own?" behind a button whose other
+     * meaning is "send a report to the City Manager". The chip in the
+     * filter row answers it in the row.
+     */
+    public function test_the_filter_row_says_whether_the_summary_sends_itself(): void
+    {
+        $this->visit();
+        $senior = $this->seniorInspector();
+
+        $off = $this->actingAs($senior)
+            ->get(route('dashboard.list', ['pane' => 'summary-panel']))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('Auto off', $off);
+        $this->assertStringContainsString('not sent automatically', $off);
+
+        ReportSchedule::for()->update(['enabled' => true, 'day_of_week' => 5, 'time_of_day' => '18:00']);
+
+        $on = $this->actingAs($senior)
+            ->get(route('dashboard.list', ['pane' => 'summary-panel']))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('Auto · Fri 18:00', $on);
+        $this->assertStringContainsString('every Friday at 18:00', $on);
+    }
+
+    /**
+     * The composer starts closed.
+     *
+     * It is a panel the Transmit button opens, and for a while it was
+     * neither: `hidden` is display:none in the browser's own stylesheet
+     * and .tx-panel sets display:flex in the page's, which wins - so it
+     * was drawn open over the figures with an × that set an attribute
+     * nothing was reading. The attribute is checked here and the rule
+     * that makes it mean something is checked with it.
+     */
+    public function test_the_composer_starts_closed_and_can_be_closed(): void
+    {
+        $this->visit();
+        $senior = $this->seniorInspector();
+
+        $html = $this->actingAs($senior)
+            ->get(route('dashboard.list', ['pane' => 'summary-panel']))
+            ->assertOk()->getContent();
+
+        $this->assertMatchesRegularExpression(
+            '/<div class="tx-panel"\s+hidden/',
+            $html,
+            'the composer is drawn closed'
+        );
+
+        $page = $this->actingAs($senior)
+            ->get(route('dashboard'))
+            ->assertOk()->getContent();
+
+        $this->assertStringContainsString('.tx-panel[hidden]{display:none}', $page,
+            'without this rule the hidden attribute is overruled by display:flex');
     }
 
     /**

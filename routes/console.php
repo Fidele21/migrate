@@ -33,9 +33,16 @@ Artisan::command('inspire', function () {
 */
 
 /*
- | The week's inspection Summary to the offices named in
- | config/reports.php - the City Manager, with the Vice Mayor and the
- | Director of Inspection copied in.
+ | The inspection Summary to the offices named in config/reports.php - the
+ | City Manager, with the Vice Mayor and the Director of Inspection copied
+ | in. Twice over: the week's send and the month's, each with a row of its
+ | own in report_schedules and each registered here on its own cron.
+ |
+ | BOTH ARE OFF until somebody switches them on. A new installation
+ | schedules nothing, because `enabled` on both rows starts false - see
+ | config/reports.php on why that is the one default there that is not
+ | merely a sensible value. ->when() below is what reads the switch, and
+ | it reads it at the moment the job would fire.
  |
  | WHEN it goes is not decided here. It is read from report_schedules,
  | which the Transmit panel on the executive dashboard writes - see
@@ -77,32 +84,41 @@ Artisan::command('inspire', function () {
  | to require one would silently stop scheduling if that cache were ever
  | swapped for an array driver.
  */
-$summary = (function () {
+$summaries = (function () {
     try {
         if (! Schema::hasTable('report_schedules')) {
-            return null;
+            return [];
         }
 
-        return \App\Models\ReportSchedule::for();
+        return [
+            'reports:weekly-summary'  => \App\Models\ReportSchedule::for(),
+            'reports:monthly-summary' => \App\Models\ReportSchedule::monthly(),
+        ];
     } catch (\Throwable) {
         /* No database, or one mid-migration. Said nowhere and thrown
            nowhere: an artisan command must not fail because a scheduled
            job could not be worked out, and nothing is scheduled rather
            than something being scheduled wrongly. */
-        return null;
+        return [];
     }
 })();
 
-if ($summary) {
-    Schedule::command('reports:weekly-summary')
+foreach ($summaries as $command => $summary) {
+    /* The row is read again inside when(), by name, rather than the one
+       closed over above being asked: that object was built when this file
+       was evaluated, and the switch has to be read at the moment the job
+       would fire. Within the minute, with nothing to restart. */
+    $report = $summary->report;
+
+    Schedule::command($command)
         ->cron($summary->cronExpression())
         ->timezone(\App\Models\ReportSchedule::zone())
-        ->when(fn () => \App\Models\ReportSchedule::for()->enabled)
+        ->when(fn () => \App\Models\ReportSchedule::for($report)->enabled)
         ->withoutOverlapping()
         ->description(
-            "The week's inspection Summary to the City's named offices"
-            . ' (' . $summary->dayName() . ' ' . $summary->timeOfDay() . ', '
-            . \App\Models\ReportSchedule::zone() . ')'
+            'The inspection Summary to the City\'s named offices - '
+            . $summary->whenInWords() . ', ' . \App\Models\ReportSchedule::zone()
+            . ($summary->enabled ? '' : ' (OFF)')
         );
 }
 
