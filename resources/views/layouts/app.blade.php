@@ -979,123 +979,6 @@
     </div>
   </details>
 
-  {{-- The One Stop Center: the office that grants the permit, reading
-       what the Inspection Unit made of the file afterwards. Its own
-       group rather than links scattered through Overview, because for
-       the Center's four offices this is the whole application - they
-       hold no inspection, letter or fine permission at all, so every
-       other group here is correctly empty for them. --}}
-  {{-- Shown in full to everybody who holds the portal, which is the
-       Center's four offices and the two inspector offices that read it
-       alongside their own work.
-
-       It was the Center's four alone for a release, on the reasoning
-       that the portal's screens carry their own tab strip and a second
-       copy of it here would be four links saying what one says. The
-       Chief Inspector and the Senior Inspector had the cross-link under
-       Enforcement and nothing else, and what that actually gave them
-       was one way in and no sight of what was behind it. The office
-       asked for the whole thing. The cross-link stays as well, because
-       it is where those two are standing when the question comes up.
-
-       Not offered in this form to the Lord Mayor or the Vice Mayor,
-       who also hold osc.portal: both get one link instead, beside
-       Inspection below, because neither loads a permit or answers for
-       a refused file and so has no use for the other three tabs. See
-       User::isCityMayor(). --}}
-  @can('osc.portal')
-    @unless(auth()->user()->isCityMayor())
-    <details class="nav-group" {{ Str::startsWith($routeName, 'osc.') ? 'open' : '' }}>
-      <summary>One Stop Center</summary>
-      <div class="nav-body">
-        <a class="nav-link {{ $routeName === 'osc.index' ? 'active' : '' }}" href="{{ route('osc.index') }}">OSC Portal</a>
-        <a class="nav-link {{ Str::startsWith($routeName, 'osc.permit') ? 'active' : '' }}" href="{{ route('osc.permits') }}">Permits</a>
-        <a class="nav-link {{ Str::startsWith($routeName, ['osc.reviews', 'osc.report', 'osc.action']) ? 'active' : '' }}" href="{{ route('osc.reviews') }}">Desk Reviews</a>
-        <a class="nav-link {{ $routeName === 'osc.issues' ? 'active' : '' }}" href="{{ route('osc.issues') }}">UPIs with Issues</a>
-        {{-- The parcel page has no menu entry of its own: it is only
-             ever reached by searching a UPI, which every screen above
-             carries at the top. --}}
-      </div>
-    </details>
-    @endunless
-  @endcan
-
-  {{-- Enforcement is its own work, not an overview of anything: money owed,
-       the register it was loaded from, and the premises ordered demolished.
-       Grouped so an officer collecting fines is not hunting through the
-       dashboard's menu for them.
-
-       Not offered to the Lord Mayor or the Vice Mayor: both hold
-       fine.view only for the Fines/To Remove screens this group is
-       otherwise built from, never fine.confirm or document.draft, and
-       read what they need of it instead from the Fine Recovery link
-       beside Inspection below. See User::isCityMayor(). --}}
-  @if((auth()->user()->can('fine.view') || auth()->user()->can('fine.confirm') || auth()->user()->can('document.draft'))
-      && ! auth()->user()->isCityMayor())
-    <details class="nav-group" {{ Str::startsWith($routeName, 'fine.') || Str::startsWith($routeName, 'letter.') ? 'open' : '' }}>
-      <summary>Enforcement</summary>
-      <div class="nav-body">
-        {{-- Which letters the unit can write, by inspection type. An
-             officer about to draft one needs to know before starting, and
-             the unit needs to see what wording it still owes. --}}
-        @can('document.draft')
-          <a class="nav-link {{ $routeName === 'letter.templates' ? 'active' : '' }}" href="{{ route('letter.templates') }}">Letter Templates</a>
-        @endcan
-        @can('fine.view')
-          <a class="nav-link {{ Str::startsWith($routeName, 'fine.') && ! Str::startsWith($routeName, 'fine.import.') ? 'active' : '' }}" href="{{ route('fine.index') }}">Fines</a>
-        @endcan
-        {{-- Loading the paper register is confirming fines, so it sits behind
-             the same permission the Secretary and Senior Inspector already
-             hold for confirming them. --}}
-        @can('fine.confirm')
-          <a class="nav-link {{ Str::startsWith($routeName, 'fine.import.') && $routeName !== 'fine.import.removals' ? 'active' : '' }}" href="{{ route('fine.import.index') }}">Load Fines</a>
-        @endcan
-        @can('fine.view')
-          <a class="nav-link {{ $routeName === 'fine.import.removals' ? 'active' : '' }}" href="{{ route('fine.import.removals') }}">To Remove</a>
-        @endcan
-
-        {{-- What premises owners have said back about an inspection -
-             the Premises Owner Portal's own side of the building. See
-             OwnerInvitationController.
-
-             Under Enforcement rather than under Inspection, because an
-             owner's response is answered from the same desk as the
-             letter and the fine it arrived alongside: the officer
-             reading "we replaced the tank, here is the receipt" is
-             deciding what happens to an improvement notice.
-
-             Offered to anybody who may read an inspection at all, which
-             is wider than the three offices that may issue an
-             invitation. The inspector who conducted the visit reads and
-             decides the responses to it - they are the person who can
-             say whether the photograph shows the wall that was cracked -
-             so a link gated on owner.invite would hide the queue from
-             the officers who work it. The controller narrows the list
-             itself by district the ordinary way. --}}
-        @if(auth()->user()->can('inspection.view.own')
-            || auth()->user()->can('inspection.view.district')
-            || auth()->user()->can('inspection.view.all'))
-          <a class="nav-link {{ Str::startsWith($routeName, 'owner.') ? 'active' : '' }}"
-             href="{{ route('owner.invitations') }}">Owner Responses</a>
-        @endif
-
-        {{-- Across to the One Stop Center's portal, for the two offices
-             that hold it alongside their own work - the Chief Inspector
-             and the Senior Inspector. One link and not a group: the
-             portal's screens carry their own tab strip, so this is the
-             way in and the Center's own four tabs do the rest.
-
-             It sits under Enforcement because that is where these two
-             offices already are when the question comes up: a fine, a
-             letter, and the permit the Center granted that the file was
-             supposed to answer to. --}}
-        @can('osc.portal')
-          <a class="nav-link {{ Str::startsWith($routeName, 'osc.') ? 'active' : '' }}" href="{{ route('osc.index') }}">One Stop Center &rarr;</a>
-        @endcan
-      </div>
-    </details>
-  @endif
-
   {{-- Fire Prevention, Building Inspection, Hygiene Inspection and
        Roads & Utilities nested under one "Inspection" button, rather
        than four separate top-level groups taking up the sidebar.
@@ -1148,6 +1031,123 @@
          Mayor still left this one standing with the same name. Left
          out entirely rather than folded in, since it is not inspection
          work and has nothing live to show. --}}
+  @endcan
+
+  {{-- Enforcement is its own work, not an overview of anything: money owed,
+       the register it was loaded from, and the premises ordered demolished.
+       Grouped so an officer collecting fines is not hunting through the
+       dashboard's menu for them.
+
+       Not offered to the Lord Mayor or the Vice Mayor: both hold
+       fine.view only for the Fines/To Remove screens this group is
+       otherwise built from, never fine.confirm or document.draft, and
+       read what they need of it instead from the Fine Recovery link
+       in City Oversight below. See User::isCityMayor(). --}}
+  @if((auth()->user()->can('fine.view') || auth()->user()->can('fine.confirm') || auth()->user()->can('document.draft'))
+      && ! auth()->user()->isCityMayor())
+    <details class="nav-group" {{ Str::startsWith($routeName, 'fine.') || Str::startsWith($routeName, 'letter.') ? 'open' : '' }}>
+      <summary>Enforcement</summary>
+      <div class="nav-body">
+        {{-- Which letters the unit can write, by inspection type. An
+             officer about to draft one needs to know before starting, and
+             the unit needs to see what wording it still owes. --}}
+        @can('document.draft')
+          <a class="nav-link {{ $routeName === 'letter.templates' ? 'active' : '' }}" href="{{ route('letter.templates') }}">Letter Templates</a>
+        @endcan
+        @can('fine.view')
+          <a class="nav-link {{ Str::startsWith($routeName, 'fine.') && ! Str::startsWith($routeName, 'fine.import.') ? 'active' : '' }}" href="{{ route('fine.index') }}">Fines</a>
+        @endcan
+        {{-- Loading the paper register is confirming fines, so it sits behind
+             the same permission the Secretary and Senior Inspector already
+             hold for confirming them. --}}
+        @can('fine.confirm')
+          <a class="nav-link {{ Str::startsWith($routeName, 'fine.import.') && $routeName !== 'fine.import.removals' ? 'active' : '' }}" href="{{ route('fine.import.index') }}">Load Fines</a>
+        @endcan
+        @can('fine.view')
+          <a class="nav-link {{ $routeName === 'fine.import.removals' ? 'active' : '' }}" href="{{ route('fine.import.removals') }}">To Remove</a>
+        @endcan
+
+        {{-- What premises owners have said back about an inspection -
+             the Premises Owner Portal's own side of the building. See
+             OwnerInvitationController.
+
+             Under Enforcement rather than under Inspection, because an
+             owner's response is answered from the same desk as the
+             letter and the fine it arrived alongside: the officer
+             reading "we replaced the tank, here is the receipt" is
+             deciding what happens to an improvement notice.
+
+             Offered to anybody who may read an inspection at all, which
+             is wider than the three offices that may issue an
+             invitation. The inspector who conducted the visit reads and
+             decides the responses to it - they are the person who can
+             say whether the photograph shows the wall that was cracked -
+             so a link gated on owner.invite would hide the queue from
+             the officers who work it. The controller narrows the list
+             itself by district the ordinary way. --}}
+        @if(auth()->user()->can('inspection.view.own')
+            || auth()->user()->can('inspection.view.district')
+            || auth()->user()->can('inspection.view.all'))
+          <a class="nav-link {{ Str::startsWith($routeName, 'owner.') ? 'active' : '' }}"
+             href="{{ route('owner.invitations') }}">Entity Response</a>
+        @endif
+
+        {{-- Across to the One Stop Center's portal, for the two offices
+             that hold it alongside their own work - the Chief Inspector
+             and the Senior Inspector. One link and not a group: the
+             portal's screens carry their own tab strip, so this is the
+             way in and the Center's own four tabs do the rest.
+
+             It sits under Enforcement because that is where these two
+             offices already are when the question comes up: a fine, a
+             letter, and the permit the Center granted that the file was
+             supposed to answer to. --}}
+        @can('osc.portal')
+          <a class="nav-link {{ Str::startsWith($routeName, 'osc.') ? 'active' : '' }}" href="{{ route('osc.index') }}">One Stop Center &rarr;</a>
+        @endcan
+      </div>
+    </details>
+  @endif
+
+  {{-- The One Stop Center: the office that grants the permit, reading
+       what the Inspection Unit made of the file afterwards. Its own
+       group rather than links scattered through Overview, because for
+       the Center's four offices this is the whole application - they
+       hold no inspection, letter or fine permission at all, so every
+       other group here is correctly empty for them. --}}
+  {{-- Shown in full to everybody who holds the portal, which is the
+       Center's four offices and the two inspector offices that read it
+       alongside their own work.
+
+       It was the Center's four alone for a release, on the reasoning
+       that the portal's screens carry their own tab strip and a second
+       copy of it here would be four links saying what one says. The
+       Chief Inspector and the Senior Inspector had the cross-link under
+       Enforcement and nothing else, and what that actually gave them
+       was one way in and no sight of what was behind it. The office
+       asked for the whole thing. The cross-link stays as well, because
+       it is where those two are standing when the question comes up.
+
+       Not offered in this form to the Lord Mayor or the Vice Mayor,
+       who also hold osc.portal: both get one link instead, in City
+       Oversight below, because neither loads a permit or answers for
+       a refused file and so has no use for the other three tabs. See
+       User::isCityMayor(). --}}
+  @can('osc.portal')
+    @unless(auth()->user()->isCityMayor())
+    <details class="nav-group" {{ Str::startsWith($routeName, 'osc.') ? 'open' : '' }}>
+      <summary>One Stop Center</summary>
+      <div class="nav-body">
+        <a class="nav-link {{ $routeName === 'osc.index' ? 'active' : '' }}" href="{{ route('osc.index') }}">OSC Portal</a>
+        <a class="nav-link {{ Str::startsWith($routeName, 'osc.permit') ? 'active' : '' }}" href="{{ route('osc.permits') }}">Permits</a>
+        <a class="nav-link {{ Str::startsWith($routeName, ['osc.reviews', 'osc.report', 'osc.action']) ? 'active' : '' }}" href="{{ route('osc.reviews') }}">Desk Reviews</a>
+        <a class="nav-link {{ $routeName === 'osc.issues' ? 'active' : '' }}" href="{{ route('osc.issues') }}">UPIs with Issues</a>
+        {{-- The parcel page has no menu entry of its own: it is only
+             ever reached by searching a UPI, which every screen above
+             carries at the top. --}}
+      </div>
+    </details>
+    @endunless
   @endcan
 
   {{-- The Lord Mayor and the Vice Mayor read the Center's portal and
