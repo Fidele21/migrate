@@ -87,13 +87,18 @@ class OwnerFindings
             ->map(fn ($section) => [
                 'title'  => $section->title,
                 'number' => $section->section_number,
-                'items'  => $section->items->map(function (ChecklistItem $item) use ($byItem, $inspection) {
+                'items'  => $section->items->values()->map(function (ChecklistItem $item, int $i) use ($byItem) {
                     $official = $byItem->get($item->id);
 
                     return [
                         'subject_type' => OwnerResponse::SUBJECT_ITEM,
                         'subject_id'   => $item->id,
-                        'reference'    => $item->item_code,
+                        /* Where it sits in its section, 1-based. The owner
+                           navigates by this - "4 of 12" - because it is
+                           stable and readable, which the code below often
+                           is not. */
+                        'position'     => $i + 1,
+                        'reference'    => self::readableReference($item->item_code),
                         'requirement'  => rtrim((string) $item->label, '. '),
                         'weight'       => (float) $item->max_score,
                         'prohibition'  => (bool) $item->is_prohibition,
@@ -114,6 +119,36 @@ class OwnerFindings
                 })->values(),
             ])
             ->values();
+    }
+
+    /**
+     * An item's code, where it is one a person can read.
+     *
+     * Most checklists number their items the way the paper document does -
+     * FS-1, 3.2, A4 - and that reference is worth showing: it is how an
+     * owner and an inspector refer to the same line on the telephone.
+     *
+     * Some do not. Roughly one template in ten keys its items on a
+     * database slug - plot_size_compliant, eia_certificate - which is a
+     * column name that escaped into a government form, and which tells a
+     * business nothing. Those are dropped: the requirement's own wording
+     * says what it is, and the position number beside it says where it is.
+     *
+     * Found by rendering a real petrol station's checklist rather than the
+     * test fixture, which uses tidy codes throughout.
+     */
+    private static function readableReference(?string $code): ?string
+    {
+        $code = trim((string) $code);
+
+        if ($code === '') {
+            return null;
+        }
+
+        /* lower_snake_case and nothing else: a slug. Anything carrying a
+           capital, a digit-and-separator pattern, or a space is a real
+           reference and is kept as it is. */
+        return preg_match('/^[a-z0-9]+(_[a-z0-9]+)+$/', $code) ? null : $code;
     }
 
     /**

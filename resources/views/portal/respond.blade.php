@@ -1,35 +1,191 @@
 {{--
-  The owner's own walk-through of the inspection's checklist.
+  The owner's walk-through of the inspection's checklist.
 
-  Deliberately shaped like inspection/form.blade.php, which is the form an
-  inspector fills in on a follow-up visit: the same Yes / No / N/A per
-  requirement, the same sections, the same weights, and the inspector's
-  answer from the visit carried in beside each one. An owner who has been
-  served a report recognises the document they are answering, and an
-  inspector reading the result recognises the form they use themselves.
+  Rebuilt after the Unit reported three faults with the first version, all
+  of them real:
 
-  IT IS NOT A VISIT, AND THE PAGE SAYS SO MORE THAN ONCE. Nothing here
-  creates an inspection. What the owner produces is a self-assessment: a
-  claim about their own premises, which an inspector then goes and checks.
-  The mark at the top is labelled that way everywhere it appears, and the
-  City's own mark is shown beside it rather than replaced by it.
+    ANSWERING SHOWED NOTHING. The Yes / No / N-A control only ever got its
+    selected styling from the server, so a tap changed the radio and not
+    the page. See the `.seg` block below and portal.js - the state is now
+    CSS-driven off :checked, with a class toggle behind it for browsers
+    without :has().
 
-  WHAT IS READ-ONLY. Everything in the grey strip under each requirement
-  is the City's record - what the inspector answered on the day, and the
-  note they wrote. None of it is in a field. There is no disabled input to
-  re-enable and nothing the form posts that names any of it: the server
-  takes a status, a comment, and nothing else, against a key it checks
-  against this inspection's own checklist.
+    THERE WAS NO WAY TO KNOW WHERE YOU WERE. Seventy requirements in one
+    unbroken column, no count, no sense of how much was left. Now: a
+    sticky progress bar that follows you down the page, a per-section
+    count on every section header, collapsible sections that open at the
+    first one still unanswered, and a Next unanswered button.
 
-  NO UPLOADS. Evidence of the state of a premises is the inspector's to
-  record. The owner says what they have done; somebody comes and looks.
+    TOO MANY WORDS. The first version explained itself in paragraphs at
+    every turn. Explanation now sits behind one "How this works" panel the
+    reader can open once and never again; everything else is a label.
 
-  THE MARK MOVES AS THEY WORK. It is recalculated on every save, not only
-  on submission, because watching the figure climb is most of what makes a
-  business work through seventy requirements at all.
+  AND IT FITS A PHONE. Mobile first: one column, 44px touch targets, a
+  fixed action bar at the bottom so Save and Submit are always reachable,
+  and the comment field folded away until it is wanted. Two columns from
+  700px, and the sticky bar becomes inline on a large screen where there
+  is room for it.
 --}}
 @extends('portal.layout')
 @section('title', 'Respond to the inspection')
+
+@push('styles')
+<style>
+  /* ==============================================================
+     Sticky progress — where you are, always on screen
+     ============================================================== */
+  .track{position:sticky;top:0;z-index:30;background:var(--paper);
+         border-bottom:1px solid var(--line);box-shadow:var(--sh-sm)}
+  .track-in{max-width:1100px;margin:0 auto;padding:10px 18px;
+            display:flex;align-items:center;gap:14px}
+  @media (min-width:700px){ .track-in{padding:12px 24px;gap:18px} }
+
+  .track-num{font-size:15px;font-weight:800;color:var(--ink);white-space:nowrap;
+             font-variant-numeric:tabular-nums}
+  .track-num small{display:block;font-size:11.5px;font-weight:600;color:var(--muted);
+                   letter-spacing:.04em;text-transform:uppercase}
+  .track-bar{flex:1;min-width:0}
+  .track-mark{white-space:nowrap}
+
+  /* ==============================================================
+     Sections
+     ============================================================== */
+  .sec{background:var(--paper);border:1px solid var(--line);border-radius:var(--r-lg);
+       box-shadow:var(--sh-sm);margin-bottom:14px;overflow:hidden;scroll-margin-top:84px}
+  /* list-style and the webkit marker both have to go, or the browser
+     draws its own triangle beside the caret this already has. */
+  .sec-head{width:100%;display:flex;align-items:center;gap:12px;text-align:left;
+            padding:16px 18px;background:var(--paper);border:0;cursor:pointer;
+            font-family:var(--f);font-size:16px;font-weight:700;color:var(--ink);
+            list-style:none}
+  .sec-head::-webkit-details-marker{display:none}
+  .sec-head::marker{content:''}
+  .sec-head:hover{background:var(--canvas)}
+  .sec-head:focus-visible{outline:3px solid var(--blue);outline-offset:-3px}
+  @media (min-width:700px){ .sec-head{padding:17px 24px;font-size:17px} }
+  .sec-no{width:28px;height:28px;flex:none;border-radius:50%;background:var(--blue-wash);
+          color:var(--blue-deep);display:flex;align-items:center;justify-content:center;
+          font-size:13px;font-weight:800}
+  .sec-title{flex:1;min-width:0}
+  .sec-caret{flex:none;transition:transform .2s ease;color:var(--muted);font-size:13px}
+  .sec[open] .sec-caret{transform:rotate(180deg)}
+  .sec-body{border-top:1px solid var(--line-soft)}
+
+  /* ==============================================================
+     One requirement
+     ============================================================== */
+  .q{padding:16px 18px;border-bottom:1px solid var(--line-soft)}
+  .q:last-child{border-bottom:0}
+  @media (min-width:700px){ .q{padding:18px 24px} }
+  .q.is-done{background:linear-gradient(90deg,var(--green-wash) 0 3px,transparent 3px)}
+
+  .q-top{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;
+         flex-wrap:wrap;margin-bottom:4px}
+  .q-ref{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.04em}
+  .q-ask{font-size:15.5px;font-weight:600;line-height:1.45;color:var(--ink);margin:0}
+  @media (min-width:700px){ .q-ask{font-size:16px} }
+
+  .q-was{margin-top:8px;font-size:13.5px;color:var(--body);
+         background:var(--canvas);border-radius:var(--r-sm);padding:8px 11px}
+  .q-was b{color:var(--ink);font-weight:700}
+
+  /* ==============================================================
+     The Yes / No / N-A control — the thing that was invisible
+     ============================================================== */
+  .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+  @media (min-width:560px){ .seg{display:flex;gap:8px} .seg .seg-opt{min-width:92px} }
+
+  .seg-opt{position:relative;display:flex;align-items:center;justify-content:center;
+           min-height:46px;padding:0 14px;border:1.5px solid var(--line);
+           border-radius:var(--r-sm);background:var(--paper);cursor:pointer;
+           font-size:15px;font-weight:700;color:var(--body);
+           transition:.15s ease;user-select:none;-webkit-tap-highlight-color:transparent}
+  .seg-opt input{position:absolute;opacity:0;width:0;height:0}
+  .seg-opt:hover{border-color:var(--blue);color:var(--blue-dark)}
+  .seg-opt:focus-within{outline:3px solid var(--blue);outline-offset:2px}
+
+  /* Selected. :has() where it is supported, and .on from portal.js where
+     it is not - both set the same properties, so the two can never
+     disagree about what "chosen" looks like. */
+  .seg-opt.on,
+  .seg-opt:has(input:checked){color:#fff;box-shadow:var(--sh-sm)}
+  .seg-opt[data-v=yes].on,
+  .seg-opt[data-v=yes]:has(input:checked){background:var(--green);border-color:var(--green)}
+  .seg-opt[data-v=no].on,
+  .seg-opt[data-v=no]:has(input:checked){background:var(--red);border-color:var(--red)}
+  .seg-opt[data-v=na].on,
+  .seg-opt[data-v=na]:has(input:checked){background:var(--muted);border-color:var(--muted)}
+
+  /* ==============================================================
+     The comment, folded away until wanted
+     ============================================================== */
+  .note-toggle{margin-top:10px;background:none;border:0;padding:4px 0;cursor:pointer;
+               font-family:var(--f);font-size:13.5px;font-weight:600;color:var(--blue-dark)}
+  .note-toggle:hover{text-decoration:underline}
+  .note-toggle:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  .q-note{margin-top:10px}
+  .q-note[hidden]{display:none}
+
+  /* ==============================================================
+     The action bar — Save and Submit, always reachable
+     ============================================================== */
+  .acts{position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--paper);
+        border-top:1px solid var(--line);box-shadow:0 -4px 20px rgb(22 32 42 / 10%);
+        padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+  .acts-in{max-width:1100px;margin:0 auto;display:flex;gap:10px;align-items:center}
+  .acts .btn{flex:1}
+  .acts-hint{display:none}
+  @media (min-width:700px){
+    .acts{padding:12px 24px calc(12px + env(safe-area-inset-bottom))}
+    .acts .btn{flex:none}
+    .acts-hint{display:block;flex:1;font-size:13.5px;color:var(--muted);font-weight:500}
+  }
+
+  /* ==============================================================
+     Faults
+     ============================================================== */
+  .fault{border:1px solid var(--line);border-radius:var(--r);margin-bottom:14px;
+         overflow:hidden}
+  .fault-head{background:var(--gold-wash);border-bottom:1px solid var(--gold-line);
+              padding:14px 16px}
+  .fault-body{padding:16px}
+
+  /* How this works — opened once, then never again */
+  .how summary{cursor:pointer;font-weight:700;font-size:15px;color:var(--blue-dark);
+               padding:14px 18px;list-style:none;display:flex;align-items:center;gap:8px}
+  .how summary::-webkit-details-marker{display:none}
+  .how summary:focus-visible{outline:3px solid var(--blue);outline-offset:-3px}
+  .how[open] summary{border-bottom:1px solid var(--line-soft)}
+  .how ul{margin:0;padding:16px 18px 18px 36px;font-size:14.5px;color:var(--body);
+          line-height:1.7}
+  .how li{margin-bottom:7px}
+  .how li:last-child{margin-bottom:0}
+</style>
+@endpush
+
+@section('sticky')
+  @unless($readOnly)
+    @if($checklist->isNotEmpty())
+      <div class="track">
+        <div class="track-in">
+          <div class="track-num">
+            <span id="trackCount">{{ $progress['answered'] }} of {{ $progress['total'] }}</span>
+            <small>Answered</small>
+          </div>
+          <div class="track-bar">
+            <div class="bar"><i id="trackBar"
+                 style="width:{{ $progress['total'] ? round(100 * $progress['answered'] / $progress['total']) : 0 }}%"></i></div>
+          </div>
+          @if($assessment)
+            <div class="track-mark">
+              <span class="chip info" id="trackMark">&mdash;</span>
+            </div>
+          @endif
+        </div>
+      </div>
+    @endif
+  @endunless
+@endsection
 
 @section('content')
 
@@ -41,30 +197,45 @@
   @endif
 
   {{-- ---------------------------------------------------------------
-       What was inspected
+       The premises, in one line
        --------------------------------------------------------------- --}}
   <div class="card">
-    <h2>The inspection you are responding to</h2>
+    <div class="card-pad">
+      <h3>{{ $invitation->entity?->fullName() ?: 'Premises not named' }}</h3>
+      <p class="muted" style="margin:0">
+        @if($invitation->entity?->upi)Parcel {{ $invitation->entity->upi }} &middot; @endif
+        {{ $invitation->inspection?->typeName() }} &middot;
+        inspected {{ $invitation->inspection?->inspection_date?->format('j F Y') ?: '—' }}
+      </p>
+    </div>
 
-    <h3 style="margin-bottom:4px">
-      {{ $invitation->entity?->fullName() ?: 'Premises not named' }}
-    </h3>
-    <p class="muted" style="margin-bottom:14px">
-      @if($invitation->entity?->upi)Parcel {{ $invitation->entity->upi }} &middot; @endif
-      Inspected {{ $invitation->inspection?->inspection_date?->format('j F Y') ?: '—' }}
-      &middot; {{ $invitation->inspection?->typeName() }}
-    </p>
-
-    @if($invitation->inspection?->observations)
-      <div style="background:#f7f9fb;border:1px solid var(--line);border-radius:8px;padding:14px 16px">
-        <div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;
-                                  font-weight:700;margin-bottom:5px">
-          What the inspection team observed
-        </div>
-        <div style="font-size:14px">{!! nl2br(e($invitation->inspection->observations)) !!}</div>
-      </div>
-    @endif
+    @unless($readOnly)
+      <details class="how">
+        <summary>How this works &mdash; read once</summary>
+        <ul>
+          <li>Answer each requirement as your premises stands <b>today</b>.</li>
+          <li>Your answers are saved as a draft. Nothing reaches the Inspection Unit
+              until you press <b>Submit</b>.</li>
+          <li>Submitting is final, and it does <b>not</b> record a new inspection.
+              It is your own account of the premises; an officer may come and verify it.</li>
+          <li>You cannot change the inspection&rsquo;s findings. If you disagree with one,
+              say so in its comment.</li>
+          <li>No files are uploaded here.</li>
+        </ul>
+      </details>
+    @endunless
   </div>
+
+  @if($invitation->inspection?->observations)
+    <div class="card">
+      <div class="card-pad">
+        <h2>What the inspection team observed</h2>
+        <p style="margin:0;font-size:15px">
+          {!! nl2br(e($invitation->inspection->observations)) !!}
+        </p>
+      </div>
+    </div>
+  @endif
 
   {{-- ---------------------------------------------------------------
        The mark
@@ -83,21 +254,18 @@
   @if($invitation->hasOpenExtensionRequest())
     <div class="note warn">
       <b>Your request for more time is with the Inspection Unit</b>
-      You asked for {{ $invitation->extension_days }} more days on
-      {{ $invitation->extension_requested_at->timezone(\App\Support\Kigali::ZONE)->format('j F Y') }}.
-      Until it is answered the original date of {{ $invitation->deadlineLabel() }} still
-      applies, so please carry on with your response in the meantime.
+      You asked for {{ $invitation->extension_days }} more days. Until it is answered the
+      date of {{ $invitation->deadlineLabel() }} still applies.
     </div>
   @elseif($invitation->extension_outcome === 'granted')
     <div class="note ok">
-      <b>You were given more time</b>
-      The Inspection Unit granted {{ $invitation->extension_days }} additional days.
+      <b>You were given {{ $invitation->extension_days }} more days</b>
       Your response is now due by {{ $invitation->deadlineLabel() }}.
     </div>
   @elseif($invitation->extension_outcome === 'refused')
     <div class="note warn">
       <b>Your request for more time was refused</b>
-      The original date of {{ $invitation->deadlineLabel() }} stands.
+      The date of {{ $invitation->deadlineLabel() }} stands.
     </div>
   @endif
 
@@ -110,263 +278,253 @@
          --------------------------------------------------------------- --}}
     @if($checklist->isNotEmpty())
 
-      <div class="card">
-        <h2>Your own check of the premises</h2>
-        <p class="lead" style="margin-bottom:0">
-          This is the same checklist the inspector used. Go through it as it stands
-          <b>today</b> and answer each requirement for yourself. Where the inspector found
-          something was not met, their note is shown underneath so you can see what was
-          expected.
-          @unless($readOnly)
-            You have answered <b>{{ $progress['answered'] }}</b> of
-            <b>{{ $progress['total'] }}</b>. Nothing reaches the Inspection Unit until you
-            press <b>Submit my response</b> at the bottom.
-          @endunless
-        </p>
-      </div>
+      @foreach($checklist as $i => $section)
+        @php
+          $items    = $section['items'];
+          $answered = $items->filter(fn ($it) =>
+              ($answers->get($it['subject_type'] . ':' . $it['subject_id'])?->status) !== null
+          )->count();
+          /* Open the first section that still has something in it, so a
+             returning owner lands where they stopped rather than at the
+             top of a form they have half finished. */
+          $open = ! $readOnly && $answered < $items->count()
+                  && $checklist->take($i)->every(fn ($s) => $s['items']->every(
+                      fn ($it) => ($answers->get($it['subject_type'] . ':' . $it['subject_id'])?->status) !== null
+                  ));
+        @endphp
 
-      @foreach($checklist as $section)
-        <div class="card" style="padding:0;overflow:hidden">
-          <div style="background:#f0f3f7;border-bottom:1px solid var(--line);padding:13px 18px;
-                      display:flex;justify-content:space-between;gap:10px;align-items:baseline">
-            <div style="font-weight:700;font-size:14.5px">
-              @if($section['number'])
-                <span class="muted" style="font-weight:600">{{ $section['number'] }}.</span>
-              @endif
-              {{ $section['title'] }}
-            </div>
-            <div class="muted" style="font-size:12.5px">
-              {{ $section['items']->count() }}
-              {{ \Illuminate\Support\Str::plural('requirement', $section['items']->count()) }}
-            </div>
-          </div>
+        <details class="sec" id="sec{{ $i }}" data-sec {{ $open || $readOnly ? 'open' : '' }}>
+          <summary class="sec-head">
+            <span class="sec-no">{{ $section['number'] ?: $i + 1 }}</span>
+            <span class="sec-title">{{ $section['title'] }}</span>
+            <span class="chip {{ $answered === $items->count() ? 'good' : 'flat' }}"
+                  data-sec-count>{{ $answered }}/{{ $items->count() }}</span>
+            <span class="sec-caret" aria-hidden="true">&#9660;</span>
+          </summary>
 
-          @foreach($section['items'] as $item)
-            @php
-              $key      = $item['subject_type'] . ':' . $item['subject_id'];
-              $response = $answers->get($key);
-              /* Old input wins over what is stored, so a validation
-                 failure does not throw away what the owner had typed. */
-              $status   = old("answers.$key.status",      $response?->status);
-              $comment  = old("answers.$key.explanation", $response?->explanation);
-            @endphp
+          <div class="sec-body">
+            @foreach($items as $item)
+              @php
+                $key      = $item['subject_type'] . ':' . $item['subject_id'];
+                $response = $answers->get($key);
+                $status   = old("answers.$key.status",      $response?->status);
+                $comment  = old("answers.$key.explanation", $response?->explanation);
+              @endphp
 
-            <div style="padding:14px 18px;border-bottom:1px solid var(--line)">
+              <div class="q {{ $status ? 'is-done' : '' }}"
+                   data-q data-weight="{{ $item['weight'] }}"
+                   data-prohibition="{{ $item['prohibition'] ? '1' : '0' }}">
 
-              <div style="display:flex;gap:10px;justify-content:space-between;
-                          align-items:flex-start;flex-wrap:wrap">
-                <div style="flex:1 1 300px;min-width:0">
-                  <div style="font-size:14.5px;font-weight:600">
-                    @if($item['reference'])
-                      <span class="muted" style="font-weight:600">{{ $item['reference'] }}</span>
+                @php
+                  /* The position earns its place only where the section
+                     has more than one requirement - several templates
+                     split into sections of one, and "1 of 1" eleven times
+                     down a page is noise. The paper reference shows only
+                     where the template carries a real one; see
+                     OwnerFindings::readableReference(). */
+                  $ref = collect([
+                      $items->count() > 1 ? $item['position'] . ' of ' . $items->count() : null,
+                      $item['reference'],
+                  ])->filter()->implode(' · ');
+                @endphp
+
+                @if($ref || $item['was_failure'])
+                  <div class="q-top">
+                    <span class="q-ref">{{ $ref }}</span>
+                    @if($item['was_failure'])
+                      <span class="chip bad">Not met at the visit</span>
                     @endif
-                    {{ $item['requirement'] }}
                   </div>
-                  @if($item['prohibition'])
-                    <div class="muted" style="font-size:12.5px;margin-top:3px;color:#8A0A1E">
-                      Prohibited &mdash; answer <b>No</b> to comply
-                    </div>
-                  @endif
-                </div>
-                @if($item['was_failure'])
-                  <span class="pill weak">Not met at the inspection</span>
+                @endif
+
+                <p class="q-ask">{{ $item['requirement'] }}</p>
+
+                @if($item['prohibition'])
+                  <p class="tiny" style="margin:5px 0 0;color:#8E2622;font-weight:600">
+                    Prohibited &mdash; answer No to comply
+                  </p>
+                @endif
+
+                @if($item['official_status'] || $item['official_note'])
+                  <div class="q-was">
+                    <b>At the inspection:</b>
+                    {{ $item['official_verdict'] ?: 'not answered' }}@if($item['official_note']) &mdash;
+                      {{ $item['official_note'] }}@endif
+                  </div>
+                @endif
+
+                @if($readOnly)
+                  <div style="margin-top:12px">
+                    <span class="chip {{ $response?->verdictTone() === 'good' ? 'good'
+                                        : ($response?->verdictTone() === 'weak' ? 'bad' : 'flat') }}">
+                      Your answer: {{ $response?->verdict() ?? 'Not answered' }}
+                    </span>
+                    @if($comment)
+                      <p style="margin:8px 0 0;font-size:14.5px">{{ $comment }}</p>
+                    @endif
+                    @if($response?->isDecided())
+                      <div class="note {{ $response->decisionTone() === 'good' ? 'ok' : 'warn' }}"
+                           style="margin:12px 0 0">
+                        <b>The Inspection Unit has {{ strtolower($response->decisionLabel()) }}
+                           this answer</b>
+                        {{ $response->decision_note }}
+                      </div>
+                    @endif
+                  </div>
+                @else
+                  <div class="seg" role="radiogroup"
+                       aria-label="{{ \Illuminate\Support\Str::limit($item['requirement'], 60) }}">
+                    @foreach(['yes' => 'Yes', 'no' => 'No', 'na' => 'N/A'] as $value => $text)
+                      <label class="seg-opt {{ $status === $value ? 'on' : '' }}"
+                             data-v="{{ $value }}">
+                        <input type="radio" name="answers[{{ $key }}][status]"
+                               value="{{ $value }}" {{ $status === $value ? 'checked' : '' }}>
+                        <span>{{ $text }}</span>
+                      </label>
+                    @endforeach
+                  </div>
+
+                  <button type="button" class="note-toggle" data-note-toggle>
+                    {{ $comment ? 'Edit your comment' : '+ Add a comment' }}
+                  </button>
+
+                  <div class="q-note" data-note @unless($comment) hidden @endunless>
+                    <input type="text" name="answers[{{ $key }}][explanation]"
+                           maxlength="4000" value="{{ $comment }}"
+                           placeholder="Optional — what you did, when, by whom">
+                  </div>
                 @endif
               </div>
-
-              {{-- The City's record of this requirement. Not a field. --}}
-              @if($item['official_status'] || $item['official_note'])
-                <div style="margin-top:9px;background:#f7f9fb;border-left:3px solid var(--line);
-                            padding:8px 12px;font-size:13px;color:var(--muted)">
-                  <b style="color:var(--ink)">At the inspection:</b>
-                  {{ $item['official_verdict'] ?: 'not answered' }}@if($item['official_note']) &mdash;
-                    {{ $item['official_note'] }}@endif
-                </div>
-              @endif
-
-              {{-- The owner's answer. --}}
-              @if($readOnly)
-                <div style="margin-top:9px">
-                  <span class="pill {{ $response?->verdictTone() ?? 'muted' }}">
-                    Your answer: {{ $response?->verdict() ?? 'Not answered' }}
-                  </span>
-                  @if($comment)
-                    <div style="margin-top:6px;font-size:14px">{{ $comment }}</div>
-                  @endif
-                  @if($response?->isDecided())
-                    <div class="note {{ $response->decisionTone() === 'good' ? 'ok' : 'warn' }}"
-                         style="margin:10px 0 0">
-                      <b>The Inspection Unit has {{ strtolower($response->decisionLabel()) }}
-                         this answer</b>
-                      {{ $response->decision_note }}
-                    </div>
-                  @endif
-                </div>
-              @else
-                <div style="margin-top:10px;display:flex;gap:7px;flex-wrap:wrap;align-items:center">
-                  @foreach(['yes' => 'Yes', 'no' => 'No', 'na' => 'N/A'] as $value => $label)
-                    <label class="sbtn {{ $status === $value ? 'on s-' . $value : '' }}">
-                      <input type="radio" name="answers[{{ $key }}][status]" value="{{ $value }}"
-                             {{ $status === $value ? 'checked' : '' }}>{{ $label }}
-                    </label>
-                  @endforeach
-                </div>
-
-                <input type="text" name="answers[{{ $key }}][explanation]" maxlength="4000"
-                       value="{{ $comment }}" placeholder="Comment (optional)"
-                       style="margin-top:9px;font-size:14px">
-              @endif
-            </div>
-          @endforeach
-        </div>
+            @endforeach
+          </div>
+        </details>
       @endforeach
 
     @endif
 
     {{-- ---------------------------------------------------------------
-         Faults — answered differently, and scored not at all
+         Faults
          --------------------------------------------------------------- --}}
     @if($faults->isNotEmpty())
       <div class="card">
-        <h2>Faults recorded against this premises</h2>
-        <p class="lead">
-          These are contraventions recorded at the visit, separate from the checklist above.
-          They carry no mark. Say whether each has been dealt with, or that you disagree
-          with it.
-        </p>
+        <div class="card-head">
+          <span class="h-sm">Faults recorded against this premises</span>
+          <span class="chip warn">{{ $faults->count() }}</span>
+        </div>
+        <div class="card-pad">
+          <p class="lead">
+            These are contraventions recorded at the visit, separate from the checklist.
+            They carry no mark.
+          </p>
 
-        @foreach($faults as $fault)
-          @php
-            $key      = $fault['subject_type'] . ':' . $fault['subject_id'];
-            $response = $answers->get($key);
-            $claim    = old("answers.$key.compliance",  $response?->compliance);
-            $words    = old("answers.$key.explanation", $response?->explanation);
-            $byWhen   = old("answers.$key.expected_by", $response?->expected_by?->toDateString());
-          @endphp
+          @foreach($faults as $fault)
+            @php
+              $key      = $fault['subject_type'] . ':' . $fault['subject_id'];
+              $response = $answers->get($key);
+              $claim    = old("answers.$key.compliance",  $response?->compliance);
+              $words    = old("answers.$key.explanation", $response?->explanation);
+              $byWhen   = old("answers.$key.expected_by", $response?->expected_by?->toDateString());
+            @endphp
 
-          <div style="border:1px solid var(--line);border-radius:8px;margin-bottom:14px;
-                      overflow:hidden">
-            <div style="background:#f7f9fb;border-bottom:1px solid var(--line);padding:13px 16px">
-              <div class="muted" style="font-size:11.5px;text-transform:uppercase;
-                                        letter-spacing:.06em;font-weight:700">
-                Fault @if($fault['reference']) &middot; {{ $fault['reference'] }} @endif
+            <div class="fault">
+              <div class="fault-head">
+                <div class="q-ref">Fault @if($fault['reference']) &middot; {{ $fault['reference'] }} @endif</div>
+                <p class="q-ask" style="margin-top:3px">{{ $fault['requirement'] }}</p>
+                @if($fault['observation'])
+                  <p class="tiny" style="margin:6px 0 0">{{ $fault['observation'] }}</p>
+                @endif
+                @if($fault['action'] || $fault['amount'])
+                  <p class="tiny" style="margin:4px 0 0">
+                    @if($fault['action'])<b>Action required:</b> {{ $fault['action'] }}@endif
+                    @if($fault['amount']) &middot; <b>Penalty:</b> {{ $fault['amount'] }}@endif
+                  </p>
+                @endif
               </div>
-              <div style="font-size:14.5px;font-weight:600;margin-top:3px">
-                {{ $fault['requirement'] }}
-              </div>
-              @if($fault['observation'])
-                <div class="muted" style="font-size:13px;margin-top:5px">
-                  {{ $fault['observation'] }}
-                </div>
-              @endif
-              @if($fault['action'] || $fault['amount'])
-                <div class="muted" style="font-size:13px;margin-top:5px">
-                  @if($fault['action'])<b style="color:var(--ink)">Action required:</b>
-                    {{ $fault['action'] }}@endif
-                  @if($fault['amount'])
-                    <span style="margin-left:8px"><b style="color:var(--ink)">Penalty:</b>
-                    {{ $fault['amount'] }}</span>
+
+              <div class="fault-body">
+                @if($readOnly)
+                  <span class="chip {{ $response?->claimTone() === 'good' ? 'good'
+                                      : ($response?->claimTone() === 'weak' ? 'bad' : 'flat') }}">
+                    {{ $response?->claimLabel() ?? 'Not answered' }}
+                  </span>
+                  @if($words)<p style="margin:8px 0 0;font-size:14.5px">{{ $words }}</p>@endif
+                  @if($response?->isDecided())
+                    <div class="note {{ $response->decisionTone() === 'good' ? 'ok' : 'warn' }}"
+                         style="margin:12px 0 0">
+                      <b>The Inspection Unit has {{ strtolower($response->decisionLabel()) }}
+                         this answer</b>
+                      {{ $response->decision_note }}
+                    </div>
                   @endif
-                </div>
-              @endif
-            </div>
+                @else
+                  <label class="fld">What have you done about this?</label>
+                  <select name="answers[{{ $key }}][compliance]">
+                    <option value="">&mdash; choose one &mdash;</option>
+                    @foreach($claims as $value => $meta)
+                      <option value="{{ $value }}" @selected($claim === $value)>{{ $meta['label'] }}</option>
+                    @endforeach
+                  </select>
 
-            <div style="padding:14px 16px">
-              @if($readOnly)
-                <span class="pill {{ $response?->claimTone() ?? 'muted' }}">
-                  {{ $response?->claimLabel() ?? 'Not answered' }}
-                </span>
-                @if($words)<div style="margin-top:8px;font-size:14px">{{ $words }}</div>@endif
-                @if($response?->expected_by)
-                  <div class="muted" style="margin-top:5px">
-                    Expected complete by {{ $response->expected_by->format('j F Y') }}.
+                  <div style="margin-top:12px">
+                    <label class="fld">Explain, in your own words</label>
+                    <textarea name="answers[{{ $key }}][explanation]"
+                              maxlength="4000">{{ $words }}</textarea>
+                  </div>
+
+                  <div style="margin-top:12px;max-width:260px">
+                    <label class="fld">If still being put right, by when?</label>
+                    <input type="date" name="answers[{{ $key }}][expected_by]" value="{{ $byWhen }}"
+                           min="{{ \App\Support\Kigali::today()->toDateString() }}">
                   </div>
                 @endif
-                @if($response?->isDecided())
-                  <div class="note {{ $response->decisionTone() === 'good' ? 'ok' : 'warn' }}"
-                       style="margin:12px 0 0">
-                    <b>The Inspection Unit has {{ strtolower($response->decisionLabel()) }}
-                       this answer</b>
-                    {{ $response->decision_note }}
-                  </div>
-                @endif
-              @else
-                <label>What have you done about this?</label>
-                <select name="answers[{{ $key }}][compliance]">
-                  <option value="">— choose one —</option>
-                  @foreach($claims as $value => $meta)
-                    <option value="{{ $value }}" @selected($claim === $value)>{{ $meta['label'] }}</option>
-                  @endforeach
-                </select>
-
-                <div style="margin-top:12px">
-                  <label>Explain, in your own words</label>
-                  <textarea name="answers[{{ $key }}][explanation]"
-                            maxlength="4000">{{ $words }}</textarea>
-                </div>
-
-                <div style="margin-top:12px;max-width:250px">
-                  <label>If it is still being put right, by when?</label>
-                  <input type="date" name="answers[{{ $key }}][expected_by]" value="{{ $byWhen }}"
-                         min="{{ \App\Support\Kigali::today()->toDateString() }}">
-                </div>
-              @endif
+              </div>
             </div>
-          </div>
-        @endforeach
+          @endforeach
+        </div>
       </div>
     @endif
 
     {{-- ---------------------------------------------------------------
-         The covering statement, and the two buttons
+         The covering statement
          --------------------------------------------------------------- --}}
     <div class="card">
-      <h2>Your covering statement</h2>
-      <p class="lead">
-        A short summary of your position on this inspection as a whole. This is read first
-        by the officer reviewing your response.
-      </p>
-
-      @if($readOnly)
-        <p style="font-size:14.5px;margin:0">
-          {{ $overall?->explanation ?: 'No statement was recorded.' }}
-        </p>
-      @else
-        <textarea name="overall_explanation" maxlength="8000"
-                  placeholder="For example: we have been through the checklist ourselves and put right everything in sections 1 and 2. The drainage item in section 4 we believe does not apply to this building, for the reason given against it.">{{ old('overall_explanation', $overall?->explanation) }}</textarea>
-        @error('overall_explanation')
-          <div class="err">{{ $message }}</div>
-        @enderror
-      @endif
+      <div class="card-head">
+        <span class="h-sm">Your covering statement</span>
+        @unless($readOnly)<span class="chip bad">Required</span>@endunless
+      </div>
+      <div class="card-pad">
+        @if($readOnly)
+          <p style="margin:0;font-size:15px">
+            {{ $overall?->explanation ?: 'No statement was recorded.' }}
+          </p>
+        @else
+          <label class="fld" for="overall">
+            A short summary of where this premises now stands. Read first by the officer
+            reviewing your response.
+          </label>
+          <textarea name="overall_explanation" id="overall" maxlength="8000"
+                    placeholder="For example: we have been through the checklist ourselves and put right everything in section 1. We believe the drainage item does not apply to this building, for the reason given against it.">{{ old('overall_explanation', $overall?->explanation) }}</textarea>
+          @error('overall_explanation')
+            <div class="err">{{ $message }}</div>
+          @enderror
+        @endif
+      </div>
     </div>
 
+    {{-- ---------------------------------------------------------------
+         The action bar
+         --------------------------------------------------------------- --}}
     @unless($readOnly)
-      <div class="card">
-        <h2>Finish</h2>
-
-        <div class="note warn">
-          <b>Submitting is final.</b>
-          Once you submit you cannot change your answers. Save a draft instead if you are
-          not ready &mdash; you can come back to it until {{ $invitation->deadlineLabel() }}.
-        </div>
-
-        <div class="note info">
-          <b>This is your own assessment, not a new inspection.</b>
-          Submitting it does not record a visit and does not change the City&rsquo;s
-          findings. An officer will read what you have said and may arrange to come and
-          see for themselves.
-        </div>
-
-        <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <button type="submit" class="btn">Save as draft</button>
-
-          {{-- Same form, different action. formaction rather than a second
-               form, so Submit carries every answer on the page and not
-               only what was last saved. --}}
-          <button type="submit" class="btn solid"
+      <div class="acts">
+        <div class="acts-in">
+          <span class="acts-hint" id="actsHint">
+            Nothing is sent until you submit.
+          </span>
+          <button type="button" class="btn sm" id="nextUnanswered" hidden>Next unanswered</button>
+          <button type="submit" class="btn">Save draft</button>
+          <button type="submit" class="btn go"
                   formaction="{{ route('owner.portal.submit', ['token' => $token]) }}"
-                  onclick="return confirm('Submit your response to the Inspection Unit? You will not be able to change it afterwards.')">
-            Submit my response
-          </button>
+                  data-submit>Submit</button>
         </div>
       </div>
     @endunless
@@ -377,29 +535,34 @@
        --------------------------------------------------------------- --}}
   @if($invitation->mayRequestExtension())
     <div class="card">
-      <h2>Need more time?</h2>
-      <p class="lead">
-        You can ask once. An officer of the Inspection Unit decides, and the original date
-        applies until they do.
-      </p>
+      <div class="card-head"><span class="h-sm">Need more time?</span></div>
+      <div class="card-pad">
+        <p class="lead">
+          You can ask once. An officer decides, and the original date applies until they do.
+        </p>
 
-      <form method="POST" action="{{ route('owner.portal.extension', ['token' => $token]) }}">
-        @csrf
-        <div style="max-width:200px">
-          <label for="days">How many additional days?</label>
-          <input type="number" name="days" id="days" min="1"
-                 max="{{ config('owner_portal.extension.max_days', 30) }}" value="14" required>
-        </div>
-        <div style="margin-top:14px">
-          <label for="reason">Why?</label>
-          <textarea name="reason" id="reason" maxlength="300" required
-                    placeholder="For example: the contractor who must replace the tank cannot attend until the end of the month."></textarea>
-        </div>
-        <div style="margin-top:14px">
-          <button type="submit" class="btn">Send this request</button>
-        </div>
-      </form>
+        <form method="POST" action="{{ route('owner.portal.extension', ['token' => $token]) }}">
+          @csrf
+          <div style="max-width:220px">
+            <label class="fld" for="days">How many additional days?</label>
+            <input type="number" name="days" id="days" min="1"
+                   max="{{ config('owner_portal.extension.max_days', 30) }}" value="14" required>
+          </div>
+          <div style="margin-top:14px">
+            <label class="fld" for="reason">Why?</label>
+            <textarea name="reason" id="reason" maxlength="300" required
+                      placeholder="For example: the contractor who must replace the tank cannot attend until the end of the month."></textarea>
+          </div>
+          <div style="margin-top:14px">
+            <button type="submit" class="btn">Send this request</button>
+          </div>
+        </form>
+      </div>
     </div>
   @endif
 
 @endsection
+
+@push('scripts')
+<script src="{{ asset('js/owner-portal.js') }}" defer></script>
+@endpush

@@ -354,7 +354,7 @@ class OwnerPortalResponseTest extends TestCase
         $this->assertFalse(app(OwnerSelfAssessment::class)->isRepresentative($assessment));
 
         $this->get(route('owner.portal.respond', ['token' => $this->token]))
-            ->assertSee('not answered enough of the checklist', false);
+            ->assertSee('Answer more of the checklist', false);
     }
 
     /** The owner sees both marks, and which is which. */
@@ -369,9 +369,15 @@ class OwnerPortalResponseTest extends TestCase
             ->assertSee('Your self-assessment')
             ->assertSee('The City&rsquo;s mark at the inspection', false)
             ->assertSee('not the City&rsquo;s mark', false)
-            /* 66.67% is the inspection's own figure, from the fixture. */
-            ->assertSee('66.67%')
-            ->assertSee('100%');
+            /* The figure and its per-cent sign are separate elements, so
+               the number is what is asserted: 66.67 is the inspection's
+               own mark from the fixture, 100 the owner's. */
+            ->assertSee('66.67')
+            /* The official band reads off the team's recorded decision,
+               not the percentage alone - see Inspection::band(). The
+               owner's own has no decision behind it and bands by score. */
+            ->assertSee('Improvement letter')
+            ->assertSee('Compliant');
     }
 
     /** And it is on the screen a submission lands on. */
