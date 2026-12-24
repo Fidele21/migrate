@@ -210,6 +210,17 @@
                   @csrf
                   <button type="submit" class="btn btn-ghost btn-sm">Reset Password</button>
                 </form>
+                @if($u->hasTwoFactorEnrolment())
+                  {{-- The lost phone. Offered only where there is an
+                       enrolment to clear, and the wording says what it
+                       costs the holder: they re-scan, they do not get in
+                       without one. --}}
+                  <form method="post" action="{{ route('users.reset.2fa', $u) }}" style="display:inline"
+                        onsubmit="return confirm('Clear the authenticator app from {{ $u->name }}&rsquo;s account? Check who you are speaking to first. They will have to set up a new one before they can work.')">
+                    @csrf
+                    <button type="submit" class="btn btn-ghost btn-sm">Reset Authenticator</button>
+                  </form>
+                @endif
                 <form method="post" action="{{ route('users.toggle', $u) }}" style="display:inline">
                   @csrf
                   <button type="submit" class="btn btn-ghost btn-sm">

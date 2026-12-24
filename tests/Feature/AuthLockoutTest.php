@@ -24,9 +24,16 @@ class AuthLockoutTest extends TestCase
         $this->seed(RolePermissionSeeder::class);
     }
 
+    /**
+     * No authenticator app on the account. This file is about what three
+     * wrong passwords do, and an enrolled account would be sent to the
+     * code challenge instead of the dashboard on the attempt that
+     * succeeds - see TwoFactorSignInTest, which covers the wrong codes
+     * counting towards this same lockout.
+     */
     private function account(): User
     {
-        $user = User::factory()->create([
+        $user = User::factory()->withoutAuthenticator()->create([
             'is_active' => true,
             'password'  => 'correct-password',
         ]);

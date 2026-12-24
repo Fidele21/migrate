@@ -33,6 +33,10 @@ class ProfileController extends Controller
                and there is then nothing for the holder to do or be warned
                about. The warning is only for a server that can do neither. */
             'legacyFiles' => CertificateSigner::legacyFilesHandled(),
+            /* How many single-use codes are left for a lost phone. Shown
+               here rather than only at the moment one is needed, which is
+               the moment it is too late to do anything about it. */
+            'codesLeft'   => $user->twoFactorRecoveryCodesLeft(),
         ]);
     }
 

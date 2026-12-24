@@ -28,9 +28,15 @@ class ForgotPasswordTest extends TestCase
         $this->seed(RolePermissionSeeder::class);
     }
 
+    /**
+     * No authenticator app on the account: this file is about the
+     * password, and an enrolled account would be sent to the code
+     * challenge rather than to the dashboard. The challenge itself is
+     * covered by TwoFactorSignInTest.
+     */
     private function account(): User
     {
-        $user = User::factory()->create(['is_active' => true]);
+        $user = User::factory()->withoutAuthenticator()->create(['is_active' => true]);
         $user->assignRole('Inspector');
 
         return $user->fresh();

@@ -14,6 +14,12 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'password.changed' => \App\Http\Middleware\EnsurePasswordChanged::class,
 
+            /* An authenticator app, for the four inspection ranks. Listed
+               after password.changed wherever both are applied, and the
+               middleware's own docblock says why that order is not
+               arbitrary. */
+            'two-factor' => \App\Http\Middleware\RequireTwoFactor::class,
+
             /* The premises owner portal, which has no account behind it:
                the invitation token is the credential and a one-time code
                proves the address. See the middleware's own docblock - it

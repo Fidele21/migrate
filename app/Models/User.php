@@ -21,6 +21,26 @@ class User extends Authenticatable
     /** How long a lockout lasts, once triggered. */
     public const LOCKOUT_MINUTES = 15;
 
+    /**
+     * The offices that must sign in with an authenticator app as well
+     * as a password.
+     *
+     * The inspection chain, end to end: the Inspector who records the
+     * fieldwork and the three ranks above them that verify, approve and
+     * seal it. These are the accounts whose signature closes a document
+     * and whose decision a fine is issued on, so these are the accounts
+     * where a stolen password must not be enough on its own.
+     *
+     * Everyone else may enrol - the panel on My Account is offered to
+     * every account - but is not made to.
+     */
+    public const TWO_FACTOR_REQUIRED_ROLES = [
+        'Chief Inspector',
+        'Senior Inspector',
+        'Director of Inspection',
+        'Inspector',
+    ];
+
     protected $fillable = [
         'name', 'email', 'password', 'district_id', 'sector',
         'employee_number', 'phone', 'is_active', 'must_change_password', 'position',
@@ -29,7 +49,13 @@ class User extends Authenticatable
     /* failed_login_attempts and locked_until are deliberately not
        fillable - nothing a form ever sends should be able to set
        them. They move only through recordFailedLogin()/
-       recordSuccessfulLogin() below. */
+       recordSuccessfulLogin() below.
+
+       The four two_factor_* columns are left out for the same reason
+       and more strongly: a mass-assignable two_factor_confirmed_at is a
+       form field that switches somebody's second factor off. They move
+       only through App\Http\Controllers\TwoFactorController and
+       clearTwoFactor() below. */
 
     protected $hidden = ['password', 'remember_token'];
 
@@ -44,6 +70,15 @@ class User extends Authenticatable
             'must_change_password' => 'boolean',
             'password_changed_at'  => 'datetime',
             'locked_until'          => 'datetime',
+
+            /* The second factor. The secret and the recovery codes are
+               encrypted at rest: a database copy taken for a restore
+               test, or read by a backup operator, must not be enough to
+               generate an officer's codes. */
+            'two_factor_secret'         => 'encrypted',
+            'two_factor_recovery_codes' => 'encrypted:array',
+            'two_factor_confirmed_at'   => 'datetime',
+            'two_factor_last_used_at'   => 'datetime',
         ];
     }
 
@@ -577,6 +612,100 @@ class User extends Authenticatable
     public function isCityMayor(): bool
     {
         return $this->hasAnyRole(['Lord Mayor', 'Vice Mayor']);
+    }
+
+    /* ==============================================================
+       The second factor
+       ============================================================== */
+
+    /**
+     * Does signing in to this account ask for a code as well as a
+     * password?
+     *
+     * The confirmed timestamp and not the secret, because the secret is
+     * written as soon as the QR code is drawn. An account that opened
+     * the enrolment screen, scanned nothing and closed it again holds a
+     * secret no app has a copy of, and treating that as enrolled would
+     * lock the holder out of their own account on their next sign-in.
+     */
+    public function twoFactorEnabled(): bool
+    {
+        return $this->two_factor_confirmed_at !== null;
+    }
+
+    /**
+     * Is this one of the offices that must enrol - see
+     * TWO_FACTOR_REQUIRED_ROLES.
+     *
+     * Asked of the account's own roles rather than of holdsAnyOffice(),
+     * deliberately, and this is the one place in this class where that
+     * distinction goes the other way from the rest.
+     *
+     * Everything else here asks what authority is being exercised today,
+     * because a stand-in must be able to do the absent officer's work.
+     * This asks what the account IS, because enrolling a phone is not an
+     * act of authority - it is a standing property of the person's post,
+     * arranged once. A Secretary covering a Senior Inspector for eight
+     * days should not be met by a mandatory enrolment screen on the
+     * morning the handover starts and have it withdrawn the morning it
+     * ends; and the four inspection ranks are already on the list in
+     * their own right, so a handover inside the chain changes nothing.
+     */
+    public function mustUseTwoFactor(): bool
+    {
+        return $this->hasAnyRole(self::TWO_FACTOR_REQUIRED_ROLES);
+    }
+
+    /** Required to enrol, and has not yet finished doing so. */
+    public function mustRegisterTwoFactor(): bool
+    {
+        return ! $this->twoFactorEnabled() && $this->mustUseTwoFactor();
+    }
+
+    /**
+     * Is there an enrolment on this account for an administrator to
+     * clear - finished or half-finished?
+     *
+     * Reads the stored columns without decrypting them, deliberately.
+     * The question is only whether something is there, and the
+     * administrator's account list asks it of every row on the page: an
+     * encrypted column that cannot be decrypted - after an APP_KEY
+     * rotation, say - would throw, and it would throw on the one screen
+     * an administrator would be using to put things right.
+     */
+    public function hasTwoFactorEnrolment(): bool
+    {
+        return $this->two_factor_confirmed_at !== null
+            || $this->getRawOriginal('two_factor_secret') !== null;
+    }
+
+    /**
+     * How many recovery codes are left unspent.
+     *
+     * Shown on My Account so that an officer who has used six of their
+     * eight is told before they reach the last one, rather than after.
+     */
+    public function twoFactorRecoveryCodesLeft(): int
+    {
+        return count($this->two_factor_recovery_codes ?? []);
+    }
+
+    /**
+     * Take the second factor off the account entirely.
+     *
+     * All four columns together. Clearing the confirmation and leaving
+     * the secret would leave a key behind that the next enrolment would
+     * silently reuse - so the holder would be shown a QR code for a
+     * secret their old phone still has.
+     */
+    public function clearTwoFactor(): void
+    {
+        $this->forceFill([
+            'two_factor_secret'         => null,
+            'two_factor_confirmed_at'   => null,
+            'two_factor_recovery_codes' => null,
+            'two_factor_last_used_at'   => null,
+        ])->save();
     }
 
     /**

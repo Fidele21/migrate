@@ -545,6 +545,57 @@ class UserController extends Controller
     }
 
     /**
+     * Clear the authenticator app from an account - the lost phone.
+     *
+     * The one remedy the holder cannot apply themselves, which is the
+     * whole reason it exists: a phone that has been lost, replaced or
+     * wiped takes the secret with it, and if the recovery codes went the
+     * same way there is nothing left on the holder's side to prove
+     * anything with.
+     *
+     * What this does NOT do is sign the holder in. It puts the account
+     * back on its password alone, and for the four inspection ranks the
+     * enrolment screen then meets them on their next sign-in and makes
+     * them bind a new phone before they reach anything - see
+     * App\Http\Middleware\RequireTwoFactor. So the account is never left
+     * standing without a second factor; it is left with one enrolment's
+     * worth of work to do.
+     *
+     * Sessions are dropped, as on a password reset. If the phone was
+     * stolen rather than lost, a session it still holds open is exactly
+     * what this is being asked about.
+     *
+     * Identify the caller before doing it. A plausible phone call is the
+     * cheapest attack on any second factor there is, and this is the
+     * button it is aimed at.
+     */
+    public function resetTwoFactor(User $user)
+    {
+        abort_unless(auth()->user()->can('user.manage'), 403);
+
+        $this->guardScope($user);
+
+        abort_if($user->id === auth()->id(), 422,
+            'Set up your own authenticator app from My Account rather than resetting it here.');
+
+        if (! $user->hasTwoFactorEnrolment()) {
+            return back()->withErrors([
+                'user' => $user->name . ' has no authenticator app set up, so there is nothing to reset.',
+            ]);
+        }
+
+        $user->clearTwoFactor();
+
+        DB::table('sessions')->where('user_id', $user->id)->delete();
+
+        return back()->with('status',
+            'The authenticator app has been cleared from ' . $user->name . "'s account. "
+            . ($user->mustUseTwoFactor()
+                ? 'They will be asked to set up a new one the next time they sign in.'
+                : 'They now sign in with their password alone.'));
+    }
+
+    /**
      * Attempt to send the temporary password to its holder.
      *
      * A failure is reported and returned rather than thrown. The account has

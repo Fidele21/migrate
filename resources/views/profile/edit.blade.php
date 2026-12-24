@@ -194,6 +194,108 @@
       </div>
     </form>
   </section>
+
+  <section>
+    <h3>Sign-in from your phone</h3>
+    <div class="desc">A code from an authenticator app, asked after your password. It means a
+      stolen password is not enough to sign in as you.</div>
+
+    @if($user->twoFactorEnabled())
+      <div class="cert-card">
+        <div class="cert-row"><span>Status</span>
+          <strong><span class="pill good">On</span></strong>
+        </div>
+        <div class="cert-row"><span>Set up</span>
+          <strong>{{ $user->two_factor_confirmed_at->timezone(\App\Support\Kigali::ZONE)->format('j F Y') }}</strong>
+        </div>
+        <div class="cert-row"><span>Recovery codes left</span>
+          <strong>
+            {{ $codesLeft }} of {{ \App\Services\TwoFactor::RECOVERY_CODE_COUNT }}
+            @if($codesLeft === 0)
+              <span class="pill poor">none left</span>
+            @elseif($codesLeft <= 2)
+              <span class="pill weak">running out</span>
+            @endif
+          </strong>
+        </div>
+
+        @if($codesLeft <= 2)
+          <div class="note" style="border-left-color:var(--red);margin-top:12px">
+            <strong>{{ $codesLeft === 0 ? 'You have no way back in without your phone' : 'Almost out of recovery codes' }}</strong>
+            Recovery codes are what sign you in when the phone is lost, replaced or wiped.
+            Generate a fresh set below and keep them somewhere only you can reach.
+          </div>
+        @endif
+      </div>
+
+      {{-- Both actions ask for the account password again, like the
+           certificate above: a session left open on a shared desk is not
+           the account holder. --}}
+      <form method="post" action="{{ route('two-factor.regenerate') }}" style="margin-top:4px">
+        @csrf
+        <div style="display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+          <div>
+            <label class="fl">Your account password <span style="color:var(--red)">*</span></label>
+            <input class="fi" type="password" name="current_password" required autocomplete="current-password">
+            <div class="hint">Asked again before anything here changes.</div>
+          </div>
+        </div>
+
+        <div style="margin-top:16px">
+          <button type="submit" class="btn btn-ghost btn-sm"
+                  onclick="return confirm('Generate eight new recovery codes? The ones you have now will stop working.')">
+            New recovery codes
+          </button>
+        </div>
+      </form>
+
+      @if($user->mustUseTwoFactor())
+        <div class="hint" style="margin-top:12px">
+          Your role requires this, so it cannot be switched off. If you have lost the phone,
+          ask an administrator to reset it for you.
+        </div>
+      @else
+        {{-- Its own form, with its own password field. One form cannot
+             serve both: this route is a DELETE and the one above a POST,
+             and a button that rewrote the method would not work for
+             anybody whose JavaScript did not arrive - which on a
+             government network is not a hypothetical, as the sign-in
+             page says at more length. --}}
+        <form method="post" action="{{ route('two-factor.destroy') }}" style="margin-top:18px;
+              border-top:1px solid var(--border);padding-top:16px"
+              onsubmit="return confirm('Switch off sign-in codes? Your password alone will then sign you in.')">
+          @csrf @method('DELETE')
+          <div style="display:grid;gap:15px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+            <div>
+              <label class="fl">Your account password <span style="color:var(--red)">*</span></label>
+              <input class="fi" type="password" name="current_password" required autocomplete="current-password">
+              <div class="hint">To switch sign-in codes off entirely.</div>
+            </div>
+          </div>
+          <div style="margin-top:16px">
+            <button type="submit" class="btn btn-ghost btn-sm">Switch off</button>
+          </div>
+        </form>
+      @endif
+    @else
+      @if($user->mustUseTwoFactor())
+        <div class="note" style="border-left-color:var(--red)">
+          <strong>Your role requires an authenticator app</strong>
+          You sign or approve enforcement documents, so this platform asks for a code from
+          your phone as well as your password. You will be asked to set this up before you
+          can go any further.
+        </div>
+      @else
+        <div class="note">
+          <strong>Not set up</strong>
+          Your password alone signs you in. Adding a code from your phone takes about a
+          minute and is strongly recommended.
+        </div>
+      @endif
+
+      <a href="{{ route('two-factor.setup') }}" class="btn btn-success">Set up authenticator app</a>
+    @endif
+  </section>
 </div>
 
 

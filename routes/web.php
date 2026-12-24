@@ -43,6 +43,8 @@ use App\Http\Controllers\SearchController;
 use App\Http\Controllers\SecretaryController;
 use App\Http\Controllers\ShowcaseController;
 use App\Http\Controllers\StaffPerformanceController;
+use App\Http\Controllers\TwoFactorChallengeController;
+use App\Http\Controllers\TwoFactorController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WorkPlanController;
 use Illuminate\Support\Facades\Route;
@@ -74,6 +76,20 @@ Route::middleware('guest')->group(function () {
     Route::post('/forgot-password', [ForgotPasswordController::class, 'email'])->name('password.email');
     Route::get('/reset-password/{token}', [ForgotPasswordController::class, 'reset'])->name('password.reset');
     Route::post('/reset-password', [ForgotPasswordController::class, 'store'])->name('password.store');
+
+    /* The code from the authenticator app, asked after a correct
+       password and before there is any session at all - which is why
+       these two sit here among the guest routes rather than behind
+       'auth'. See TwoFactorChallengeController.
+
+       Throttled on top of the account's own three-strikes lockout. The
+       lockout is per account; this is per IP, and it is what stops one
+       machine from working through a list of accounts at three guesses
+       each. */
+    Route::get('/two-factor', [TwoFactorChallengeController::class, 'show'])
+         ->name('two-factor.challenge');
+    Route::post('/two-factor', [TwoFactorChallengeController::class, 'verify'])
+         ->middleware('throttle:10,1');
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])
@@ -85,6 +101,23 @@ Route::post('/logout', [AuthController::class, 'logout'])
 Route::middleware('auth')->group(function () {
     Route::get('/password',  [PasswordController::class, 'edit'])->name('password.edit');
     Route::post('/password', [PasswordController::class, 'update'])->name('password.update');
+});
+
+/* ---------------------------------------------------------------
+   Signed in, but before the phone is enrolled
+
+   Deliberately outside the platform group below, which carries the
+   'two-factor' middleware: these are the screens that middleware
+   redirects TO, and a screen inside its own guard is a loop.
+
+   'password.changed' still applies, so a new account replaces the
+   password it was handed before it binds a phone to it - see
+   App\Http\Middleware\RequireTwoFactor.
+   --------------------------------------------------------------- */
+Route::middleware(['auth', 'password.changed'])->group(function () {
+    Route::get('/two-factor/setup',  [TwoFactorController::class, 'setup'])->name('two-factor.setup');
+    Route::post('/two-factor/setup', [TwoFactorController::class, 'confirm'])->name('two-factor.confirm');
+    Route::get('/two-factor/recovery-codes', [TwoFactorController::class, 'codes'])->name('two-factor.codes');
 });
 
 /* ---------------------------------------------------------------
@@ -169,7 +202,7 @@ Route::prefix('premises-response/{token}')
 /* ---------------------------------------------------------------
    The platform
    --------------------------------------------------------------- */
-Route::middleware(['auth', 'password.changed'])->group(function () {
+Route::middleware(['auth', 'password.changed', 'two-factor'])->group(function () {
 
     /* ---- Overview ---- */
     Route::get('/my-box', [MyBoxController::class, 'index'])->name('mybox');
@@ -630,6 +663,13 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
     Route::post('/account/certificate',   [ProfileController::class, 'storeCertificate'])->name('profile.certificate.store');
     Route::delete('/account/certificate', [ProfileController::class, 'destroyCertificate'])->name('profile.certificate.destroy');
 
+    /* Changes to an enrolment already in place. Both ask for the account
+       password again, like the signing certificate above. */
+    Route::post('/account/two-factor/recovery-codes', [TwoFactorController::class, 'regenerate'])
+         ->name('two-factor.regenerate');
+    Route::delete('/account/two-factor', [TwoFactorController::class, 'destroy'])
+         ->name('two-factor.destroy');
+
     /* ---- Leave: covering an office during an absence ----
        No permission gate on the group. Any account may be asked to cover,
        so any account needs to reach the list to answer; who may request
@@ -655,6 +695,10 @@ Route::middleware(['auth', 'password.changed'])->group(function () {
         Route::put('/users/{user}',                 [UserController::class, 'update'])->name('users.update');
         Route::post('/users/{user}/toggle',         [UserController::class, 'toggle'])->name('users.toggle');
         Route::post('/users/{user}/reset-password', [UserController::class, 'resetPassword'])->name('users.reset');
+        /* The lost phone. Puts the account back on its password alone;
+           an officer whose role requires a code is then met by the
+           enrolment screen on their next sign-in. */
+        Route::post('/users/{user}/reset-two-factor', [UserController::class, 'resetTwoFactor'])->name('users.reset.2fa');
     });
 
     /* ---- Roads ---- */
