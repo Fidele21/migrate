@@ -242,9 +242,9 @@ class TwoFactor
      * to say which system it belongs to. A colon would break the
      * otpauth label, which uses one as its own separator.
      */
-    private function issuer(): string
+    public function issuer(): string
     {
-        return str_replace(':', ' ', (string) config('app.name', 'CoK IDMS'));
+        return str_replace(':', ' ', (string) config('two_factor.issuer', 'CoK-IDMS'));
     }
 
     private function recoveryCode(): string

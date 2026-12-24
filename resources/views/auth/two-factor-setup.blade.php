@@ -94,7 +94,7 @@
 
         <li>
           <b>Enter the six digits it shows</b>
-          <p>Your app now lists &ldquo;{{ config('app.name') }}&rdquo; with a code that changes
+          <p>Your app now lists &ldquo;{{ config('two_factor.issuer') }}&rdquo; with a code that changes
              every 30 seconds. If one is refused, wait for the next.</p>
 
           <form method="post" action="{{ route('two-factor.confirm') }}" class="entry">

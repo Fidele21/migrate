@@ -86,10 +86,22 @@ Route::middleware('guest')->group(function () {
        lockout is per account; this is per IP, and it is what stops one
        machine from working through a list of accounts at three guesses
        each. */
-    Route::get('/two-factor', [TwoFactorChallengeController::class, 'show'])
+    Route::get('/two-factor', [TwoFactorChallengeController::class, 'choose'])
          ->name('two-factor.challenge');
-    Route::post('/two-factor', [TwoFactorChallengeController::class, 'verify'])
-         ->middleware('throttle:10,1');
+    Route::post('/two-factor', [TwoFactorChallengeController::class, 'select'])
+         ->name('two-factor.method')->middleware('throttle:20,1');
+
+    Route::get('/two-factor/code', [TwoFactorChallengeController::class, 'show'])
+         ->name('two-factor.code');
+    Route::post('/two-factor/code', [TwoFactorChallengeController::class, 'verify'])
+         ->name('two-factor.verify')->middleware('throttle:10,1');
+
+    /* Mailing a code is a POST and is throttled twice over: here per IP,
+       and on the account itself by config('two_factor.email.resend_seconds'),
+       so neither this mail server nor an officer's inbox can be used as a
+       weapon by whoever knows one password. */
+    Route::post('/two-factor/send', [TwoFactorChallengeController::class, 'send'])
+         ->name('two-factor.send')->middleware('throttle:6,1');
 });
 
 Route::post('/logout', [AuthController::class, 'logout'])

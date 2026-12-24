@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Mail\SignInCode;
 use App\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\MessageBag;
 use Illuminate\Support\ViewErrorBag;
 use Tests\TestCase;
@@ -25,11 +27,14 @@ class AuthLockoutTest extends TestCase
     }
 
     /**
-     * No authenticator app on the account. This file is about what three
-     * wrong passwords do, and an enrolled account would be sent to the
-     * code challenge instead of the dashboard on the attempt that
-     * succeeds - see TwoFactorSignInTest, which covers the wrong codes
-     * counting towards this same lockout.
+     * No authenticator app on the account.
+     *
+     * Every account answers a second factor now, so this does not avoid
+     * the challenge - it decides which one. With no app enrolled, email
+     * is the only method, the chooser is skipped, and completeSignIn()
+     * below can walk the whole journey without a TOTP secret. This file
+     * is about what three wrong passwords do; the codes themselves are
+     * TwoFactorSignInTest's subject.
      */
     private function account(): User
     {
@@ -53,9 +58,9 @@ class AuthLockoutTest extends TestCase
 
         $this->assertFalse($user->fresh()->isLocked());
 
-        // The third attempt, correct this time, still succeeds.
+        // The third attempt, correct this time, still gets through.
         $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password'])
-            ->assertRedirect(route('dashboard'));
+            ->assertRedirect(route('two-factor.challenge'));
     }
 
     public function test_three_wrong_passwords_lock_the_account(): void
@@ -92,11 +97,39 @@ class AuthLockoutTest extends TestCase
         $this->post(route('login'), ['email' => $user->email, 'password' => 'wrong']);
         $this->assertSame(1, $user->fresh()->failed_login_attempts);
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password'])
-            ->assertRedirect(route('dashboard'));
+        /* Cleared by the sign-in completing, which now means the code as
+           well as the password - so the whole journey is walked rather
+           than the first half of it. */
+        $this->completeSignIn($user)->assertRedirect(route('dashboard'));
 
         $this->assertSame(0, $user->fresh()->failed_login_attempts);
         $this->assertFalse($user->fresh()->isLocked());
+    }
+
+    /**
+     * Password, emailed code, in.
+     *
+     * These accounts have no authenticator app - see account() above -
+     * so email is their only method, the chooser is skipped, and the
+     * code has to be read back out of the mail that was sent.
+     */
+    private function completeSignIn(User $user): \Illuminate\Testing\TestResponse
+    {
+        Mail::fake();
+
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+        /* Picking the method is what records it for the request that
+           follows; choosing email is also what sends the mail. */
+        $this->post(route('two-factor.method'), ['method' => 'email']);
+
+        $code = null;
+        Mail::assertSent(SignInCode::class, function ($mail) use (&$code) {
+            $code = $mail->code;
+
+            return true;
+        });
+
+        return $this->post(route('two-factor.verify'), ['code' => $code]);
     }
 
     /** An administrator's reset is also an unlock. */
@@ -168,8 +201,9 @@ class AuthLockoutTest extends TestCase
     {
         $user = $this->account();
 
-        $this->withSession(['login_fail_count' => 2])
-            ->post(route('login'), ['email' => $user->email, 'password' => 'correct-password'])
+        $this->withSession(['login_fail_count' => 2]);
+
+        $this->completeSignIn($user)
             ->assertRedirect(route('dashboard'))
             ->assertSessionMissing('login_fail_count');
     }

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Spatie\Permission\Traits\HasRoles;
 
@@ -79,6 +80,13 @@ class User extends Authenticatable
             'two_factor_recovery_codes' => 'encrypted:array',
             'two_factor_confirmed_at'   => 'datetime',
             'two_factor_last_used_at'   => 'datetime',
+
+            /* The emailed code. Hashed rather than encrypted - nothing
+               ever needs to read it back, only to check a guess against
+               it, which is the owner portal's rule for otp_hash too. */
+            'two_factor_email_expires_at' => 'datetime',
+            'two_factor_email_sent_at'    => 'datetime',
+            'two_factor_email_attempts'   => 'integer',
         ];
     }
 
@@ -660,6 +668,176 @@ class User extends Authenticatable
     public function mustRegisterTwoFactor(): bool
     {
         return ! $this->twoFactorEnabled() && $this->mustUseTwoFactor();
+    }
+
+    /**
+     * The ways this account can be sent, or shown, a sign-in code.
+     *
+     * Email is always one of them: every account has an address, so
+     * every account has a second factor from the moment this shipped,
+     * with nothing to set up first. The app joins it once enrolled.
+     *
+     * Order matters - it is the order the chooser lists them in, and
+     * the app goes last because it is the one some accounts will not
+     * have. Returned as method => label pairs so the screen does not
+     * have to know what a method is called.
+     *
+     * @return array<string,string>
+     */
+    public function twoFactorMethods(): array
+    {
+        $methods = ['email' => 'Email'];
+
+        if ($this->twoFactorEnabled()) {
+            $methods['app'] = 'Authenticator app';
+        }
+
+        return $methods;
+    }
+
+    /**
+     * The address, shown with most of it taken out.
+     *
+     * An officer has to recognise which inbox to open, and a sign-in
+     * screen is readable by whoever is standing behind them - so enough
+     * to recognise, and not enough to write down. Two letters and the
+     * domain, which is the shape every bank and government portal uses:
+     *
+     *     fidele.habimana@kicukiro.gov.rw  ->  fi*************@kicukiro.gov.rw
+     *
+     * A very short local part gets no plain letters at all rather than
+     * being shown almost whole.
+     */
+    public function maskedEmail(): string
+    {
+        $at = strrpos((string) $this->email, '@');
+
+        if ($at === false) {
+            return '•••';
+        }
+
+        $local  = substr($this->email, 0, $at);
+        $domain = substr($this->email, $at);
+        $shown  = strlen($local) > 4 ? 2 : 0;
+
+        return substr($local, 0, $shown) . str_repeat('*', strlen($local) - $shown) . $domain;
+    }
+
+    /* --------------------------------------------------------------
+       The emailed code
+
+       The owner portal's one-time code under another name - see
+       App\Models\OwnerInvitation::issueOtp(), verifyOtp() and the
+       pair of guards beside them. The reasoning there applies here
+       unchanged and is not repeated; what differs is noted.
+       -------------------------------------------------------------- */
+
+    /**
+     * Issue a fresh code and return it in plain for the one caller that
+     * has to put it in an email.
+     *
+     * Returned rather than mailed from here, for the reason the owner
+     * portal's own docblock gives: a model that sends email cannot be
+     * tested without a mail fake, and the caller is what knows whether
+     * the send succeeded.
+     */
+    public function issueSignInCode(): string
+    {
+        $length = (int) config('two_factor.email.length', 6);
+
+        /* random_int, not rand or mt_rand. A predictable code on a
+           verification step is the same defect as a predictable token. */
+        $code = str_pad((string) random_int(0, (10 ** $length) - 1), $length, '0', STR_PAD_LEFT);
+
+        $this->forceFill([
+            'two_factor_email_hash'       => Hash::make($code),
+            'two_factor_email_expires_at' => now()->addMinutes((int) config('two_factor.email.ttl_minutes', 10)),
+            'two_factor_email_sent_at'    => now(),
+            'two_factor_email_attempts'   => 0,
+        ])->save();
+
+        return $code;
+    }
+
+    /** Is a code outstanding - issued, unspent and not yet expired? */
+    public function hasSignInCodePending(): bool
+    {
+        return $this->two_factor_email_hash !== null
+            && $this->two_factor_email_expires_at !== null
+            && $this->two_factor_email_expires_at->isFuture()
+            && ! $this->signInCodeIsLocked();
+    }
+
+    /** Too many wrong guesses at the current code. */
+    public function signInCodeIsLocked(): bool
+    {
+        return $this->two_factor_email_attempts >= (int) config('two_factor.email.max_attempts', 5);
+    }
+
+    /** A new code may not be asked for yet. */
+    public function signInCodeResendTooSoon(): bool
+    {
+        $wait = (int) config('two_factor.email.resend_seconds', 60);
+
+        return $this->two_factor_email_sent_at !== null
+            && $this->two_factor_email_sent_at->copy()->addSeconds($wait)->isFuture();
+    }
+
+    /** Seconds until another code may be asked for. */
+    public function signInCodeResendIn(): int
+    {
+        if (! $this->signInCodeResendTooSoon()) {
+            return 0;
+        }
+
+        $wait = (int) config('two_factor.email.resend_seconds', 60);
+
+        return max(1, (int) ceil(
+            now()->diffInSeconds($this->two_factor_email_sent_at->copy()->addSeconds($wait))
+        ));
+    }
+
+    /**
+     * Check a code typed back from an inbox.
+     *
+     * Every failure costs an attempt, including one against a code that
+     * has expired - a submission is still a guess, and not counting it
+     * would leave a window in which guessing is free.
+     *
+     * A correct code is consumed on the way out, so it cannot be
+     * replayed: not on a second device, not by whoever read it over a
+     * shoulder, not from a request sitting in a proxy log.
+     */
+    public function verifySignInCode(string $code): bool
+    {
+        if ($this->two_factor_email_hash === null || $this->signInCodeIsLocked()) {
+            return false;
+        }
+
+        if ($this->two_factor_email_expires_at === null || $this->two_factor_email_expires_at->isPast()) {
+            $this->increment('two_factor_email_attempts');
+
+            return false;
+        }
+
+        if (! Hash::check($code, $this->two_factor_email_hash)) {
+            $this->increment('two_factor_email_attempts');
+
+            return false;
+        }
+
+        $this->clearSignInCode();
+
+        return true;
+    }
+
+    public function clearSignInCode(): void
+    {
+        $this->forceFill([
+            'two_factor_email_hash'       => null,
+            'two_factor_email_expires_at' => null,
+            'two_factor_email_attempts'   => 0,
+        ])->save();
     }
 
     /**

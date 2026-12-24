@@ -63,27 +63,28 @@ class AuthController extends Controller
             ]);
         }
 
-        /* The password was right, and for an enrolled account that is
-           half of the answer. The session is NOT regenerated and the
-           sign-in is NOT recorded here: nothing about this account is
-           treated as signed in until the code is right too. All that
-           is kept is which account is waiting and whether it asked to
-           be remembered - see TwoFactorChallengeController. */
-        if (Auth::user()->twoFactorEnabled()) {
-            $id = Auth::id();
+        /* The password was right, and that is half of the answer. Every
+           account on this platform has a second factor: an authenticator
+           app where one has been enrolled, and an emailed code
+           otherwise, which needs no setting up and so leaves nobody
+           signing in on a password alone.
 
-            Auth::logout();
+           The session is NOT regenerated and the sign-in is NOT recorded
+           here: nothing about this account is treated as signed in until
+           a code is right too. All that is kept is which account is
+           waiting and whether it asked to be remembered - see
+           TwoFactorChallengeController. */
+        $id = Auth::id();
 
-            $request->session()->put('login.2fa', [
-                'id'       => $id,
-                'remember' => $request->boolean('remember'),
-                'at'       => now()->timestamp,
-            ]);
+        Auth::logout();
 
-            return redirect()->route('two-factor.challenge');
-        }
+        $request->session()->put('login.2fa', [
+            'id'       => $id,
+            'remember' => $request->boolean('remember'),
+            'at'       => now()->timestamp,
+        ]);
 
-        return self::completeLogin($request);
+        return redirect()->route('two-factor.challenge');
     }
 
     /**

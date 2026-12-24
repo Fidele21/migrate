@@ -1,8 +1,13 @@
 <!DOCTYPE html>
 {{--
-  The shell for the screens an officer meets between the sign-in page and
-  the platform itself: the authenticator challenge, the enrolment, and
-  the recovery codes.
+  The shell for the two screens an officer meets after signing in but
+  before the platform will let them past: enrolling an authenticator
+  app, and the recovery codes that come with it.
+
+  Not the sign-in challenge. That is asked as a dialog over the sign-in
+  page itself - see auth/partials/two-factor-dialog.blade.php - because
+  it belongs to the sign-in the officer is in the middle of. These two
+  do not: they come after it.
 
   Deliberately NOT layouts/app, and deliberately not a login screen
   either.
@@ -11,8 +16,7 @@
   who must enrol is redirected back here from every screen in the
   platform - see App\Http\Middleware\RequireTwoFactor - so a sidebar
   listing forty links that all bounce back is not navigation, it is a
-  wall of dead ends. And the challenge has no session at all, so half of
-  that chrome has no account to draw itself from.
+  wall of dead ends.
 
   Not a login screen either, which is what these pages were first built
   as - a green gradient and a floating card, like auth/change-password.
@@ -207,9 +211,9 @@
     <div><h1>Inspection Data Management System</h1><p>City of Kigali</p></div>
   </a>
 
-  {{-- The way out. On the challenge there is no session to end, so it
-       offers the sign-in page instead: somebody sitting at the wrong
-       account must always be able to leave it. --}}
+  {{-- The way out. Somebody sitting at the wrong account must always be
+       able to leave it - and the signed-out form of this is kept for a
+       session that has lapsed while one of these pages sat open. --}}
   @auth
     <form method="post" action="{{ route('logout') }}">
       @csrf<button type="submit" class="tb-out">Sign out</button>

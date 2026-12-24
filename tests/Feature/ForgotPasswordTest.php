@@ -104,9 +104,14 @@ class ForgotPasswordTest extends TestCase
         $this->assertTrue(Hash::check('a-brand-new-password', $user->fresh()->password));
         $this->assertFalse($user->fresh()->must_change_password);
 
+        /* The second factor, not the dashboard: every account on this
+           platform now answers a code as well as a password, and
+           reaching that screen is what proves the new password was
+           accepted. See TwoFactorSignInTest for the rest of the
+           journey. */
         $this->post(route('login'), [
             'email' => $user->email, 'password' => 'a-brand-new-password',
-        ])->assertRedirect(route('dashboard'));
+        ])->assertRedirect(route('two-factor.challenge'));
     }
 
     public function test_an_invalid_token_is_refused(): void

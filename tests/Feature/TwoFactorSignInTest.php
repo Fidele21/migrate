@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Mail\SignInCode;
 use App\Models\User;
 use App\Services\TwoFactor;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
 use PragmaRX\Google2FA\Google2FA;
 use Tests\TestCase;
 
@@ -78,6 +80,36 @@ class TwoFactorSignInTest extends TestCase
         return (new Google2FA())->getCurrentOtp($user->two_factor_secret);
     }
 
+    /**
+     * Password accepted, and a method picked - the two steps that now
+     * stand between a sign-in page and a code field.
+     */
+    private function passwordThenChoose(User $user, string $method): void
+    {
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+        $this->post(route('two-factor.method'), ['method' => $method]);
+    }
+
+    /**
+     * The code that was actually mailed.
+     *
+     * Read back off the Mailable rather than out of the database, which
+     * holds only a hash - and which is the point: what is stored must
+     * not be enough to sign in with.
+     */
+    private function mailedCode(): ?string
+    {
+        $code = null;
+
+        Mail::assertSent(SignInCode::class, function ($mail) use (&$code) {
+            $code = $mail->code;
+
+            return true;
+        });
+
+        return $code;
+    }
+
     /* ==============================================================
        The challenge
        ============================================================== */
@@ -99,7 +131,7 @@ class TwoFactorSignInTest extends TestCase
     {
         $user = $this->account();
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+        $this->passwordThenChoose($user, 'app');
 
         $this->get(route('dashboard'))->assertRedirect(route('login'));
     }
@@ -108,9 +140,9 @@ class TwoFactorSignInTest extends TestCase
     {
         $user = $this->account();
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+        $this->passwordThenChoose($user, 'app');
 
-        $this->post(route('two-factor.challenge'), ['code' => $this->codeFor($user)])
+        $this->post(route('two-factor.verify'), ['code' => $this->codeFor($user)])
             ->assertRedirect(route('dashboard'));
 
         $this->assertAuthenticatedAs($user->fresh());
@@ -121,9 +153,9 @@ class TwoFactorSignInTest extends TestCase
     {
         $user = $this->account();
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+        $this->passwordThenChoose($user, 'app');
 
-        $this->post(route('two-factor.challenge'), ['code' => '000000'])
+        $this->post(route('two-factor.verify'), ['code' => '000000'])
             ->assertSessionHasErrors('code');
 
         $this->assertGuest();
@@ -138,16 +170,16 @@ class TwoFactorSignInTest extends TestCase
     {
         $user = $this->account();
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+        $this->passwordThenChoose($user, 'app');
 
         for ($i = 0; $i < 3; $i++) {
-            $this->post(route('two-factor.challenge'), ['code' => '000000']);
+            $this->post(route('two-factor.verify'), ['code' => '000000']);
         }
 
         $this->assertTrue($user->fresh()->isLocked());
 
         // And the right code now has to wait like everything else.
-        $this->post(route('two-factor.challenge'), ['code' => $this->codeFor($user->fresh())])
+        $this->post(route('two-factor.verify'), ['code' => $this->codeFor($user->fresh())])
             ->assertSessionHasErrors('code');
 
         $this->assertGuest();
@@ -163,15 +195,15 @@ class TwoFactorSignInTest extends TestCase
         $user = $this->account();
         $code = $this->codeFor($user);
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
-        $this->post(route('two-factor.challenge'), ['code' => $code])
+        $this->passwordThenChoose($user, 'app');
+        $this->post(route('two-factor.verify'), ['code' => $code])
             ->assertRedirect(route('dashboard'));
 
         $this->post(route('logout'));
 
         // Same code, same thirty-second slice, second attempt.
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
-        $this->post(route('two-factor.challenge'), ['code' => $code])
+        $this->passwordThenChoose($user, 'app');
+        $this->post(route('two-factor.verify'), ['code' => $code])
             ->assertSessionHasErrors('code');
 
         $this->assertGuest();
@@ -182,8 +214,8 @@ class TwoFactorSignInTest extends TestCase
         $user  = $this->account();
         $codes = $user->two_factor_recovery_codes;
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
-        $this->post(route('two-factor.challenge'), ['code' => $codes[0]])
+        $this->passwordThenChoose($user, 'app');
+        $this->post(route('two-factor.verify'), ['code' => $codes[0]])
             ->assertRedirect(route('dashboard'));
 
         $this->assertAuthenticatedAs($user->fresh());
@@ -192,8 +224,8 @@ class TwoFactorSignInTest extends TestCase
         $this->post(route('logout'));
 
         // The same one, a second time.
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
-        $this->post(route('two-factor.challenge'), ['code' => $codes[0]])
+        $this->passwordThenChoose($user, 'app');
+        $this->post(route('two-factor.verify'), ['code' => $codes[0]])
             ->assertSessionHasErrors('code');
 
         $this->assertGuest();
@@ -205,8 +237,8 @@ class TwoFactorSignInTest extends TestCase
         $user = $this->account();
         $code = strtolower(str_replace('-', ' ', $user->two_factor_recovery_codes[0]));
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
-        $this->post(route('two-factor.challenge'), ['code' => $code])
+        $this->passwordThenChoose($user, 'app');
+        $this->post(route('two-factor.verify'), ['code' => $code])
             ->assertRedirect(route('dashboard'));
 
         $this->assertAuthenticatedAs($user->fresh());
@@ -217,11 +249,14 @@ class TwoFactorSignInTest extends TestCase
     {
         $user = $this->account();
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+        $this->passwordThenChoose($user, 'app');
 
-        $this->travel(11)->minutes();
+        /* Past the pending window, which is deliberately longer than the
+           emailed code's own ten minutes - see
+           TwoFactorChallengeController::PENDING_MINUTES. */
+        $this->travel(16)->minutes();
 
-        $this->post(route('two-factor.challenge'), ['code' => $this->codeFor($user)])
+        $this->post(route('two-factor.verify'), ['code' => $this->codeFor($user)])
             ->assertRedirect(route('login'));
 
         $this->assertGuest();
@@ -231,7 +266,7 @@ class TwoFactorSignInTest extends TestCase
     public function test_the_challenge_cannot_be_reached_without_a_password(): void
     {
         $this->get(route('two-factor.challenge'))->assertRedirect(route('login'));
-        $this->post(route('two-factor.challenge'), ['code' => '000000'])->assertRedirect(route('login'));
+        $this->post(route('two-factor.verify'), ['code' => '000000'])->assertRedirect(route('login'));
     }
 
     /** An account deactivated while the page sat open does not get in. */
@@ -239,25 +274,233 @@ class TwoFactorSignInTest extends TestCase
     {
         $user = $this->account();
 
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+        $this->passwordThenChoose($user, 'app');
 
         $user->update(['is_active' => false]);
 
-        $this->post(route('two-factor.challenge'), ['code' => $this->codeFor($user)])
+        $this->post(route('two-factor.verify'), ['code' => $this->codeFor($user)])
             ->assertRedirect(route('login'));
 
         $this->assertGuest();
     }
 
-    /** An account that never enrolled signs in exactly as it did before. */
-    public function test_an_account_without_an_authenticator_signs_in_on_its_password(): void
+    /* An account that never enrolled used to sign in on its password
+       alone. It does not any more - every account has an emailed code
+       to fall back on - which is the subject of
+       test_a_password_alone_never_signs_anybody_in() below. */
+
+    /* ==============================================================
+       Choosing where the code arrives
+       ============================================================== */
+
+    /** An enrolled account is offered both ways, with the address masked. */
+    public function test_an_enrolled_account_is_offered_both_methods(): void
+    {
+        $user = $this->account('Inspector');
+
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+
+        $this->get(route('two-factor.challenge'))
+            ->assertOk()
+            /* Presented as a dialog, not a page of its own - it is a
+               question asked in the middle of signing in. */
+            ->assertSee('role="dialog"', false)
+            ->assertSee('Email')
+            ->assertSee('Authenticator app')
+            ->assertSee($user->maskedEmail())
+            /* Masked, not whole: a sign-in screen is readable by
+               whoever is standing behind the officer. */
+            ->assertDontSee($user->email);
+    }
+
+    /** With no app enrolled there is nothing to choose, so the menu is skipped. */
+    public function test_an_account_without_an_app_goes_straight_to_the_email_code(): void
+    {
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+
+        $this->get(route('two-factor.challenge'))->assertRedirect(route('two-factor.code'));
+    }
+
+    /** Nobody signs in on a password alone any more, enrolled or not. */
+    public function test_a_password_alone_never_signs_anybody_in(): void
     {
         $user = $this->account('Secretary', enrolled: false);
 
         $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password'])
+            ->assertRedirect(route('two-factor.challenge'));
+
+        $this->assertGuest();
+        $this->get(route('dashboard'))->assertRedirect(route('login'));
+    }
+
+    public function test_the_emailed_code_signs_in(): void
+    {
+        Mail::fake();
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->passwordThenChoose($user, 'email');
+
+        Mail::assertSent(SignInCode::class, fn ($m) => $m->hasTo($user->email));
+
+        $this->post(route('two-factor.verify'), ['code' => $this->mailedCode()])
             ->assertRedirect(route('dashboard'));
 
         $this->assertAuthenticatedAs($user->fresh());
+    }
+
+    /** What is stored is a hash - the database copy is not a credential. */
+    public function test_the_emailed_code_is_not_stored_in_plain(): void
+    {
+        Mail::fake();
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->passwordThenChoose($user, 'email');
+
+        $stored = $user->fresh()->two_factor_email_hash;
+
+        $this->assertNotNull($stored);
+        $this->assertNotSame($this->mailedCode(), $stored);
+    }
+
+    public function test_a_wrong_emailed_code_is_refused_and_counts_against_the_lockout(): void
+    {
+        Mail::fake();
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->passwordThenChoose($user, 'email');
+
+        $this->post(route('two-factor.verify'), ['code' => '000000'])
+            ->assertSessionHasErrors('code');
+
+        $this->assertGuest();
+        $this->assertSame(1, $user->fresh()->failed_login_attempts);
+    }
+
+    /** Single use: the same code cannot sign two devices in. */
+    public function test_an_emailed_code_cannot_be_used_twice(): void
+    {
+        Mail::fake();
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->passwordThenChoose($user, 'email');
+        $code = $this->mailedCode();
+
+        $this->post(route('two-factor.verify'), ['code' => $code])->assertRedirect(route('dashboard'));
+        $this->post(route('logout'));
+
+        $this->passwordThenChoose($user, 'email');
+        $this->post(route('two-factor.verify'), ['code' => $code])->assertSessionHasErrors('code');
+
+        $this->assertGuest();
+    }
+
+    public function test_an_expired_emailed_code_is_refused(): void
+    {
+        Mail::fake();
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->passwordThenChoose($user, 'email');
+        $code = $this->mailedCode();
+
+        $this->travel((int) config('two_factor.email.ttl_minutes') + 1)->minutes();
+
+        $this->post(route('two-factor.verify'), ['code' => $code])
+            ->assertSessionHasErrors('code');
+
+        $this->assertGuest();
+    }
+
+    /**
+     * Enough wrong guesses kill the code itself.
+     *
+     * Driven against the model rather than through the sign-in screen,
+     * because over HTTP it is unreachable: the account locks on three
+     * failed attempts (User::MAX_LOGIN_ATTEMPTS) and the code allows
+     * five, so the stricter limit always bites first. That is the right
+     * way round - this is the backstop, not the gate - and the test says
+     * so rather than pretending the screen can reach it.
+     */
+    public function test_the_emailed_code_dies_after_too_many_guesses(): void
+    {
+        $user = $this->account('Secretary', enrolled: false);
+        $code = $user->issueSignInCode();
+
+        for ($i = 0; $i < (int) config('two_factor.email.max_attempts'); $i++) {
+            $this->assertFalse($user->verifySignInCode('000000'));
+        }
+
+        $this->assertTrue($user->fresh()->signInCodeIsLocked());
+
+        // Even the code that was actually issued is now dead.
+        $this->assertFalse($user->fresh()->verifySignInCode($code));
+    }
+
+    /** The account's own three-strikes lockout is what an attacker meets first. */
+    public function test_three_wrong_emailed_codes_lock_the_account(): void
+    {
+        Mail::fake();
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->passwordThenChoose($user, 'email');
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->post(route('two-factor.verify'), ['code' => '000000']);
+        }
+
+        $this->assertTrue($user->fresh()->isLocked());
+
+        $this->post(route('two-factor.verify'), ['code' => $this->mailedCode()])
+            ->assertSessionHasErrors('code');
+
+        $this->assertGuest();
+    }
+
+    /** An inbox is not a weapon: a fresh code cannot be demanded on repeat. */
+    public function test_a_second_code_cannot_be_asked_for_straight_away(): void
+    {
+        Mail::fake();
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->passwordThenChoose($user, 'email');
+
+        $this->post(route('two-factor.send'))->assertSessionHasErrors('code');
+
+        Mail::assertSentCount(1);
+
+        // Once the cooling-off has passed, another may be had.
+        $this->travel((int) config('two_factor.email.resend_seconds') + 1)->seconds();
+        $this->post(route('two-factor.send'))->assertRedirect(route('two-factor.code'));
+
+        Mail::assertSentCount(2);
+    }
+
+    /** Loading the code screen must never send mail - only asking does. */
+    public function test_no_mail_is_sent_by_merely_opening_the_screens(): void
+    {
+        Mail::fake();
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+        $this->get(route('two-factor.challenge'));
+        $this->get(route('two-factor.code'));
+        $this->get(route('two-factor.code'));
+
+        Mail::assertNothingSent();
+    }
+
+    /** A method the account does not have cannot be asked for. */
+    public function test_an_account_without_an_app_cannot_choose_it(): void
+    {
+        $user = $this->account('Secretary', enrolled: false);
+
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'correct-password']);
+
+        $this->post(route('two-factor.method'), ['method' => 'app'])
+            ->assertRedirect(route('two-factor.challenge'));
+
+        $this->assertGuest();
     }
 
     /* ==============================================================
@@ -311,6 +554,27 @@ class TwoFactorSignInTest extends TestCase
            account is not enrolled by that alone. */
         $this->assertNotNull($user->fresh()->two_factor_secret);
         $this->assertFalse($user->fresh()->twoFactorEnabled());
+    }
+
+    /**
+     * The name the authenticator app lists this platform under.
+     *
+     * Its own setting, not config('app.name') - an app shows this in a
+     * narrow column beside an officer's personal accounts, where "CoK
+     * Inspection Platform" is truncated to something they cannot pick
+     * out. See config/two_factor.php.
+     */
+    public function test_the_authenticator_app_lists_a_short_name(): void
+    {
+        $user      = $this->account('Inspector', enrolled: false);
+        $twoFactor = app(TwoFactor::class);
+
+        $this->actingAs($user)->get(route('two-factor.setup'))->assertOk();
+
+        $uri = $twoFactor->otpauthUri($user->fresh(), $user->fresh()->two_factor_secret);
+
+        $this->assertStringContainsString('CoK-IDMS', $uri);
+        $this->assertStringNotContainsString('Inspection Platform', $uri);
     }
 
     /** Reloading the page must not hand out a second key, invalidating the one just scanned. */
